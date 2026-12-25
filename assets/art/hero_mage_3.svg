@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="900" viewBox="0 0 640 900">
+<defs>
+ <linearGradient id="hair" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#6fa5ae"/><stop offset=".38" stop-color="#375363"/><stop offset="1" stop-color="#1f3148"/></linearGradient>
+ <linearGradient id="skin" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#d0a98d"/><stop offset=".5" stop-color="#ab806a"/><stop offset="1" stop-color="#76575b"/></linearGradient>
+ <linearGradient id="metal" x1="0" x2="1" y1="0" y2=".75"><stop stop-color="#f0f3f2"/><stop offset=".18" stop-color="#9bafbf"/><stop offset=".4" stop-color="#4c647c"/><stop offset=".64" stop-color="#263b52"/><stop offset=".79" stop-color="#6b879b"/><stop offset="1" stop-color="#1b2b40"/></linearGradient>
+ <linearGradient id="darkmetal" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#526d80"/><stop offset=".3" stop-color="#263b51"/><stop offset=".72" stop-color="#152438"/><stop offset="1" stop-color="#4d6477"/></linearGradient>
+ <linearGradient id="gold" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#fff5c3"/><stop offset=".19" stop-color="#e7bf74"/><stop offset=".44" stop-color="#a56a38"/><stop offset=".64" stop-color="#f1cc86"/><stop offset="1" stop-color="#76502e"/></linearGradient>
+ <linearGradient id="cloth" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#397b92"/><stop offset=".48" stop-color="#24495e"/><stop offset="1" stop-color="#172a42"/></linearGradient>
+ <linearGradient id="lining" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#548ea2"/><stop offset=".66" stop-color="#2e667a"/><stop offset="1" stop-color="#17172c"/></linearGradient>
+ <linearGradient id="leather" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#69535a"/><stop offset=".45" stop-color="#332d3f"/><stop offset="1" stop-color="#151a2a"/></linearGradient>
+ <linearGradient id="magic" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#e2fff9"/><stop offset=".24" stop-color="#b9fff0"/><stop offset=".61" stop-color="#32d3d5"/><stop offset="1" stop-color="#165b96"/></linearGradient>
+ <radialGradient id="aura"><stop stop-color="#b9fff0" stop-opacity=".85"/><stop offset=".45" stop-color="#32d3d5" stop-opacity=".35"/><stop offset="1" stop-color="#32d3d5" stop-opacity="0"/></radialGradient>
+ <radialGradient id="floor"><stop stop-color="#42cddc" stop-opacity=".25"/><stop offset="1" stop-color="#42cddc" stop-opacity="0"/></radialGradient>
+ <linearGradient id="sword" x1="0" x2="1" y1="0" y2="0"><stop stop-color="#d5faff"/><stop offset=".22" stop-color="#87bdcc"/><stop offset=".49" stop-color="#edfafe"/><stop offset=".5" stop-color="#637b9c"/><stop offset=".85" stop-color="#b3d4e4"/><stop offset="1" stop-color="#45617a"/></linearGradient>
+</defs>
+<ellipse cx="320" cy="851" rx="206" ry="25" fill="url(#floor)"/>
+<g stroke="#142233" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round">
+
+<!-- layered long coat, windblown tails with teal arcana lining -->
+<path d="M271 182 Q226 194 207 224 L189 400 Q201 515 176 644 L135 806 L231 778 L260 842 L309 798 L337 850 L390 798 L485 824 L453 698 L449 524 L457 363 L438 223 Q404 198 372 183 Z" fill="url(#cloth)"/>
+<path d="M267 216 Q242 330 242 498 L180 769 L237 744 L266 810 L299 781 L298 338 Z" fill="url(#lining)"/>
+<path d="M370 209 Q417 355 411 537 L467 798 L394 778 L348 819 L354 331 Z" fill="url(#lining)"/>
+<path d="M140 800 L230 772 L260 834 L308 791 M339 842 L390 792 L478 818" fill="none" stroke="url(#gold)" stroke-width="5"/>
+<!-- narrow fitted pants, armored boots under long coat -->
+<path d="M269 437 L320 438 L317 557 L305 660 L291 769 L289 821 L215 846 L205 829 L229 793 L238 679 L239 577 Z M330 439 L378 433 L400 550 L390 670 L416 787 L449 822 L441 844 L371 847 L357 825 L355 758 L343 671 L324 556 Z" fill="url(#leather)"/>
+<path d="M246 603 L288 590 L305 617 L286 693 L272 786 L233 797 L218 776 L226 680 Z M350 612 L384 597 L405 647 L401 715 L422 790 L399 807 L365 789 L354 725 L341 666 Z" fill="url(#darkmetal)"/>
+<path d="M245 626 L291 617 L286 641 L241 649 M238 688 L282 678 M354 630 L385 621 L399 645 L354 655 M355 693 L408 703" stroke="url(#gold)" stroke-width="4" fill="none"/>
+<path d="M233 784 L270 787 L286 811 L284 831 L218 846 L199 835 L205 813 Z M366 788 L397 805 L422 789 L449 814 L456 836 L444 849 L380 848 L366 832 Z" fill="url(#metal)"/>
+<path d="M207 833 L278 821 M379 839 L445 839" stroke="url(#gold)" stroke-width="4"/>
+<!-- long iconic mage tunic, gold lapels, arcana breastplate -->
+<path d="M278 177 L356 178 L394 201 L425 235 L442 308 L410 378 L392 452 L371 486 L282 485 L254 450 L237 376 L209 310 L224 239 L245 203 Z" fill="url(#cloth)"/>
+<path d="M271 206 L320 225 L373 206 L395 251 L378 310 L361 364 L324 414 L285 363 L265 309 L248 251 Z" fill="url(#darkmetal)"/>
+<path d="M281 223 L323 240 L361 221 L364 276 L346 308 L325 327 L300 308 L281 277 Z" fill="url(#metal)"/>
+<path d="M285 232 L306 243 L314 272 L302 292 L291 278 Z M341 243 L358 231 L353 278 L341 293 L330 275 Z" fill="#c6dadf"/>
+<path d="M323 235 L339 255 L323 286 L306 255 Z" fill="url(#gold)"/>
+<path d="M323 244 L331 256 L323 273 L315 256 Z" fill="url(#magic)"/>
+<ellipse cx="323" cy="257" rx="38" ry="41" fill="url(#aura)" stroke="none"/>
+<path d="M255 215 L273 203 L301 332 L321 376 L312 413 L278 363 Z M373 202 L395 215 L370 364 L338 414 L327 377 L347 332 Z" fill="url(#gold)"/>
+<path d="M258 224 L269 214 L293 332 L316 380 M378 214 L389 223 L359 332 L333 380" stroke="#ffedb7" fill="none" stroke-width="3"/>
+<path d="M306 317 L323 304 L340 317 L323 335 Z M305 345 L323 333 L340 345 L323 362 Z" fill="url(#magic)" stroke="url(#gold)"/>
+<path d="M263 404 L384 404 L405 433 L386 451 L267 453 L243 433 Z" fill="url(#leather)"/>
+<path d="M253 414 L396 414 L397 431 L251 437 Z" fill="url(#gold)"/>
+<path d="M307 404 L342 405 L356 425 L341 448 L307 447 L291 425 Z" fill="url(#darkmetal)" stroke="url(#gold)" stroke-width="4"/>
+<path d="M324 410 L339 426 L324 442 L309 426 Z" fill="url(#magic)"/>
+<!-- split embroidered skirt with shining runes and curved trim -->
+<path d="M277 450 L316 453 L315 570 L297 688 L263 788 L227 765 L251 671 L257 561 Z M333 453 L376 447 L395 560 L408 668 L436 767 L390 789 L352 687 L333 570 Z" fill="url(#cloth)"/>
+<path d="M281 459 L294 460 L288 578 L275 678 L246 759 M361 459 L372 461 L382 581 L394 680 L424 762" stroke="url(#gold)" stroke-width="5" fill="none"/>
+<path d="M295 463 L318 461 L322 612 L307 717 L298 765 L281 777 L263 769 L282 676 Z M330 461 L351 460 L365 675 L388 770 L370 782 L353 766 L338 714 L325 610 Z" fill="#25394e"/>
+<path d="M294 495 L306 509 L294 523 L283 509 Z M292 550 L303 565 L289 583 L279 565 Z M284 610 L296 627 L281 645 L269 628 Z M274 673 L284 691 L266 707 L256 690 Z M352 495 L363 509 L352 523 L341 509 Z M357 550 L368 565 L355 583 L345 565 Z M366 610 L379 627 L364 645 L352 628 Z M376 673 L389 691 L376 707 L364 690 Z" fill="none" stroke="url(#magic)" stroke-width="3"/>
+<!-- graceful oversized shoulders and open spell hand -->
+<path d="M239 215 L220 204 L194 216 L178 250 L183 282 L212 292 L246 265 L258 237 Z M393 213 L419 203 L447 216 L464 252 L455 283 L429 292 L399 264 L388 239 Z" fill="url(#cloth)"/>
+<path d="M190 231 L218 216 L243 235 L227 255 L186 270 Z M410 219 L440 229 L453 267 L423 255 L400 234 Z" fill="url(#gold)"/>
+<path d="M183 280 L216 279 L232 316 L214 359 L197 385 L172 371 L169 326 Z M431 278 L454 278 L478 327 L496 363 L472 390 L445 348 L418 312 Z" fill="url(#cloth)"/>
+<path d="M174 350 L207 352 L217 377 L194 414 L170 426 L145 406 L154 377 Z M453 350 L484 340 L507 368 L522 400 L499 424 L473 408 L447 379 Z" fill="url(#metal)"/>
+<path d="M156 373 L207 366 L208 381 L152 391 M452 371 L487 354 L501 370 L462 387" fill="none" stroke="url(#gold)" stroke-width="4"/>
+<path d="M150 399 L181 414 L180 433 L169 451 L154 458 L142 451 L135 433 Z" fill="url(#skin)"/>
+<path d="M142 434 L129 420 L121 423 L124 437 L113 428 L106 435 L118 449 L129 459 L146 464 L159 456 L170 440" fill="url(#skin)"/>
+<path d="M136 442 L127 437 M128 451 L120 444 M143 454 L135 448 M153 442 L158 430" stroke="#a36d62" fill="none" stroke-width="2"/>
+<path d="M486 410 L516 398 L530 417 L525 441 L507 454 L485 441 Z" fill="url(#leather)"/>
+<path d="M494 424 L516 416 L520 430 L499 438 Z" fill="url(#metal)"/>
+<!-- floating sigil above open palm -->
+<ellipse cx="134" cy="397" rx="60" ry="65" fill="url(#aura)" stroke="none"/>
+<ellipse cx="134" cy="397" rx="40" ry="13" fill="none" stroke="#76fff0" stroke-width="2.2"/>
+<ellipse cx="134" cy="397" rx="28" ry="10" fill="none" stroke="#dbfff6" stroke-width="1.5"/>
+<path d="M134 376 L147 398 L134 419 L121 398 Z M112 389 L157 405 M157 389 L112 405" fill="none" stroke="#9cf9f4" stroke-width="2"/>
+<circle cx="134" cy="395" r="7" fill="url(#magic)" stroke="#d7fff1"/>
+<!-- staff with crescent and floating prism, bespoke shape -->
+<path d="M520 436 L533 438 L553 828 L536 841 L526 820 Z" fill="url(#darkmetal)"/>
+<path d="M522 441 L535 810" stroke="url(#gold)" stroke-width="4" fill="none"/>
+<path d="M519 457 L538 454 L539 472 L519 475 Z M523 557 L542 556 L542 569 L525 572 Z M530 704 L547 702 L547 719 L531 723 Z M534 811 L553 810 L551 829 L539 842 L532 822 Z" fill="url(#gold)"/>
+<path d="M516 438 L509 172 L528 169 L535 440 Z" fill="url(#darkmetal)"/>
+<path d="M516 429 L514 184" stroke="url(#gold)" stroke-width="4"/>
+<path d="M501 168 L517 146 L533 149 L544 171 L535 194 L513 196 Z" fill="url(#gold)"/>
+<path d="M518 151 Q483 119 487 76 Q491 40 528 28 Q504 56 510 83 Q516 111 542 131 Q572 110 578 83 Q585 55 563 28 Q600 43 605 78 Q609 121 568 155 L543 174 Z" fill="url(#metal)" stroke="url(#gold)" stroke-width="3.6"/>
+<path d="M510 80 Q513 111 542 135 Q572 112 579 82" stroke="#a8e9e9" stroke-width="3.5" fill="none"/>
+<circle cx="546" cy="95" r="105" fill="url(#aura)" stroke="none"/>
+<path d="M546 44 L570 85 L546 128 L522 85 Z" fill="url(#magic)" stroke="#bafffa" stroke-width="2.7"/>
+<path d="M546 44 L546 94 L522 85 Z" fill="#eafffb" opacity=".85" stroke="none"/>
+<path d="M546 94 L570 85 L546 128 Z" fill="#1e85b2" opacity=".78" stroke="none"/>
+<ellipse cx="546" cy="85" rx="69" ry="28" fill="none" stroke="#80e9e9" stroke-width="2.4" transform="rotate(-24 546 85)"/>
+<ellipse cx="546" cy="85" rx="69" ry="28" fill="none" stroke="#a9fff5" stroke-width="1.5" transform="rotate(32 546 85)"/>
+<circle cx="488" cy="75" r="3" fill="#d0fff8" stroke="none"/><circle cx="592" cy="111" r="3.5" fill="#d0fff8" stroke="none"/>
+<!-- neck, collar, elegant original mage face -->
+<path d="M269 202 L282 167 L366 168 L381 202 L357 231 L324 212 L289 230 Z" fill="url(#darkmetal)"/>
+<path d="M278 201 L290 180 L324 208 L359 180 L370 202 L349 216 L324 215 L300 216 Z" fill="url(#gold)"/>
+<path d="M295 150 L351 152 L351 182 Q324 201 293 181 Z" fill="url(#skin)"/>
+<path d="M286 93 Q292 64 323 57 Q355 58 370 87 L372 122 Q368 159 348 171 L325 181 Q302 175 287 152 L281 125 Z" fill="url(#skin)"/>
+<path d="M282 115 L257 102 L267 126 L286 141 Z M371 115 L396 101 L385 129 L368 140 Z" fill="url(#skin)"/>
+<path d="M266 115 L281 128 M385 114 L373 129" fill="none" stroke="#a46d65" stroke-width="2"/>
+<path d="M290 112 Q305 107 316 112 M337 112 Q350 107 365 113" stroke="#443b4a" stroke-width="3.0" fill="none"/>
+<path d="M287 120 Q301 112 315 120 L311 130 Q301 136 291 130 Z M336 120 Q352 112 366 120 L362 130 Q350 135 341 130 Z" fill="#f8f2e5" stroke="#27364b" stroke-width="1.8"/>
+<ellipse cx="302" cy="124" rx="6.5" ry="8" fill="#67d5d5" stroke="#286b82" stroke-width="1.4"/><ellipse cx="351" cy="124" rx="6.5" ry="8" fill="#67d5d5" stroke="#286b82" stroke-width="1.4"/>
+<ellipse cx="302" cy="124" rx="2.7" ry="4.8" fill="#204853"/><ellipse cx="351" cy="124" rx="2.7" ry="4.8" fill="#204853"/>
+<circle cx="300" cy="120.5" r="1.9" fill="#f7ffef" stroke="none"/><circle cx="349" cy="120.5" r="1.9" fill="#f7ffef" stroke="none"/>
+<path d="M326 120 L322 141 L328 145 M316 157 Q326 162 337 156" stroke="#976964" fill="none" stroke-width="2.0"/>
+<path d="M318 163 Q325 166 335 161" stroke="#c4867e" fill="none" stroke-width="1.7"/>
+<!-- dark teal swept bangs, curved locks and side hair -->
+<path d="M278 126 Q265 103 270 73 Q273 45 301 36 Q319 23 345 33 Q373 35 387 58 Q399 84 380 114 L373 138 L367 117 Q363 94 352 80 L326 94 L299 106 L286 121 Z" fill="url(#hair)"/>
+<path d="M275 92 Q280 57 309 45 Q338 34 365 56 Q339 50 324 64 Q349 49 377 79 Q353 68 338 78 Q326 96 298 104 L282 121 L290 95 Z" fill="url(#hair)"/>
+<path d="M285 91 Q299 59 320 46 M301 86 Q328 55 347 55 M342 69 Q361 62 374 78 M284 104 Q300 101 313 88" stroke="#8bbecb" stroke-width="2.3" opacity=".66" fill="none"/>
+<path d="M276 109 Q267 136 278 166 L286 180 L288 145 L284 132 M373 110 Q387 131 376 162 L365 176 L366 139 Z" fill="url(#hair)"/>
+<path d="M278 132 Q275 145 282 162 M373 132 L370 160" stroke="#7ea9ba" stroke-width="2.0" fill="none"/>
+<!-- tiny crescent golden earrings and hairpin -->
+<path d="M265 130 Q256 143 270 147 Q281 141 272 130" fill="none" stroke="url(#gold)" stroke-width="3.0"/>
+<path d="M384 130 Q393 143 380 147 Q370 141 377 130" fill="none" stroke="url(#gold)" stroke-width="3.0"/>
+<path d="M353 68 L374 81 M355 72 L369 85" fill="none" stroke="url(#gold)" stroke-width="2.5"/>
+
+</g></svg>

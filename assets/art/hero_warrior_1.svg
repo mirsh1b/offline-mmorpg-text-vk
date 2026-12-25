@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="900" viewBox="0 0 640 900">
+<defs>
+ <linearGradient id="hair" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#adb6bf"/><stop offset=".38" stop-color="#65747e"/><stop offset="1" stop-color="#28334a"/></linearGradient>
+ <linearGradient id="skin" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#ffdcbc"/><stop offset=".5" stop-color="#c59980"/><stop offset="1" stop-color="#855e56"/></linearGradient>
+ <linearGradient id="metal" x1="0" x2="1" y1="0" y2=".75"><stop stop-color="#f0f3f2"/><stop offset=".18" stop-color="#9bafbf"/><stop offset=".4" stop-color="#4c647c"/><stop offset=".64" stop-color="#263b52"/><stop offset=".79" stop-color="#6b879b"/><stop offset="1" stop-color="#1b2b40"/></linearGradient>
+ <linearGradient id="darkmetal" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#526d80"/><stop offset=".3" stop-color="#263b51"/><stop offset=".72" stop-color="#152438"/><stop offset="1" stop-color="#4d6477"/></linearGradient>
+ <linearGradient id="gold" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#fff5c3"/><stop offset=".19" stop-color="#e7bf74"/><stop offset=".44" stop-color="#a56a38"/><stop offset=".64" stop-color="#f1cc86"/><stop offset="1" stop-color="#76502e"/></linearGradient>
+ <linearGradient id="cloth" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#94535c"/><stop offset=".48" stop-color="#693044"/><stop offset="1" stop-color="#2c2237"/></linearGradient>
+ <linearGradient id="lining" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#ba6d65"/><stop offset=".66" stop-color="#75434f"/><stop offset="1" stop-color="#17172c"/></linearGradient>
+ <linearGradient id="leather" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#69535a"/><stop offset=".45" stop-color="#332d3f"/><stop offset="1" stop-color="#151a2a"/></linearGradient>
+ <linearGradient id="magic" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#e2fff9"/><stop offset=".24" stop-color="#aaffef"/><stop offset=".61" stop-color="#39d0cf"/><stop offset="1" stop-color="#165b96"/></linearGradient>
+ <radialGradient id="aura"><stop stop-color="#aaffef" stop-opacity=".85"/><stop offset=".45" stop-color="#39d0cf" stop-opacity=".35"/><stop offset="1" stop-color="#39d0cf" stop-opacity="0"/></radialGradient>
+ <radialGradient id="floor"><stop stop-color="#42cddc" stop-opacity=".25"/><stop offset="1" stop-color="#42cddc" stop-opacity="0"/></radialGradient>
+ <linearGradient id="sword" x1="0" x2="1" y1="0" y2="0"><stop stop-color="#d5faff"/><stop offset=".22" stop-color="#87bdcc"/><stop offset=".49" stop-color="#edfafe"/><stop offset=".5" stop-color="#637b9c"/><stop offset=".85" stop-color="#b3d4e4"/><stop offset="1" stop-color="#45617a"/></linearGradient>
+</defs>
+<ellipse cx="320" cy="851" rx="206" ry="25" fill="url(#floor)"/>
+<g stroke="#142233" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round">
+
+<!-- crimson command cloak in asymmetric sweeping silhouette -->
+<path d="M253 196 Q215 216 181 291 L195 491 Q165 635 118 784 Q187 777 263 702 L286 804 Q337 775 355 737 Q401 789 483 803 L452 648 Q468 515 458 386 L446 236 Q409 211 383 196 Z" fill="url(#cloth)"/>
+<path d="M259 229 Q214 360 224 582 L154 752 Q228 722 275 669 L289 784 L322 760 L310 335 Z" fill="url(#lining)" opacity=".8"/>
+<path d="M388 213 Q425 354 420 605 L466 777 L422 757 L386 605 Z" fill="#432b42"/>
+<path d="M196 491 Q193 623 126 774 M253 251 Q224 395 247 553 M437 291 Q454 539 417 656" fill="none" stroke="#b57e79" stroke-width="3"/>
+<path d="M120 781 Q187 773 263 702 L286 799 M355 737 Q401 789 479 798" fill="none" stroke="url(#gold)" stroke-width="4"/>
+<!-- legs and boot silhouette -->
+<path d="M270 407 Q297 393 325 417 L323 511 L307 606 L304 690 L281 788 L273 835 L203 839 L198 820 L223 784 L236 678 L232 590 L235 491 Z" fill="url(#leather)"/>
+<path d="M324 415 Q353 397 378 409 L414 494 L417 594 L406 677 L424 785 L461 818 L454 843 L379 843 L365 824 L356 738 L350 648 L331 561 L315 501 Z" fill="url(#leather)"/>
+<path d="M246 477 L282 449 L306 471 L294 552 L280 593 L246 586 L238 551 Z" fill="url(#darkmetal)"/>
+<path d="M346 466 L379 447 L400 501 L406 571 L372 595 L350 568 L338 516 Z" fill="url(#darkmetal)"/>
+<path d="M240 589 L282 583 L299 605 L280 638 L244 629 L232 615 Z" fill="url(#metal)"/>
+<path d="M353 592 L380 580 L407 590 L416 614 L398 640 L370 631 L351 612 Z" fill="url(#metal)"/>
+<path d="M246 590 L279 590 L285 604 L260 618 L240 607 Z M363 597 L381 588 L402 601 L395 616 L373 620 Z" fill="url(#gold)" stroke-width="2"/>
+<path d="M243 640 L277 645 L291 670 L284 739 L271 790 L238 794 L225 774 L229 695 Z" fill="url(#metal)"/>
+<path d="M368 644 L398 643 L418 690 L423 770 L408 795 L374 790 L359 747 L360 681 Z" fill="url(#metal)"/>
+<path d="M239 660 L254 649 L265 741 L245 782 L235 771 Z M378 652 L390 652 L406 774 L392 782 L377 756 Z" fill="#d0dfdf" opacity=".58"/>
+<path d="M229 693 L283 681 M228 729 L278 719 M359 693 L419 703 M365 730 L421 741" fill="none" stroke="url(#gold)" stroke-width="5"/>
+<path d="M223 784 Q251 791 272 787 L279 819 L269 839 L207 843 L193 833 L197 817 Z M374 786 Q400 800 423 780 L444 806 L466 822 L456 845 L386 845 L374 831 Z" fill="url(#darkmetal)"/>
+<path d="M199 822 L237 828 L267 816 M387 816 L426 829 L460 824 M205 838 L266 834 M389 839 L456 840" stroke="url(#gold)" fill="none" stroke-width="4"/>
+<!-- torso gambeson and decorative cuirass -->
+<path d="M279 177 L355 177 L389 205 L424 224 L443 305 L408 386 L383 434 L348 450 L285 446 L242 412 L214 318 L231 232 Z" fill="url(#darkmetal)"/>
+<path d="M266 218 L307 205 L324 221 L344 204 L387 217 L407 250 L394 295 L364 318 L324 335 L282 318 L251 293 L238 253 Z" fill="url(#metal)"/>
+<path d="M247 250 Q272 221 301 227 L321 244 L321 300 L288 305 L262 278 Z" fill="#b9ced9"/>
+<path d="M328 245 L349 222 L390 228 L402 253 L385 281 L353 305 L329 300 Z" fill="#526f87"/>
+<path d="M251 254 L279 244 L300 251 M346 247 L375 239 L395 253 M275 280 L294 287 L312 285 M338 285 L363 289 L381 276" stroke="#e0e8e4" stroke-width="2" fill="none"/>
+<path d="M325 231 L343 249 L335 279 L324 289 L312 278 L305 250 Z" fill="url(#gold)"/>
+<path d="M325 240 L335 252 L325 268 L315 252 Z" fill="url(#magic)" stroke="#d7f7f1"/>
+<path d="M268 304 L291 319 L325 328 L360 317 L386 302 L382 335 L356 354 L325 358 L292 351 L269 335 Z" fill="url(#metal)"/>
+<path d="M275 339 L325 360 L377 341 L371 365 L325 383 L281 367 Z" fill="url(#metal)"/>
+<path d="M282 368 L325 385 L369 369 L367 392 L325 411 L286 396 Z" fill="url(#metal)"/>
+<path d="M279 341 L325 357 L371 342 M285 372 L325 380 L366 372 M290 397 L325 405 L361 396" stroke="url(#gold)" stroke-width="4" fill="none"/>
+<path d="M269 306 L253 343 L264 397 L286 410 M386 305 L402 344 L391 397 L365 411" fill="none" stroke="#9bb6c5" stroke-width="5"/>
+<!-- belts, hip guards -->
+<path d="M255 398 L391 394 L405 421 L391 444 L252 443 L239 424 Z" fill="url(#leather)"/>
+<path d="M253 404 L390 399 L393 409 L252 416 Z" fill="url(#gold)"/>
+<path d="M305 400 L346 399 L358 418 L344 440 L307 439 L293 420 Z" fill="url(#gold)"/>
+<path d="M306 410 L344 410 L345 426 L307 428 Z" fill="#24374b"/>
+<path d="M325 410 L331 419 L325 430 L319 419 Z" fill="url(#magic)"/>
+<path d="M243 436 L285 444 L285 502 L262 526 L230 501 Z M368 444 L401 434 L423 492 L394 526 L364 502 Z" fill="url(#metal)"/>
+<path d="M239 446 L280 451 L276 488 L261 506 L242 490 Z M374 452 L399 444 L409 490 L394 506 L377 489 Z" fill="none" stroke="url(#gold)" stroke-width="4"/>
+<!-- shoulders and arms -->
+<path d="M228 225 Q190 216 174 244 L163 290 L182 329 L226 326 L252 280 L252 243 Z" fill="url(#metal)"/>
+<path d="M407 225 Q446 209 467 242 L486 285 L469 329 L425 325 L394 279 L391 243 Z" fill="url(#metal)"/>
+<path d="M185 249 L210 235 L233 247 L229 269 L181 282 Z M414 247 L443 234 L466 248 L475 281 L424 270 Z" fill="url(#gold)"/>
+<path d="M176 285 L227 272 L233 292 L176 307 Z M422 274 L478 288 L476 305 L420 291 Z" fill="url(#darkmetal)"/>
+<path d="M189 309 L220 306 L222 351 L200 405 L176 393 L172 359 Z M435 309 L468 309 L482 353 L490 392 L458 411 L437 359 Z" fill="url(#leather)"/>
+<path d="M173 357 L202 354 L213 382 L197 420 L185 439 L157 420 L160 386 Z M460 358 L487 353 L506 389 L513 421 L486 440 L464 419 L449 386 Z" fill="url(#metal)"/>
+<path d="M165 369 L199 367 L201 382 L160 394 M455 368 L483 363 L496 378 L458 387" fill="none" stroke="url(#gold)" stroke-width="4"/>
+<path d="M158 417 L188 430 L193 450 L183 474 L155 469 L145 443 Z M487 430 L509 419 L520 439 L517 466 L500 482 L478 470 L471 445 Z" fill="url(#leather)"/>
+<path d="M157 434 L181 444 L181 459 L158 457 Z M486 442 L507 435 L510 453 L487 459 Z" fill="url(#metal)"/>
+<path d="M161 457 L167 466 M176 458 L180 468 M486 457 L490 470 M498 457 L501 472 M508 452 L509 465" stroke="#9bb5bf" stroke-width="2"/>
+<!-- huge original rune sword held low at left -->
+<path d="M152 450 L168 453 L158 499 L141 495 Z" fill="url(#leather)"/>
+<path d="M119 488 L176 501 L185 520 L151 515 L129 510 L111 514 L102 500 Z" fill="url(#gold)"/>
+<path d="M129 511 L157 517 L145 562 L92 781 L54 828 L51 773 L96 554 Z" fill="url(#sword)"/>
+<path d="M139 524 L113 632 L68 791 L58 812 M112 542 L91 610 L57 759" fill="none" stroke="#effcff" stroke-width="3"/>
+<path d="M143 532 L119 624 L93 712 L70 783" fill="none" stroke="#37637d" stroke-width="4"/>
+<path d="M131 530 L139 545 L129 563 L120 549 Z M115 591 L122 601 L113 619 L106 607 Z M96 653 L102 665 L94 682 L86 668 Z" fill="url(#magic)" stroke="#e6fffa" stroke-width="1.5"/>
+<ellipse cx="140" cy="495" rx="40" ry="42" fill="url(#aura)" stroke="none"/>
+<!-- high collar, face and hair, original character -->
+<path d="M265 200 L277 171 L369 171 L387 205 L366 230 L326 218 L287 231 Z" fill="url(#darkmetal)"/>
+<path d="M276 200 L285 184 L324 205 L367 184 L376 200 L356 219 L324 209 L293 219 Z" fill="url(#gold)"/>
+<path d="M300 156 L348 155 L354 183 Q324 208 293 184 Z" fill="url(#skin)"/>
+<path d="M300 158 L348 155 L350 172 Q329 183 301 171 Z" fill="#a77262" stroke="none"/>
+<path d="M282 95 Q285 66 321 60 Q356 61 373 93 L368 140 Q356 175 326 185 Q299 178 284 150 Z" fill="url(#skin)"/>
+<path d="M281 117 Q267 108 267 124 Q272 144 284 145 L286 131 Z M372 117 Q384 109 384 125 Q381 142 369 146 Z" fill="url(#skin)"/>
+<path d="M278 123 L280 136 M375 122 L372 138" stroke="#9c6057" fill="none"/>
+<path d="M286 116 Q302 110 316 115 M337 115 Q350 109 365 115" stroke="#483548" fill="none" stroke-width="3.4"/>
+<path d="M287 122 Q301 116 315 122 L311 130 Q301 135 291 130 Z M337 122 Q352 116 365 122 L361 130 Q351 135 341 130 Z" fill="#f3ebd8" stroke="#2a293c" stroke-width="1.8"/>
+<ellipse cx="302" cy="125" rx="5.6" ry="7" fill="#5595a5" stroke="#26364a" stroke-width="1.2"/><ellipse cx="351" cy="125" rx="5.6" ry="7" fill="#5595a5" stroke="#26364a" stroke-width="1.2"/>
+<ellipse cx="301" cy="125" rx="2.5" ry="4" fill="#192d3e"/><ellipse cx="350" cy="125" rx="2.5" ry="4" fill="#192d3e"/>
+<circle cx="300" cy="122" r="1.7" fill="#fafff0" stroke="none"/><circle cx="349" cy="122" r="1.7" fill="#fafff0" stroke="none"/>
+<path d="M326 119 L322 140 L328 145 M315 159 Q326 162 339 157" stroke="#a56d60" stroke-width="2" fill="none"/>
+<path d="M317 165 Q327 168 336 164" stroke="#d19c87" stroke-width="1.7" fill="none"/>
+<path d="M282 148 L297 163 L310 172 L325 180 L343 173 L358 160 L369 140" stroke="#d89e7f" stroke-width="1.6" fill="none"/>
+<!-- sculpted swept auburn hair, multiple curved locks -->
+<path d="M277 125 Q265 106 269 78 Q272 49 294 43 Q317 28 337 39 Q367 32 379 64 Q392 88 372 122 L366 109 L360 84 L345 80 L324 94 L302 100 L284 111 Z" fill="url(#hair)"/>
+<path d="M275 88 Q278 57 308 49 L296 68 Q325 40 352 49 L339 68 Q369 60 372 89 L351 78 Q327 93 305 96 Q289 100 281 117" fill="url(#hair)"/>
+<path d="M284 78 Q300 54 323 48 M303 82 Q329 59 353 57 M281 95 Q297 88 309 77 M346 82 Q359 80 368 92" fill="none" stroke="#bd9b86" stroke-width="2.2" opacity=".70"/>
+<path d="M270 80 L279 69 L276 94 L284 112 M365 92 L372 117 L378 102" fill="none" stroke="#291d31" stroke-width="2.3"/>
+<path d="M279 119 L285 135 L281 145 M369 112 L367 132 L374 141" fill="none" stroke="#513744" stroke-width="2"/>
+<!-- small decorative insignia and chest glows -->
+<circle cx="325" cy="253" r="31" fill="url(#aura)" stroke="none"/>
+<circle cx="203" cy="257" r="5" fill="#ddf8ef" stroke="#348eac"/>
+<circle cx="450" cy="255" r="5" fill="#ddf8ef" stroke="#348eac"/>
+
+</g></svg>

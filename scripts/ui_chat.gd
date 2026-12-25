@@ -1,0 +1,218 @@
+extends RefCounted
+
+const GOLD=Color("f6d590")
+const IVORY=Color("f1f8fb")
+const MUTED=Color("bfd2df")
+const TEAL=Color("5ce4ed")
+const GREEN=Color("a0dc8b")
+const RED=Color("f29685")
+const CHANNELS=["Мир","Торговля","Гильдия","Система"]
+var ui
+var channel="Мир"
+var selected_context:Dictionary={}
+var selected_target=""
+var history_page=0
+const HISTORY_PAGE_SIZE=24
+var rich:RichTextLabel
+var quick:HBoxContainer
+var compact_context:Label
+var compact_tabs:Dictionary={}
+var context_refs:Dictionary={}
+var last_history_key=""
+var last_reply_key=""
+
+func build_compact(owner,parent:Control)->void:
+	ui=owner
+	var bar=ui._h(parent,4)
+	compact_tabs.clear()
+	for key in CHANNELS:
+		var button=ui._button(bar,key,func():_switch(key),0,29,TEAL)
+		button.custom_minimum_size.x=96
+		button.add_theme_font_size_override("font_size",14)
+		button.toggle_mode=true
+		button.set_pressed_no_signal(key==channel)
+		compact_tabs[key]=button
+	compact_context=ui._text(bar,"",14,MUTED,true)
+	compact_context.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	ui._button(bar,"Развернуть",func():ui._go("chat"),112,29)
+	rich=ui._rich(parent,65,16)
+	rich.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	rich.meta_clicked.connect(func(meta):
+		var key=str(meta)
+		if context_refs.has(key):select_context(context_refs[key]);refresh(true)
+	)
+	quick=ui._h(parent,4)
+	last_history_key=""
+	last_reply_key=""
+	refresh(true)
+
+func _switch(key:String)->void:
+	channel=key
+	history_page=0
+	selected_context.clear()
+	selected_target=""
+	for k in compact_tabs:
+		if is_instance_valid(compact_tabs[k]):compact_tabs[k].set_pressed_no_signal(k==channel)
+	refresh(true)
+	if ui.current_tab=="chat":ui._render_center()
+
+func select_context(entry:Dictionary)->void:
+	selected_context=entry.duplicate(true)
+	selected_target=str(entry.get("actor_id",entry.get("target_id","")))
+	if selected_target==str(ui._actor().get("id","")):selected_target=""
+	var ch=str(entry.get("channel","Мир"))
+	if ch in CHANNELS:channel=ch
+	else:channel="Мир"
+	for k in compact_tabs:
+		if is_instance_valid(compact_tabs[k]):compact_tabs[k].set_pressed_no_signal(k==channel)
+	refresh(true)
+
+func _entries()->Array:
+	var entries:Array=[]
+	for msg in ui.game.chat:
+		var ch=str(msg.get("channel","Мир"))
+		if channel=="Система" and ch in ["Системные","Системный"]:ch="Система"
+		if ch==channel:
+			if channel=="Гильдия" and (str(ui._actor().get("guild_id","")).is_empty() or str(msg.get("guild_id",""))!=str(ui._actor().get("guild_id",""))):continue
+			entries.append(msg)
+	return entries
+
+func _options()->Array:
+	if not ui.game.has_method("chat_replies") or channel=="Система":return []
+	return ui.game.chat_replies(channel,selected_target,selected_context)
+
+func _context_label()->String:
+	if selected_context.is_empty():return "Нажмите реплику, чтобы ответить по контексту"
+	return "Ответ: %s" % selected_context.get("nick",str(ui._find_actor(selected_target).get("nick","Событие")))
+
+func refresh(force:bool=false)->void:
+	if not is_instance_valid(rich) or not is_instance_valid(quick):return
+	var entries=_entries()
+	var key=str([channel,entries.size(),entries.back() if not entries.is_empty() else {},selected_target,selected_context.get("time",-1)])
+	var changed=key!=last_history_key
+	if changed or force:
+		last_history_key=key
+		context_refs.clear()
+		var lines:PackedStringArray=[]
+		var index=0
+		for msg in entries.slice(maxi(0,entries.size()-35)):
+			var ref="msg_%d" % index
+			index+=1
+			context_refs[ref]=msg.duplicate(true)
+			var stamp=ui._short_time(float(msg.get("time",0)))
+			var nick=ui._escape(str(msg.get("nick","Мир")))
+			var words=ui._escape(str(msg.get("text","")))
+			var color="#f6d590"
+			if str(msg.get("actor_id",""))==str(ui._actor().get("id","")):color="#a2dfae"
+			lines.append("[color=#93aab6]%s[/color] [url=%s][color=%s]%s[/color][/url]: [url=%s]%s[/url]" % [stamp,ref,color,nick,ref,words])
+		rich.text="\n".join(lines) if not lines.is_empty() else "[color=#a0b7c4]В этом канале пока тихо.[/color]"
+		rich.scroll_to_line(maxi(0,rich.get_line_count()-1))
+	if is_instance_valid(compact_context):compact_context.text=_context_label()
+	var options=_options()
+	var reply_key=str([channel,selected_target,selected_context,options])
+	if reply_key==last_reply_key and not force:
+		if changed and history_page==0 and ui.current_tab=="chat":ui._render_center(true)
+		return
+	last_reply_key=reply_key
+	ui._clear(quick)
+	if not selected_target.is_empty() and not ui._find_actor(selected_target).is_empty():
+		ui._button(quick,"Профиль",func():ui._profile(selected_target),86,34)
+	if options.is_empty():
+		ui._text(quick,"Выберите реплику" if channel!="Система" else "Системный канал · только сообщения мира",15,MUTED,true)
+		return
+	for option in options.slice(0,4):_reply_button(quick,option,14)
+	if changed and history_page==0 and ui.current_tab=="chat" and not force:ui._render_center(true)
+
+func _reply_button(parent:Control,option:Dictionary,font_size:int)->void:
+	var b=ui._button(parent,str(option.get("label","Ответить")),func():_reply(option),0,35,TEAL)
+	b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	b.add_theme_font_size_override("font_size",font_size)
+	b.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	b.disabled=not bool(option.get("enabled",true)) or ui._catching_up()
+	var cooldown=float(option.get("cooldown_remaining",0))
+	b.tooltip_text=str(option.get("label",""))+(" · доступно через %d мин." % ceili(cooldown) if cooldown>0 else "")
+
+func _reply(option:Dictionary)->void:
+	if ui._catching_up():ui._show_notice("Дождитесь восстановления мира.");return
+	var result=ui.game.chat_reply(str(option.get("id","")),str(option.get("target_id",selected_target)),str(option.get("channel",channel)),option.get("context",selected_context))
+	if not result is Dictionary:return
+	if not result.get("ok",false):ui._show_notice(str(result.get("error","Ответ недоступен")))
+	else:
+		var feedback="Ответ отправлен."
+		if result.get("relation_changed",false):feedback+=" Доверие %+.2f · соперничество %+.2f" % [float(result.get("trust_delta",0)),float(result.get("rivalry_delta",0))]
+		ui._show_notice(feedback)
+		var target=str(result.get("target_id",selected_target))
+		var action=str(result.get("action",""))
+		if action in ["arena","auction","guilds","ranking","party"]:ui._go(action)
+		elif action=="profile" and not target.is_empty() and not ui._find_actor(target).is_empty():ui._profile(target)
+		# An actual context response updates the message history; do not generate dialogue here.
+	refresh(true)
+	if ui.current_tab=="chat":ui._render_center(true)
+
+func render(owner)->void:
+	ui=owner
+	ui._heading(ui.center,"Общение сервера","Контекстные ответы направлены реальным NPC и отражают состоявшиеся события, сделки и отношения.")
+	var tabs=ui._h(ui.center,6)
+	for key in CHANNELS:
+		var b=ui._button(tabs,key,func():_switch(key),0,42,TEAL)
+		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		b.toggle_mode=true
+		b.set_pressed_no_signal(channel==key)
+	ui._button(tabs,"Обновить",ui._render_center,114,42)
+	var context=ui._panel(ui.center,Color("172e3b"),Color("367e90"),9)
+	var v=ui._v(context,6)
+	ui._text(v,_context_label(),20,GOLD,true)
+	if not selected_context.is_empty():ui._text(v,str(selected_context.get("text","")),16,IVORY,true)
+	var report_context=selected_context.get("context",{})
+	if report_context is Dictionary and str(report_context.get("kind",""))=="combat_report":
+		var report_row=ui._h(v,6)
+		var stats=report_context.get("stats",{})
+		if stats is Dictionary:
+			var words:PackedStringArray=[]
+			for key in ["damage","damage_taken","shield_absorbed","healing","crits","cc_applied","turns"]:
+				if stats.has(key):words.append({"damage":"Урон","damage_taken":"Получено","shield_absorbed":"Щит","healing":"Лечение","crits":"Криты","cc_applied":"Контроль","turns":"Ходы"}[key]+" "+ui._fmt(stats[key]))
+			if not words.is_empty():ui._text(report_row," · ".join(words),17,TEAL,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		var target=str(report_context.get("target_id",""))
+		if not target.is_empty() and not ui._find_actor(target).is_empty():ui._button(report_row,"Статистика бойца",func():ui._show_actor_stats(target),166,38,TEAL)
+		var receipt=str(report_context.get("receipt",""))
+		if not receipt.is_empty():
+			for board in ui._actor().get("combat_scoreboards",[]):
+				if str(board.get("receipt",""))==receipt:
+					ui._button(report_row,"Таблица боя",func():ui._show_scoreboard(board),134,38,GOLD)
+					break
+	var actions=GridContainer.new()
+	actions.columns=2
+	actions.add_theme_constant_override("h_separation",6)
+	actions.add_theme_constant_override("v_separation",5)
+	v.add_child(actions)
+	if not selected_target.is_empty() and not ui._find_actor(selected_target).is_empty():ui._button(actions,"Профиль",func():ui._profile(selected_target),100,39)
+	var options=_options()
+	if options.is_empty():ui._text(actions,"Нет доступных ответов" if channel!="Система" else "Системный канал",16,MUTED)
+	for option in options:_reply_button(actions,option,16)
+	ui._line(ui.center)
+	var entries=_entries()
+	var pages=maxi(1,ceili(float(entries.size())/HISTORY_PAGE_SIZE))
+	history_page=clampi(history_page,0,pages-1)
+	var nav=ui._h(ui.center,6)
+	var newer=ui._button(nav,"‹ Новые",func():history_page=maxi(0,history_page-1);ui._render_center(),104,33)
+	newer.disabled=history_page==0
+	var page_label=ui._text(nav,"Страница %d / %d · %d сообщений" % [history_page+1,pages,entries.size()],16,MUTED)
+	page_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	page_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	var older=ui._button(nav,"Старые ›",func():history_page=mini(pages-1,history_page+1);ui._render_center(),104,33)
+	older.disabled=history_page>=pages-1
+	if entries.is_empty():ui._text(ui.center,"Нет сообщений в этом канале.",19,MUTED)
+	var end=maxi(0,entries.size()-history_page*HISTORY_PAGE_SIZE)
+	for msg in entries.slice(maxi(0,end-HISTORY_PAGE_SIZE),end):
+		var actor_id=str(msg.get("actor_id",""))
+		var selected=selected_context==msg
+		var card=ui._panel(ui.center,Color("204454") if selected else Color("162b38"),TEAL if selected else Color("315e70"),6)
+		var row=ui._h(card,8)
+		var actor=ui._find_actor(actor_id)
+		if not actor.is_empty():ui._portrait(row,actor,35)
+		var info=ui._v(row,2)
+		info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		ui._text(info,"%s · %s" % [msg.get("nick","Мир"),ui._short_time(float(msg.get("time",0)))],15,GOLD)
+		ui._text(info,str(msg.get("text","")),18,IVORY,true)
+		if channel!="Система":ui._button(row,"Ответить",func():select_context(msg);ui._render_center(true),106,35,TEAL)
+		if not actor.is_empty():ui._button(row,"Профиль",func():ui._profile(actor_id),95,35)

@@ -1,0 +1,30 @@
+extends SceneTree
+const Art=preload("res://scripts/art.gd")
+const Economy=preload("res://scripts/economy.gd")
+func _initialize()->void:
+	var arena:Texture2D=Art.background("arena")
+	assert(arena.get_width()==1774 and arena.get_height()==887)
+	assert(arena==Art._asset("background_arena_painted"))
+	for scene in ["city","forest","mine","crypt","volcano","dragon"]:
+		assert(Art.background(scene)==Art._asset("background_"+scene+"_painted"))
+	assert(Art.background("shop")==Art.background("city"))
+	assert(Art.background("tower")==Art.background("dragon"))
+	assert(Art._asset("background_arena")!=null)
+	print("PRODUCTION ARENA LOADED: ",arena.get_size())
+	for style in ["frost","sunfire","void","astral","crimson","storm","celestial","sovereign"]:
+		var t:Texture2D=Art._asset("cosmetic_wing_"+style)
+		assert(t!=null)
+		assert(t.get_size()==Vector2(768,768))
+		var im:Image=t.get_image()
+		if im.is_compressed():im.decompress()
+		assert(im.get_pixel(0,0).a<.01 and im.get_pixel(767,767).a<.01)
+		assert(im.get_used_rect().has_area())
+	print("PRODUCTION WINGS LOADED: 8 local original transparent render assets")
+	var actor:Dictionary={"id":"test","nick":"Покровитель","class_id":"warrior","avatar":0,"donated":90000,"vip":8,"equipment":{}}
+	assert(Economy.equip_cosmetic(actor,"wing","wing_vip8").ok)
+	var layers:Dictionary=Art.cosmetic_layers(actor,256)
+	assert(layers.has("wing") and layers.wing.get_size()==Vector2(256,256))
+	var wing:Image=layers.wing.get_image()
+	assert(wing.get_pixel(0,0).a<.01)
+	print("EQUIPPED RENDER PNG + ANCHOR PASS")
+	quit()

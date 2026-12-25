@@ -1,0 +1,697 @@
+class_name BattleView
+extends Control
+## Animated deterministic replay: reads the authoritative Combat result, never rolls RNG or changes rewards.
+signal finished
+signal target_selected(index:int)
+const TeamView=preload("res://scripts/team_battle_view.gd")
+var team_view: Control
+const Art = preload("res://scripts/art.gd")
+const CosmeticRigScript=preload("res://scripts/cosmetic_rig.gd")
+const W: float = 960.0
+const H: float = 476.0
+const GOLD = Color("#dcb773")
+const IVORY = Color("#f3dfb7")
+const HEALTH = Color("#8e353d")
+const FRIEND = Color("#70b09b")
+const ENEMY = Color("#ed9a76")
+var speed_multiplier: float = 1.0
+var result: Dictionary = {}
+var events: Array = []
+var running: bool = false
+var completed: bool = false
+var index: int = 0
+var elapsed: float = 0.0
+var stage: ArenaStage
+var _backfill:TextureRect
+var fighters: Array[Node2D] = []
+var group_sprites: Array = [[], []]
+var event_tween: Tween
+var time_tweens: Array[Tween] = []
+var _generation: int = 0
+var _impact_nodes: Array[Node] = []
+var _background_key: String = "arena"
+
+class ArenaStage extends Node2D:
+	var host: BattleView
+	var backdrop: Texture2D
+	var font: Font
+	var max_hp: Array[int] = [1,1]
+	var hp: Array[int] = [1,1]
+	var shown_hp: Array[float] = [1.0,1.0]
+	var shields: Array[int] = [0,0]
+	var effects: Array = [[], []]
+	var alive: Array[int] = [1,1]
+	var groups: Array[int] = [1,1]
+	var names: Array[String] = ["Герой","Соперник"]
+	var levels: Array[int] = [1,1]
+	var round_n: int = 0
+	var total_rounds: int = 0
+	var skill_text: String = "Приготовьтесь к сражению"
+	var log_text: String = ""
+	var completed: bool = false
+	var win: bool = false
+	var winner: int = 0
+	var final_reason: String = ""
+	var energy: float = 0.0
+	var _run_time: float = 0.0
+	func _process(delta: float) -> void:
+		_run_time += delta*maxf(0.5,host.speed_multiplier)
+		for j in 2:
+			shown_hp[j] = lerpf(shown_hp[j],float(hp[j]),minf(delta*8.0*host.speed_multiplier,1.0))
+		energy = maxf(0.0,energy-delta*3.0)
+		if host.running:
+			for j in 2:
+				for n in host.group_sprites[j].size():
+					var sp:Sprite2D=host.group_sprites[j][n]
+					if is_instance_valid(sp) and sp.modulate.a>.5:
+						sp.position.y=float(sp.get_meta("base_y",sp.position.y))+sin(_run_time*2.7+j*1.3+n*.8)*1.8
+		queue_redraw()
+	func _label(text: String,pos: Vector2,px: int,c: Color,width: float=-1, align: HorizontalAlignment=HORIZONTAL_ALIGNMENT_LEFT) -> void:
+		if font==null:
+			return
+		draw_string_outline(font,pos,text,align,width,px,3,Color("#110e18"))
+		draw_string(font,pos,text,align,width,px,c)
+	func _center(text: String,y: float,px: int,c: Color,x: float=0.0,width: float=960.0) -> void:
+		_label(text,Vector2(x,y),px,c,width,HORIZONTAL_ALIGNMENT_CENTER)
+	func _panel(r: Rect2,c: Color,edge: Color=GOLD) -> void:
+		draw_rect(r,c)
+		draw_rect(r,edge,false,2.0)
+		draw_rect(r.grow(-4),edge.darkened(.55),false,1.0)
+		for p in [r.position+Vector2(3,3),Vector2(r.end.x-3,r.position.y+3),Vector2(r.position.x+3,r.end.y-3),r.end-Vector2(3,3)]:
+			draw_rect(Rect2(p-Vector2(2,2),Vector2(4,4)),GOLD.lightened(.3))
+	func _effect_color(effect: String) -> Color:
+		if effect.contains("Щит") or effect.contains("стойка") or effect.contains("кожа"):
+			return Color("#81b9dd")
+		if effect.contains("Тень"):
+			return Color("#cfa6e8")
+		if effect.contains("Кров"):
+			return Color("#f16870")
+		if effect.contains("Гор") or effect.contains("Ярость"):
+			return Color("#efaa59")
+		return Color("#e1c572")
+	func _healthbar(j: int,x: float,y: float) -> void:
+		var r := Rect2(x,y,330,66)
+		_panel(r,Color(0.06,0.055,0.095,.94),GOLD.darkened(.18))
+		_label(names[j],Vector2(x+12,y+22),19,IVORY,250)
+		_label("Ур. %d"%levels[j],Vector2(x+254,y+22),17,GOLD,65,HORIZONTAL_ALIGNMENT_RIGHT)
+		draw_rect(Rect2(x+10,y+32,310,24),Color("#35202a"))
+		draw_rect(Rect2(x+10,y+32,310,24),Color("#bd8b5a"),false,1.0)
+		var hp_ratio: float = clampf(shown_hp[j]/float(max_hp[j]),0.0,1.0)
+		draw_rect(Rect2(x+12,y+34,306*hp_ratio,20),HEALTH if j==1 else Color("#528b69"))
+		draw_rect(Rect2(x+12,y+34,306*hp_ratio,5),Color("#d37974") if j==1 else Color("#87bb84"))
+		if shields[j]>0:
+			var ratio: float = clampf(float(shields[j])/max_hp[j],0.0,1.0)
+			draw_rect(Rect2(x+12,y+50,306*ratio,4),Color("#89c5ec"))
+		_label("%d / %d"%( [hp[j],max_hp[j]] ),Vector2(x+12,y+50),15,IVORY,306,HORIZONTAL_ALIGNMENT_CENTER)
+		var tx: float = x+2.0
+		for e in effects[j]:
+			var status: String = str(e)
+			var col: Color = _effect_color(status)
+			var width: float = font.get_string_size(status,HORIZONTAL_ALIGNMENT_LEFT,-1,12).x+18.0
+			if tx+width>x+330:
+				break
+			draw_rect(Rect2(tx,y+72,width,25),Color("#25232e"))
+			draw_rect(Rect2(tx,y+72,width,25),col,false,1)
+			draw_texture_rect(Art.status_icon(status,16),Rect2(tx+2,y+77,12,12),false)
+			_label(status,Vector2(tx+15,y+89),12,col,width-15)
+			tx+=width+4.0
+		if groups[j]>1:
+			_label("Отряд %d/%d"%[alive[j],groups[j]],Vector2(x+6,y+117),15,GOLD)
+	func _draw() -> void:
+		if backdrop!=null:
+			draw_texture_rect(backdrop,Rect2(0,0,960,476),false)
+		else:
+			draw_rect(Rect2(0,0,960,476),Color("#252131"))
+		draw_rect(Rect2(0,0,960,100),Color(0.02,0.018,0.035,.42))
+		draw_rect(Rect2(0,0,960,476),Color(0.04,0.032,0.05,.15))
+		draw_rect(Rect2(0,0,960,476),GOLD.darkened(.18),false,5.0)
+		draw_rect(Rect2(9,9,942,458),Color("#705638"),false,1.0)
+		# combatant ground sigils, separate from the authoritative simulation.
+		for j in 2:
+			var x: float = 305.0 if j==0 else 655.0
+			draw_set_transform(Vector2(x,358),0.0,Vector2(1.0,.22))
+			draw_circle(Vector2.ZERO,47,Color(0.01,0.01,0.02,.54))
+			draw_arc(Vector2.ZERO,49,0,TAU,48,FRIEND.darkened(.4) if j==0 else ENEMY.darkened(.4),3.0,true)
+			if shields[j]>0 and hp[j]>0:
+				draw_arc(Vector2.ZERO,54,_run_time*.6,_run_time*.6+PI*1.6,48,Color("#8ac8f3"),4.0,true)
+			draw_set_transform(Vector2.ZERO)
+		_healthbar(0,22,18)
+		_healthbar(1,608,18)
+		_panel(Rect2(396,18,168,60),Color(0.055,0.049,0.08,.94),GOLD.darkened(.23))
+		_center("РАУНД",39,14,GOLD,396,168)
+		_center("%02d / %02d"%[round_n,total_rounds],64,22,IVORY,396,168)
+		# Battle narration remains readable on top of the original scene.
+		_panel(Rect2(18,405,924,53),Color(0.06,0.047,0.08,.93),Color("#957143"))
+		_center(skill_text,426,17,GOLD_LIGHT(),18,924)
+		_center(log_text,447,14,IVORY,18,924)
+		if energy>0.0:
+			draw_rect(Rect2(10,10,940,456),Color(1.0,.7,.35,energy*.13),false,6)
+	func GOLD_LIGHT() -> Color:
+		return Color("#ffdea2")
+
+func _ready() -> void:
+	clip_contents = true
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if custom_minimum_size.y<365:
+		custom_minimum_size = Vector2(0,365)
+	_ensure_stage()
+	resized.connect(_fit)
+	_fit()
+
+func _ensure_stage() -> void:
+	if is_instance_valid(stage):
+		return
+	_backfill=TextureRect.new()
+	_backfill.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	_backfill.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_backfill.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+	_backfill.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	_backfill.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
+	_backfill.modulate=Color(.44,.55,.64,.65)
+	add_child(_backfill)
+	stage = ArenaStage.new()
+	stage.host = self
+	stage.font = Art.battle_font()
+	stage.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	add_child(stage)
+	stage.z_index = 0
+	_fit()
+
+func _fit() -> void:
+	if not is_instance_valid(stage):
+		return
+	var fit: float = maxf(.001,minf(size.x/W,size.y/H))
+	stage.scale = Vector2(fit,fit)
+	stage.position = (size-Vector2(W,H)*fit)*.5
+
+func _scene_for(actor: Dictionary) -> String:
+	var v: String = str(actor.get("art_variant",""))
+	if v.contains("goblin"):
+		return "forest"
+	if v.contains("mine") or v in ["golem","miner"]:
+		return "mine"
+	if v in ["skeleton","ghoul","necromancer","lich"]:
+		return "crypt"
+	if v.contains("fire") or v=="sentinel":
+		return "volcano"
+	if v.contains("dragon") or v in ["drake","world_boss"]:
+		return "boss"
+	if v=="tower_guard":
+		return "tower"
+	return "arena"
+
+func _clear_replay() -> void:
+	_generation+=1
+	if is_instance_valid(event_tween):
+		event_tween.kill()
+	for t in time_tweens:
+		if is_instance_valid(t):
+			t.kill()
+	time_tweens.clear()
+	for n in _impact_nodes:
+		if is_instance_valid(n):
+			n.queue_free()
+	_impact_nodes.clear()
+	for n in fighters:
+		if is_instance_valid(n):
+			n.queue_free()
+	fighters.clear()
+	group_sprites=[[], []]
+
+func _team_field() -> Control:
+	_ensure_stage()
+	_clear_replay()
+	running=false
+	completed=false
+	stage.hide()
+	_backfill.hide()
+	if is_instance_valid(team_view):
+		remove_child(team_view)
+		team_view.queue_free()
+	team_view=TeamView.new()
+	team_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(team_view)
+	team_view.set_speed(speed_multiplier)
+	team_view.finished.connect(func():finished.emit())
+	team_view.target_selected.connect(func(index:int):target_selected.emit(index))
+	return team_view
+
+func show_snapshot(snapshot:Dictionary) -> void:
+	_team_field().show_snapshot(snapshot)
+
+func set_target(index:int) -> void:
+	if is_instance_valid(team_view):team_view.set_target(index)
+
+func play(battle_result: Dictionary) -> void:
+	_ensure_stage()
+	if bool(battle_result.get("team_mode",false)) or battle_result.get("initial_units",[]).size()>2:
+		_team_field().play(battle_result)
+		return
+	if is_instance_valid(team_view):
+		remove_child(team_view)
+		team_view.queue_free()
+		team_view=null
+	stage.show()
+	_backfill.show()
+	_clear_replay()
+	result=battle_result
+	events=result.get("events",[])
+	index=0
+	elapsed=0.0
+	running=true
+	completed=false
+	stage.completed=false
+	stage.round_n=0
+	stage.total_rounds=int(result.get("rounds",0))
+	stage.skill_text="Сражение начинается"
+	stage.log_text="Исход определяется боевым движком"
+	stage.energy=0.0
+	stage.effects=[[],[]]
+	stage.shields=[0,0]
+	var a: Dictionary = result.get("a",{})
+	var b: Dictionary = result.get("b",{})
+	stage.names=[str(a.get("nick",result.get("a_name","Герой"))),str(b.get("nick",result.get("b_name","Соперник")))]
+	stage.levels=[int(a.get("level",1)),int(b.get("level",1))]
+	stage.max_hp=[maxi(1,int(result.get("a_max_hp",1))),maxi(1,int(result.get("b_max_hp",1)))]
+	stage.hp=[clampi(int(result.get("a_start_hp",stage.max_hp[0])),0,stage.max_hp[0]),clampi(int(result.get("b_start_hp",stage.max_hp[1])),0,stage.max_hp[1])]
+	stage.shown_hp=[float(stage.hp[0]),float(stage.hp[1])]
+	stage.groups=[clampi(int(a.get("group_size",1)),1,4),clampi(int(b.get("group_size",1)),1,4)]
+	stage.alive=[clampi(ceili(float(stage.hp[0])*stage.groups[0]/stage.max_hp[0]),0,stage.groups[0]),clampi(ceili(float(stage.hp[1])*stage.groups[1]/stage.max_hp[1]),0,stage.groups[1])]
+	_background_key = _scene_for(b)
+	stage.backdrop=Art.background(_background_key)
+	_backfill.texture=stage.backdrop
+	for j in 2:
+		var actor: Dictionary = a if j==0 else b
+		var container := Node2D.new()
+		container.name = "Combatant%d"%j
+		container.position = Vector2(305,358) if j==0 else Vector2(655,358)
+		container.z_index=1
+		stage.add_child(container)
+		fighters.append(container)
+		var groups: int = stage.groups[j]
+		for g in groups:
+			var sp := Sprite2D.new()
+			var max_size: int = 188 if bool(actor.get("boss",false)) else 145 if groups==1 else 114
+			sp.texture=Art.base_sprite(actor,max_size*2,int(actor.get("avatar",0)))
+			sp.scale=Vector2(.5,.5)
+			sp.centered=true
+			sp.position=Vector2((g-(groups-1)*.5)*46.0,-(max_size*.5)+1.0+absf(g-(groups-1)*.5)*8)
+			sp.flip_h = j==1
+			sp.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
+			sp.set_meta("base_y",sp.position.y)
+			if g>=stage.alive[j]:sp.modulate.a=.15
+			container.add_child(sp)
+			var rig=CosmeticRigScript.new()
+			rig.position=Vector2(sp.position.x,0)
+			container.add_child(rig)
+			rig.configure(actor,max_size*2,j==1)
+			rig.scale=Vector2(.5,.5)
+			rig.set_speed(speed_multiplier)
+			group_sprites[j].append(sp)
+	_fit()
+	if events.is_empty():
+		_complete()
+	else:
+		var g: int = _generation
+		event_tween = create_tween().set_speed_scale(speed_multiplier)
+		event_tween.tween_interval(.45)
+		event_tween.tween_callback(func(): 
+			if g==_generation and running:
+				_step()
+		)
+
+func set_speed(mult: float) -> void:
+	speed_multiplier = clampf(mult,0.25,8.0)
+	if is_instance_valid(team_view):team_view.set_speed(speed_multiplier)
+	for node in fighters:
+		if is_instance_valid(node):
+			for child in node.get_children():
+				if child.has_method("set_speed"):child.set_speed(speed_multiplier)
+	if is_instance_valid(event_tween) and event_tween.is_valid():
+		event_tween.set_speed_scale(speed_multiplier)
+	for t in time_tweens:
+		if is_instance_valid(t) and t.is_valid():
+			t.set_speed_scale(speed_multiplier)
+
+func skip() -> void:
+	if is_instance_valid(team_view):
+		team_view.skip()
+		return
+	if running and not completed:
+		if is_instance_valid(event_tween):
+			event_tween.kill()
+		for t in time_tweens:
+			if is_instance_valid(t) and t.is_valid():
+				t.kill()
+		for n in _impact_nodes:
+			if is_instance_valid(n):
+				n.queue_free()
+		_impact_nodes.clear()
+		_complete()
+
+func _track(t: Tween) -> Tween:
+	time_tweens = time_tweens.filter(func(x): return is_instance_valid(x) and x.is_valid())
+	time_tweens.append(t)
+	return t
+
+func _step() -> void:
+	if not running or completed:
+		return
+	if index>=events.size():
+		_complete()
+		return
+	var ev: Dictionary = events[index]
+	index+=1
+	var actor: int = clampi(int(ev.get("actor",0)),0,1)
+	var target: int = clampi(int(ev.get("target",1-actor)),0,1)
+	var kind: String = str(ev.get("kind","attack"))
+	var skill: String = str(ev.get("skill","Удар"))
+	var crit: bool = bool(ev.get("crit",false))
+	stage.round_n=int(ev.get("round",stage.round_n))
+	stage.skill_text="%s · %s"%[stage.names[actor],skill]
+	var start: Vector2 = Vector2(305,358) if actor==0 else Vector2(655,358)
+	var direction: float = 1.0 if actor==0 else -1.0
+	var actor_data: Dictionary = result.get("a",{}) if actor==0 else result.get("b",{})
+	var caster: bool = str(actor_data.get("class_id","warrior"))=="mage"
+	event_tween=create_tween().set_speed_scale(speed_multiplier)
+	var g: int = _generation
+	if kind in ["attack","miss"] and actor!=target and not caster:
+		event_tween.tween_property(fighters[actor],"position",start+Vector2(64*direction,-10),.12).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+		event_tween.tween_callback(func(): 
+			if g==_generation and running:
+				_impact(ev)
+		)
+		event_tween.tween_property(fighters[actor],"position",start,.19).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		event_tween.tween_interval(.16 if crit else .08)
+	elif kind in ["attack","miss"] and actor!=target and caster:
+		event_tween.tween_callback(func(): 
+			if g==_generation and running:
+				_projectile(actor,target,crit)
+		)
+		event_tween.tween_property(fighters[actor],"position",start+Vector2(10*direction,-15),.14).set_trans(Tween.TRANS_QUAD)
+		event_tween.tween_interval(.10)
+		event_tween.tween_callback(func(): 
+			if g==_generation and running:
+				_impact(ev)
+		)
+		event_tween.tween_property(fighters[actor],"position",start,.14)
+		event_tween.tween_interval(.1)
+	else:
+		event_tween.tween_callback(func(): 
+			if g==_generation and running:
+				_impact(ev)
+		)
+		event_tween.tween_interval(.31 if kind in ["status","shield","heal","stun"] else .23)
+	event_tween.tween_callback(func():
+		if g==_generation and running:
+			_step()
+	)
+
+func _fx_color(kind: String,crit: bool) -> Color:
+	if crit:
+		return Color("#fed47c")
+	match kind:
+		"heal": return Color("#8de0a0")
+		"shield": return Color("#92cdff")
+		"miss": return Color("#c9d5ea")
+		"status","stun": return Color("#c2a3ec")
+		"dot": return Color("#f28072")
+		"reflect": return Color("#f5bd6d")
+	return Color("#e8a177")
+
+func _apply_snapshots(ev: Dictionary) -> void:
+	stage.hp=[int(ev.get("a_hp",stage.hp[0])),int(ev.get("b_hp",stage.hp[1]))]
+	stage.shields=[int(ev.get("a_shield",stage.shields[0])),int(ev.get("b_shield",stage.shields[1]))]
+	stage.effects=[ev.get("a_effects",[]),ev.get("b_effects",[])]
+	stage.alive=[int(ev.get("a_alive",1 if stage.hp[0]>0 else 0)),int(ev.get("b_alive",1 if stage.hp[1]>0 else 0))]
+	for j in 2:
+		for n in group_sprites[j].size():
+			var sp: Sprite2D = group_sprites[j][n]
+			if n>=stage.alive[j] and sp.modulate.a>.5:
+				_track(create_tween().set_speed_scale(speed_multiplier)).tween_property(sp,"modulate:a",.14,.28)
+				_track(create_tween().set_speed_scale(speed_multiplier)).tween_property(sp,"rotation",-.60 if j==0 else .60,.24)
+			elif n<stage.alive[j]:
+				sp.modulate.a=1.0
+
+func _impact(ev: Dictionary) -> void:
+	var actor: int = clampi(int(ev.get("actor",0)),0,1)
+	var target: int = clampi(int(ev.get("target",1-actor)),0,1)
+	var kind: String = str(ev.get("kind","attack"))
+	var amount: int = int(ev.get("amount",0))
+	var crit: bool = bool(ev.get("crit",false))
+	var color: Color = _fx_color(kind,crit)
+	var at: Vector2 = Vector2(305,265) if target==0 else Vector2(655,265)
+	stage.log_text=str(ev.get("text",""))
+	stage.energy=.9 if crit else .28
+	_apply_snapshots(ev)
+	var above: String = ""
+	match kind:
+		"miss": above="ПРОМАХ"
+		"heal": above="+%d"%amount
+		"shield": above="ЩИТ +%d"%amount
+		"stun": above="ОГЛУШЕНИЕ"
+		"status": above=str(ev.get("skill","ЭФФЕКТ"))
+		_: 
+			above="−%d"%amount
+			if crit:
+				above="КРИТ! "+above
+	if int(ev.get("absorbed",0))>0 and amount==0:
+		above="БЛОК"
+	_damage_label(above,at,color,crit)
+	_particles(at,color,20 if crit else 10)
+	if kind in ["attack","dot","reflect"] and stage.hp[target]>0:
+		var p: Vector2 = fighters[target].position
+		var t: Tween = _track(create_tween().set_speed_scale(speed_multiplier))
+		t.tween_property(fighters[target],"position",p+Vector2(-10 if target==0 else 10,-4),.065)
+		t.parallel().tween_property(fighters[target],"modulate",Color(1.0,.55,.44,1),.065)
+		t.tween_property(fighters[target],"position",p,.13)
+		t.parallel().tween_property(fighters[target],"modulate",Color.WHITE,.14)
+	var skill:String=str(ev.get("skill",""))
+	if kind in ["attack","reflect"] and actor!=target:
+		if skill.contains("Огн") or skill.contains("Гор"):
+			_fire_burst(at,crit)
+		elif skill.contains("Маг") or skill.contains("Чарод"):
+			_magic_sigil(at,color)
+		else:
+			_slash(at,actor,color)
+	elif kind in ["shield","heal","status","stun"]:
+		if kind=="shield" or skill.contains("Стальная"):
+			_magic_sigil(at+Vector2(0,30),Color("#8cd9f1"))
+		else:
+			_ring(at+Vector2(0,26),color)
+
+func _damage_label(value: String, at: Vector2, col: Color, crit: bool) -> void:
+	var label := Label.new()
+	label.text=value
+	label.add_theme_font_override("font",stage.font)
+	label.add_theme_font_size_override("font_size",32 if crit else 25)
+	label.add_theme_color_override("font_color",col)
+	label.add_theme_color_override("font_outline_color",Color("#160f1d"))
+	label.add_theme_constant_override("outline_size",3)
+	label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	label.position=at+Vector2(-140,-105)
+	label.size=Vector2(280,44)
+	label.z_index=9
+	label.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	stage.add_child(label)
+	_impact_nodes.append(label)
+	var t: Tween = _track(create_tween().set_speed_scale(speed_multiplier))
+	t.tween_property(label,"position:y",label.position.y-48,.62).set_trans(Tween.TRANS_QUINT).set_ease(Tween.EASE_OUT)
+	t.parallel().tween_property(label,"modulate:a",0.0,.4).set_delay(.22)
+	t.tween_callback(label.queue_free)
+
+func _particles(at: Vector2,col: Color,count: int) -> void:
+	var p := GPUParticles2D.new()
+	p.position=at
+	p.amount=count
+	p.lifetime=.55
+	p.one_shot=true
+	p.explosiveness=1.0
+	p.emitting=false
+	p.z_index=5
+	var mat := ParticleProcessMaterial.new()
+	mat.direction=Vector3(0,-1,0)
+	mat.spread=180.0
+	mat.initial_velocity_min=68.0
+	mat.initial_velocity_max=175.0
+	mat.gravity=Vector3(0,160,0)
+	mat.scale_min=.13
+	mat.scale_max=.34
+	mat.color=col
+	p.process_material=mat
+	p.texture=Art.spark_texture()
+	p.material=Art.additive_material()
+	p.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
+	stage.add_child(p)
+	p.speed_scale=speed_multiplier
+	p.emitting=true
+	_impact_nodes.append(p)
+	var t: Tween = _track(create_tween().set_speed_scale(speed_multiplier))
+	t.tween_interval(.8)
+	t.tween_callback(p.queue_free)
+
+func _slash(at: Vector2,actor: int,col: Color) -> void:
+	var line := Line2D.new()
+	var arc:=PackedVector2Array()
+	for j in 23:
+		var u:float=float(j)/22.0
+		arc.append(Vector2(lerpf(-49,49,u),lerpf(-37,32,u)-sin(u*PI)*21.0))
+	line.points=arc
+	line.width=9
+	line.width_curve=Art.slash_curve()
+	line.default_color=Color(col.r,col.g,col.b,.9)
+	line.antialiased=true
+	line.position=at
+	line.rotation=.32 if actor==0 else -.8
+	line.z_index=6
+	stage.add_child(line)
+	_impact_nodes.append(line)
+	var t: Tween = _track(create_tween().set_speed_scale(speed_multiplier))
+	t.tween_property(line,"scale",Vector2(1.35,1.35),.23)
+	t.parallel().tween_property(line,"modulate:a",0.0,.28)
+	t.tween_callback(line.queue_free)
+
+func _ring(at: Vector2,col: Color) -> void:
+	var ring := Line2D.new()
+	var pts := PackedVector2Array()
+	for n in range(25):
+		var rad: float = TAU*float(n)/24.0
+		pts.append(Vector2(cos(rad)*56,sin(rad)*18))
+	ring.points=pts
+	ring.default_color=col
+	ring.width=4
+	ring.antialiased=true
+	ring.position=at
+	ring.z_index=6
+	ring.scale=Vector2(.6,.6)
+	stage.add_child(ring)
+	_impact_nodes.append(ring)
+	var t: Tween = _track(create_tween().set_speed_scale(speed_multiplier))
+	t.tween_property(ring,"scale",Vector2(1.8,1.8),.4)
+	t.parallel().tween_property(ring,"modulate:a",0.0,.4)
+	t.tween_callback(ring.queue_free)
+
+func _projectile(actor: int,target: int,crit: bool) -> void:
+	var orb:=Sprite2D.new()
+	orb.texture=Art.spark_texture()
+	orb.material=Art.additive_material()
+	orb.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
+	orb.modulate=Color("#ffe29b") if crit else Color("#a1eeff")
+	orb.scale=Vector2(1.45,1.45)
+	orb.position=Vector2(305,245) if actor==0 else Vector2(655,245)
+	orb.z_index=7
+	var tail:=Line2D.new()
+	var sign_dir:float=-1.0 if actor==0 else 1.0
+	tail.points=PackedVector2Array([Vector2(sign_dir*45,0),Vector2.ZERO])
+	tail.width=8
+	tail.width_curve=Art.slash_curve()
+	tail.default_color=Color(orb.modulate,.6)
+	tail.antialiased=true
+	tail.material=Art.additive_material()
+	orb.add_child(tail)
+	stage.add_child(orb)
+	_impact_nodes.append(orb)
+	var t:Tween=_track(create_tween().set_speed_scale(speed_multiplier))
+	t.tween_property(orb,"position",Vector2(655,265) if target==1 else Vector2(305,265),.24)
+	t.tween_callback(orb.queue_free)
+
+func _complete() -> void:
+	if completed:
+		return
+	running=false
+	completed=true
+	stage.completed=true
+	stage.winner=int(result.get("winner",0))
+	stage.win=stage.winner==0
+	stage.round_n=int(result.get("rounds",stage.round_n))
+	stage.hp=[int(result.get("a_hp",stage.hp[0])),int(result.get("b_hp",stage.hp[1]))]
+	stage.shown_hp=[float(stage.hp[0]),float(stage.hp[1])]
+	stage.shields=[int(result.get("a_shield",0)),int(result.get("b_shield",0))]
+	var final_units:Array=result.get("units",[])
+	if final_units.size()==2:
+		stage.effects=[final_units[0].get("effects",[]),final_units[1].get("effects",[])]
+	for j in 2:
+		var count: int=clampi(ceili(float(stage.hp[j])*stage.groups[j]/stage.max_hp[j]),0,stage.groups[j])
+		stage.alive[j]=count
+		fighters[j].position=Vector2(305,358) if j==0 else Vector2(655,358)
+		fighters[j].modulate=Color.WHITE
+		for n in group_sprites[j].size():
+			var sp: Sprite2D=group_sprites[j][n]
+			sp.modulate.a=1.0 if n<count else .15
+			sp.rotation=0 if n<count else -.60 if j==0 else .60
+	var champion: String=stage.names[stage.winner]
+	stage.skill_text="ПОБЕДА" if stage.win else "ПОРАЖЕНИЕ"
+	stage.log_text="%s · %d раундов · нанесено %d урона"%[champion,stage.round_n,int(result.get("a_damage",0))]
+	var card := PanelContainer.new()
+	card.position=Vector2(290,162)
+	card.size=Vector2(380,154)
+	card.add_theme_stylebox_override("panel",Art.box(Color(0.07,.055,.085,.96),GOLD if stage.win else Color("#a65d57"),3,14))
+	card.z_index=10
+	card.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	var content := VBoxContainer.new()
+	content.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	card.add_child(content)
+	var heading := Label.new()
+	heading.text=stage.skill_text
+	heading.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	heading.add_theme_font_override("font",stage.font)
+	heading.add_theme_font_size_override("font_size",39)
+	heading.add_theme_color_override("font_color",GOLD if stage.win else Color("#e68a81"))
+	content.add_child(heading)
+	var sub := Label.new()
+	sub.text="%s · %d раундов"%[champion,stage.round_n]
+	sub.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	sub.add_theme_font_size_override("font_size",19)
+	sub.add_theme_color_override("font_color",IVORY)
+	content.add_child(sub)
+	var metric := Label.new()
+	metric.text="Ваш урон: %d    Лечение: %d"%[int(result.get("a_damage",0)),int(result.get("a_healing",0))]
+	metric.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	metric.add_theme_font_size_override("font_size",15)
+	metric.add_theme_color_override("font_color",Color("#b7ad99"))
+	content.add_child(metric)
+	stage.add_child(card)
+	_impact_nodes.append(card)
+	card.modulate.a=0.0
+	_track(create_tween().set_speed_scale(speed_multiplier)).tween_property(card,"modulate:a",1.0,.24)
+	if stage.win:
+		_particles(Vector2(480,195),GOLD,33)
+	finished.emit()
+
+func _magic_sigil(at:Vector2,col:Color)->void:
+	var ring:=Node2D.new()
+	ring.position=at
+	ring.z_index=7
+	for j in 3:
+		var ln:=Line2D.new()
+		var pts:=PackedVector2Array()
+		var radius:float=28.0+float(j)*11.0
+		for n in range(41):
+			var a:float=TAU*float(n)/40.0+float(j)*.25
+			pts.append(Vector2(cos(a)*radius,sin(a)*radius*.72))
+		ln.points=pts
+		ln.width=2.0 if j==1 else 1.5
+		ln.default_color=Color(col.r,col.g,col.b,.84)
+		ln.antialiased=true
+		ring.add_child(ln)
+	var diamond:=Line2D.new()
+	diamond.points=PackedVector2Array([Vector2(0,-39),Vector2(32,0),Vector2(0,39),Vector2(-32,0),Vector2(0,-39)])
+	diamond.width=2
+	diamond.default_color=col.lightened(.29)
+	diamond.antialiased=true
+	ring.add_child(diamond)
+	stage.add_child(ring)
+	_impact_nodes.append(ring)
+	ring.scale=Vector2(.6,.6)
+	var t:=_track(create_tween().set_speed_scale(speed_multiplier))
+	t.tween_property(ring,"scale",Vector2(1.45,1.45),.38).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+	t.parallel().tween_property(ring,"rotation",.55,.40)
+	t.parallel().tween_property(ring,"modulate:a",0.0,.38)
+	t.tween_callback(ring.queue_free)
+
+func _fire_burst(at:Vector2,critical:bool)->void:
+	for n in 3:
+		_particles(at+Vector2((n-1)*18,-8),Color("#ffb76a").lightened(float(n)*.1),18 if critical else 12)
+	_ring(at+Vector2(0,25),Color("#e79a57"))
+	_magic_sigil(at,Color("#f7b976"))

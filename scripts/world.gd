@@ -1,0 +1,1416 @@
+extends RefCounted
+## The server is a persistent event simulation, not a population of Nodes.
+## Each actor owns all its state; the only random source is the saved game RNG.
+
+const Combat = preload("res://scripts/combat.gd")
+const Economy = preload("res://scripts/economy.gd")
+const Seasons = preload("res://scripts/world_seasons.gd")
+const WorldChat = preload("res://scripts/world_chat.gd")
+const Finance = preload("res://scripts/world_finance.gd")
+const Relations = preload("res://scripts/world_relations.gd")
+const Burnout = preload("res://scripts/world_burnout.gd")
+const HISTORY_LIMIT = 120
+const MEMORY_LIMIT = 60
+const LEAGUES = ["Бронза", "Серебро", "Золото", "Платина", "Алмаз", "Мастер", "Легенда"]
+const LEAGUE_MIN = [0, 1100, 1250, 1450, 1650, 1850, 2050]
+const PROFILES = {
+	"Задрот": [0.94, 0.62, 0.58, 0.81, 0.55, 0.06, 0.97, 0.43],
+	"Донатер": [0.68, 0.61, 0.58, 0.63, 0.66, 0.79, 0.65, 0.66],
+	"Кит": [0.86, 0.83, 0.62, 0.76, 0.78, 0.98, 0.78, 0.60],
+	"Казуал": [0.34, 0.30, 0.49, 0.38, 0.25, 0.03, 0.39, 0.63],
+	"Коллекционер": [0.65, 0.25, 0.68, 0.74, 0.42, 0.26, 0.78, 0.62],
+	"PvP-фанат": [0.76, 0.94, 0.55, 0.79, 0.83, 0.11, 0.80, 0.64],
+	"PvE-фармер": [0.82, 0.17, 0.55, 0.75, 0.34, 0.05, 0.91, 0.32],
+	"Экономный": [0.59, 0.30, 0.48, 0.79, 0.17, 0.00, 0.85, 0.39],
+	"Новичок": [0.37, 0.32, 0.43, 0.23, 0.55, 0.03, 0.44, 0.68],
+	"Оптимизатор": [0.80, 0.52, 0.59, 0.98, 0.39, 0.04, 0.93, 0.37],
+}
+const TRAITS = ["activity", "aggression", "luck", "builds", "risk", "donation", "persistence", "sociability"]
+const ARCHETYPE_COUNTS = {"Задрот":24, "Донатер":28, "Кит":5, "Казуал":43, "Коллекционер":17, "PvP-фанат":24, "PvE-фармер":27, "Экономный":12, "Новичок":12, "Оптимизатор":8}
+const LEGAL_NAMES = ["Каратель", "Лисса", "xXКолянXx", "DarkLord", "Санёк228", "Морозко", "Ведьмак", "Медведь", "Nika", "Гремлин", "Серафим", "ZloyKot", "Kira", "Лесник", "Тихий", "Invoker", "Морриган", "Тень", "Волчара", "Zmey", "Рубин", "Варя", "Valkyrie", "Арчи", "НочнаяСова", "Капкан", "Сыч", "Лёд", "Камень", "Марфа", "Паштет", "Плюшка", "Алхимик", "Sirius", "Нубасик", "Розочка", "Мечник", "Чумной", "ПапинТанк", "Moonlight", "GreyFox", "Огненный", "БелыйШум", "Vortex", "ТихийЁж", "Пончик", "МяуМаг", "Шахтёр", "ТурбоГном", "Кустик", "Клятва", "ВолчьяКровь", "НочнойДозор", "Вечерний", "Рыжая", "Шип", "Nord", "Леденец", "Гефест", "Мурка", "Локи", "Клык", "ДедМазай", "Воробей", "Шторм", "Астра", "Eclipse", "Дымок", "RedWolf", "Витязь", "Мышь", "Вереск", "Туман", "Молот", "Норд", "Охотница", "Солнечная", "Ястреб", "Лютый", "Ратник", "Грибник", "Сокол", "Шаман", "Хрусталь", "Ведьма", "Волшебник", "Кассандра", "КотУчёный", "Буревестник", "Борей", "Оникс", "Кошмар", "Сумрак", "Химерка", "Пепел", "Ледышка", "Тайга", "Аметист", "Омут", "Серый"]
+const CLASSES = ["warrior", "assassin", "mage"]
+const PACK_IDS = ["mythic", "legendary", "elite", "normal"]
+static var _dungeon_cache: Dictionary = {}
+
+static func make_npcs(game, count: int = 1000) -> Array[Dictionary]:
+	var rng: RandomNumberGenerator = game.rng
+	if count <= 0:
+		return []
+	var total_base = 0
+	for kind in ARCHETYPE_COUNTS:
+		total_base += int(ARCHETYPE_COUNTS[kind])
+	var result: Array[Dictionary] = []
+	var names: Dictionary = {str(game.player.get("nick", "")): true}
+	for i in count:
+		# Independently sample each personality and nickname from the seeded RNG.
+		# Every run has a different roster, number of whales, and financial plans.
+		var ticket = rng.randi_range(1, total_base)
+		var kind = "Новичок"
+		for candidate in ARCHETYPE_COUNTS:
+			ticket -= int(ARCHETYPE_COUNTS[candidate])
+			if ticket <= 0:
+				kind = candidate
+				break
+		var nick = _random_nick(rng, names)
+		names[nick] = true
+		var profile: Dictionary = {}
+		for k in TRAITS.size():
+			var mean: float = PROFILES[kind][k]
+			profile[TRAITS[k]] = clampf(mean + rng.randf_range(-0.15, 0.15), 0.01, 1.0)
+		var mode = "f2p"
+		if kind == "Кит":
+			mode = "whale"
+		elif kind == "Донатер":
+			mode = "medium" if rng.randf() < 0.43 else "small"
+		elif kind in ["Коллекционер", "PvP-фанат", "Казуал"] and rng.randf() < (0.25 if kind == "Коллекционер" else 0.12):
+			mode = "small"
+		if mode == "f2p":
+			profile["donation"] = 0.0
+		var spend_style = "Без доната"
+		if mode != "f2p":
+			spend_style = ["Импульсивный", "Планирующий", "Коллекция", "Конкурентный"][rng.randi_range(0,3)]
+			if spend_style == "Импульсивный":
+				profile["donation"] = clampf(float(profile["donation"]) + 0.12,0.01,1.0)
+			elif spend_style == "Планирующий":
+				profile["donation"] = clampf(float(profile["donation"]) - 0.20,0.01,1.0)
+			elif spend_style == "Конкурентный":
+				profile["aggression"] = clampf(float(profile["aggression"]) + 0.12,0.01,1.0)
+			elif spend_style == "Коллекция":
+				profile["aggression"] = clampf(float(profile["aggression"]) - 0.12,0.01,1.0)
+		var class_id: String = CLASSES[rng.randi_range(0, CLASSES.size() - 1)]
+		var a: Dictionary = game.make_actor(nick, class_id, rng.randi_range(0, 5), mode, "npc_%03d" % i)
+		# Every NPC begins at level 1, with the same starting economy as a human.
+		# Financial budgets are individualized but cannot become game resources until a real purchase.
+		var budget = 0
+		if mode == "whale":
+			# Long-tailed budgets; most whales have tens of thousands, a small
+			# random fraction can afford hundreds of thousands. No named exception.
+			var wealth_roll = rng.randf()
+			budget = 1000 * roundi(40000.0 / 1000.0 + 240.0 * pow(wealth_roll, 2.8))
+			if rng.randf() < 0.08:
+				budget += 1000 * rng.randi_range(100, 350)
+		elif mode == "medium":
+			budget = 100 * rng.randi_range(85, 290)
+		elif mode == "small":
+			budget = 100 * rng.randi_range(8, 48)
+		a["budget"] = budget
+		a["initial_budget"] = budget
+		a["mode"] = mode
+		# External recurring allowance is initialized after identity is known.
+		a["spend_style"] = spend_style
+		a["archetype"] = kind
+		a["profile"] = profile
+		a["identity"] = _generate_identity(rng,kind,class_id,profile)
+		Finance.ensure(a,0.0)
+		a["relations"] = {}
+		a["last_seen_raid_time"] = -1.0
+		a["memory"] = []
+		a["metrics"] = _fresh_metrics()
+		a["goals"] = []
+		a["last_loss"] = -10000.0
+		a["last_recharge"] = -10000.0
+		a["last_arena"] = -10000.0
+		a["last_combat"] = -10000.0
+		a["last_pve"] = -10000.0
+		a["last_pack_level"] = 0
+		a["last_attack"] = -10000.0
+		a["last_world_daily"] = -1
+		a["last_chat"] = -10000.0
+		a["last_dungeon_fail"] = -10000.0
+		a["last_failed_stage"] = ""
+		a["best_league"] = 0
+		a["rank_rewards"] = []
+		# Ambition is a budget-aware target, not a grant. Reaching it requires purchases.
+		var vip_goal = 0
+		var affordable = Economy.vip_for_spending(budget)
+		if mode == "whale":
+			var min_goal = mini(affordable, 6)
+			var max_goal = affordable
+			if spend_style == "Планирующий":
+				max_goal = maxi(min_goal, affordable - 1)
+			vip_goal = rng.randi_range(min_goal, max_goal)
+		elif mode == "medium":
+			vip_goal = rng.randi_range(3, maxi(3,mini(6, affordable)))
+		elif mode == "small":
+			vip_goal = rng.randi_range(1, maxi(1,mini(4, affordable)))
+		a["vip_goal"] = mini(affordable, vip_goal)
+		var activity: float = profile["activity"]
+		a["schedule"] = _generate_schedule(rng, kind, activity)
+		var weekly_mask = _weekly_mask(a)
+		a["schedule"]["week_mask"] = weekly_mask
+		a["schedule"]["week_version"] = 2
+		a["schedule"]["active_days"] = _mask_count(weekly_mask)
+		a["base_schedule"] = a["schedule"].duplicate(true)
+		a["break_until"] = 0.0
+		a["fatigue"] = 0.0
+		a["playtime_min"] = 0.0
+		a["last_online_update"] = 0.0
+		Burnout.ensure(a,0.0,float(game.calendar_minutes()))
+		a["last_logout"] = -10000.0
+		var window = _next_window(game, a, 0.0)
+		var within_window = float(window["start"]) <= 0.01
+		# The opening of a fresh server attracts a launch cohort even outside
+		# their normal hours. They return to their own daily schedules afterwards.
+		var launch = rng.randf() < 0.07 + 0.12 * activity
+		var online = launch or (within_window and rng.randf() < lerpf(0.42, 0.92, activity))
+		a["online"] = online
+		a["activity"] = "Готовится к приключению" if online else "Не в сети"
+		var schedule: Dictionary = a["schedule"]
+		var start = 0.0 if online else float(window["start"]) + rng.randf_range(1.0, 12.0)
+		schedule["start"] = start
+		schedule["first_session"] = start
+		a["session_start"] = start
+		var max_length = float(schedule["max_session"]) * rng.randf_range(0.72, 1.0)
+		if online and not within_window:
+			max_length = rng.randf_range(30.0, 65.0) + 35.0 * activity
+		a["session_end"] = minf(float(window["end"]), start + max_length) if within_window else start + max_length
+		a["next_action"] = rng.randf_range(0.05, 1.6) if online else start
+		_refresh_goals(a)
+		result.append(a)
+	return result
+
+static func _generate_identity(rng: RandomNumberGenerator, kind: String, class_id: String, profile: Dictionary) -> Dictionary:
+	var interests = ["Подземелья","Арена","Башня","Коллекция","Экономика","Гильдия"]
+	var main_interest = interests[rng.randi_range(0,interests.size()-1)]
+	if rng.randf() < 0.53:
+		match kind:
+			"Задрот", "PvE-фармер": main_interest = "Подземелья"
+			"Кит", "PvP-фанат": main_interest = "Арена"
+			"Коллекционер": main_interest = "Коллекция"
+			"Экономный": main_interest = "Экономика"
+			"Оптимизатор": main_interest = "Башня"
+			"Казуал", "Новичок": main_interest = "Гильдия" if rng.randf()<float(profile["sociability"]) else "Подземелья"
+	var focus = ["Атака","Живучесть","Скорость","Крит","Баланс","Вампиризм"][rng.randi_range(0,5)]
+	if rng.randf()<0.25:
+		focus = "Живучесть" if class_id=="warrior" else ("Скорость" if class_id=="assassin" else "Атака")
+	var dungeon_id = rng.randi_range(0,4)
+	var dungeon_names = ["Лес гоблинов","Заброшенные шахты","Склеп мёртвых","Вулканическая крепость","Логово древнего дракона"]
+	return {"preferred_activity":main_interest,"favorite_dungeon":dungeon_id,"favorite_dungeon_name":dungeon_names[dungeon_id],"build_focus":focus,"favorite_slot":["weapon","helmet","chest","gloves","boots","ring","amulet"][rng.randi_range(0,6)],"chat_style":["Лаконичный","Дружелюбный","Саркастичный","Хвастливый","Спокойный","Молчаливый"][rng.randi_range(0,5)],"stability":rng.randf_range(0.06,0.98),"ambition":rng.randf_range(0.25,1.0),"novelty":rng.randf_range(0.05,0.95),"frugality":clampf(1.0-float(profile["donation"])*0.45+rng.randf_range(-0.45,0.05),0.05,1.0),"competitive_memory":rng.randf_range(0.10,1.0)}
+
+static func _random_nick(rng: RandomNumberGenerator, taken: Dictionary) -> String:
+	var base: String = LEGAL_NAMES[rng.randi_range(0,LEGAL_NAMES.size()-1)]
+	var nick = base
+	var roll = rng.randf()
+	if roll < 0.18:
+		nick = base
+	elif roll < 0.62:
+		nick = base + ["_", "", "x", "."][rng.randi_range(0,3)] + str(rng.randi_range(11,9999))
+	elif roll < 0.83:
+		nick = ["Mr_", "x", "GG_", "ТотСамый", "Neo", "Real_"][rng.randi_range(0,5)] + base
+	else:
+		nick = base + ["King", "Pro", "_RPG", "Max", "_ru", "_GG", "Master"][rng.randi_range(0,6)]
+	nick = nick.left(24)
+	while taken.has(nick):
+		nick = base.left(16) + "_" + str(rng.randi_range(1,999999))
+	return nick
+
+static func _generate_schedule(rng: RandomNumberGenerator, kind: String, activity: float) -> Dictionary:
+	var roll = rng.randf()
+	var chronotype = "Вечерний"
+	var windows: Array = []
+	# A population of different daily rhythms naturally yields quiet nights,
+	# a morning trickle, and a busy evening. Windows can wrap local midnight.
+	if kind == "Задрот" or kind == "PvE-фармер":
+		roll -= 0.10
+	if kind == "Кит" or kind == "PvP-фанат":
+		roll += 0.08
+	if roll < 0.17:
+		chronotype = "Дневной"
+		windows = [{"start":rng.randf_range(460.0, 620.0),"duration":rng.randf_range(140.0, 260.0)}, {"start":rng.randf_range(1010.0, 1180.0),"duration":rng.randf_range(100.0, 220.0)}]
+	elif roll < 0.70:
+		chronotype = "Вечерний"
+		windows = [{"start":rng.randf_range(390.0, 470.0),"duration":rng.randf_range(25.0, 65.0)}, {"start":rng.randf_range(940.0, 1160.0),"duration":rng.randf_range(130.0, 310.0)}]
+	elif roll < 0.85:
+		chronotype = "Ночной"
+		if rng.randf() < 0.20:
+			chronotype = "Поздняя ночь"
+			windows = [{"start":rng.randf_range(40.0,170.0),"duration":rng.randf_range(170.0,270.0)}]
+		else:
+			windows = [{"start":rng.randf_range(1190.0, 1360.0),"duration":rng.randf_range(150.0, 260.0)}]
+	else:
+		chronotype = "Свободный график"
+		windows = [{"start":rng.randf_range(600.0, 860.0),"duration":rng.randf_range(100.0, 250.0)}, {"start":rng.randf_range(1000.0, 1230.0),"duration":rng.randf_range(160.0, 300.0)}]
+	# Casual and novice profiles have shorter play windows and require more
+	# downtime. Dedicated players may log back in after a break within a window.
+	for w in windows:
+		w["duration"] = maxf(20.0, float(w["duration"]) * lerpf(0.60, 1.2, activity))
+	return {"chronotype":chronotype,"windows":windows,"max_session":lerpf(45.0, 135.0, activity)*rng.randf_range(0.86,1.12),"rest":lerpf(42.0, 14.0, activity)*rng.randf_range(0.8,1.25),"period":1440.0,"jitter":12.0,"duration":float(windows[0]["duration"])}
+
+static func _mask_count(mask:int)->int:
+	var count=0
+	for day in 7:
+		if (mask & (1<<day))!=0:count+=1
+	return count
+
+static func _weekly_mask(a:Dictionary)->int:
+	# Stable availability comes from identity/profile, not the current world
+	# level, loot, or arbitrary fake logins. Cycle days are relative to the
+	# server calendar; a resident may be away for several real game days.
+	var profile:Dictionary=a.get("profile",{})
+	var identity:Dictionary=a.get("identity",{})
+	var activity=float(profile.get("activity",0.5))
+	var persistence=float(profile.get("persistence",0.5))
+	var variation=(float(identity.get("novelty",0.5))-0.5)*1.6
+	var count=clampi(roundi(2.6+3.4*activity+1.1*persistence+variation),2,7)
+	if str(a.get("archetype","")) in ["Задрот","PvE-фармер","Оптимизатор"]:count=maxi(5,count)
+	# Use an actor-local seeded shuffle. Adjacent integer suffix hashes
+	# correlate (and would synchronize days across the population), so don't
+	# rank weekdays by the hash of an incrementing final character.
+	var local_rng=RandomNumberGenerator.new()
+	local_rng.seed=int(hash(str(a.get("id",""))+":"+str(a.get("nick",""))+":"+str(identity.get("stability",0.5))))
+	var choices:Array=[0,1,2,3,4,5,6]
+	for i in range(choices.size()-1,0,-1):
+		var j=local_rng.randi_range(0,i)
+		var day=choices[i]
+		choices[i]=choices[j]
+		choices[j]=day
+	var mask=0
+	for i in count:mask|=1<<int(choices[i])
+	return mask
+
+static func _next_window(game, a: Dictionary, earliest: float) -> Dictionary:
+	var origin = float(game.clock_origin_min)
+	var absolute = origin + maxf(earliest,float(a.get("break_until",0.0)))
+	var day = floori(absolute / 1440.0)
+	var best_start = INF
+	var best_end = INF
+	var schedule:Dictionary=a.get("schedule",{})
+	var mask=int(schedule["week_mask"]) if schedule.has("week_mask") else _weekly_mask(a)
+	if mask==0:mask=127
+	for offset in range(-1, 9):
+		if (mask & (1<<posmod(day+offset,7)))==0:continue
+		for w in a["schedule"]["windows"]:
+			var real_start = float(day + offset) * 1440.0 + float(w["start"])
+			var real_end = real_start + float(w["duration"])
+			if real_end <= absolute + 0.2:
+				continue
+			var start = maxf(absolute, real_start)
+			if start < best_start or (is_equal_approx(start, best_start) and real_end > best_end):
+				best_start = start
+				best_end = real_end
+	return {"start":best_start-origin,"end":best_end-origin}
+
+static func _auto_cosmetics(a:Dictionary)->void:
+	if str(a.get("id",""))=="player":return
+	var module:Variant=Economy
+	if module.has_method("auto_cosmetics"):module.auto_cosmetics(a)
+
+static func _fresh_metrics() -> Dictionary:
+	return {"pve_attempts":0, "dungeon_wins":0, "dungeon_losses":0, "pack_opened":0, "rare_drops":0, "pvp_matches":0, "arena_wins":0, "recharges":0, "sessions":0, "long_returns":0, "gold_earned":0, "xp_earned":0, "mythic_drops":0, "mythic_weapon_drops":0, "legendary_drops":0, "items_won":0}
+
+static func _metric(a: Dictionary, key: String, delta: int = 1) -> void:
+	if not a.has("metrics"):
+		a["metrics"] = _fresh_metrics()
+	var metrics: Dictionary = a["metrics"]
+	metrics[key] = int(metrics.get(key, 0)) + delta
+	Seasons.metric(a,key,delta)
+
+static func _remember(game, a: Dictionary, category: String, message: String) -> void:
+	if not a.has("memory"):
+		a["memory"] = []
+	var mem: Array = a["memory"]
+	mem.append({"time":game.time_min,"time_min":game.time_min,"category":category,"text":message})
+	while mem.size() > MEMORY_LIMIT:
+		mem.pop_front()
+
+static func _say(game, a: Dictionary, message: String, chance: float = 1.0) -> void:
+	WorldChat.say(game,a,message,chance)
+
+static func chat_replies(game,channel:String="Мир",target_id:String="",context:Dictionary={})->Array:
+	return WorldChat.replies(game,channel,target_id,context)
+
+static func chat_reply(game,reply_id:String,target_id:String="",channel:String="Мир",context:Dictionary={})->Dictionary:
+	return WorldChat.reply(game,reply_id,target_id,channel,context)
+
+static func discuss_battle(game,result:Dictionary,kind:String,receipt:String)->void:
+	WorldChat.discuss_battle(game,result,kind,receipt)
+
+static func _bond(game, a: Dictionary, other: Dictionary, kind: String, won: bool = false) -> void:
+	if str(a.get("id",""))==str(other.get("id","")) or other.is_empty():return
+	if not a.has("relations"): a["relations"]={}
+	var links: Dictionary = a["relations"]
+	var id = str(other["id"])
+	if not links.has(id):
+		links[id]={"nick":str(other.get("nick","")),"kind":kind,"trust":0.0,"rivalry":0.0,"matches":0,"wins":0,"losses":0,"last_time":float(game.time_min)}
+	var bond: Dictionary=links[id]
+	bond["last_time"]=float(game.time_min)
+	if kind=="Арена":
+		bond["matches"]=int(bond["matches"])+1
+		var k="wins" if won else "losses"
+		bond[k]=int(bond[k])+1
+		bond["rivalry"]=minf(1.0,float(bond["rivalry"])+(0.10 if won else 0.18))
+		if float(bond["rivalry"])>0.45 and float(bond.get("trust",0.0))<0.45: bond["kind"]="Соперник"
+	else:
+		bond["trust"]=minf(1.0,float(bond["trust"])+0.12)
+		if float(bond["trust"])>0.45: bond["kind"]="Соратник"
+		elif str(bond["kind"])!="Соперник":bond["kind"]=kind
+	if links.size()>36:
+		var weakest=""
+		var weakness=INF
+		for key in links:
+			var entry: Dictionary=links[key]
+			var value=float(entry["trust"])+float(entry["rivalry"])+(float(entry["last_time"])-float(game.time_min))/144000.0
+			if value<weakness and key!=id:
+				weakest=key
+				weakness=value
+		if not weakest.is_empty():links.erase(weakest)
+
+static func _refresh_goals(a: Dictionary) -> void:
+	var goals: Array = []
+	var level = int(a.get("level", 1))
+	var kind = str(a.get("archetype", "Новичок"))
+	var profile: Dictionary = a.get("profile", {})
+	var identity:Dictionary=a.get("identity",{})
+	var interest = str(a.get("season",{}).get("focus",identity.get("preferred_activity","Подземелья")))
+	var target_level = mini(Economy.MAX_LEVEL,(int(level / 5) + 1) * 5)
+	goals.append("Достичь %d-го уровня" % target_level if level < Economy.MAX_LEVEL else "Усилить экипировку на максимальном уровне")
+	if kind in ["PvP-фанат", "Кит", "Оптимизатор"] or float(profile.get("aggression", 0.0)) > 0.65:
+		goals.append("Подняться в лигу «%s»" % LEAGUES[mini(LEAGUES.size() - 1, _league_index(int(a.get("rating", 1000))) + 1)])
+	if int(a.get("vip", 0)) < int(a.get("vip_goal", 0)) and int(a.get("budget", 0)) > 0:
+		goals.append("Достичь VIP %d" % int(a["vip_goal"]))
+	elif kind == "Коллекционер" or kind == "Кит":
+		goals.append("Найти мифическое оружие" if kind == "Кит" and int(a.get("metrics", {}).get("mythic_weapon_drops", 0)) == 0 else "Собрать более редкую экипировку")
+	elif kind == "Экономный":
+		goals.append("Накопить золото на улучшения")
+	else:
+		goals.append("Открыть следующий этап подземелья")
+	if interest=="Подземелья" or interest=="Коллекция":
+		goals.append("Исследовать «%s»" % identity.get("favorite_dungeon_name","Лес гоблинов"))
+	elif interest=="Башня":
+		goals.append("Подняться в Башне испытаний")
+	elif interest=="Экономика":
+		goals.append("Сберечь золото и купить полезное улучшение")
+	elif interest=="Арена":
+		goals.append("Выиграть следующую честную схватку на арене")
+	if not str(a.get("guild_id", "")).is_empty():
+		goals.append("Участвовать в развитии гильдии и рейдах")
+	elif float(profile.get("sociability",0.0)) > 0.60 and level >= 2:
+		goals.append("Найти единомышленников в гильдии")
+	if level>=25 and not _dungeons_complete(a):
+		goals.append("Завершить все обычные подземелья для элитной сложности")
+	elif _dungeons_complete(a) and not _dungeons_complete(a,"elite"):
+		goals.append("Покорить элитные подземелья" if level>=30 else "Достичь 30 уровня для элитной сложности")
+	elif _dungeons_complete(a,"elite") and not _dungeons_complete(a,"heroic"):
+		goals.append("Покорить героические подземелья" if level>=75 else "Достичь 75 уровня для героической сложности")
+	if _dungeons_complete(a) and int(a.get("tower",0)) < 100:
+		goals.append("Покорить этаж %d Башни" % (int(a.get("tower",0))+1))
+	a["goals"] = goals
+
+static func ensure_season(game)->void:
+	# Migrate an existing durable roster without reseeding or changing identity.
+	for a in game.npcs:
+		var schedule:Dictionary=a.get("schedule",{})
+		if not schedule.is_empty() and int(schedule.get("week_version",0))<2:
+			var mask=_weekly_mask(a)
+			schedule["week_mask"]=mask
+			schedule["week_version"]=2
+			schedule["active_days"]=_mask_count(mask)
+			var base:Dictionary=a.get("base_schedule",schedule.duplicate(true))
+			base["week_mask"]=mask;base["week_version"]=2;base["active_days"]=_mask_count(mask)
+			a["base_schedule"]=base
+		if not a.has("break_until"):a["break_until"]=0.0
+		Finance.ensure(a,float(game.time_min))
+		Burnout.ensure(a,float(game.time_min),float(game.calendar_minutes()))
+	Seasons.ensure(game)
+
+static func tick(game, minutes: float) -> void:
+	if minutes <= 0.0 or game.npcs.is_empty():
+		return
+	# Execute by chronological order, not by player level or per-frame randomness.
+	# Temporarily stamp each event with the exact due time, then restore the clock.
+	var end = float(game.time_min)
+	if game.season_state.is_empty():Seasons.ensure(game)
+	# Only the due actors enter this local event queue. Sorting once per game
+	# minute is O(N + due*log(due)), rather than scanning the entire population
+	# after every decision. The persistent clock and per-actor schedules remain
+	# the single source of truth; this temporary queue is never saved.
+	var due: Array = []
+	for i in game.npcs.size():
+		var a: Dictionary = game.npcs[i]
+		var t = float(a.get("next_action", end + 1.0))
+		if t <= end:
+			due.append([t,i,a,1])
+		if Finance.due(a,end):due.append([float(a["next_income_min"]),i,a,0])
+	due.sort_custom(_due_order)
+	var processed = 0
+	while not due.is_empty() and processed < 100000:
+		var entry: Array = due.pop_back()
+		var earliest: float = entry[0]
+		var selected: Dictionary = entry[2]
+		Seasons.roll_to(game,earliest)
+		game.time_min = earliest
+		if int(entry[3])==0:
+			var credited=Finance.credit(game,selected)
+			if credited>0:_metric(selected,"income_received",credited)
+			if Finance.due(selected,end):
+				due.append([float(selected["next_income_min"]),entry[1],selected,0]);due.sort_custom(_due_order)
+			processed+=1
+			continue
+		_process_actor(game, selected)
+		# A guard against malformed/legacy saves creating a zero-interval loop.
+		var next = float(selected.get("next_action", 0.0))
+		if next <= earliest:
+			next = earliest + 1.0
+			selected["next_action"] = next
+		if next <= end:
+			due.append([next,entry[1],selected,1])
+			due.sort_custom(_due_order)
+		processed += 1
+	Seasons.roll_to(game,end)
+	game.time_min = end
+
+static func _due_order(x: Array, y: Array) -> bool:
+	if float(x[0]) != float(y[0]):
+		return float(x[0]) > float(y[0])
+	if int(x[1])!=int(y[1]):return int(x[1])>int(y[1])
+	return int(x[3])>int(y[3])
+
+static func _process_actor(game, a: Dictionary) -> void:
+	var now = float(game.time_min)
+	var rng: RandomNumberGenerator = game.rng
+	var sch: Dictionary = a["schedule"]
+	if game.has_method("actor_in_manual_battle") and game.actor_in_manual_battle(str(a["id"])):
+		# Reserved fighters cannot trade, duel, join a second party or farm
+		# while their real manual encounter is awaiting resolution.
+		a["next_action"]=now+1.0
+		return
+	Burnout.update(game,a,bool(a.get("online",false)))
+	if not bool(a.get("online", false)):
+		var window = _next_window(game, a, now)
+		if float(window["start"]) > now + 0.01:
+			a["next_action"] = float(window["start"]) + rng.randf_range(0.5, 6.0)
+			a["activity"] = "Длительный перерыв" if float(a.get("break_until",0.0))>now else "Не в сети"
+			return
+		var rested = now - float(a.get("last_logout", -10000.0))
+		a["fatigue"] = clampf(float(a.get("fatigue", 0.0)) - rested / maxf(1.0, float(sch["rest"])), 0.0, 1.0)
+		a["online"] = true
+		a["session_start"] = now
+		a["session_end"] = minf(float(window["end"]),now + float(sch["max_session"])*rng.randf_range(0.78,1.15)*(1.0-0.4*float(a["fatigue"]))*(1.0-0.28*float(a.get("burnout",0.0))))
+		a["last_online_update"] = now
+		a["activity"] = "Вошёл в игру"
+		a["next_action"] = minf(float(a["session_end"]), now + rng.randf_range(0.05, 1.1))
+		_metric(a, "sessions")
+		_auto_cosmetics(a)
+		if float(a.get("last_logout",-10000.0))>=0.0 and rested>=1440.0:
+			_metric(a,"long_returns")
+			var days=maxi(1,floori(rested/1440.0))
+			_remember(game,a,"Сервер","Вернулся после %d суток вне игры."%days)
+			WorldChat.say(game,a,"Вернулся после перерыва в %d д. Снова в игре!"%days,0.70,"Мир",{"kind":"session","away_minutes":rested})
+			if rested>=2880.0 and int(a.get("rating",1000))>=1300 and now-float(a.get("last_return_event",-100000))>=10080.0:
+				game.add_event("Сервер","%s вернулся после %d суток отсутствия."%[a["nick"],days],{"important":true,"actor_id":a["id"],"context":"return"})
+				a["last_return_event"]=now
+		else:
+			_say(game, a, "Всем привет, снова в игре.", 0.16)
+		return
+	var elapsed_online = maxf(0.0, now - float(a.get("last_online_update", now)))
+	a["last_online_update"] = now
+	a["playtime_min"] = float(a.get("playtime_min", 0.0)) + elapsed_online
+	a["fatigue"] = clampf(float(a.get("fatigue", 0.0)) + elapsed_online / float(sch["max_session"]),0.0,1.0)
+	var long_break=Burnout.should_break(game,a)
+	if long_break or now >= float(a.get("session_end", 0.0)) or float(a["fatigue"]) >= 0.99:
+		if long_break:
+			_metric(a,"burnout_breaks")
+			_remember(game,a,"Сервер",str(a["burnout_reason"]))
+			WorldChat.say(game,a,"Последние дни слишком много игры. Возьму длинный перерыв.",0.6,"Мир",{"kind":"session","break_until":a["break_until"]})
+		else:_say(game, a, "Устал, сделаю перерыв. Ещё увидимся!", 0.18)
+		a["online"] = false
+		a["last_logout"] = now
+		var rested_at = now + float(sch["rest"]) * rng.randf_range(0.85,1.25)
+		var window = _next_window(game, a, rested_at)
+		a["next_action"] = float(window["start"]) + rng.randf_range(0.1, 5.0)
+		a["activity"] = "Длительный перерыв" if float(a.get("break_until",0.0))>now else ("Отдыхает" if float(a["next_action"]) - now < 90.0 else "Не в сети")
+		return
+	var profile: Dictionary = a["profile"]
+	var focus = _focus(a)
+	# Daily claim and free pack use the same economy rules as the human actor.
+	var calendar = float(game.calendar_minutes())
+	var day = floori(calendar / 1440.0)
+	if int(a.get("last_world_daily", -1)) != day:
+		a["last_world_daily"] = day
+		Economy.claim_daily(a, calendar)
+		var free_result: Dictionary = Economy.open_pack(a, "free", -1, calendar, rng)
+		if bool(free_result.get("ok", false)):
+			_record_pack(game, a, free_result)
+			_maybe_equip(game, a)
+	# Real choices: savings, upgrades, resource purchases, farming, and PvP.
+	var rich = str(a.get("mode", "f2p")) == "whale"
+	var style = str(a.get("spend_style", "Без доната"))
+	# Acquiring a build creates a desire to test it. Wealthy players also try
+	# to level before burning their whole budget on low-level equipment.
+	var equipped_for_combat = int(a.get("vip", 0)) >= 3
+	var combat_due = equipped_for_combat and now - float(a.get("last_combat", -10000)) > (6.0 if rich else 24.0)
+	var energy = int(game.energy_of(a))
+	var test_build = energy >= 10 and combat_due and rng.randf() < ((0.95 if style == "Конкурентный" else 0.74) if rich else 0.45)
+	var acted = false
+	var paid=int(a.get("donated",0))>0
+	var lv=int(a.get("level",1))
+	var pve_gap=now-float(a.get("last_pve",-10000.0))
+	var pve_preference=clampf(float(profile["builds"])*0.45+float(profile["persistence"])*0.35+float(a.get("identity",{}).get("ambition",0.5))*0.2,0.0,1.0)
+	# A real spender still needs levels to unlock better item tiers. Strategic
+	# donors give more priority to PvE; impulsive collectors can still waste
+	# early resources by choice. No combat or reward outcome is adjusted.
+	var progress_due=paid and energy>=12 and (pve_gap>lerpf(58.0,24.0,pve_preference) or (lv<5 and pve_gap>14.0))
+	var progress_chance=pve_preference*(1.15 if style=="Планирующий" else (0.65 if style=="Импульсивный" else 0.95))
+	if progress_due and rng.randf()<clampf(progress_chance,0.0,0.9):
+		acted=_farm(game,a)
+		if acted:a["last_combat"]=now
+	if not acted and not test_build:
+		acted = _try_recharge(game, a)
+	if not acted and not test_build:
+		acted = _try_pack(game, a)
+	if not acted and not test_build and rng.randf()< (0.25 if focus in ["Экономика","Коллекция"] else 0.12):
+		var auction_module:Variant=game._auction_script()
+		if auction_module!=null:
+			var gold_before=int(a.get("gold",0))
+			acted=bool(auction_module.actor_action(game,a))
+			if acted:
+				var trade_text="Участвую в аукционе: сравниваю реальные лоты и цены."
+				if int(a.get("gold",0))>gold_before:trade_text="Получил %d золота от аукционной сделки."%(int(a["gold"])-gold_before)
+				WorldChat.say(game,a,trade_text,0.65,"Торговля",{"kind":"trade"})
+	if not acted and not test_build:
+		acted = _try_maintenance(game, a)
+	if not acted and not game.guilds.is_empty() and rng.randf() < (0.07 + 0.20 * float(profile["sociability"])) * (1.65 if focus=="Гильдия" else 1.0):
+		# Guild activities use the same persistent actors; actual requests,
+		# contributions, and promotions are validated by the guild module.
+		var guild_module: Variant = game._guild_script()
+		if guild_module != null:
+			var prior_guild=str(a.get("guild_id",""))
+			acted = bool(guild_module.actor_action(game, a))
+			if acted and not str(a.get("guild_id","")).is_empty():
+				WorldChat.say(game,a,"Дела гильдии: %s."%str(a.get("activity","Помогаю группе")).to_lower(),0.55,"Гильдия",{"kind":"guild","guild_id":a["guild_id"]})
+			if acted and prior_guild != str(a.get("guild_id","")) and not str(a.get("guild_id","")).is_empty():
+				for g in game.guilds:
+					if str(g.get("id","")) == str(a["guild_id"]):
+						var leader:Dictionary=game.get_actor(str(g.get("leader_id","")))
+						if not leader.is_empty():Relations.interaction(game,a,leader,"guild_join",0.035,0.0)
+						break
+	if not acted and energy >= 10 and _want_arena(game, a):
+		var target = _choose_target(game, a)
+		if not target.is_empty():
+			a["activity"] = "Арена против %s" % target["nick"]
+			var result: Dictionary = game.do_arena(a, target, false)
+			acted = bool(result.get("ok", false))
+			if acted:
+				a["last_attack"] = now
+				a["last_combat"] = now
+	if not acted and energy>=15 and rng.randf()<0.09+0.12*float(profile["sociability"]):
+		var party_module:Variant=null
+		if game.has_method("_party_script"):party_module=game._party_script()
+		elif ResourceLoader.exists("res://scripts/parties.gd"):party_module=load("res://scripts/parties.gd")
+		if party_module!=null:acted=bool(party_module.actor_action(game,a))
+	if not acted and energy >= 15:
+		acted = _try_special_pve(game, a)
+	if not acted and energy >= 12:
+		acted = _farm(game, a)
+		if acted:
+			a["last_combat"] = now
+	if not acted:
+		a["activity"] = "Отдыхает" if energy < 12 else "Планирует развитие"
+	_refresh_goals(a)
+	WorldChat.idle(game,a)
+	var interval = lerpf(18.0, 3.6, float(profile["activity"])) * rng.randf_range(0.72, 1.45)
+	if rich and int(a.get("vip", 0)) < int(a.get("vip_goal", 8)):
+		# Purchasing/opening packs takes less time than a dungeon run.
+		interval *= 0.63 if style == "Импульсивный" else (0.90 if style == "Планирующий" else 0.78)
+	interval *= 1.0 + 0.35 * float(a.get("fatigue", 0.0))
+	interval *= 1.0+0.50*float(a.get("burnout",0.0))
+	interval /= maxf(0.50,float(a.get("season",{}).get("activity_mult",1.0)))
+	if not acted and energy < 12:
+		interval = maxf(interval, rng.randf_range(3.0, 9.0))
+	# Persistence shortens downtime after a defeat, without awarding any progress.
+	if now - float(a.get("last_loss", -10000.0)) < 1.0:
+		interval *= lerpf(1.35, 0.85, float(profile["persistence"]))
+	a["next_action"] = minf(float(a["session_end"]), now + maxf(0.7, interval))
+
+static func _gear_age(a:Dictionary)->float:
+	var equipped:Dictionary=a.get("equipment",{})
+	if equipped.is_empty():return float(a.get("level",1))
+	var sum=0.0
+	var count=0
+	for item in equipped.values():
+		if not item.is_empty():sum+=float(item.get("level",1));count+=1
+	return maxf(0.0,float(a.get("level",1))-sum/maxi(1,count))
+
+static func _try_recharge(game, a: Dictionary) -> bool:
+	var budget = int(a.get("budget", 0))
+	if budget<=0 or float(a.get("profile",{}).get("donation",0.0))<=0.0:return false
+	var offers:Array=Economy.crystal_offers()
+	var min_price=INF
+	for x in offers:min_price=minf(min_price,float(x.get("price",INF)))
+	if float(budget)<min_price:return false
+	var profile: Dictionary = a["profile"]
+	var donation = clampf(float(profile["donation"]) * float(a.get("season",{}).get("donation_mult",1.0)),0.0,1.0)
+	if donation <= 0.0:
+		return false
+	var mode = str(a.get("mode", "f2p"))
+	var now = float(game.time_min)
+	var style = str(a.get("spend_style", "Без доната"))
+	var target = int(a.get("vip_goal", 0))
+	var striving = int(a.get("vip", 0)) < target
+	var chasing_weapon = mode == "whale" and int(a.get("metrics", {}).get("mythic_weapon_drops", 0)) == 0 and int(a.get("vip", 0)) >= 8
+	var outdated=_gear_age(a)>=5.0
+	var cooldown = (3.0 if striving else (33.0 if chasing_weapon else (65.0 if outdated else 165.0))) if mode == "whale" else (75.0 if mode == "medium" else 180.0)
+	if style == "Планирующий":
+		cooldown *= 4.0
+	elif style == "Конкурентный":
+		cooldown *= 1.7
+	elif style == "Коллекция":
+		cooldown *= 0.9 if chasing_weapon else 1.3
+	if now - float(a.get("last_recharge", -10000.0)) < cooldown:
+		return false
+	var recent_loss = now - float(a.get("last_loss", -10000.0)) < 80.0
+	var crystals = int(a.get("crystals", 0))
+	var need = crystals < (4500 if mode == "whale" else 650)
+	if not need and not striving:
+		return false
+	var chance = donation * (0.75 if striving else (0.37 if chasing_weapon else (0.23 if outdated else 0.07)))
+	if mode == "whale" and striving:
+		chance = donation * (0.96 if style == "Импульсивный" else (0.52 if style == "Планирующий" else 0.77))
+	if recent_loss:
+		chance += (0.32 if style == "Конкурентный" else 0.12) * donation
+	if not need:
+		chance *= 0.77 if mode == "whale" and striving else 0.35
+	if game.rng.randf() > chance:
+		return false
+	# Use the actual shop catalog, not nominal hardcoded 100/1000 prices.
+	var target_offer="small"
+	if mode=="whale":
+		target_offer="whale" if striving or chasing_weapon or outdated or recent_loss or game.rng.randf()<0.55 else "large"
+		if style=="Импульсивный" and striving and game.rng.randf()<0.18:target_offer="mega"
+	elif mode=="medium":target_offer="large" if striving and style!="Планирующий" else "plus"
+	elif style=="Импульсивный":target_offer="medium"
+	elif style=="Планирующий":target_offer="standard"
+	else:target_offer="mini"
+	var desired_price=0
+	for row in offers:
+		if str(row.get("id",""))==target_offer:desired_price=int(row.get("price",0));break
+	if desired_price<=0:desired_price=int(min_price)
+	var offer=""
+	var best_price=0
+	for row in offers:
+		var price=int(row.get("price",0))
+		if price<=budget and price<=desired_price and price>best_price:offer=str(row["id"]);best_price=price
+	if offer.is_empty():return false
+	var vip_before = int(a["vip"])
+	var donated_before = int(a["donated"])
+	var result: Dictionary = Economy.buy_crystals(a, offer)
+	if not bool(result.get("ok", false)):
+		return false
+	a["last_recharge"] = now
+	a["activity"] = "Пополняет кристаллы"
+	_metric(a, "recharges")
+	var amount = int(a["donated"]) - donated_before
+	var text = "%s потратил %d виртуальных ₽ на кристаллы (всего %d)." % [a["nick"], amount, a["donated"]]
+	_remember(game, a, "VIP", text)
+	# News for significant, actual transactions, not for incidental small payments.
+	var new_vip=int(a["vip"])
+	var crossed_major = false
+	for milestone in [10000,50000,100000,250000]:
+		if donated_before<milestone and int(a["donated"])>=milestone:crossed_major=true
+	var major_vip = new_vip>vip_before and new_vip in [5,7,8,9,10]
+	if crossed_major or major_vip:
+		var public_text="%s пополнил кристаллы на %d виртуальных ₽; всего %d ₽, VIP %d." % [a["nick"],amount,a["donated"],new_vip]
+		game.add_event("VIP",public_text,{"important":true,"actor_id":a["id"],"amount":amount,"donated":a["donated"],"vip":new_vip,"context":"vip"})
+	if new_vip > vip_before:
+		_auto_cosmetics(a)
+		var vip_text = "%s повысил VIP до %d!" % [a["nick"], a["vip"]]
+		_remember(game, a, "VIP", vip_text)
+		_say(game, a, "VIP %d, теперь проверим паки." % a["vip"], 0.65)
+	# A whale may immediately use the acquired crystals, but keys, currency, pity
+	# and loot are all handled by the real shared economy.
+	_try_pack(game, a, true)
+	return true
+
+static func _try_pack(game, a: Dictionary, just_funded: bool = false) -> bool:
+	var profile: Dictionary = a["profile"]
+	var rng: RandomNumberGenerator = game.rng
+	var mode = str(a.get("mode", "f2p"))
+	var style=str(a.get("spend_style","Без доната"))
+	var keys: Dictionary = a.get("keys", {})
+	var crystals = int(a.get("crystals", 0))
+	var gold = int(a.get("gold", 0))
+	var mythic_price = int(Economy.pack_info("mythic").get("price",1800))
+	var legendary_price = int(Economy.pack_info("legendary").get("price",650))
+	var elite_price = int(Economy.pack_info("elite").get("price",180))
+	var normal_price = int(Economy.pack_info("normal").get("price",110))
+	if not just_funded and Economy.available_pack_count(a, "free", game.calendar_minutes()) > 0:
+		var free_result: Dictionary = Economy.open_pack(a, "free", -1, game.calendar_minutes(), rng)
+		if bool(free_result.get("ok", false)):
+			a["activity"] = "Открывает бесплатный сундук"
+			_record_pack(game, a, free_result)
+			_maybe_equip(game, a)
+			return true
+	for pack_id in PACK_IDS:
+		if just_funded and pack_id in ["normal", "elite"] and crystals >= legendary_price:
+			continue
+		var owned = int(keys.get(pack_id, 0))
+		if owned > 0:
+			var existing: Dictionary = Economy.open_pack(a, pack_id, mini(owned, 10), game.calendar_minutes(), rng)
+			if bool(existing.get("ok", false)):
+				a["activity"] = "Открывает паки"
+				_record_pack(game, a, existing)
+				_maybe_equip(game, a)
+				return true
+	var desired = ""
+	var amount = 0
+	var pack_interest=1.35 if _focus(a)=="Коллекция" else (0.65 if _focus(a)=="Экономика" else 1.0)
+	if mode in ["medium","whale"] and style!="Импульсивный" and not just_funded and int(a.get("last_pack_level",0))>=int(a.get("level",1))-1 and _gear_age(a)<3.0:
+		pack_interest*=0.30 if style=="Планирующий" else 0.62
+	var frugality=float(a.get("identity",{}).get("frugality",0.5))
+	# Decisions depend on actual remaining currency and on inventory/build needs.
+	if crystals >= mythic_price and (mode == "whale" or mode == "medium") and (just_funded or rng.randf() < 0.66*pack_interest):
+		desired = "mythic"
+		amount = mini(int(crystals / mythic_price), (rng.randi_range(4,9) if style=="Импульсивный" else (rng.randi_range(1,4) if style=="Планирующий" else rng.randi_range(2,7))) if mode=="whale" else rng.randi_range(1,3))
+	elif crystals >= legendary_price and (just_funded or rng.randf() < 0.48*pack_interest):
+		desired = "legendary"
+		amount = mini(int(crystals / legendary_price), rng.randi_range(1, 4))
+	elif crystals >= elite_price and (just_funded or rng.randf() < 0.32*pack_interest):
+		desired = "elite"
+		amount = mini(int(crystals / elite_price), rng.randi_range(1, 3))
+	elif gold >= normal_price + 70 and rng.randf() < (0.05 if str(a["archetype"]) == "Экономный" else (0.13 + float(profile["builds"]) * 0.07)*pack_interest*(1.15-0.65*frugality)):
+		desired = "normal"
+		amount = mini(int((gold - 50) / normal_price), rng.randi_range(1, 3))
+	if desired.is_empty() or amount < 1:
+		return false
+	var bought: Dictionary = Economy.purchase_pack(a, desired, amount)
+	if not bool(bought.get("ok", false)):
+		return false
+	var opened: Dictionary = Economy.open_pack(a, desired, amount, game.calendar_minutes(), rng)
+	if not bool(opened.get("ok", false)):
+		return true # keys are still owned, to be opened at the next decision
+	a["activity"] = "Открывает паки"
+	_record_pack(game, a, opened)
+	_maybe_equip(game, a)
+	return true
+
+static func _record_pack(game, a: Dictionary, opened: Dictionary) -> void:
+	var items: Array = opened.get("items", [])
+	if str(opened.get("pack_id","")) in ["elite","legendary","mythic"]:a["last_pack_level"]=int(a.get("level",1))
+	game.notify_reward(a, opened)
+	_metric(a, "pack_opened", int(opened.get("count", items.size())))
+	_record_loot(game, a, items, false)
+	if items.size() > 0:
+		var best: Dictionary = items[0]
+		for item in items:
+			if int(item.get("rarity", 0)) > int(best.get("rarity", 0)):
+				best = item
+		if int(best.get("rarity", 0)) >= 4:
+			_say(game, a, "Из пака выпало «%s»!" % str(best.get("name", "")), 0.95)
+		elif items.size() > 1:
+			_say(game, a, "Открыл %d паков, продолжаю собирать билд." % int(opened.get("count", items.size())), 0.14)
+
+static func _record_loot(game, a: Dictionary, items: Array, from_pack: bool = false) -> void:
+	_metric(a, "items_won", items.size())
+	for item in items:
+		var rarity = int(item.get("rarity", 0))
+		if not str(item.get("set_id","")).is_empty():_metric(a,"set_drops")
+		if rarity < 3:
+			continue
+		_metric(a, "rare_drops")
+		if rarity >= 4:
+			_metric(a, "mythic_drops" if rarity == 5 else "legendary_drops")
+			if rarity == 5 and str(item.get("slot", "")) == "weapon":
+				_metric(a, "mythic_weapon_drops")
+			# Game.notify_reward is the authoritative rare-loot news/memory path.
+			if from_pack:
+				game.notify_reward(a, {"items":[item]})
+
+static func _focus(a:Dictionary)->String:
+	return str(a.get("season",{}).get("focus",a.get("identity",{}).get("preferred_activity","Подземелья")))
+
+static func _build_score(a:Dictionary,item:Dictionary)->float:
+	if item.is_empty():return 0.0
+	var id:Dictionary=a.get("identity",{})
+	var stats:Dictionary=item.get("stats",{})
+	var cls=str(a.get("class_id","warrior"))
+	var base=Economy.item_score(item,cls)
+	var bonus=0.0
+	match str(id.get("build_focus","Баланс")):
+		"Атака":bonus=float(stats.get("matk" if cls=="mage" else "atk",0))*1.6
+		"Живучесть":bonus=float(stats.get("hp",0))*0.17+float(stats.get("def",0))*1.7
+		"Скорость":bonus=float(stats.get("speed",0))*2.4+float(stats.get("dodge",0))*85.0
+		"Крит":bonus=float(stats.get("crit",0))*125.0+float(stats.get("crit_dmg",0))*65.0
+		"Вампиризм":bonus=float(stats.get("lifesteal",0))*220.0+float(stats.get("hp",0))*0.08
+	var builds=float(a.get("profile",{}).get("builds",0.5))
+	# Expert builders weight real stats highly. Other NPCs may value rarity more.
+	return base + bonus*lerpf(0.9,0.50,builds) + float(item.get("rarity",0))*lerpf(3.0,0.2,builds)
+
+static func _maybe_equip(game, a: Dictionary, force: bool = false) -> void:
+	var builds = float(a.get("profile", {}).get("builds", 0.5))
+	if not force and game.rng.randf() >= 0.38 + 0.62 * builds:return
+	var candidates:Dictionary={}
+	var equipped:Dictionary=a.get("equipment",{})
+	var set_slots:Dictionary={}
+	for item in equipped.values()+a.get("inventory",[]):
+		var set_id=str(item.get("set_id",""))
+		if set_id.is_empty() or int(item.get("level",1))>int(a.get("level",1)):continue
+		if not set_slots.has(set_id):set_slots[set_id]={}
+		set_slots[set_id][str(item.get("slot",""))]=true
+	for slots in set_slots.values():
+		if slots.size()>=2:
+			# Real multi-piece synergy matters more than isolated item scoring.
+			# Shared economy chooses the best valid bundle, never grants pieces.
+			Economy.quick_equip(a)
+			return
+	for item in a.get("inventory",[]):
+		if int(item.get("level",1))>int(a.get("level",1)):continue
+		var slot=str(item.get("slot",""))
+		var best:Dictionary=candidates.get(slot,equipped.get(slot,{}))
+		if _build_score(a,item)>_build_score(a,best)*1.002:
+			candidates[slot]=item
+	for slot in candidates:
+		Economy.equip(a,str(candidates[slot]["id"]))
+
+static func _try_maintenance(game, a: Dictionary) -> bool:
+	var profile: Dictionary = a["profile"]
+	var rng: RandomNumberGenerator = game.rng
+	var inv: Array = a.get("inventory", [])
+	if rng.randf()<(0.17 if _focus(a)=="Коллекция" else 0.035):
+		for collection in Economy.collection_catalog(a):
+			if not bool(collection.get("can_claim",false)):continue
+			var reward:Dictionary=Economy.claim_collection(a,str(collection["id"]))
+			if bool(reward.get("ok",false)):
+				a["activity"]="Получает награду коллекции"
+				_metric(a,"collections_completed")
+				_auto_cosmetics(a)
+				var title=str(collection["name"])
+				_remember(game,a,"Коллекция","Завершена коллекция «%s»; получено звание."%title)
+				game.add_event("Коллекция","%s завершил коллекцию «%s» и получил звание!"%[a["nick"],title],{"important":true,"actor_id":a["id"],"context":"collection"})
+				WorldChat.say(game,a,"Собрал коллекцию «%s»!"%title,0.65,"Мир",{"kind":"collection"})
+				return true
+	if inv.size() > 25 or (inv.size() > 8 and rng.randf() < 0.13):
+		_maybe_equip(game, a, true)
+		var before = int(a.get("gold", 0))
+		Economy.sell_rarity(a, 0)
+		if inv.size() > 25:
+			Economy.sell_rarity(a, 1)
+			# Sell real obsolete alternatives instead of accumulating endless junk.
+			# Collectors keep high rarities, and everybody keeps recent useful gear.
+			var candidates: Array = a.get("inventory", []).duplicate()
+			var collector = str(a.get("archetype", "")) == "Коллекционер"
+			for item in candidates:
+				if a.get("inventory", []).size() <= 18:
+					break
+				var equipped: Dictionary = a.get("equipment", {}).get(str(item.get("slot", "")), {})
+				if equipped.is_empty() or int(item.get("rarity", 0)) >= (4 if collector else 5) or not str(item.get("set_id","")).is_empty():
+					continue
+				var old_enough = int(item.get("level", 1)) + 3 <= int(a.get("level", 1))
+				var candidate_score = _build_score(a,item)
+				var current_score = _build_score(a,equipped)
+				if (old_enough or candidate_score < current_score*0.72) and candidate_score < current_score * 0.92:
+					Economy.sell(a, str(item["id"]))
+		if int(a.get("gold", 0)) > before:
+			a["activity"] = "Продаёт ненужные предметы"
+			return true
+	var equip: Dictionary = a.get("equipment", {})
+	var gold = int(a.get("gold", 0))
+	if gold >= Economy.shop_gear_price(a) * 2 and rng.randf() < 0.08 * float(profile["builds"]):
+		var slot = ""
+		var worst = -1.0
+		for candidate in ["weapon", "helmet", "chest", "gloves", "boots", "ring", "amulet"]:
+			var item: Dictionary = equip.get(candidate, {})
+			var age = float(int(a.get("level", 1)) - int(item.get("level", 1))) - float(item.get("rarity", 0)) * 1.7
+			if age > worst:
+				worst = age
+				slot = candidate
+		if worst >= 2.0 and not slot.is_empty():
+			var purchased: Dictionary = Economy.buy_gear(a, slot, rng)
+			if bool(purchased.get("ok", false)):
+				a["activity"] = "Покупает снаряжение за золото"
+				_maybe_equip(game, a, true)
+				return true
+	if gold >= 250 and not equip.is_empty() and rng.randf() < 0.09 + float(profile["builds"]) * 0.13:
+		var choices: Array = []
+		for slot in equip:
+			var it = equip[slot]
+			if it is Dictionary and not it.is_empty():
+				choices.append(it)
+		var fav=str(a.get("identity",{}).get("favorite_slot",""))
+		choices.sort_custom(func(x,y):
+			var sx=int(x.get("upgrade",0)) - (2 if str(x.get("slot",""))==fav else 0)
+			var sy=int(y.get("upgrade",0)) - (2 if str(y.get("slot",""))==fav else 0)
+			return sx<sy)
+		if not choices.is_empty():
+			var item: Dictionary = choices[0]
+			var result: Dictionary = Economy.upgrade(a, str(item.get("id", "")))
+			if bool(result.get("ok", false)):
+				a["activity"] = "Улучшает экипировку"
+				return true
+	return false
+
+static func _try_special_pve(game, a: Dictionary) -> bool:
+	var profile: Dictionary = a["profile"]
+	var own_power = maxf(1.0, float(Combat.power(a)))
+	var status: Dictionary = game.boss_status()
+	var level = int(a.get("level", 1))
+	if level >= 3 and int(game.energy_of(a)) >= 20 and bool(status.get("active", false)) and int(a.get("boss_cycle_attempted", -1)) != int(status.get("cycle", -1)):
+		var boss = Combat.world_boss(int(status.get("level", 5)))
+		if own_power / maxf(1.0, float(Combat.power(boss))) > lerpf(1.3, 0.8, float(profile["risk"])) and game.rng.randf() < 0.38:
+			var result: Dictionary = game.do_boss(a, false)
+			if bool(result.get("ok", false)):
+				_metric(a, "pve_attempts")
+				a["activity"] = "Охота на древнего дракона"
+				a["last_combat"] = game.time_min
+				a["last_pve"] = game.time_min
+				if int(result.get("winner", 1)) == 0:
+					_metric(a, "boss_wins")
+					_record_loot(game, a, result.get("reward", {}).get("items", []), false)
+					_maybe_equip(game, a)
+				return true
+	var tower_interest = 0.07 + float(profile["persistence"]) * 0.04
+	if _focus(a)=="Башня":tower_interest += 0.15
+	if _dungeons_complete(a):
+		tower_interest += 0.22
+	if level >= 3 and int(game.energy_of(a)) >= 15 and game.rng.randf() < tower_interest:
+		var floor = int(a.get("tower", 0)) + 1
+		if floor <= 100 and own_power / maxf(1.0, float(Combat.power(Combat.tower_enemy(floor)))) > 0.95:
+			var result: Dictionary = game.do_tower(a, floor, false)
+			if bool(result.get("ok", false)):
+				_metric(a, "pve_attempts")
+				a["activity"] = "Башня испытаний, этаж %d" % floor
+				a["last_combat"] = game.time_min
+				a["last_pve"] = game.time_min
+				if int(result.get("winner", 1)) == 0:
+					_metric(a, "tower_wins")
+					_record_loot(game, a, result.get("reward", {}).get("items", []), false)
+					_maybe_equip(game, a)
+				return true
+	return false
+
+static func _progress_key(difficulty:String,dungeon_id:int)->String:
+	return str(dungeon_id) if difficulty=="normal" else "%s_%d"%[difficulty,dungeon_id]
+
+static func _dungeons_complete(a:Dictionary,difficulty:String="normal")->bool:
+	var progress:Dictionary=a.get("progress",{})
+	for i in range(5):
+		if int(progress.get(_progress_key(difficulty,i),0))<4:return false
+	return true
+
+static func _available_modes(a:Dictionary)->Array:
+	var module:Variant=Combat
+	return module.available_difficulties(a) if module.has_method("available_difficulties") else ["normal"]
+
+static func _cached_dungeons(difficulty:String="normal")->Array:
+	if not _dungeon_cache.has(difficulty):
+		var module:Variant=Combat
+		var list:Array=module.dungeons(difficulty) if module.has_method("available_difficulties") else Combat.dungeons()
+		for d in list:
+			var stages:Array=d["stages"]
+			for i in stages.size():
+				var enemy:Dictionary=module.enemy(int(d["id"]),i+1,difficulty) if module.has_method("available_difficulties") else Combat.enemy(int(d["id"]),i+1)
+				stages[i]["world_enemy_power"]=maxf(1.0,float(Combat.power(enemy)))
+		_dungeon_cache[difficulty]=list
+	return _dungeon_cache[difficulty]
+
+static func _mode_label(mode:String)->String:
+	return "Элитный" if mode=="elite" else ("Героический" if mode=="heroic" else "Обычный")
+
+static func _farm(game, a: Dictionary) -> bool:
+	var rng:RandomNumberGenerator=game.rng
+	var profile:Dictionary=a["profile"]
+	var lv=int(a.get("level",1))
+	var progress:Dictionary=a.get("progress",{})
+	var own_power=maxf(1.0,float(Combat.power(a)))
+	var mode_choices=_available_modes(a)
+	var chosen:Dictionary={}
+	var best_score=-INF
+	var kind=str(a.get("archetype",""))
+	var owned_names:Array=[]
+	var collection_book:Dictionary=a.get("collections",{})
+	if kind=="Коллекционер" or _focus(a)=="Коллекция":
+		for remembered in collection_book.get("unique",{}):owned_names.append(str(remembered))
+		for it in a.get("equipment",{}).values():owned_names.append(str(it.get("name","")))
+		for it in a.get("inventory",[]):owned_names.append(str(it.get("name","")))
+	var ambition=float(a.get("identity",{}).get("ambition",0.5))
+	var desire_completion=lerpf(0.75,1.35,ambition)
+	var threshold=lerpf(1.32,0.65,float(profile["risk"]))
+	var decision_noise=lerpf(0.25,0.06,float(profile["luck"]))
+	for difficulty in mode_choices:
+		var complete=_dungeons_complete(a,str(difficulty))
+		for dungeon in _cached_dungeons(str(difficulty)):
+			var dungeon_id=int(dungeon["id"])
+			if lv<int(dungeon.get("min_level",1)):continue
+			var progress_key=_progress_key(str(difficulty),dungeon_id)
+			var cleared=int(progress.get(progress_key,0))
+			var stages:Array=dungeon["stages"]
+			for index in mini(stages.size(),cleared+1):
+				var stage=index+1
+				var stage_cfg:Dictionary=stages[index]
+				if lv<int(stage_cfg.get("min_level",1)):continue
+				var ratio=own_power/float(stage_cfg["world_enemy_power"])
+				var pushing=stage>cleared
+				if pushing and ratio<threshold and not (difficulty=="normal" and dungeon_id==0 and cleared==0):continue
+				var collection_focus=kind=="Коллекционер" or _focus(a)=="Коллекция"
+				var xp_weight=0.8 if collection_focus else 1.0
+				# XP after cap has no progression value. Mature residents pursue
+				# real gear/set upgrades and collections rather than useless XP.
+				if lv>=95:xp_weight*=clampf(float(Economy.MAX_LEVEL-lv)/5.0,0.0,1.0)
+				var gold_weight=0.8 if kind=="Экономный" else 0.25
+				var score=float(stage_cfg.get("xp",1))*xp_weight+float(stage_cfg.get("gold",1))*gold_weight
+				var set_family=str(stage_cfg.get("set_family",""))
+				var wanted_family="vanguard" if str(a["class_id"])=="warrior" else ("shadow" if str(a["class_id"])=="assassin" else "arcanum")
+				var owned_set:int=collection_book.get("sets",{}).get(wanted_family,{}).size()
+				if difficulty!="normal" and (collection_focus or lv>=95):
+					var set_value=float(stage_cfg.get("set_chance",0.0))*2500.0
+					if set_family==wanted_family and owned_set<7:set_value*=1.35
+					if owned_set>=7:set_value*=0.35
+					score+=float(stage_cfg.get("loot_chance",0.0))*(float(stage_cfg.get("loot_tier",1))*2.5+set_value)
+				if collection_focus and stage_cfg.has("unique_item") and Economy.UNIQUE_BOSS_ITEMS.has(str(stage_cfg["unique_item"])):
+					var wanted=str(stage_cfg["unique_item"])
+					var owned=false
+					for item_name in owned_names:
+						if wanted in item_name:owned=true;break
+					if not owned:score*=1.55
+				if dungeon_id==int(a.get("identity",{}).get("favorite_dungeon",-1)):score*=1.15+0.30*ambition
+				if pushing:
+					score*=1.24+0.30*float(profile["risk"])
+					# Prepare a real unlock, revisiting uncompleted early stages instead
+					# of endlessly farming the highest available XP source.
+					if not complete and difficulty=="heroic":
+						# Endgame completion is itself a real long-term goal. Otherwise
+						# a max-level NPC can farm its favorite boss forever, ignoring
+						# a still-unbeaten but fully winnable earlier heroic stage.
+						score+=6500.0*desire_completion
+					elif not complete and ((difficulty=="normal" and lv>=25) or (difficulty=="elite" and lv>=65)):
+						score+=(650.0 if difficulty=="normal" else 2400.0)*desire_completion
+					elif not complete and _focus(a)=="Подземелья" and ambition>0.67:score+=20.0*lv
+				score*=clampf(ratio/threshold,0.18,1.1)
+				var fail_key="%s:%d:%d"%[difficulty,dungeon_id,stage]
+				if fail_key==str(a.get("last_failed_stage","")) and game.time_min-float(a.get("last_dungeon_fail",-10000))<40.0:score*=0.14
+				score*=rng.randf_range(1.0-decision_noise,1.0+decision_noise)
+				if score>best_score:
+					best_score=score
+					chosen={"id":dungeon_id,"stage":stage,"difficulty":difficulty,"progress_key":progress_key,"name":dungeon["name"],"stage_name":stage_cfg.get("name","")}
+	if chosen.is_empty():return false
+	var dungeon_id=int(chosen["id"])
+	var stage=int(chosen["stage"])
+	var difficulty=str(chosen["difficulty"])
+	var key=str(chosen["progress_key"])
+	var old_lv=lv
+	var old_progress=int(progress.get(key,0))
+	var title="%s · %s"%[chosen["name"],_mode_label(difficulty)]
+	a["activity"]="%s · этап %d"%[title,stage]
+	var result:Dictionary=game.do_dungeon(a,dungeon_id,stage,false,difficulty)
+	if not bool(result.get("ok",false)):return false
+	var reward:Dictionary=result.get("reward",{})
+	a["last_pve"]=float(game.time_min)
+	_metric(a,"pve_attempts")
+	if int(result.get("winner",1))==0:
+		_metric(a,"dungeon_wins")
+		if difficulty!="normal":_metric(a,difficulty+"_wins")
+		_metric(a,"gold_earned",int(reward.get("gold",0)))
+		_metric(a,"xp_earned",int(reward.get("xp",0)))
+		_record_loot(game,a,reward.get("items",[]),false)
+		_maybe_equip(game,a)
+		if int(a.get("level",1))>old_lv:_remember(game,a,"Мир","Достиг %d уровня."%int(a["level"]))
+		if int(progress.get(key,0))>old_progress:
+			_remember(game,a,"Подземелья","Пройден этап %d: %s."%[stage,title])
+			_say(game,a,"Прошёл %s, этап %d!"%[title,stage],0.18)
+			if difficulty=="heroic" and _dungeons_complete(a,"heroic") and not bool(a.get("heroic_completion_announced",false)):
+				a["heroic_completion_announced"]=true
+				_metric(a,"heroic_full_clear")
+				_auto_cosmetics(a)
+				var milestone="%s завершил все пять героических подземелий!"%str(a["nick"])
+				game.add_event("Подземелья",milestone,{"important":true,"actor_id":a["id"],"context":"heroic_completion"})
+				_remember(game,a,"Подземелья",milestone)
+	else:
+		_metric(a,"dungeon_losses")
+		a["last_loss"]=game.time_min
+		a["last_failed_stage"]="%s:%d:%d"%[difficulty,dungeon_id,stage]
+		a["last_dungeon_fail"]=game.time_min
+		_say(game,a,"Не прошёл этап %d в «%s», нужно усилиться."%[stage,title],0.16)
+	return true
+
+static func _want_arena(game, a: Dictionary) -> bool:
+	if int(a.get("level", 1)) < 2 and int(a.get("vip", 0)) < 3:
+		return false
+	var profile: Dictionary = a["profile"]
+	if game.time_min - float(a.get("last_attack", -10000.0)) < (4.0 if str(a.get("archetype", "")) == "Кит" else 9.0):
+		return false
+	var aggression = float(profile["aggression"])
+	var chance = aggression * aggression * 0.70
+	chance *= 1.45 if _focus(a)=="Арена" else (0.65 if _focus(a)=="Подземелья" else 1.0)
+	if _dungeons_complete(a):
+		chance += 0.10 * aggression
+	if str(a["archetype"]) == "Кит" and int(a["vip"]) >= 5:
+		chance += 0.32
+	if game.time_min - float(a.get("last_loss", -10000.0)) < 15.0:
+		chance *= 0.55 + float(profile["persistence"])
+	return game.rng.randf() < chance
+
+static func _recent_opponent(a: Dictionary, b: Dictionary, now: float) -> bool:
+	var history: Array = a.get("history", [])
+	for i in range(history.size() - 1, maxi(-1, history.size() - 7), -1):
+		var h: Dictionary = history[i]
+		if str(h.get("opponent_id", "")) == str(b.get("id", "")) and now - float(h.get("time_min", h.get("time", 0.0))) < 45.0:
+			return true
+	return false
+
+static func _player_busy(game) -> bool:
+	var pending: Variant = game.get("manual_pending")
+	return bool(game.offline_catchup_active) or bool(game.player_resting) or (pending is Dictionary and not pending.is_empty())
+
+static func _choose_target(game, a: Dictionary) -> Dictionary:
+	var rng: RandomNumberGenerator = game.rng
+	var own_power = maxf(1.0, float(Combat.power(a)))
+	var profile: Dictionary = a["profile"]
+	var best: Dictionary = {}
+	var best_score = INF
+	if float(profile["aggression"]) > 0.65 and rng.randf() < 0.18:
+		var history: Array = a.get("history",[])
+		for idx in range(history.size()-1,maxi(-1,history.size()-10),-1):
+			var h: Dictionary = history[idx]
+			if str(h.get("kind","")) != "arena" or bool(h.get("won",true)) or game.time_min - float(h.get("time_min",0.0)) < 45.0:
+				continue
+			var rival: Dictionary = game.get_actor(str(h.get("opponent_id","")))
+			if rival.is_empty() or (str(rival.get("id","")) == "player" and (_player_busy(game))) or (game.has_method("actor_in_manual_battle") and game.actor_in_manual_battle(str(rival["id"]))):
+				continue
+			if own_power / maxf(1.0,float(Combat.power(rival))) >= 0.90 and not _recent_opponent(a,rival,game.time_min):
+				return rival
+	# A sample of real persistent server characters, never generated opponents.
+	# Arena targeting depends on rank, expected strength, risk, and recent matches.
+	for i in 28:
+		var idx = rng.randi_range(0 if _player_busy(game) else -1, game.npcs.size() - 1)
+		var b: Dictionary = game.player if idx < 0 else game.npcs[idx]
+		if b.is_empty() or str(b.get("id", "")) == str(a.get("id", "")) or (game.has_method("actor_in_manual_battle") and game.actor_in_manual_battle(str(b["id"]))):
+			continue
+		if idx >= 0 and not bool(b.get("online", false)) and rng.randf() < 0.8:
+			continue
+		if _recent_opponent(a, b, game.time_min):
+			continue
+		# The human remains a real eligible defender, not a special matching target.
+		var their_power = maxf(1.0, float(Combat.power(b)))
+		var ratio = their_power / own_power
+		var rich = str(a.get("archetype", "")) == "Кит"
+		var desired = lerpf(0.45, 0.92, float(profile["risk"])) if rich else lerpf(0.67, 1.06, float(profile["risk"]))
+		var score = absf(float(a.get("rating", 1000)) - float(b.get("rating", 1000))) / (145.0 if rich else 180.0)
+		var bond:Dictionary=a.get("relations",{}).get(str(b.get("id","")),{})
+		score -= float(bond.get("rivalry",0.0))*float(a.get("identity",{}).get("competitive_memory",0.5))*0.85
+		score += Relations.friendship(a,b)*1.35 + float(bond.get("trust",0.0))*0.25
+		score += absf(log(maxf(0.05, ratio / desired))) * (1.45 if rich else 2.4)
+		score += rng.randf_range(0.0, lerpf(1.1, 0.35, float(profile["luck"])))
+		if ratio > (1.05 if rich else 1.4) and float(profile["risk"]) < 0.8:
+			score += 3.0
+		if score < best_score:
+			best_score = score
+			best = b
+	return best
+
+static func arena_opponents(game, actor: Dictionary, count: int = 5) -> Array:
+	var pool: Array = []
+	var self_id = str(actor.get("id", ""))
+	var own_power = maxf(1.0, float(Combat.power(actor)))
+	var rating = int(actor.get("rating", 1000))
+	for b in _all_actors(game):
+		if str(b.get("id", "")) == self_id:
+			continue
+		var their_power = maxf(1.0, float(Combat.power(b)))
+		var score = absf(float(b.get("rating", 1000)) - rating) / 160.0 + absf(log(their_power / own_power)) * 2.6
+		if _recent_opponent(actor, b, game.time_min):
+			score += 1.5
+		pool.append({"actor":b, "score":score})
+	pool.sort_custom(func(x, y):
+		if not is_equal_approx(float(x["score"]), float(y["score"])):
+			return float(x["score"]) < float(y["score"])
+		return str(x["actor"]["id"]) < str(y["actor"]["id"]))
+	var result: Array = []
+	for i in mini(count, pool.size()):
+		result.append(pool[i]["actor"])
+	return result
+
+static func _all_actors(game) -> Array:
+	var all: Array = []
+	if not game.player.is_empty():
+		all.append(game.player)
+	all.append_array(game.npcs)
+	return all
+
+static func leaderboard(game, by: String = "rating", limit: int = 20) -> Array:
+	var scored: Array = []
+	for a in _all_actors(game):
+		var value:float=0.0
+		if by=="power":value=float(Combat.power(a))
+		elif by in ["gear_score","gs"]:value=float(Economy.gear_score(a))
+		elif by.begins_with("season_"):value=float(a.get("season",{}).get(by.trim_prefix("season_"),1000 if by=="season_rating" else 0))
+		else:value=float(a.get("rating" if by=="elo" else by,0))
+		scored.append({"actor":a, "value":value})
+	scored.sort_custom(func(x, y):
+		if not is_equal_approx(float(x["value"]), float(y["value"])):
+			return float(x["value"]) > float(y["value"])
+		var a: Dictionary = x["actor"]
+		var b: Dictionary = y["actor"]
+		if by=="season_rating" and int(a.get("season",{}).get("wins",0))!=int(b.get("season",{}).get("wins",0)):
+			return int(a.get("season",{}).get("wins",0))>int(b.get("season",{}).get("wins",0))
+		if by!="season_rating" and int(a.get("level", 1)) != int(b.get("level", 1)):
+			return int(a.get("level", 1)) > int(b.get("level", 1))
+		return str(a.get("id", "")) < str(b.get("id", "")))
+	var ranks: Array = []
+	for i in mini(limit, scored.size()) if limit >= 0 else scored.size():
+		ranks.append(scored[i]["actor"])
+	return ranks
+
+static func online_count(game) -> int:
+	var count = 0 if game.player.is_empty() or game.offline_catchup_active else 1
+	for actor in game.npcs:
+		if bool(actor.get("online", false)):
+			count += 1
+	return count
+
+static func _league_index(rating: int) -> int:
+	for i in range(LEAGUE_MIN.size() - 1, -1, -1):
+		if rating >= int(LEAGUE_MIN[i]):
+			return i
+	return 0
+
+static func league(rating: int) -> String:
+	return LEAGUES[_league_index(rating)]
+
+static func _rating_before(a: Dictionary, b: Dictionary) -> bool:
+	if b.is_empty():
+		return true
+	if int(a.get("rating",1000)) != int(b.get("rating",1000)):
+		return int(a.get("rating",1000)) > int(b.get("rating",1000))
+	if int(a.get("level",1)) != int(b.get("level",1)):
+		return int(a.get("level",1)) > int(b.get("level",1))
+	return str(a.get("id","")) < str(b.get("id",""))
+
+static func _rating_leader(game) -> Dictionary:
+	var best: Dictionary = {}
+	for a in _all_actors(game):
+		if _rating_before(a,best):
+			best = a
+	return best
+
+static func arena_fight(game, a: Dictionary, b: Dictionary, detailed: bool = false) -> Dictionary:
+	if a.is_empty() or b.is_empty() or str(a.get("id", "")) == str(b.get("id", "")):
+		return {"ok":false, "error":"Неверный соперник"}
+	var pre_power_a = Combat.power(a)
+	var pre_power_b = Combat.power(b)
+	var result: Dictionary = Combat.fight(a,b,game.rng,detailed)
+	result["a_power_before"] = pre_power_a
+	result["b_power_before"] = pre_power_b
+	return apply_arena_result(game,a,b,result)
+
+static func apply_arena_result(game, a: Dictionary, b: Dictionary, result: Dictionary) -> Dictionary:
+	if a.is_empty() or b.is_empty() or str(a.get("id", "")) == str(b.get("id", "")) or not int(result.get("winner",-1)) in [0,1]:
+		return {"ok":false,"error":"Неверный результат арены"}
+	if bool(result.get("arena_applied",false)):
+		return result
+	if result.has("a") and str(result["a"].get("id","")) != str(a["id"]):
+		return {"ok":false,"error":"Участник боя не совпадает"}
+	if result.has("b") and str(result["b"].get("id","")) != str(b["id"]):
+		return {"ok":false,"error":"Соперник боя не совпадает"}
+	var before_a = int(a.get("rating", 1000))
+	var before_b = int(b.get("rating", 1000))
+	var expected = 1.0 / (1.0 + pow(10.0, (before_b - before_a) / 400.0))
+	var previous_leader = str(_rating_leader(game).get("id", ""))
+	var pre_power_a = int(result.get("a_power_before",0))
+	var pre_power_b = int(result.get("b_power_before",0))
+	var a_won = int(result.get("winner", 1)) == 0
+	# Standard zero-sum Elo; all participants use the same K and real result.
+	var delta = int(round(36.0 * ((1.0 if a_won else 0.0) - expected)))
+	delta = clampi(delta, -before_a, before_b)
+	a["rating"] = before_a + delta
+	b["rating"] = before_b - delta
+	_bond(game,a,b,"Арена",a_won)
+	_bond(game,b,a,"Арена",not a_won)
+	var season_delta=Seasons.apply_match(game,a,b,a_won)
+	var reward_a = _arena_record(game, a, b, a_won, before_a, delta, bool(result.get("forfeit",false)))
+	var reward_b = _arena_record(game, b, a, not a_won, before_b, -delta,false,not bool(result.get("forfeit",false)))
+	result["season_rating_delta"]=season_delta
+	# The leader event is based on the actual standings after the match.
+	var winner: Dictionary = a if a_won else b
+	if str(b.get("id", "")) == "player" and str(a.get("id", "")) != "player":
+		game.add_event("Арена", "%s вызвал вас на бой: %s (%d Elo)." % [a["nick"], "поражение" if a_won else "победа", -delta],{"important":true,"actor_id":a["id"],"context":"arena"})
+	var loser: Dictionary = b if a_won else a
+	var leader = _rating_leader(game)
+	if int(leader.get("rating", 0)) >= 1050 and int(leader.get("wins",0))>=3 and str(leader.get("id", "")) != previous_leader:
+		var last=float(game.season_state.get("leader_event_at",-10000.0))
+		var last_rating=int(game.season_state.get("leader_event_rating",1000))
+		if game.time_min-last>=12.0 or int(leader["rating"])>=last_rating+50:
+			game.add_event("Арена", "%s занял первое место в рейтинге (%d)!" % [leader["nick"], leader["rating"]],{"important":true,"actor_id":leader["id"],"rating":leader["rating"]})
+			game.season_state["leader_event_at"]=game.time_min
+			game.season_state["leader_event_rating"]=leader["rating"]
+			game.season_state["leader_event_id"]=leader["id"]
+		_remember(game, leader, "Арена", "Первое место рейтинга: %d." % leader["rating"])
+	if pre_power_a > 0 and pre_power_b > 0 and ((a_won and pre_power_a < pre_power_b) or (not a_won and pre_power_b < pre_power_a)):
+		_say(game, winner, "Победил %s, хотя у него мощь выше!" % loser["nick"], 0.45)
+	else:
+		_say(game, winner, "Хороший бой с %s, теперь рейтинг %d." % [loser["nick"], winner["rating"]], 0.19)
+	_say(game, loser, "Проиграл %s. Нужен другой билд." % winner["nick"], 0.16)
+	result["ok"] = true
+	result["arena_applied"] = true
+	result["kind"] = "arena"
+	result["title"] = "Арена · %s" % b.get("nick", "")
+	result["rating_delta"] = delta
+	result["opponent_rating_delta"] = -delta
+	result["rating_before"] = before_a
+	result["rating_after"] = int(a["rating"])
+	result["reward"] = reward_a
+	result["opponent_reward"] = reward_b
+	if game.has_method("record_battle_stats"):
+		game.record_battle_stats(result,"arena","arena:%s:%d"%[a["id"],int(a.get("wins",0))+int(a.get("losses",0))])
+	return result
+
+static func _arena_record(game, actor: Dictionary, opponent: Dictionary, won: bool, old_rating: int, delta: int, forfeited:bool=false, activity_reward:bool=true) -> Dictionary:
+	var key = "wins" if won else "losses"
+	actor[key] = int(actor.get(key, 0)) + 1
+	actor["last_arena"] = game.time_min
+	_metric(actor, "pvp_matches")
+	if won:
+		_metric(actor, "arena_wins")
+	else:
+		actor["last_loss"] = game.time_min
+	if not actor.has("history"):
+		actor["history"] = []
+	var history: Array = actor["history"]
+	history.append({"time":game.time_min,"time_min":game.time_min,"kind":"arena","result":"Сдача" if forfeited else ("Победа" if won else "Поражение"),"opponent_id":str(opponent.get("id", "")),"opponent":str(opponent["nick"]),"opponent_nick":str(opponent["nick"]),"won":won,"winner":won,"rating_before":old_rating,"rating_after":int(actor["rating"]),"delta":delta,"rating_delta":delta})
+	while history.size() > HISTORY_LIMIT:
+		history.pop_front()
+	# Reward both active participants by identical rules, allowing PvP-oriented F2P to progress.
+	var lv = int(actor.get("level", 1))
+	var gold = (24 + lv * 5) if won else (5 + lv)
+	var xp = (18 + lv * 3) if won else (4 + lv)
+	var reward: Dictionary = {"gold":0,"xp":0,"items":[]} if forfeited else Economy.grant_rewards(actor, gold, xp, {}, game.rng)
+	_metric(actor, "gold_earned", int(reward.get("gold", 0)))
+	_metric(actor, "xp_earned", int(reward.get("xp", 0)))
+	if won and not forfeited and activity_reward:
+		var receipt="arena:%s:%d"%[actor["id"],int(actor.get("wins",0))]
+		var earned:Dictionary=Economy.grant_activity_crystals(actor,game.calendar_minutes(),"arena",receipt)
+		if bool(earned.get("ok",false)):
+			var bonus=int(earned.get("crystals",0))
+			reward["crystals"]=int(reward.get("crystals",0))+bonus
+			reward["activity_crystals"]=bonus
+	game.notify_reward(actor, reward)
+	var new_league = _league_index(int(actor["rating"]))
+	var best_league = int(actor.get("best_league", 0))
+	if new_league > best_league and not forfeited:
+		actor["best_league"] = new_league
+		_auto_cosmetics(actor)
+		var extra_gold = Economy._credit(actor, "gold", 100 * new_league)
+		var extra_crystals = Economy._credit(actor, "crystals", 25 * new_league)
+		Economy._credit(actor,"gold_earned",extra_gold)
+		_metric(actor,"gold_earned",extra_gold)
+		reward["gold"] = int(reward.get("gold",0)) + extra_gold
+		reward["crystals"] = int(reward.get("crystals",0)) + extra_crystals
+		reward["league_bonus_gold"] = extra_gold
+		reward["league_bonus_crystals"] = extra_crystals
+		var message = "%s перешёл в лигу «%s»! Награда: %d золота, %d кристаллов." % [actor["nick"], LEAGUES[new_league], extra_gold, extra_crystals]
+		game.add_event("Арена", message,{"important":true,"actor_id":actor["id"],"context":"league"})
+		_remember(game, actor, "Арена", message)
+	# Award milestones only once, and only on a real position after five wins/matches.
+	if won and int(actor.get("wins", 0)) >= 5 and int(actor["rating"]) >= 1100:
+		var rank = 1
+		for other in _all_actors(game):
+			if _rating_before(other,actor):
+				rank += 1
+		if not actor.has("rank_rewards"):
+			actor["rank_rewards"] = []
+		for target in [50, 10, 1]:
+			if rank <= target and not actor["rank_rewards"].has(target):
+				actor["rank_rewards"].append(target)
+				var bonus = Economy._credit(actor,"crystals",25 if target == 50 else (100 if target == 10 else 250))
+				reward["crystals"] = int(reward.get("crystals",0)) + bonus
+				reward["rank_bonus_crystals"] = int(reward.get("rank_bonus_crystals",0)) + bonus
+				_remember(game, actor, "Арена", "Вошёл в топ-%d: награда %d кристаллов." % [target, bonus])
+	return reward

@@ -1,6 +1,7 @@
 extends RefCounted
 ## Deputy is a tenure-bound delegated office, not a second leader or a
 ## career rank. Absence of all fields means the historical no-deputy state.
+const MAX_REVISION:int=2147483647
 const KEYS=["deputy_id","deputy_joined_at","deputy_revision","deputy_updated_at"]
 const MEMBER_RANKS=["officer","veteran","member","recruit"]
 
@@ -17,7 +18,7 @@ static func state(g:Dictionary)->Dictionary:
 	return {"id":g.get("deputy_id",""),"joined_at":g.get("deputy_joined_at",-1.0),"revision":g.get("deputy_revision",0),"updated_at":g.get("deputy_updated_at",-1.0)}
 
 static func valid_snapshot(v:Variant)->bool:
-	return v is Dictionary and v.size()==4 and v.get("id") is String and not v["id"].is_empty() and v.get("revision") is int and int(v["revision"])>0 and _minute(v.get("joined_at")) and _minute(v.get("updated_at")) and float(v["joined_at"])<=float(v["updated_at"])
+	return v is Dictionary and v.size()==4 and v.get("id") is String and not v["id"].is_empty() and v.get("revision") is int and int(v["revision"])>0 and int(v["revision"])<MAX_REVISION and _minute(v.get("joined_at")) and _minute(v.get("updated_at")) and float(v["joined_at"])<=float(v["updated_at"])
 
 static func is_deputy(g:Dictionary,a:Dictionary)->bool:
 	var v:Dictionary=state(g)
@@ -28,6 +29,11 @@ static func operational(g:Dictionary,a:Dictionary)->bool:
 
 static func eligible(g:Dictionary,a:Dictionary,now:float)->bool:
 	return member(g,a) and a.get("id")!=g.get("leader_id") and a.get("guild_rank") in MEMBER_RANKS and _minute(a.get("guild_joined_at")) and float(a["guild_joined_at"])<=now
+
+static func can_appoint(g:Dictionary)->bool:
+	var v:Dictionary=state(g)
+	if not v["revision"] is int or int(v["revision"])<0 or int(v["revision"])>=MAX_REVISION:return false
+	return int(v["revision"])+(1 if str(v["id"]).is_empty() else 2)<MAX_REVISION
 
 static func appoint(g:Dictionary,a:Dictionary,now:float)->void:
 	g["deputy_id"]=a["id"];g["deputy_joined_at"]=a["guild_joined_at"]
@@ -46,7 +52,7 @@ static func valid_state(g:Dictionary,actors:Dictionary,clock:Variant)->bool:
 	if present==0:return true
 	if present!=KEYS.size() or not _minute(clock):return false
 	var v:Dictionary=state(g)
-	if not v["id"] is String or not v["revision"] is int or int(v["revision"])<1 or not _minute(v["updated_at"]) or float(v["updated_at"])>float(clock):return false
+	if not v["id"] is String or not v["revision"] is int or int(v["revision"])<1 or int(v["revision"])>MAX_REVISION or not _minute(v["updated_at"]) or float(v["updated_at"])>float(clock):return false
 	if v["id"].is_empty():
 		return (v["joined_at"] is int or v["joined_at"] is float) and float(v["joined_at"])==-1.0
 	if not valid_snapshot(v) or not actors.has(v["id"]):return false

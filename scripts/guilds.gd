@@ -239,7 +239,7 @@ static func set_deputy(game,actor:Dictionary,target_id:String,appoint:bool,settl
 	var target:Dictionary=_actor(game,target_id)
 	if not Authority.eligible(guild,target,float(game.time_min)):return _bad("Нужен действующий участник, не глава.")
 	if appoint:
-		if guild.get("deputy_id","")==target_id:return _bad("Этот герой уже заместитель.")
+		if guild.get("deputy_id","")==target_id or not Authority.can_appoint(guild):return _bad("Назначение недоступно.")
 		_clear_deputy(game,guild)
 		Authority.appoint(guild,target,float(game.time_min))
 		_log(game,guild,"Ранги","%s назначил %s заместителем."%[_nick(actor),_nick(target)])
@@ -2116,7 +2116,7 @@ static func _quote_action(game,actor:Dictionary,kind:String,args:Dictionary,sett
 		"guild_deputy":
 			if not _is_leader(guild,actor) or not Authority.eligible(guild,target,float(game.time_min)):return _bad("Только глава назначает и отзывает заместителя.")
 			if bool(args["appoint"]):
-				if other_busy or guild.get("deputy_id","")==str(args["target_id"]):return _bad("Назначение недоступно.")
+				if other_busy or guild.get("deputy_id","")==str(args["target_id"]) or not Authority.can_appoint(guild):return _bad("Назначение недоступно.")
 			elif not Authority.is_deputy(guild,target):return _bad("Нет действительного назначения.")
 		"guild_kick":
 			if not _can_kick(guild,actor,target) or fighting or other_busy:return _bad("Исключение недоступно.")
@@ -2325,7 +2325,12 @@ static func _valid_action_job(by_id:Dictionary,job:Dictionary,actor_ids:Dictiona
 		"guild_deputy":
 			if source.is_empty() or source.get("leader_id")!=actor_id or not args["target_id"] in source.get("members",[]) or args["target_id"]==actor_id:return false
 			if bool(args["appoint"])==(source.get("deputy_id","")==args["target_id"]):return false
-			if not actors_by_id.is_empty() and not Authority.is_leader(source,actor):return false
+			if not actors_by_id.is_empty():
+				if not Authority.is_leader(source,actor):return false
+				var target:Dictionary=actors_by_id.get(args["target_id"],{})
+				if not Authority.eligible(source,target,Scheduler.to_minutes(int(job.get("start_ms",-1)))):return false
+				if bool(args["appoint"]) and not Authority.can_appoint(source):return false
+				if not bool(args["appoint"]) and not Authority.is_deputy(source,target):return false
 		"guild_contribute":expected["actor_gold"]=args["gold"]
 		"guild_invest":expected["treasury_gold"]=args["amount"]
 		"guild_grant_treasury":expected["treasury_gold"]=args["gold"]

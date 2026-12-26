@@ -1694,15 +1694,22 @@ func _activity_render_signature()->String:
 	var s:=_timing_status();var a:=ActivityUI.active_state(s);var d:Dictionary=s.get("defense",{})
 	return str([a.get("job_id",""),a.get("status",""),d.get("job_id",""),s.get("pending_save",false),s.get("fast_forward",false)])
 
+func _guild_role_signature(actor:Dictionary)->Array:
+	var id:String=str(actor.get("guild_id",""))
+	if id.is_empty():return []
+	var module=load("res://scripts/guilds.gd")
+	var guild:Dictionary=module.guild_of(game,actor)
+	return [id,actor.get("guild_rank",""),guild.get("leader_id",""),guild.get("deputy_revision",0),module.member_role(guild,actor)]
+
 func _base_view_signature() -> String:
 	var p = _actor()
 	match current_tab:
-		"hero": return str([p.get("equipment",{}),p.get("gold",0),p.get("level",1),p.get("rating",0),p.get("vip",0),_visual_tier(p),hash(p.get("cosmetic_equipped",{}))])
+		"hero": return str([p.get("equipment",{}),p.get("gold",0),p.get("level",1),p.get("rating",0),p.get("vip",0),_visual_tier(p),hash(p.get("cosmetic_equipped",{})),_guild_role_signature(p)])
 		"inventory": return str([hash(p.get("inventory",[])),hash(p.get("equipment",{})),p.get("gold",0),p.get("level",1),_visual_tier(p)])
 		"dungeon": return str([p.get("progress",{}),p.get("level",1),_energy(p)])
 		"tower": return str([p.get("tower",0),p.get("level",1),_stat_power(p),_energy(p)])
 		"calendar":return str(int(Time.get_ticks_msec()/5000.0))
-		"seasons":return str([int(game.time_min),game.season_state.get("index",-1),p.get("guild_id",""),p.get("guild_rank",""),p.get("season",{}).get("rating",1000),game.activity_data.get("last_completed_ms",-1)])
+		"seasons":return str([int(game.time_min),game.season_state.get("index",-1),_guild_role_signature(p),p.get("season",{}).get("rating",1000),game.activity_data.get("last_completed_ms",-1)])
 		"arena":
 			if arena_ui!=null and arena_ui.mode in [2,5] and game.has_method("team_arena_state"):return arena_ui.signature()
 			return str([p.get("rating",0),p.get("wins",0),p.get("losses",0),_energy(p)])
@@ -1718,13 +1725,13 @@ func _base_view_signature() -> String:
 				var guild=module.guild_of(game,p)
 				var members=module.members(game,str(guild.get("id","")))
 				var live=members.map(func(a):return [a.get("id",""),a.get("guild_rank",""),a.get("online",false),_energy(a),a.get("level",1)])
-				return str([guild.get("level",1),guild.get("xp",0),guild.get("treasury",0),guild.get("rating",1000),guild.get("recruit_target",0),hash(guild.get("log",[])),live,int(game.time_min) if guild_ui.section in ["raid","war","calendar"] else -1])
+				return str([guild.get("level",1),guild.get("xp",0),guild.get("treasury",0),guild.get("rating",1000),guild.get("recruit_target",0),guild.get("deputy_revision",0),hash(guild.get("log",[])),live,int(game.time_min) if guild_ui.section in ["raid","war","calendar"] else -1])
 		"party":
 			if party_ui!=null and party_ui.has_method("signature"):return str(party_ui.signature())
 			return str([p.get("party_id",""),hash(game.parties)])
 		"profile":
 			var a = _find_actor(selected_profile)
-			return str([a.get("level",0), a.get("equipment",{}),a.get("cosmetic_equipped",{}), a.get("activity",""), a.get("rating",0),a.get("donated",0),a.get("memory",[]),a.get("metrics",{}),a.get("gold",0),a.get("crystals",0),a.get("online",false),_energy(a),_energy(p),_visual_tier(a)])
+			return str([a.get("level",0), a.get("equipment",{}),a.get("cosmetic_equipped",{}), a.get("activity",""), a.get("rating",0),a.get("donated",0),a.get("memory",[]),a.get("metrics",{}),a.get("gold",0),a.get("crystals",0),a.get("online",false),_energy(a),_energy(p),_visual_tier(a),_guild_role_signature(a)])
 	return ""
 
 func _view_signature()->String:

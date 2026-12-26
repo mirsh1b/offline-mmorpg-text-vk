@@ -24,8 +24,24 @@ static func _receipt_valid(r:Variant,actor_id:String,activity:Dictionary,clock_m
 	if r.size()!=9 or r.get("actor_id")!=actor_id or not r.get("request_seq") is int or int(r["request_seq"])<1 or r.get("durable")!=true or not r.get("result") is Dictionary or not Worker.plain(r["result"]):return false
 	if not r.get("seq") is int or int(r["seq"])<1 or r.get("id")!="activity_job:%d"%int(r["seq"]) or not r.get("kind") in ACTIONS or not r.get("end_ms") is int or int(r["end_ms"])<0 or int(r["end_ms"])>clock_ms or not hex(r.get("digest"),64):return false
 	var result:Dictionary=r["result"]
+	# Only the explicit guest result projection may survive a restart.
+	for key in result:
+		if not key in ["ok","won","winner","rounds","minutes","restored","canonical_job_id","canonical_duration_ms","ended_ms","title","reward","event_count","events","events_digest","events_omitted"]:return false
+	for key in ["ok","won"]:
+		if result.has(key) and not result[key] is bool:return false
+	for key in ["winner","rounds","minutes","restored","canonical_duration_ms","ended_ms","event_count"]:
+		if result.has(key) and not result[key] is int:return false
+	if result.has("title") and not result["title"] is String:return false
+	if result.has("canonical_job_id") and result["canonical_job_id"]!=r["id"]:return false
+	if result.has("ended_ms") and result["ended_ms"]!=r["end_ms"]:return false
+	if result.has("reward"):
+		if not result["reward"] is Dictionary:return false
+		for key in result["reward"]:
+			if not key in ["gold","xp","item_count"] or not result["reward"][key] is int or int(result["reward"][key])<0:return false
+	if not result.get("event_count") is int or int(result["event_count"])<0:return false
 	if result.has("events"):
-		if not result["events"] is Array or result["events"].size()>256 or result.get("events_digest")!=Worker.digest(result["events"]):return false
+		if not result["events"] is Array or result["events"].size()>256 or result["events"].size()!=int(result["event_count"]) or result.get("events_digest")!=Worker.digest(result["events"]) or result.has("events_omitted"):return false
+	elif result.get("events_omitted")!=true or result.has("events_digest"):return false
 	var rows:Variant=activity.get("receipts",[])
 	if not rows is Array:return false
 	var matches:Array=[]
@@ -34,12 +50,14 @@ static func _receipt_valid(r:Variant,actor_id:String,activity:Dictionary,clock_m
 	if not matches.is_empty():return matches==[row(r)]
 	# A retained own result can outlive the global bounded ring; this is
 	# consistency with historical eviction, not proof against wholesale edits.
-	return rows.size()==1024 and rows[0] is Dictionary and int(r["seq"])<int(rows[0].get("seq",-1)) and int(r["end_ms"])<=int(rows[0].get("end_ms",-1))
+	if rows.size()!=1024 or not rows[0] is Dictionary or not activity.get("seq") is int or int(r["seq"])>int(activity["seq"]) or activity.get("jobs",{}).has(r["id"]):return false
+	var oldest:Dictionary=rows[0]
+	return int(r["end_ms"])<int(oldest.get("end_ms",-1)) or (int(r["end_ms"])==int(oldest.get("end_ms",-1)) and int(r["seq"])<int(oldest.get("seq",-1)))
 static func validate(peers:Variant,accounts:Variant,activity:Variant,clock_ms:int)->bool:
 	if not peers is Array or not accounts is Dictionary or not activity is Dictionary or not activity.get("jobs") is Dictionary or not activity.get("receipts") is Array or peers.size()>MAX_PEERS or accounts.size()!=peers.size():return false
 	var ids:Dictionary={}
 	for actor in peers:
-		if not actor is Dictionary or not peer_id(actor.get("id")) or ids.has(actor["id"]) or not actor.get("nick") is String or actor["nick"].strip_edges()!=actor["nick"] or actor["nick"].is_empty() or actor["nick"].length()>24 or not actor.get("class_id") in CLASSES or not actor.get("avatar") is int or not int(actor["avatar"]) in range(6) or actor.get("online")!=false or actor.get("economy_initialized")!=true:return false
+		if not actor is Dictionary or not peer_id(actor.get("id")) or ids.has(actor["id"]) or not actor.get("nick") is String or actor["nick"].strip_edges()!=actor["nick"] or actor["nick"].is_empty() or actor["nick"].length()>24 or not actor.get("class_id") in CLASSES or not actor.get("avatar") is int or not int(actor["avatar"]) in range(6) or actor.get("online")!=false or actor.get("economy_initialized")!=true or not actor.get("budget_mode") in ["f2p","small","medium","whale","sandbox"]:return false
 		for k in ["level","xp","gold"]:
 			if not actor.get(k) is int or int(actor[k])< (1 if k=="level" else 0):return false
 		if not actor.get("inventory") is Array or not actor.get("equipment") is Dictionary:return false

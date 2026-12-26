@@ -235,6 +235,7 @@ static func reserve_combat(game,kind:String,context:Dictionary,left:Array,right:
 	var defense=_passive_contract(kind,context,lanes,opts)
 	if not defense["ok"]:return defense
 	var passive:Array=defense["ids"]
+	if game.has_method("coop_allows_reservation") and not game.coop_allows_reservation(participants,passive):return _bad("Этот герой находится под управлением гостя.")
 	if not passive.is_empty():
 		for aid in participants:
 			if not aid in passive and costs.get(aid)!=10:return _bad("Активный вызов арены требует ровно 10 энергии участника.")
@@ -257,6 +258,7 @@ static func reserve_activity(game,kind:String,context:Dictionary,participants:Ar
 	# Non-combat adapter validates/reserves gold/items/etc in the SAME start
 	# transaction. The scheduler owns only energy, occupation and completion.
 	if not kind in NONCOMBAT or not _plain_context(context):return _bad("Некорректное действие.")
+	if game.has_method("coop_allows_reservation") and not game.coop_allows_reservation(participants):return _bad("Этот герой находится под управлением гостя.")
 	var data=ensure_data(game);var charge=_prepare_costs(game,data,participants,costs,kind)
 	if not charge["ok"]:return charge
 	var duration=noncombat_duration_ms(kind,units)

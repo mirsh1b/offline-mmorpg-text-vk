@@ -10,6 +10,7 @@ config/version="0.1.0"
 config/version.rubezh_qa="0.2.0-beta.2"
 
 [autoload]
+CoopSession="*res://scripts/coop_session.gd"
 Game="*res://scripts/game.gd"
 
 [display]

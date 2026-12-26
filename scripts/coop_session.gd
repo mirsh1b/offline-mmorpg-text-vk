@@ -35,7 +35,12 @@ var _host_world_nonce:String=""
 var _game:Node
 func startup_requires_mode()->bool:
 	# Existing headless/visual QA launches keep their historical solo path.
-	return DisplayServer.get_name()!="headless" or "--coop-test-mode" in OS.get_cmdline_user_args()
+	if "--coop-test-mode" in OS.get_cmdline_user_args():return true
+	if DisplayServer.get_name()=="headless":return false
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--rubezh-visual="):return false
+	var args:PackedStringArray=OS.get_cmdline_args()
+	return not "--script" in args and not "-s" in args
 func _ready()->void:
 	mode="choose" if startup_requires_mode() else "solo"
 	multiplayer.peer_connected.connect(_peer_connected)

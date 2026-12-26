@@ -67,6 +67,10 @@ var _legacy_immediate_qa := OS.has_feature("editor") and DisplayServer.get_name(
 # A failed completion write cannot announce success or permit new player
 # actions. The prior durable reservation remains replayable with exact seeds.
 var _activity_unsaved: Dictionary = {}
+# Transient opt-in co-op authority. Never part of the save schema.
+var _coop_default_save_path:String=""
+var _coop_controlled_actor_id:String=""
+var _coop_dispatch_actor_id:String=""
 var _activity_clock_error := ""
 var _sleep_fast_forward := false
 var _sleep_restore_speed := 1
@@ -130,9 +134,51 @@ func _ready() -> void:
 			# QA export only. Never open or overwrite a player's production save.
 			call_deferred("_visual_qa", arg.trim_prefix("--rubezh-visual="))
 			return
-	# UI stays responsive while the offline elapsed period is actually simulated.
-	if FileAccess.file_exists(save_path) and not load_game(true, true) and save_load_error.is_empty():
-		save_load_error = "Не удалось открыть сохранение. Игра не будет перезаписывать его автоматически."
+	_coop_default_save_path=save_path
+	var coop:Node=get_node_or_null("/root/CoopSession")
+	if coop!=null and coop.has_method("startup_requires_mode") and coop.startup_requires_mode():
+		# An actual guest never loads a local solo or host world, never runs
+		# its own clock and never writes a local game save.
+		save_enabled=false;set_process(false);return
+	_open_startup_world()
+
+func _open_startup_world()->bool:
+	# Same historical solo loading/elapsed time behavior after choosing solo.
+	if FileAccess.file_exists(save_path) and not load_game(true,true):
+		if save_load_error.is_empty():save_load_error="Не удалось открыть сохранение. Игра не будет перезаписывать его автоматически."
+		return false
+	return true
+
+func coop_begin_local(host_mode:bool)->Dictionary:
+	if not player.is_empty():return {"ok":false,"error":"Мир уже открыт."}
+	if _coop_default_save_path.is_empty():_coop_default_save_path=save_path
+	# Hosting is an explicit distinct local slot; never open/overwrite the
+	# ordinary solo save merely by switching to network mode.
+	save_path=("user://rubezh_coop_beta_v4.save" if OS.has_feature("rubezh_qa") else "user://rubezh_coop_v4.save") if host_mode else _coop_default_save_path
+	save_enabled=true;set_process(true);_last_tick_ms=Time.get_ticks_msec()
+	if not _open_startup_world():
+		save_enabled=false;set_process(false)
+		return {"ok":false,"error":save_load_error}
+	return {"ok":true,"needs_character":player.is_empty()}
+
+func coop_set_controlled_actor(id:String)->void:
+	# Session-only ownership; disconnect restores ordinary NPC autonomy.
+	if not id.is_empty() and (id=="player" or get_actor(id).is_empty()):return
+	_coop_controlled_actor_id=id;_coop_dispatch_actor_id=""
+
+func coop_set_dispatch_actor(id:String)->void:
+	_coop_dispatch_actor_id=id if not id.is_empty() and id==_coop_controlled_actor_id else ""
+
+func coop_controls_actor(id:String)->bool:
+	return not id.is_empty() and id==_coop_controlled_actor_id
+
+func coop_allows_reservation(ids:Array,passive:Array=[])->bool:
+	# Central custody: while attached no autonomous/group/defense job may
+	# allocate this real guest. Only the authenticated host dispatcher can
+	# book its explicit individual command. Joint consent is not yet a mode.
+	if _coop_controlled_actor_id.is_empty():return true
+	if not _coop_controlled_actor_id in ids and not _coop_controlled_actor_id in passive:return true
+	return _coop_dispatch_actor_id==_coop_controlled_actor_id and ids==[_coop_controlled_actor_id] and not _coop_controlled_actor_id in passive
 
 # Dynamically loaded only by the Visual QA feature. Production exports omit
 # the QA fixture script; normal game and user saves never enter this path.
@@ -1164,7 +1210,9 @@ func _activity_after_complete(completion: Dictionary) -> void:
 		add_event("Автофарм","%s: %s · +%s золота, +%s опыта" % [result.get("title","Подземелье"),"победа" if bool(result.get("won",false)) else "поражение",reward.get("gold",0),reward.get("xp",0)])
 	outcome["job_id"]=id
 	var affects_human:bool="player" in completion.get("restored_actor_ids",[]) or "player" in completion.get("released_defense_ids",[])
-	if affects_human and save_enabled and not offline_catchup_active:
+	var coop:Node=get_node_or_null("/root/CoopSession")
+	var guest_completion:bool=coop!=null and coop.has_method("observe_guest_completion") and bool(coop.observe_guest_completion(completion))
+	if (affects_human or guest_completion) and save_enabled and not offline_catchup_active:
 		if not save_game():
 			var buffer:Array=_activity_unsaved.get("presentations",[])
 			if human:buffer.append(outcome.duplicate(true))
@@ -2255,6 +2303,8 @@ func _commit_save_blob(temp_absolute: String, destination_absolute: String, gene
 	# Only after the verified atomic rename and matching journal cleanup may
 	# a previously failed canonical transaction publish its durable outcome.
 	_activity_flush_pending(generation)
+	var coop:Node=get_node_or_null("/root/CoopSession")
+	if coop!=null and coop.has_method("host_saved"):coop.host_saved(generation)
 	return true
 
 func save_game(timestamp_override: float = -1.0) -> bool:

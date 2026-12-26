@@ -167,14 +167,17 @@ static func _valid_roster(ids:Variant,size:int,actor_ids:Dictionary)->bool:
 
 static func _valid_context(row:Dictionary,c:Dictionary,kind:String,actor_ids:Dictionary)->bool:
 	var ctx:Dictionary=row["context"]
+	if not (ctx.get("started_at") is int or ctx.get("started_at") is float) or not is_finite(float(ctx["started_at"])):return false
+	var started:int=roundi(float(ctx["started_at"])*60000.0)
+	if started<int(row["open_ms"]) or started>=int(row["close_ms"]):return false
 	if ctx.get("tournament")!={"epoch":c["id"],"match_id":row["id"]} or ctx.get("kind")!=kind or ctx.get("guild_id")!=row["guild_ids"][0] or ctx.get("enemy_guild_id")!=row["guild_ids"][1]:return false
 	var size:int=MODES[kind]
 	if not _valid_roster(ctx.get("left_ids"),size,actor_ids) or not _valid_roster(ctx.get("right_ids"),size,actor_ids):return false
 	if not ctx.get("actor_id") in ctx["left_ids"] or ctx.get("participants")!=ctx["left_ids"]:return false
 	for aid in ctx["left_ids"]:
-		if aid in ctx["right_ids"] or not consented(row,row["guild_ids"][0],aid):return false
+		if aid in ctx["right_ids"] or not consented(row,row["guild_ids"][0],aid) or int(row["rsvp"][row["guild_ids"][0]][aid]["at_ms"])>started:return false
 	for aid in ctx["right_ids"]:
-		if not consented(row,row["guild_ids"][1],aid):return false
+		if not consented(row,row["guild_ids"][1],aid) or int(row["rsvp"][row["guild_ids"][1]][aid]["at_ms"])>started:return false
 	return true
 
 static func _valid_match(row:Variant,expected:Dictionary,c:Dictionary,kind:String,actor_ids:Dictionary,activity:Dictionary,clock:int,seen_jobs:Dictionary)->bool:
@@ -188,6 +191,7 @@ static func _valid_match(row:Variant,expected:Dictionary,c:Dictionary,kind:Strin
 		for aid in row["rsvp"][gid]:
 			var reply:Variant=row["rsvp"][gid][aid]
 			if not actor_ids.has(aid) or not reply is Dictionary or not reply.get("yes") is bool or not reply.get("at_ms") is int or int(reply["at_ms"])<int(c["start_ms"]) or int(reply["at_ms"])>=int(row["close_ms"]) or int(reply["at_ms"])>clock:return false
+	if row["status"]=="void" and expected["status"]=="waiting" and clock<int(row["close_ms"]):return false
 	if row["status"] in ["waiting","void"]:
 		return row["job_id"]=="" and row["context"].is_empty() and row["result"].is_empty() and row["winner"]==""
 	if row["job_id"].is_empty() or seen_jobs.has(row["job_id"]) or not _valid_context(row,c,kind,actor_ids):return false
@@ -200,6 +204,14 @@ static func _valid_match(row:Variant,expected:Dictionary,c:Dictionary,kind:Strin
 	if not e.get("digest") is String or str(e["digest"]).length()!=64 or not e.get("context_digest") is String or e["context_digest"]!=Worker.digest(row["context"]):return false
 	if not e.get("end_ms") is int or e["end_ms"]<row["open_ms"] or e["end_ms"]>clock or e["end_ms"]>int(activity.get("last_completed_ms",-1)) or not e.get("winner") is int or not e["winner"] in [0,1] or not e.get("forfeit") is bool:return false
 	if row["winner"]!=("" if e["forfeit"] else row["guild_ids"][e["winner"]]):return false
+	var canonical:Variant=e.get("combat_result")
+	if not canonical is Dictionary or not bool(canonical.get("ok",false)) or canonical.get("winner")!=e["winner"] or bool(canonical.get("forfeit",false))!=e["forfeit"] or Worker.digest(canonical)!=e["digest"]:return false
+	var left:Array=[];var right:Array=[]
+	if not canonical.get("initial_units") is Array:return false
+	for unit in canonical["initial_units"]:
+		if not unit is Dictionary or not unit.get("side") in [0,1] or not unit.get("id") is String:return false
+		(left if unit["side"]==0 else right).append(unit["id"])
+	if left!=row["context"]["left_ids"] or right!=row["context"]["right_ids"]:return false
 	for receipt in activity.get("receipts",[]):
 		if receipt["id"]==e["id"]:
 			return receipt["kind"]==kind and receipt["seq"]==e["seq"] and receipt["end_ms"]==e["end_ms"] and receipt["digest"]==e["digest"]
@@ -211,10 +223,11 @@ static func _valid_match(row:Variant,expected:Dictionary,c:Dictionary,kind:Strin
 static func validate_loaded(state:Variant,actor_ids:Dictionary,activity:Dictionary,clock:int)->bool:
 	if not state is Dictionary or not Worker.plain(state) or state.get("version")!=VERSION or not state.get("cycles") is Array or state["cycles"].size()>LIMIT+1:return false
 	var prev_end:int=-1
+	var prev_index:int=-1
 	var seen_jobs:Dictionary={}
 	for c in state["cycles"]:
-		if not c is Dictionary or not c.get("index") is int or not c.get("start_ms") is int or not c.get("end_ms") is int or c["id"]!=epoch(c["index"],c["start_ms"]) or c["start_ms"]<prev_end or c["start_ms"]>clock or c["end_ms"]!=c["start_ms"]+DAYS*DAY_MS or not c.get("modes") is Dictionary or c["modes"].size()!=MODES.size():return false
-		prev_end=c["end_ms"]
+		if not c is Dictionary or not c.get("index") is int or not c.get("start_ms") is int or not c.get("end_ms") is int or c.get("id")!=epoch(c["index"],c["start_ms"]) or c["index"]<=prev_index or c["start_ms"]<0 or c["start_ms"]<prev_end or c["start_ms"]>clock or c["end_ms"]!=c["start_ms"]+DAYS*DAY_MS or not c.get("modes") is Dictionary or c["modes"].size()!=MODES.size():return false
+		prev_end=c["end_ms"];prev_index=c["index"]
 		for kind in MODES:
 			var b:Variant=c["modes"].get(kind)
 			if not b is Dictionary or not b.get("entries") is Dictionary or b["entries"].size()>MAX_ENTRIES or not b.get("closed") is bool or not b.get("seeded") is Array or not b.get("rounds") is Array or not b.get("champion") is String:return false
@@ -223,7 +236,7 @@ static func validate_loaded(state:Variant,actor_ids:Dictionary,activity:Dictiona
 			if not b["closed"]:
 				if not b["seeded"].is_empty() or not b["rounds"].is_empty() or b["champion"]!="":return false
 				continue
-			if clock<registration_end(c) or b["seeded"]!=_seeds(b):return false
+			if clock<registration_end(c) or b["seeded"]!=_seeds(b) or (not b["seeded"].is_empty() and b["rounds"].is_empty()):return false
 			var rebuilt:Dictionary={"seeded":b["seeded"],"rounds":[]}
 			if b["rounds"].size()>5:return false
 			for rows in b["rounds"]:
@@ -240,4 +253,18 @@ static func validate_loaded(state:Variant,actor_ids:Dictionary,activity:Dictiona
 			if b["champion"]!=champion:return false
 	for id in activity.get("jobs",{}):
 		if activity["jobs"][id].get("context",{}).has("tournament") and not seen_jobs.has(id):return false
+	return true
+
+static func valid_calendar(state:Dictionary,season:Dictionary,clock:int)->bool:
+	# Tournament cycles may be absent until the next canonical service minute.
+	# Every present active epoch must agree with the actual personal-season
+	# ledger; old cycles stay separate and may only retain their own receipts.
+	var current_start:int=roundi(float(season.get("start",0.0))*60000.0)
+	var current_index:int=int(season.get("index",0))
+	for c in state["cycles"]:
+		if c["index"]>current_index or c["start_ms"]>current_start:return false
+		if c["index"]==current_index:
+			if season.get("calendar_epoch")!="season30" or c["start_ms"]!=current_start or c["end_ms"]!=roundi(float(season.get("end",0.0))*60000.0):return false
+		elif c["end_ms"]>current_start:return false
+		if c["start_ms"]>clock:return false
 	return true

@@ -43,6 +43,7 @@ var native_windup_markers:int=0
 var mirror_proofs:int=0
 var ranged_miss_proofs:int=0
 var _qa_images:Dictionary={}
+var _qa_support_contours:Dictionary={}
 var native_impact_count:int=0
 var video_start:int=0
 func _initialize()->void:_run.call_deferred()
@@ -129,20 +130,40 @@ func support_delta(view:BattleView,actor:int,raw:Dictionary)->float:
 	var im:Image=qa_image(sprite.texture)
 	if im==null:return INF
 	var used:Rect2i=im.get_used_rect();var left:int=used.position.x;var right:int=used.end.x
-	var top:int=maxi(used.position.y,used.end.y-maxi(6,roundi(used.size.y*.08)));var bottom:int=used.end.y
-	var layout:Dictionary=Art.hero_render_layout(data,int(sprite.get_meta("pose_size",290)),int(data.get("avatar",0)),str(sprite.get_meta("visual_pose","idle"))) if not bool(data.get("is_enemy",false)) else {}
+	# Full actual lower opaque contour by column, not arbitrary bottom 8%
+	# of alpha>0 bounding box. Existing guard art has >11% translucent
+	# fringe below actual opaque sole. Still independent actual pixels and
+	# the unchanged alpha cutoff .44 / absolute 7px floor tolerance.
+	var top:int=used.position.y;var bottom:int=used.end.y
+	var pose:String=str(sprite.get_meta("visual_pose","idle"))
+	var layout:Dictionary=Art.hero_render_layout(data,int(sprite.get_meta("pose_size",290)),int(data.get("avatar",0)),pose) if not bool(data.get("is_enemy",false)) else {}
 	if not layout.is_empty() and Vector2(layout.get("canvas_size",Vector2i.ZERO))==sprite.texture.get_size():
 		var h:float=float(layout.visible_body_h);var x:float=float(layout.body_x_canvas);var y:float=float(layout.feet_y)
 		left=maxi(left,floori(x-h*.58));right=mini(right,ceili(x+h*.58));top=maxi(used.position.y,floori(y-h*.11));bottom=mini(used.end.y,ceili(y+maxf(4.0,h*.028))+1)
-	var lowest:float=-INF
-	for y in range(top,bottom):
+	var key:String="%d:%s:%d:%d:%d:%d"%[sprite.texture.get_instance_id(),pose,left,right,top,bottom]
+	var points:PackedVector2Array=PackedVector2Array()
+	if _qa_support_contours.has(key):points=_qa_support_contours[key]
+	else:
 		for x in range(left,right):
-			if im.get_pixel(x,y).a<.44:continue
-			var local:=Vector2(x+.5,y+.5)-sprite.texture.get_size()*.5
-			if sprite.flip_h:local.x=-local.x
-			if sprite.flip_v:local.y=-local.y
-			lowest=maxf(lowest,view.stage.to_local(sprite.to_global(local)).y)
+			for y in range(bottom-1,top-1,-1):
+				if im.get_pixel(x,y).a<.44:continue
+				points.append(Vector2(x+.5,y+.5));break # actual lowest opaque sample in this column
+		if _qa_support_contours.size()>=16:_qa_support_contours.erase(_qa_support_contours.keys()[0])
+		_qa_support_contours[key]=points
+	var lowest:float=-INF
+	for point in points:
+		var local:Vector2=point-sprite.texture.get_size()*.5
+		if sprite.flip_h:local.x=-local.x
+		if sprite.flip_v:local.y=-local.y
+		lowest=maxf(lowest,view.stage.to_local(sprite.to_global(local)).y)
 	return absf(lowest-358.0) if is_finite(lowest) else INF
+func check_support(view:BattleView,raw:Dictionary,label:String)->void:
+	# Evaluate BOTH sides independent of the result; log actual deltas, no
+	# hidden infinity/short-circuit and no threshold relaxation.
+	var a:float=support_delta(view,0,raw);var b:float=support_delta(view,1,raw)
+	print("GROUNDED_ACTUAL_SUPPORT ",label," actor0_delta_px=",a," actor1_delta_px=",b," floor=358 threshold=7 alpha=.44")
+	check(a<=7.0 and b<=7.0,"actual projected opaque support pixels on floor "+label)
+
 func check_miss(view:BattleView,clip:Dictionary,ranged:bool)->void:
 	var target:Sprite2D=view._prototype_sprite(int(clip.cue.target))
 	check(not clip.cue.contact and clip.cue.damage==0 and clip.cue.label=="ПРОМАХ","actual miss no hit or HP damage")
@@ -217,7 +238,7 @@ func replay_class(shell:Control,raw:Dictionary,cls:String,rate:float)->void:
 			if arrows.size()==1:
 				check(int(arrows[0].get_meta("solo_arrow_event"))==i and Vector2(arrows[0].get_meta("solo_arrow_from")).distance_to(Vector2(clip.a))<.05 and Vector2(arrows[0].get_meta("solo_arrow_to")).distance_to(Vector2(clip.b))<.05 and arrows[0].position.distance_to(Vector2(clip.a))<.05,"actual shaft and pigment share exact endpoints "+skill)
 		if rate==1.0:
-			check(support_delta(view,0,raw)<=7.0 and support_delta(view,1,raw)<=7.0,"actual projected opaque support pixels on floor during release "+skill)
+			check_support(view,raw,"during release "+skill)
 			native_windup_markers+=1
 			print("GROUNDED_ALL15_WINDUP_MARKER ",cls," skill=",skill," event=",i," time_ms=",Time.get_ticks_msec()-video_start," origin_alpha=",origin_alpha(view,clip,raw)," span=",clip.span)
 		state.windups[skill]=true
@@ -246,7 +267,7 @@ func replay_class(shell:Control,raw:Dictionary,cls:String,rate:float)->void:
 			check(cue_clip(view,i,"windup").is_empty(),"actual matching stale windup removed "+skill)
 			check(float(c.get("visual_contact_alpha",0.0))>=.44 and alpha_at(view,view._prototype_sprite(int(c.target)),view._prototype_sprite(int(c.target)).texture,clip.b)>=.44,"actual independently sampled opaque target contour "+skill)
 			check(origin_alpha(view,clip,raw)>=.44,"actual independently sampled release/weapon/body origin at impact "+skill)
-			if rate==1.0:check(support_delta(view,0,raw)<=7.0 and support_delta(view,1,raw)<=7.0,"actual projected opaque support pixels at contact "+skill)
+			if rate==1.0:check_support(view,raw,"at contact "+skill)
 			if cls=="mage":check(float(c.get("visual_release_alpha",0.0))>=.44,"actual forward arm-height alpha release "+skill)
 			if not str(c.style) in Painterly.RANGED:check(Vector2(clip.a).distance_to(Vector2(clip.b))<=60.0,"actual grounded physical contact range "+skill)
 			if cls in ["archer","berserker"]:check(str(view._prototype_sprite(0).get_meta("visual_pose","idle"))=="attack","actual approved attack pose at contact "+skill)

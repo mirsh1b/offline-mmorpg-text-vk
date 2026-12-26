@@ -279,6 +279,7 @@ func _run()->void:
 					check(int(state.count)>=event_index+1,cls+" impact after visible canonical prefix")
 					check(cue_clip(view,event_index,"windup").is_empty(),cls+" matched windup retired")
 					if cls!="mage":check(Vector2(c.a).distance_to(Vector2(c.b))<=60.0,cls+" actual weapon/body front approaches target in physical contact range")
+					if cls=="berserker":check(float(c.cue.get("visual_contact_alpha",0.0))>=.44,"cleave impact lies on measured target alpha contour")
 					check(is_equal_approx(view.fighters[0].position.y,358.0),cls+" real grounded impact")
 					print("PAINTERLY_ANCHOR ",cls," from=",c.a," to=",c.b," actual_body=",view.fighters[0].position," phase=impact")
 				check(view._ability_layer.clips.size()<=24,cls+" transient clip cap")
@@ -294,6 +295,6 @@ func _run()->void:
 		view.queue_free();await process_frame
 	if headless_only:await _extra_headless_checks(shell)
 	check(game.rng.state==initial_rng,"extended prototype presentation keeps Game RNG unchanged")
-	check(Painterly._stamps.size()==4 and Painterly._anchors.size()<=96,"bounded texture and geometrical caches")
+	check(Painterly._stamps.size()==4 and Painterly._anchors.size()<=96 and Painterly._contact_images.size()<=8,"bounded texture, geometry and actual contour caches")
 	print("NATIVE_PAINTERLY_SHOWCASE ","PASS" if failures==0 else "FAIL"," checks=",checks," failures=",failures," styles=3 elapsed_ms=",Time.get_ticks_msec()-video_start," renderer=",DisplayServer.get_name()," git=",source_sha," save_enabled=",game.save_enabled)
 	quit(0 if failures==0 else 1)

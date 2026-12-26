@@ -9,6 +9,7 @@ const STYLES=["shield_bash","fire_wave","cleave"]
 const TEX_SIZE=96
 static var _stamps:Dictionary={}
 static var _anchors:Dictionary={}
+static var _contact_images:Dictionary={}
 
 static func enabled(cue:Dictionary)->bool:
 	return bool(cue.get("painterly",false)) and str(cue.get("style","")) in STYLES
@@ -143,6 +144,48 @@ static func foot_offset(sprite:Sprite2D,actor:Dictionary,size:int,pose:String)->
 	if sprite.flip_h:local.x=-local.x
 	if sprite.flip_v:local.y=-local.y
 	return local
+
+# Actual opaque front contour nearest the requested blade-height, using the
+# same normalized texture and mirror transform as the visible opponent.
+# Limit the scan to a short row band; store at most eight real raster copies.
+static func silhouette_contact(stage:Node2D,sprite:Sprite2D,desired:Vector2,facing:float)->Dictionary:
+	if not is_instance_valid(stage) or not is_instance_valid(sprite) or sprite.texture==null:return {"point":desired,"alpha":0.0}
+	var tex:Texture2D=sprite.texture
+	var key:int=tex.get_instance_id()
+	var entry:Dictionary
+	if _contact_images.has(key):entry=_contact_images[key]
+	else:
+		var raster:Image=tex.get_image()
+		if raster==null or raster.is_empty():return {"point":desired,"alpha":0.0}
+		if raster.is_compressed():raster.decompress()
+		var bounds:Rect2i=raster.get_used_rect()
+		if not bounds.has_area():return {"point":desired,"alpha":0.0}
+		entry={"image":raster,"used":bounds}
+		if _contact_images.size()>=8:_contact_images.erase(_contact_images.keys()[0])
+		_contact_images[key]=entry
+	var im:Image=entry.image;var used:Rect2i=entry.used
+	var requested:Vector2=sprite.to_local(stage.to_global(desired))
+	if sprite.flip_h:requested.x=-requested.x
+	if sprite.flip_v:requested.y=-requested.y
+	requested+=tex.get_size()*.5
+	var row:int=clampi(roundi(requested.y),used.position.y,used.end.y-1)
+	var scan_right:bool=(facing>0.0)==sprite.flip_h
+	var x_start:int=used.end.x-1 if scan_right else used.position.x
+	var x_end:int=used.position.x-1 if scan_right else used.end.x
+	var step:int=-1 if scan_right else 1
+	var best:Vector2=desired;var best_alpha:float=0.0;var best_score:float=INF
+	for y in range(maxi(used.position.y,row-22),mini(used.end.y,row+23)):
+		for x in range(x_start,x_end,step):
+			var a:float=im.get_pixel(x,y).a
+			if a<.44:continue
+			var local:Vector2=Vector2(x+.5,y+.5)-tex.get_size()*.5
+			if sprite.flip_h:local.x=-local.x
+			if sprite.flip_v:local.y=-local.y
+			var candidate:Vector2=stage.to_local(sprite.to_global(local))
+			var score:float=2.6*absf(candidate.y-desired.y)+.22*absf(candidate.x-desired.x)
+			if score<best_score:best_score=score;best=candidate;best_alpha=a
+			break # first genuinely opaque pixel on the actor-facing row
+	return {"point":best,"alpha":best_alpha}
 
 static func torso_point(stage:Node2D,sprite:Sprite2D,actor:Dictionary,size:int,pose:String,forward:float,fallback:Vector2)->Vector2:
 	if not is_instance_valid(sprite) or not is_instance_valid(stage) or sprite.texture==null:return fallback

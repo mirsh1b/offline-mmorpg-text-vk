@@ -508,6 +508,8 @@ func _prototype_contact(target:int,cue:Dictionary)->Vector2:
 		var height:float=float(size)*absf(sprite.scale.y)
 		var blade:Vector2=_prototype_origin(int(cue.actor),cue)
 		contact.y=clampf(blade.y,foot.y-height*.67,foot.y-maxf(5.0,height*.04))
+		var contour:Dictionary=Painterly.silhouette_contact(stage,sprite,contact,facing)
+		contact=contour.point;cue["visual_contact_alpha"]=float(contour.alpha)
 	return contact
 
 func _ability_emit(cue:Dictionary,phase:String)->void:

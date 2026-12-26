@@ -53,7 +53,11 @@ func _latest_summary(guild:Dictionary)->Dictionary:
 		if float(battle.get("time",0.0))>=at:at=float(battle.get("time",0.0));latest=battle["tactic_command"]
 	return latest
 
+func _clock_ready()->bool:
+	return str(ui.game.activity_status().get("clock_error","")).is_empty()
+
 func mount_role(parent:Control,actor:Dictionary,available:bool)->void:
+	available=available and _clock_ready()
 	var guild:Dictionary=Guild.guild_of(ui.game,actor)
 	var state:Dictionary=Guild.tactics_status(ui.game,actor)
 	var active:Dictionary=state.get("active",{});var offer:Dictionary=state.get("offer",{});var last:Dictionary=state.get("last",{})
@@ -172,7 +176,8 @@ func show_candidates(actor:Dictionary)->void:
 		button.toggle_mode=true;button.button_group=buttons;button.size_flags_horizontal=Control.SIZE_EXPAND_FILL;button.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;button.tooltip_text=title;button.set_meta("tactics_candidate_id",id);button.add_theme_font_size_override("font_size",18)
 	ui._text(body,"Предложение не является назначением: NPC может принять или отклонить его. Вы по-прежнему распоряжаетесь гильдией.",17,MUTED,true)
 	ok.pressed.connect(func():
-		if _role_snapshot(ui._actor())!=expected:
+		if not _clock_ready():ui._show_notice("Игровые часы остановлены из-за ошибки. Дождитесь восстановления.")
+		elif _role_snapshot(ui._actor())!=expected:
 			ui._show_notice("Назначение или состав полномочий изменились. Откройте список заново.")
 		elif not str(selected["id"]).is_empty():ui._action("guild_tactics_offer",[selected["id"]])
 		overlay.queue_free()
@@ -187,7 +192,8 @@ func confirm_revoke()->void:
 	if not offered_id.is_empty():ui._text(modal["body"],"Ожидающее предложение: "+str(ui._find_actor(offered_id).get("nick",offered_id)),18,TEAL,true)
 	ui._text(modal["body"],"Уже забронированный план останется неизменным. Отзыв действует только для будущих боёв.",18,TEAL,true)
 	modal["ok"].pressed.connect(func():
-		if _role_snapshot(ui._actor())!=expected:ui._show_notice("Назначение изменилось. Откройте отзыв заново.")
+		if not _clock_ready():ui._show_notice("Игровые часы остановлены из-за ошибки.")
+		elif _role_snapshot(ui._actor())!=expected:ui._show_notice("Назначение изменилось. Откройте отзыв заново.")
 		else:ui._action("guild_tactics_revoke")
 		modal["overlay"].queue_free()
 	)
@@ -226,6 +232,7 @@ func show_portfolio(actor:Dictionary)->void:
 	_trap_focus(modal["overlay"])
 
 func show_plan(kind:String,target:Variant,members:Array,manual:bool)->void:
+	if not _clock_ready():ui._show_notice("Игровые часы остановлены из-за ошибки.");return
 	var preview:Dictionary=ui.game.guild_tactics_preview(kind,target,members,manual)
 	if not preview.get("ok",false):ui._show_notice(str(preview.get("error","План недоступен.")));return
 	var plan:Dictionary=preview["plan"]
@@ -245,5 +252,9 @@ func show_plan(kind:String,target:Variant,members:Array,manual:bool)->void:
 		var state:String="Ваш ручной ход" if id=="player" and manual else ("Ваше подтверждение" if id=="player" else ("Командир согласен" if id==plan["issuer_id"] else ("Согласен" if plan["consents"][id] else "Отказ · обычный авто")))
 		var caption=ui._text(row,state,17,TEAL if plan["consents"][id] else MUTED);caption.custom_minimum_size.x=270;caption.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT;caption.vertical_alignment=VERTICAL_ALIGNMENT_CENTER;caption.clip_text=true;caption.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;caption.tooltip_text=state;caption.set_meta("tactics_consent_status",id)
 	ui._text(body,"Изменение состава, цели или подготовки требует нового плана. Отказавшийся продолжает обычные действия.",15,MUTED,true).tooltip_text="Печать плана: "+str(plan["seal"])
-	modal["ok"].pressed.connect(func():ui._action("guild_tactics_book",[kind,target,members,manual,plan["seal"]],false);modal["overlay"].queue_free())
+	modal["ok"].pressed.connect(func():
+		if _clock_ready():ui._action("guild_tactics_book",[kind,target,members,manual,plan["seal"]],false)
+		else:ui._show_notice("Игровые часы остановлены из-за ошибки.")
+		modal["overlay"].queue_free()
+	)
 	_trap_focus(modal["overlay"])

@@ -4,6 +4,7 @@ extends SceneTree
 const Security = preload("res://updater/update_security.gd")
 const Storage = preload("res://updater/update_storage.gd")
 const Transport = preload("res://updater/update_http.gd")
+const Processes = preload("res://updater/update_process.gd")
 const BASE_GAME := {"version":"0.2.0-beta.1","size_bytes":177410808,"sha256":"698cd50388bb0a5a6a98f30d27da0fe565027dd51341e65c74be2d78e9a63c84"}
 const BASE_LAUNCHER := {"version":"1.0.0-beta.1","size_bytes":106633424,"sha256":"9c14c017b47ba137fbe5d5ee3756db711f5292120fee263ab1dc9f330f0c1b82"}
 const BASE_TAG := "beta-v0.2.0-beta.1-launcher-v1.0.0-beta.1"
@@ -90,27 +91,77 @@ func _fetch_baseline_launcher(spec: Dictionary)->bool:
 	if not _require(DirAccess.rename_absolute(Storage.stage_path(portable,"launcher"),Storage.live_path(portable,"launcher"))==OK,"place verified launcher fixture"):return false
 	return _require(Storage.adopt_verified(portable,"launcher",spec)["ok"],"adopt exact launcher fixture")
 
+func _seed_immutable()->void:
+	# Recovery after a QA scratch loss. No fabricated old manifest, same-version
+	# replacement, network override, or executable execution. The original
+	# published tag's two exact assets are retrieved through production TLS.
+	if not _require(Storage.setup(portable)["ok"],"immutable seed setup"):return
+	if not _require(Storage.acquire_lock(portable,OS.get_process_id())["ok"],"immutable seed lock"):return
+	var runner:=Node.new();root.add_child(runner)
+	var specs:Dictionary={"game":BASE_GAME.duplicate(),"launcher":BASE_LAUNCHER.duplicate()}
+	var succeeded:bool=Storage.write_json(portable,"channel.json",{"channel":"beta"})
+	if succeeded:
+		for kind in ["game","launcher"]:
+			var spec:Dictionary=specs[kind]
+			spec["url"]=RELEASE_PREFIX+BASE_TAG+"/"+Security.fixed_name(kind)
+			var guard:Dictionary=Processes.game_state(-1,-1)
+			if not guard.get("known",false) or guard.get("running",true) or not Storage.prepare_stage(portable,kind)["ok"]:
+				succeeded=false;break
+			last_progress=0
+			var fetched:Dictionary=await Transport.transfer(runner,spec["url"],kind,portable,int(spec["size_bytes"]),_never_cancel,_asset_progress)
+			guard=Processes.game_state(-1,-1)
+			if not fetched.get("ok",false) or not guard.get("known",false) or guard.get("running",true) or not Storage.verify_stage(portable,kind,spec)["ok"]:
+				Storage.discard_stage(portable,kind);succeeded=false;break
+			var placed:Dictionary=Storage.begin_swap(portable,kind,spec)
+			if not placed["ok"] or not Storage.finalize(portable,kind)["ok"]:
+				succeeded=false;break
+			print("IMMUTABLE_BASELINE_ASSET ",kind," ",JSON.stringify(spec))
+	runner.queue_free()
+	Storage.release_lock(portable,OS.get_process_id())
+	if not _require(succeeded and _fixture_clear() and not DirAccess.dir_exists_absolute(Storage.update_dir(portable).path_join(Storage.LOCK_NAME)),"immutable seed complete/clean"):return
+	if not _require(_same_spec(BASE_GAME,Storage.verified_install(portable,"game")) and _same_spec(BASE_LAUNCHER,Storage.verified_install(portable,"launcher")) and _pck_footer(Storage.live_path(portable,"game")) and _pck_footer(Storage.live_path(portable,"launcher")),"immutable seed exact official EXEs"): return
+	evidence["scope"]="Restored isolated beta1 fixture from exact immutable official release assets, not a live beta1 pointer or Windows run."
+	evidence["baseline_origin"]="immutable-tag-restored"
+	evidence["public_game"]=specs["game"];evidence["public_launcher"]=specs["launcher"]
+	evidence["after_game"]=Storage.verified_install(portable,"game");evidence["after_launcher"]=Storage.verified_install(portable,"launcher")
+	evidence["channel_marker"]="beta";evidence["game_pe_x64_pck"]=true;evidence["launcher_pe_x64_pck"]=true
+	evidence["no_stage_transaction_backup_helper_lock"]=true;evidence["pass"]=true
+	_write_proof()
+	print("IMMUTABLE_BASELINE_PASS ",JSON.stringify(evidence))
+	quit()
+
 func _run()->void:
 	# Source/editor execution only; impossible to activate from the exported launcher.
 	if not _require(OS.has_feature("editor") and OS.get_name()=="Linux","Linux Godot editor/source QA only"):return
 	var args := OS.get_cmdline_user_args()
-	if not _require(args.size()==1 and args[0] in ["beta1","beta2"],"explicit beta1/beta2 mode required"):return
-	expected_version = "0.2.0-beta.1" if args[0]=="beta1" else "0.2.0-beta.2"
+	if not _require(args.size()==1 and args[0] in ["beta1","beta2","seed-beta1"],"explicit beta1/beta2/seed-beta1 mode required"):return
+	expected_version = "0.2.0-beta.2" if args[0]=="beta2" else "0.2.0-beta.1"
 	var profile := OS.get_environment("XDG_DATA_HOME")
 	if not _require(Security.safe_root(profile) and FileAccess.file_exists(profile.path_join(MARKER)),"dedicated marked XDG_DATA_HOME is required"):return
 	var user_dir := OS.get_user_data_dir()
 	if not _require(user_dir.begins_with(profile+"/") and Security.safe_root(user_dir),"Godot user data outside isolated QA profile"):return
 	portable = user_dir.path_join(FIXTURE_NAME)
-	var baseline := args[0]=="beta1"
+	var baseline := args[0]!="beta2"
+	var seed := args[0]=="seed-beta1"
+	var previous_proof:Dictionary={}
 	if baseline:
 		if not _require(not DirAccess.dir_exists_absolute(portable) and DirAccess.make_dir_absolute(portable)==OK,"beta1 fixture must be new"):return
 	else:
 		if not _require(Security.safe_root(portable) and FileAccess.file_exists(portable.path_join("proof-0.2.0-beta.1.json")),"beta2 requires retained beta1 fixture"):return
 		if not _require(_same_spec(BASE_GAME,Storage.verified_install(portable,"game")) and _same_spec(BASE_LAUNCHER,Storage.verified_install(portable,"launcher")) and _fixture_clear(),"beta1 fixture not exact/clean"):return
+		var proof_data:Variant=JSON.parse_string(FileAccess.get_file_as_string(portable.path_join("proof-0.2.0-beta.1.json")))
+		if not _require(proof_data is Dictionary and proof_data.get("pass",false) and _same_spec(BASE_GAME,proof_data.get("after_game",{})) and _same_spec(BASE_LAUNCHER,proof_data.get("after_launcher",{})),"beta1 fixture proof missing or not exact"):return
+		previous_proof=proof_data
 	proof_enabled = true
 	evidence = {"scope":"Linux Godot source updater; actual official HTTPS + Storage swap; no native Windows UI/launch/self-update","expected_game":expected_version,"manifest_url":Security.BETA_MANIFEST_URL,"native_windows_tested":false,"actual_source_guard":"inherited Linux process guard; not native Windows global tasklist","before_game":Storage.verified_install(portable,"game"),"before_launcher":Storage.verified_install(portable,"launcher")}
 	timeout_timer = create_timer(360.0)
 	timeout_timer.timeout.connect(func():_require(false,"bounded QA timeout"))
+	if seed:
+		evidence["manifest_url"]=null
+		await _seed_immutable()
+		return
+	evidence["baseline_origin"]="public-pointer-install" if baseline else previous_proof.get("baseline_origin","public-pointer-install")
+	if not baseline:evidence["before_proof_sha256"]=FileAccess.get_sha256(portable.path_join("proof-0.2.0-beta.1.json"))
 	updater = SourceUpdater.new()
 	updater.fixture = portable
 	root.add_child(updater)

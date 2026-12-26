@@ -88,6 +88,11 @@ static func _ready(game,row:Dictionary,g:Dictionary,kind:String)->Array:
 
 static func _start(game,c:Dictionary,kind:String,row:Dictionary,left:Array,right:Array)->bool:
 	# Guild still validates roles, membership, cooldown, energy and lock state.
+	var now:int=Scheduler.now_ms(game)
+	if row.get("status")!="waiting" or now<int(row["open_ms"]) or now>=int(row["close_ms"]) or not Bracket.MODES.has(kind):return false
+	var left_g:=Guild.get_guild(game,str(row["guild_ids"][0]))
+	var right_g:=Guild.get_guild(game,str(row["guild_ids"][1]))
+	if left_g.is_empty() or right_g.is_empty() or left.is_empty() or right.is_empty() or left!=_ready(game,row,left_g,kind) or right!=_ready(game,row,right_g,kind):return false
 	var before:Dictionary=game.season_tournaments.duplicate(true)
 	var manager:Dictionary=game.get_actor(str(left[0]))
 	var params:Dictionary={"target_guild_id":row["guild_ids"][1],"member_ids":left,"tournament_enemy_ids":right,"tournament":{"epoch":c["id"],"match_id":row["id"]},"attend_human":"player" in left or "player" in right}
@@ -151,7 +156,7 @@ static func completion_evidence(game,packet:Dictionary)->Dictionary:
 	if row.is_empty() or row.get("status")!="running" or row.get("job_id")!=id or row.get("context")!=ctx or job.get("status")!="settling" or job.get("context")!=ctx or job.get("result")!=result or job.get("digest")!=Worker.digest(result) or packet.get("receipt")!=id or packet.get("ended_ms")!=job.get("end_ms") or Scheduler.now_ms(game)!=int(packet.get("ended_ms",-1)):return _bad("Резерв турнирного матча не подтверждён.")
 	var winner:Variant=result.get("winner")
 	if not winner is int or not winner in [0,1] or bool(result.get("won",false))!=(winner==0):return _bad("Результат турнира противоречив.")
-	return {"ok":true,"evidence":{"id":id,"kind":str(job["kind"]),"seq":int(job["seq"]),"end_ms":int(job["end_ms"]),"digest":job["digest"],"context_digest":Worker.digest(ctx),"winner":winner,"forfeit":bool(result.get("forfeit",false))}}
+	return {"ok":true,"evidence":{"id":id,"kind":str(job["kind"]),"seq":int(job["seq"]),"end_ms":int(job["end_ms"]),"digest":job["digest"],"context_digest":Worker.digest(ctx),"winner":winner,"forfeit":bool(result.get("forfeit",false)),"combat_result":result.duplicate(true)}}
 
 static func record(game,ctx:Dictionary,evidence:Dictionary)->void:
 	if evidence.is_empty():return

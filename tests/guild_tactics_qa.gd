@@ -88,6 +88,18 @@ func _run()->void:
 	var preview:Dictionary=Guild.tactics_preview(g,g.player,"guild_raid",params,false)
 	check(preview.get("ok",false),"actual raid command preview "+str(preview.get("error","")))
 	if preview.get("ok",false):
+		# Deliberately injected clock failure in test fixture. Real otherwise
+		# valid Game role endpoints must reject without changing authority,
+		# consent, energy or any canonical reservation.
+		var role_before:Dictionary=guild.duplicate(true);var jobs_before:Dictionary=g.activity_data.duplicate(true)
+		var hero_before:Dictionary=g.player.duplicate(true)
+		g._activity_clock_error="QA forced clock failure"
+		check(not g.guild_tactics_offer(str(g.npcs[1]["id"])).get("ok",false),"clock error blocks valid new role offer")
+		check(not g.guild_tactics_revoke().get("ok",false),"clock error blocks valid role revoke")
+		check(not g.guild_tactics_preview("guild_raid",0,members,false).get("ok",false),"clock error blocks valid plan preview")
+		check(not g.guild_tactics_book("guild_raid",0,members,false,preview["plan"]["seal"]).get("ok",false),"clock error blocks valid quote booking")
+		check(guild==role_before and g.activity_data==jobs_before and g.player==hero_before,"clock-error role endpoints exact no mutation")
+		g._activity_clock_error=""
 		params["tactic_seal"]=preview["plan"]["seal"]
 		var job:Dictionary=Guild.start_scheduled(g,g.player,"guild_raid",params,false)
 		check(job.get("ok",false),"canonical reservation "+str(job.get("error","")))

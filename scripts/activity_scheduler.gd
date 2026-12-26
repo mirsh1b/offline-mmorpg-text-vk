@@ -746,10 +746,15 @@ static func validate_loaded(value:Variant,actor_ids:Dictionary,manual:Dictionary
 	# validator never touches actors, timers, rewards, RNG, or the save itself.
 	if not value is Dictionary:return false
 	if not manual.is_empty():
-		if not manual.get("context") is Dictionary or not manual.get("session") is Dictionary:return false
+		if not manual.get("context") is Dictionary:return false
 		if manual.has("activity_job_id"):
-			if Tactics.has_tournament_metadata(manual["context"]) or Tactics.has_tournament_metadata(manual["session"]):return false
-		elif not Tactics.valid_legacy_manual(manual["context"],manual["session"]):return false
+			if not manual.get("session") is Dictionary or Tactics.has_tournament_metadata(manual["context"]) or Tactics.has_tournament_metadata(manual["session"]):return false
+		else:
+			# Keep the historical low-level context-only preflight valid.
+			# Game's actual save loader separately requires a genuine session.
+			# Any supplied session is typed and cannot add mode provenance.
+			var legacy_session:Variant=manual.get("session",{})
+			if not legacy_session is Dictionary or not Tactics.valid_legacy_manual(manual["context"],legacy_session):return false
 	if value.is_empty():return not manual.has("activity_job_id")
 	if not Worker.plain(value):return false
 	var data:Dictionary=value

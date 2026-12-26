@@ -46,7 +46,9 @@ func press(b:BaseButton,title:String)->bool:
 	var receipt:Array=[0]
 	b.pressed.connect(func():receipt[0]+=1,CONNECT_ONE_SHOT)
 	var viewport:Viewport=b.get_viewport()
-	var pos:Vector2=b.get_global_rect().get_center()
+	var rect:Rect2=b.get_global_rect()
+	var pos:Vector2=rect.get_center()
+	if viewport==root and not check(Rect2(Vector2.ZERO,ui.size).encloses(rect),"actual button fully within logical viewport "+title,rect):return false
 	var movement:=InputEventMouseMotion.new();movement.position=pos;movement.global_position=pos
 	viewport.push_input(movement,true);await frames(1)
 	for down in [true,false]:
@@ -103,8 +105,9 @@ func scenario(gid:String,ids:Array,commander:String)->void:
 	if not check(card!=null,"real compact commander card"):return
 	await capture("01_role_empty")
 	if not await press(meta(card,"tactics_role_offer"),"open real candidates"):return
-	var dialog:Window=meta(ui,"tactics_candidate_dialog")
-	if not check(dialog!=null and dialog.visible,"real candidate dialog"):return
+	var dialog:Control=meta(ui,"tactics_candidate_dialog")
+	if not check(dialog!=null and dialog.is_visible_in_tree(),"real bounded candidate overlay"):return
+	check(Rect2(Vector2.ZERO,ui.size).encloses(meta(dialog,"tactics_modal_panel").get_global_rect()),"candidate modal fully visible in root viewport")
 	await press(meta(dialog,"tactics_candidate_id",commander),"select exact real candidate")
 	await capture("02_candidates")
 	if not await press(meta(dialog,"tactics_offer_confirm"),"actual offer confirm"):return
@@ -119,10 +122,10 @@ func scenario(gid:String,ids:Array,commander:String)->void:
 	card=meta(ui.center,"tactics_role_card")
 	await capture("03_appointed")
 	if not await press(meta(card,"tactics_role_portfolio"),"actual current commander portfolio"):return
-	var portfolio:Window=meta(ui,"tactics_portfolio_dialog")
-	if not check(portfolio!=null and portfolio.visible,"real progress portfolio dialog"):return
+	var portfolio:Control=meta(ui,"tactics_portfolio_dialog")
+	if not check(portfolio!=null and portfolio.is_visible_in_tree(),"real progress portfolio overlay"):return
 	await capture("04_portfolio")
-	await press(portfolio.get_ok_button(),"close actual portfolio")
+	await press(meta(portfolio,"tactics_modal_close"),"close actual portfolio")
 	# Voluntary exact prepared battle via the production raid UI.
 	for id in ["player"]+ids:ready(str(id))
 	guild=Guild.get_guild(game,gid);guild["next_raid_at"]=game.time_min
@@ -132,8 +135,9 @@ func scenario(gid:String,ids:Array,commander:String)->void:
 	if not await press(meta(ui.center,"tactics_delegation_toggle"),"explicit delegate switch"):return
 	var dispatch:BaseButton=meta(ui.center,"tactics_plan_dispatch","guild_raid")
 	if not await press(dispatch,"request exact real plan"):return
-	var plan_dialog:Window=meta(ui,"tactics_plan_dialog")
-	if not check(plan_dialog!=null and plan_dialog.visible,"actual consent modal"):return
+	var plan_dialog:Control=meta(ui,"tactics_plan_dialog")
+	if not check(plan_dialog!=null and plan_dialog.is_visible_in_tree(),"actual consent overlay"):return
+	check(Rect2(Vector2.ZERO,ui.size).encloses(meta(plan_dialog,"tactics_modal_panel").get_global_rect()),"consent modal fully visible in root viewport")
 	check(meta(plan_dialog,"tactics_consent_actor",commander)!=null,"commander is actual prepared participant")
 	for id in ["player"]+ids:check(meta(plan_dialog,"tactics_consent_actor",id)!=null,"real consent roster "+str(id))
 	await capture("05_consents")
@@ -158,11 +162,11 @@ func scenario(gid:String,ids:Array,commander:String)->void:
 	if not check(portfolio!=null,"postbattle portfolio exists"):return
 	if int(summary.get("xp",0))>0:check(meta(portfolio,"tactics_receipt_id",job_id)!=null,"actual positive receipt displayed")
 	await capture("07_actual_portfolio")
-	await press(portfolio.get_ok_button(),"close postbattle portfolio")
+	await press(meta(portfolio,"tactics_modal_close"),"close postbattle portfolio")
 	card=meta(ui.center,"tactics_role_card")
 	if not await press(meta(card,"tactics_role_revoke"),"revoke opens explicit confirmation"):return
-	var revoke:Window=meta(ui,"tactics_revoke_dialog")
-	if not check(revoke!=null and revoke.visible,"explicit future-only revoke dialog"):return
+	var revoke:Control=meta(ui,"tactics_revoke_dialog")
+	if not check(revoke!=null and revoke.is_visible_in_tree(),"explicit future-only revoke overlay"):return
 	await capture("08_revoke")
 	check(Role_active(guild)==commander,"no action until actual confirm")
 	if not await press(meta(revoke,"tactics_revoke_confirm"),"actual confirmed revoke"):return
@@ -176,7 +180,7 @@ func scenario(gid:String,ids:Array,commander:String)->void:
 	check(progress_card!=null,"visible separate own tactical XP card")
 	if progress_card!=null and await press(meta(progress_card,"tactics_portfolio_open"),"actual own tactical portfolio"):
 		portfolio=meta(ui,"tactics_portfolio_dialog");await capture("10_hero_portfolio")
-		if portfolio!=null:await press(portfolio.get_ok_button(),"close own portfolio")
+		if portfolio!=null:await press(meta(portfolio,"tactics_modal_close"),"close own portfolio")
 func Role_active(guild:Dictionary)->String:
 	return str(Guild.tactics_status(game,game.player).get("active",{}).get("npc_id",""))
 func stop()->void:

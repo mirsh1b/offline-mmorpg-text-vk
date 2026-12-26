@@ -48,10 +48,20 @@ func _run()->void:
 	game.set_speed(0)
 	var guild:Dictionary={}
 	for candidate in game.guilds:
-		if bool(candidate.get("open",false)) and int(candidate.get("min_level",1))<=int(game.player["level"]) and candidate["members"].size()>=3 and candidate["members"].size()<G.capacity(candidate):
+		if bool(candidate.get("open",false)) and int(candidate.get("min_level",1))<=int(game.player["level"]) and G.capacity(candidate)>=4 and candidate["members"].size()<G.capacity(candidate):
 			guild=candidate;break
 	if not check(not guild.is_empty() and game.player.get("guild_id","")=="","actual available open existing guild and non-member player"):quit(1);return
-	var guild_id:String=guild["id"];var ids:Array=guild["members"].slice(0,3)
+	var guild_id:String=guild["id"]
+	# Fresh production guilds have one real NPC founder. Populate through
+	# actual canonical open-guild applications, never edit roster membership.
+	for actor in game.npcs:
+		if guild["members"].size()>=3:break
+		if not str(actor.get("guild_id","")).is_empty() or int(actor.get("level",1))<int(guild.get("min_level",1)):continue
+		actor["online"]=true;actor["energy"]=100.0;actor["energy_time"]=game.time_min;actor["session_end"]=game.time_min+120.0
+		S.transition_presence(game,str(actor["id"]),true)
+		if not settle(G.apply(game,actor,guild_id),"actual NPC open-guild join"):quit(1);return
+	if not check(guild["members"].size()>=3 and guild["members"].size()<G.capacity(guild),"actual founder and recruited NPC members"):quit(1);return
+	var ids:Array=guild["members"].slice(0,3)
 	var before_join:Dictionary=actual_row(guild_id,ids[0])
 	if before_join.is_empty():quit(1);return
 	check(not before_join["guild_audience_tenure"].has("player") and not game.chat_entry_visible(before_join,"Гильдия") and not game.chat_entry_visible(before_join,"Мир"),"prejoin private actual row inaccessible")

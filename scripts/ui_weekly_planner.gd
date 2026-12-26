@@ -35,6 +35,7 @@ func _time_label(row:Dictionary,day:Dictionary)->String:
 	return "%s – %s"%[_hm(start),_hm(finish,float(day["end"]))]
 
 func _status(row:Dictionary)->String:
+	if row.get("organizer",false):return "Вы организатор сохранённого окна"
 	if row.get("reserved",false):return "Отметка сохранена · без гарантии боя"
 	if row.get("declined",false):return "Отмечено: не участвую"
 	match str(row["state"]):

@@ -69,10 +69,10 @@ func _rank_table(board:Array,matching:Array,player_id:String)->void:
 	var surface=ui._panel(ui.center,Color("18232c"),Color("414a4d"),0);var table=ui._v(surface,0)
 	var header=PanelContainer.new();header.add_theme_stylebox_override("panel",ui._flat_box(Color("29343a"),Color("6e614e"),6,2,true));table.add_child(header)
 	var h=ui._h(header,8)
-	_rank_cell(h,"#",48,13,ui.MUTED,true)
-	_rank_cell(h,"ГЕРОЙ",255,13,ui.MUTED,false,true)
-	for pair in [["КЛАСС",120],["УР.",60],["ELO",108],["СЕЗОН",108],["ГС",108],["МОЩЬ",112],["ПОБЕДЫ",95],["VIP",64],["ДОНАТ ₽",126]]:_rank_cell(h,pair[0],pair[1],13,ui.MUTED,true)
-	_rank_cell(h,"ПРОФИЛЬ",92,13,ui.MUTED,true)
+	ui._reading_role(_rank_cell(h,"#",48,14,ui.MUTED,true),"table_header")
+	ui._reading_role(_rank_cell(h,"ГЕРОЙ",255,14,ui.MUTED,false,true),"table_header")
+	for pair in [["КЛАСС",120],["УР.",60],["ELO",108],["СЕЗОН",108],["ГС",108],["МОЩЬ",112],["ПОБЕДЫ",95],["VIP",64],["ДОНАТ ₽",126]]:ui._reading_role(_rank_cell(h,pair[0],pair[1],14,ui.MUTED,true),"table_header")
+	ui._reading_role(_rank_cell(h,"ПРОФИЛЬ",92,14,ui.MUTED,true),"table_header")
 	for index in matching.slice(ui.ranking_page*ui.RANK_PAGE_SIZE,mini(matching.size(),(ui.ranking_page+1)*ui.RANK_PAGE_SIZE)):
 		var a=board[index];var id=str(a.get("id",""));var own=id==player_id
 		var card=PanelContainer.new();card.custom_minimum_size.y=37
@@ -87,7 +87,7 @@ func _rank_table(board:Array,matching:Array,player_id:String)->void:
 		else:_rank_cell(row,str(index+1),48,15,ui.GOLD,true)
 		var who=ui._h(row,6);who.custom_minimum_size.x=255;who.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		ui._portrait(who,a,30)
-		_rank_cell(who,str(a.get("nick","?"))+(" · вы" if own else ""),205,16,ui._nick_color(a),false,true)
+		ui._reading_role(_rank_cell(who,str(a.get("nick","?"))+(" · вы" if own else ""),205,16,ui._legible_accent(ui._nick_color(a),tone),false,true),"name")
 		_rank_cell(row,ui._class(a),120,15,ui._class_color(str(a.get("class_id","warrior"))),true)
 		for pair in [["level",str(a.get("level",1)),60],["rating",str(a.get("rating",1000)),108],["season_rating",str(a.get("season",{}).get("rating",1000)),108],["gear_score",ui._fmt(ui._gear_score(a)),108],["power",ui._fmt(ui._stat_power(a)),112],["wins",ui._fmt(a.get("wins",0)),95],["vip",str(a.get("vip",0)),64],["donated",ui._fmt(a.get("donated",0)),126]]:
 			if ui.ranking_by==pair[0]:_rank_chip(row,pair[1],pair[2],ui.GOLD)
@@ -99,7 +99,7 @@ func _rank_chip(parent:Control,value:String,width:int,accent:Color)->void:
 	var plate=PanelContainer.new();plate.custom_minimum_size=Vector2(width,25);plate.size_flags_vertical=Control.SIZE_SHRINK_CENTER
 	plate.add_theme_stylebox_override("panel",ui._flat_box(Color("18222b").lerp(accent,.08),accent.darkened(.55),3,0))
 	parent.add_child(plate)
-	var label=ui._text(plate,value,15,accent);label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;label.vertical_alignment=VERTICAL_ALIGNMENT_CENTER;label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	var label=ui._text(plate,value,16,ui._legible_accent(accent,Color("18222b").lerp(accent,.08)));label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;label.vertical_alignment=VERTICAL_ALIGNMENT_CENTER;label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 
 func _rank_cell(parent:Control,value:String,width:int,sz:int,color:Color,centered:bool=false,expand:bool=false)->Label:
 	var label=ui._text(parent,value,sz,color);label.custom_minimum_size.x=width

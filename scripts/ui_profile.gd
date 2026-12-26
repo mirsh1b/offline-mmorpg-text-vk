@@ -23,7 +23,7 @@ func _screen_profile() -> void:
 	var metrics=ui._h(strip,7)
 	for pair in [["КЛАСС",ui._class(a)],["УРОВЕНЬ",str(a.get("level",1))],["ГС",ui._fmt(ui._gear_score(a))],["МОЩЬ",ui._fmt(ui._stat_power(a))],["ELO",ui._fmt(a.get("rating",1000))],["VIP",str(a.get("vip",0))],["ЭНЕРГИЯ","%d/100"%ui._energy(a)],["СВЯЗЬ","В сети" if a.get("online",false) else "Офлайн"]]:
 		var info=ui._v(metrics,1);info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		ui._text(info,pair[0],13,ui.MUTED)
+		ui._text(info,pair[0],14,ui.MUTED)
 		ui._text(info,pair[1],19,ui.TEAL if pair[0]=="ГС" else (ui.GREEN if pair[0]=="СВЯЗЬ" and a.get("online",false) else ui.GOLD if pair[0] in ["МОЩЬ","ELO","VIP"] else ui.IVORY))
 	var nav=ui._h(ui.center,5)
 	for pair in [["overview","Обзор"],["gear","Экипировка и сравнение"],["career","Карьера и бюджет"],["identity","Личность и активность"],["history","История боёв"]]:
@@ -71,8 +71,8 @@ func _profile_overview(a:Dictionary)->void:
 		var row=ui._h(gear,6);row.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		ui._item_icon(row,item if not item.is_empty() else {"slot":slot},31)
 		var col=ui._v(row,0);col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		ui._text(col,ui.SLOT_NAMES[slot],13,ui.MUTED)
-		var label=ui._text(col,str(item.get("name","Пусто")),15,ui._rarity_color(ui._rarity(item)));label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;label.tooltip_text=ui._item_details(item)
+		ui._text(col,ui.SLOT_NAMES[slot],14,ui.MUTED)
+		var label=ui._text(col,str(item.get("name","Пусто")),16,ui._legible_accent(ui._rarity_color(ui._rarity(item)),Color("1c2933")));label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;label.tooltip_text=ui._item_details(item)
 	ui._button(info,"Подробная экипировка и сравнение",func():ui.profile_section="gear";ui._render_center(),0,34,ui.TEAL)
 	var recent=ui._panel(right,Color("192630"),Color("4b524f"),6);var chron=ui._v(recent,3)
 	ui._text(chron,"Последняя активность",20,ui.GOLD)
@@ -81,7 +81,7 @@ func _profile_overview(a:Dictionary)->void:
 	else:
 		for idx in range(memory.size()-1,maxi(-1,memory.size()-4),-1):
 			var e=memory[idx]
-			if e is Dictionary:ui._text(chron,"%s · %s" % [ui._short_time(float(e.get("time",e.get("time_min",0)))),e.get("text","")],15,ui.IVORY,true)
+			if e is Dictionary:ui._text(chron,"%s · %s" % [ui._short_time(float(e.get("time",e.get("time_min",0)))),e.get("text","")],16,ui.IVORY,true)
 
 func _profile_gear(a:Dictionary)->void:
 	var split=ui._h(ui.center,10)
@@ -91,8 +91,8 @@ func _profile_gear(a:Dictionary)->void:
 		var item=a.get("equipment",{}).get(slot,{})
 		var row=ui._h(eqv,6);ui._item_icon(row,item if not item.is_empty() else {"slot":slot},43)
 		var info=ui._v(row,2);info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		ui._text(info,ui.SLOT_NAMES[slot],13,ui.MUTED)
-		var label=ui._text(info,str(item.get("name","Пусто")),17,ui._rarity_color(ui._rarity(item)),true);label.tooltip_text=ui._item_details(item)
+		ui._text(info,ui.SLOT_NAMES[slot],14,ui.MUTED)
+		var label=ui._text(info,str(item.get("name","Пусто")),17,ui._legible_accent(ui._rarity_color(ui._rarity(item)),Color("1c2933")),true);label.tooltip_text=ui._item_details(item)
 		if not item.is_empty():
 			ui._text(row,"Ур. %d · +%d · ГС %s" % [item.get("level",1),item.get("upgrade",0),ui._fmt(ui.Economy.gear_item_score(item))],15,ui.TEAL)
 	var compare=ui._panel(split,Color("192732"),Color("4b605f"),7);compare.size_flags_horizontal=Control.SIZE_EXPAND_FILL

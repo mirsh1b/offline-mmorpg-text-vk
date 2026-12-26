@@ -28,14 +28,15 @@ func build_compact(owner,parent:Control)->void:
 	for key in CHANNELS:
 		var button=ui._button(bar,key,func():_switch(key),0,29,TEAL)
 		button.custom_minimum_size.x=85
-		button.add_theme_font_size_override("font_size",14)
+		button.add_theme_font_size_override("font_size",15)
 		button.toggle_mode=true
 		button.set_pressed_no_signal(key==channel)
 		compact_tabs[key]=button
-	compact_context=ui._text(bar,"",14,MUTED,true)
+	compact_context=ui._text(bar,"",15,MUTED,true)
 	compact_context.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	ui._button(bar,"Полная история",func():ui._go("chat"),130,29)
-	rich=ui._rich(parent,42,15)
+	rich=ui._rich(parent,46,16)
+	if ui.display_font!=null:rich.add_theme_font_override("bold_font",ui.display_font)
 	rich.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	rich.meta_clicked.connect(func(meta):
 		var key=str(meta)
@@ -104,7 +105,7 @@ func refresh(force:bool=false)->void:
 			var words=ui._escape(str(msg.get("text","")))
 			var color="#f6d590"
 			if str(msg.get("actor_id",""))==str(ui._actor().get("id","")):color="#a2dfae"
-			lines.append("[color=#93aab6]%s[/color] [url=%s][color=%s]%s[/color][/url]: [url=%s]%s[/url]" % [stamp,ref,color,nick,ref,words])
+			lines.append("[font_size=14][color=#93aab6]%s[/color][/font_size] [url=%s][b][color=%s]%s[/color][/b][/url]: [url=%s]%s[/url]" % [stamp,ref,color,nick,ref,words])
 		rich.text="\n".join(lines) if not lines.is_empty() else "[color=#a0b7c4]В этом канале пока тихо.[/color]"
 		rich.scroll_to_line(maxi(0,rich.get_line_count()-1))
 	if is_instance_valid(compact_context):compact_context.text=_context_label()
@@ -120,7 +121,7 @@ func refresh(force:bool=false)->void:
 	if options.is_empty():
 		ui._text(quick,"Выберите реплику" if channel!="Система" else "Системный канал · только сообщения мира",15,MUTED,true)
 		return
-	for option in options.slice(0,4):_reply_button(quick,option,14)
+	for option in options.slice(0,4):_reply_button(quick,option,15)
 	if changed and history_page==0 and ui.current_tab=="chat" and not force:ui._render_center(true)
 
 func _reply_button(parent:Control,option:Dictionary,font_size:int)->void:
@@ -209,7 +210,12 @@ func render(owner)->void:
 		var actor=ui._find_actor(actor_id)
 		if not actor.is_empty():ui._portrait(row,actor,31)
 		var info=ui._v(row,1);info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		ui._text(info,"%s · %s" % [msg.get("nick","Мир"),ui._short_time(float(msg.get("time",0)))],14,GOLD)
+		var byline=ui._h(info,7)
+		var sender=ui._text(byline,str(msg.get("nick","Мир")),16,GOLD)
+		ui._reading_role(sender,"name")
+		sender.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;sender.tooltip_text=sender.text
+		sender.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		ui._text(byline,ui._short_time(float(msg.get("time",0))),14,MUTED)
 		ui._text(info,str(msg.get("text","")),16,IVORY,true)
 		if channel!="Система":ui._button(row,"Ответить",func():select_context(msg);ui._render_center(true),96,30,TEAL)
 		if not actor.is_empty():ui._button(row,"Профиль",func():ui._profile(actor_id),88,30)

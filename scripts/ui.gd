@@ -526,6 +526,32 @@ func _label(s: String, sz: int = 18, color: Color = IVORY, wrap: bool = false) -
 	if wrap: l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	return l
 
+# Explicit reading roles for dense, semantically important text. No global
+# font-size clamp: captions and headings preserve their distinct hierarchy.
+func _reading_role(control:Control,role:String)->void:
+	var floor_px:int={"caption":14,"table_header":14,"name":16,"value":16,"body":16,"secondary":15}.get(role,0)
+	if floor_px<=0:return
+	control.add_theme_font_size_override("font_size",maxi(floor_px,control.get_theme_font_size("font_size")))
+	if role in ["table_header","name"] and display_font!=null:control.add_theme_font_override("font",display_font)
+
+# Keep canonical rarity/VIP colors as their identity. A presentation-only
+# blend toward ivory is applied just to text on a known flat background
+# when its sRGB contrast would otherwise be below 4.5:1.
+func _text_luma(c:Color)->float:
+	var linear:Color=c.srgb_to_linear()
+	return .2126*linear.r+.7152*linear.g+.0722*linear.b
+
+func _text_contrast(a:Color,b:Color)->float:
+	var aa:float=_text_luma(a);var bb:float=_text_luma(b)
+	return (maxf(aa,bb)+.05)/(minf(aa,bb)+.05)
+
+func _legible_accent(accent:Color,background:Color)->Color:
+	if _text_contrast(accent,background)>=4.5:return accent
+	for i in range(1,21):
+		var display:Color=accent.lerp(IVORY,float(i)/20.0)
+		if _text_contrast(display,background)>=4.5:return display
+	return IVORY
+
 func _text(parent: Control, s: String, sz: int = 18, color: Color = IVORY, wrap: bool = false) -> Label:
 	var l = _label(s,sz,color,wrap)
 	parent.add_child(l)
@@ -1299,7 +1325,7 @@ func _build_shell() -> void:
 	brand.custom_minimum_size.x=152
 	var logo=_text(brand,"РУБЕЖ",28,GOLD)
 	logo.tooltip_text="Одиночная MMORPG · живой локальный мир"
-	var server=_text(brand,game.server_name,13,MUTED)
+	var server=_text(brand,game.server_name,14,MUTED)
 	server.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 	server.tooltip_text=game.server_name
 	for data in [["hero","ГЕРОЙ"],["gold","ЗОЛОТО"],["crystals","КРИСТАЛЛЫ"],["vip","VIP"],["power","МОЩЬ"],["energy","ЭНЕРГИЯ"],["online","ОНЛАЙН"],["clock","ИГРОВОЕ ВРЕМЯ"]]:
@@ -1320,7 +1346,7 @@ func _build_shell() -> void:
 			_texture(header_row,Heraldry.symbol(str(data[0])),22,22)
 		var col=_v(header_row,0)
 		col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		var caption=_text(col,data[1],12,Color("aebcc1"))
+		var caption=_text(col,data[1],14,Color("aebcc1"))
 		if data[0]=="hero":header_labels["hero_caption"]=caption
 		if data[0]=="power" and _has_gear_score():header_labels["power_caption"]=caption
 		header_labels[data[0]]=_text(col,"",18,IVORY if data[0] in ["hero","clock"] else (TEAL if data[0]=="online" else GOLD))
@@ -1328,11 +1354,11 @@ func _build_shell() -> void:
 		header_labels[data[0]].custom_minimum_size.x={"clock":132,"hero":122,"energy":74,"power":120,"online":85}.get(str(data[0]),51)
 		if data[0]=="energy":
 			var rest=_button(header_row,"Отдых",func():activity_ui.rest_menu(),57,30,GREEN)
-			rest.add_theme_font_size_override("font_size",13)
+			rest.add_theme_font_size_override("font_size",14)
 			rest.tooltip_text="Короткий отдых 5–15 мин. или сон 6–8 игровых часов." if _timing_enabled() else "Отдых на 15 игровых минут: +до 30 энергии. Мир продолжает симуляцию, без боевых наград герою."
 			header_labels["rest_button"]=rest
 	var speed=_v(head,1)
-	_text(speed,"СКОРОСТЬ МИРА",12,MUTED)
+	_text(speed,"СКОРОСТЬ МИРА",14,MUTED)
 	var speed_h=_h(speed,3)
 	for pair in [[0,"Ⅱ"],[1,"×1"],[5,"×5"],[20,"×20"]]:
 		var b=_button(speed_h,pair[1],func():_action("set_speed",[pair[0]],false),43,29)
@@ -1506,12 +1532,12 @@ func _refresh_live() -> void:
 			_portrait(row,a,26)
 			var name = _button(row,str(a.get("nick","?")),func():_profile(str(a.get("id",""))),0,30,_nick_color(a))
 			name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			name.add_theme_font_size_override("font_size",14)
+			_reading_role(name,"name")
 			name.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 			name.custom_minimum_size.x=90
 			name.tooltip_text=str(a.get("nick","?"))
-			var stat=_text(row,"%d · V%d" % [a.get("rating",0),a.get("vip",0)],13,GOLD if a.get("vip",0)>0 else MUTED)
-			stat.custom_minimum_size.x=78
+			var stat=_text(row,"%d · V%d" % [a.get("rating",0),a.get("vip",0)],15,GOLD if a.get("vip",0)>0 else MUTED)
+			stat.custom_minimum_size.x=88
 			stat.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
 			stat.tooltip_text="Рейтинг Elo %d · VIP %d" % [a.get("rating",0),a.get("vip",0)]
 	if chat_ui!=null:chat_ui.refresh()
@@ -1566,7 +1592,7 @@ func _refresh_feed(feed: Array) -> void:
 		elif legendary: color = "#efc45d"
 		elif low.contains("vip") or low.contains("донат"): color = "#dfadf9"
 		elif low.contains("арен") or low.contains("arena"): color = "#85b9e8"
-		var line = "[color=#8d857b]%s[/color] [color=%s]%s[/color] %s" % [_short_time(float(e.get("time",game.time_min))),color,"[lb]"+_escape(category)+"]",_escape(words)]
+		var line = "[color=#a0adb5]%s[/color] [color=%s]%s[/color] %s" % [_short_time(float(e.get("time",game.time_min))),color,"[lb]"+_escape(category)+"]",_escape(words)]
 		if all.size()<18: all.append(line)
 
 	right_feed.text = "\n".join(all) if not all.is_empty() else "[color=#9b938a]Хроника начинается…[/color]"
@@ -1582,10 +1608,11 @@ func _refresh_feed(feed: Array) -> void:
 			_item_icon(row,item,34)
 			var info=_v(row,0)
 			info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-			var title=_text(info,str(item.get("name","Предмет"))+(" +%d" % (int(drop.get("count",1))-1) if int(drop.get("count",1))>1 else ""),14,color)
+			var title=_text(info,str(item.get("name","Предмет"))+(" +%d" % (int(drop.get("count",1))-1) if int(drop.get("count",1))>1 else ""),16,_legible_accent(color,Color("172d3a")))
 			title.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 			title.tooltip_text=_item_details(item)
-			var who=_text(info,str(drop.get("nick","?"))+" · "+_short_time(float(drop.get("time",0))),12,MUTED)
+			var who=_text(info,str(drop.get("nick","?"))+" · "+_short_time(float(drop.get("time",0))),14,MUTED)
+			who.tooltip_text=who.text
 			who.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 			var id=str(drop.get("actor_id",""))
 			if not id.is_empty() and not _find_actor(id).is_empty():_button(row,"›",func():_profile(id),30,30,TEAL)
@@ -1643,8 +1670,8 @@ func _render_left(p: Dictionary) -> void:
 		_item_icon(row,it if not it.is_empty() else {"slot":slot},33)
 		var col=_v(row,0)
 		col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		_text(col,SLOT_NAMES[slot],12,MUTED)
-		var l=_text(col,str(it.get("name","Пусто")),14,_rarity_color(_rarity(it)) if not it.is_empty() else MUTED)
+		_text(col,SLOT_NAMES[slot],14,MUTED)
+		var l=_text(col,str(it.get("name","Пусто")),16,_legible_accent(_rarity_color(_rarity(it)),Color("161822")) if not it.is_empty() else MUTED)
 		l.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 		l.tooltip_text=_item_details(it) if not it.is_empty() else "Слот: "+SLOT_NAMES[slot]
 
@@ -1657,8 +1684,8 @@ func _render_left(p: Dictionary) -> void:
 	grid.add_theme_constant_override("v_separation",3)
 	left.add_child(grid)
 	for key in ["hp","atk","matk","def","speed","crit","crit_dmg","dodge","lifesteal"]:
-		_text(grid,_stat_name(key),14,MUTED).size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_text(grid,_stat_value(key,stats.get(key,0)),15,IVORY)
+		_text(grid,_stat_name(key),15,MUTED).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_text(grid,_stat_value(key,stats.get(key,0)),16,IVORY)
 	_button(left,"Снаряжение героя",func():_go("hero"),0,36)
 
 func _stat_name(k: String) -> String:

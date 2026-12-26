@@ -135,7 +135,7 @@ func timing_signature()->String:
 func _guild_stat(parent:Control,caption:String,value:String,tip:String)->void:
 	var v=ui._v(parent,1)
 	v.custom_minimum_size.x=125
-	ui._text(v,caption,13,MUTED)
+	ui._text(v,caption,14,MUTED)
 	var label=ui._text(v,value,18,GOLD)
 	label.tooltip_text=tip
 	label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -180,13 +180,18 @@ func _column(parent:Control,value:String,width:int,sz:int=16,color:Color=IVORY,e
 	if expand:label.size_flags_horizontal=Control.SIZE_EXPAND_FILL;label.size_flags_stretch_ratio=ratio
 	return label
 
+func _header_cell(parent:Control,value:String,width:int,expand:bool=false,center:bool=true,ratio:float=1.0)->Label:
+	var label:Label=_column(parent,value,width,14,MUTED,expand,center,ratio)
+	ui._reading_role(label,"table_header")
+	return label
+
 func _chip(parent:Control,value:String,width:int,accent:Color)->void:
 	var panel=PanelContainer.new();panel.custom_minimum_size=Vector2(width,25);panel.size_flags_vertical=Control.SIZE_SHRINK_CENTER
 	var tint=Color("15232c").lerp(accent,.065)
 	var border=accent.darkened(.60)
 	var box=ui._flat_box(tint,border,4,0);box.set_corner_radius_all(4)
 	panel.add_theme_stylebox_override("panel",box);parent.add_child(panel)
-	var label=ui._text(panel,value,15,accent);label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;label.vertical_alignment=VERTICAL_ALIGNMENT_CENTER;label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	var label=ui._text(panel,value,16,ui._legible_accent(accent,tint));label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;label.vertical_alignment=VERTICAL_ALIGNMENT_CENTER;label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 
 func _space(parent:Control,width:int)->void:
 	ui._spacer(parent,width,0)
@@ -297,8 +302,8 @@ func _render_catalog(actor:Dictionary)->void:
 		_chip(row,str(g.get("level",1)),47,Color("c4d6e6"))
 		_column(row,"%d/%d" % [metrics.count,Guild.capacity(g)],78,16,IVORY,false,true)
 		_chip(row,ui._fmt(g.get("rating",1000)),90,GOLD)
-		_column(row,"%.1f / %s"%[metrics.avg_level,ui._fmt(metrics.avg_gs)],142,15,TEAL,false,true)
-		_column(row,ui._fmt(metrics.avg_rating),86,15,IVORY,false,true)
+		_column(row,"%.1f / %s"%[metrics.avg_level,ui._fmt(metrics.avg_gs)],142,16,TEAL,false,true)
+		_column(row,ui._fmt(metrics.avg_rating),86,16,IVORY,false,true)
 		var pending=_pending_application(g,actor)
 		var room=g.get("members",[]).size()<mini(Guild.capacity(g),maxi(3,int(g.get("recruit_target",Guild.capacity(g)))))
 		var eligible=_can_apply(g,actor)
@@ -352,12 +357,16 @@ func _render_catalog_join(action_row:Control,actor:Dictionary,all_guilds:Array)-
 		list.item_selected.connect(update_invite);update_invite.call(list.selected)
 
 func _catalog_columns(row:Control,labels:Array,header:bool)->void:
-	var size=13 if header else 16
-	var color=MUTED if header else IVORY
-	_column(row,labels[0],43,size,color,false,true)
-	_column(row,labels[1],230,size,color,true,false,1.6)
-	_column(row,labels[2],155,size,color,true,true)
-	for pair in [[3,127],[4,47],[5,78],[6,90],[7,142],[8,86],[9,128],[10,136]]:_column(row,labels[pair[0]],pair[1],size,color,false,true)
+	if header:
+		_header_cell(row,labels[0],43)
+		_header_cell(row,labels[1],230,true,false,1.6)
+		_header_cell(row,labels[2],155,true)
+		for pair in [[3,127],[4,47],[5,78],[6,90],[7,142],[8,86],[9,128],[10,136]]:_header_cell(row,labels[pair[0]],pair[1])
+	else:
+		_column(row,labels[0],43,16,IVORY,false,true)
+		_column(row,labels[1],230,16,IVORY,true,false,1.6)
+		_column(row,labels[2],155,16,IVORY,true,true)
+		for pair in [[3,127],[4,47],[5,78],[6,90],[7,142],[8,86],[9,128],[10,136]]:_column(row,labels[pair[0]],pair[1],16,IVORY,false,true)
 
 func _pending_application(g:Dictionary,actor:Dictionary)->bool:
 	for application in g.get("applications",[]):
@@ -421,9 +430,9 @@ func _render_members(guild:Dictionary,actor:Dictionary)->void:
 	var online_total=all_members.filter(func(a):return bool(a.get("online",str(a.get("id",""))=="player"))).size()
 	ui._text(ui.center,"%d в сети / %d участников · %d мест свободно" % [online_total,all_members.size(),maxi(0,Guild.capacity(guild)-all_members.size())],15,TEAL)
 	var table=_table(ui.center);var header=_table_row(table,0,true)
-	_column(header,"ГЕРОЙ",226,13,MUTED,true,false,1.5)
-	for pair in [["КЛАСС",105],["ЗВАНИЕ",106],["СВЯЗЬ",91],["УР.",57],["ГС",86],["МОЩЬ",112],["ЭНЕРГИЯ",88],["ВЗНОС",96]]:_column(header,pair[0],pair[1],13,MUTED,false,true)
-	_column(header,"УПРАВЛЕНИЕ",365,13,MUTED,false,true)
+	_header_cell(header,"ГЕРОЙ",226,true,false,1.5)
+	for pair in [["КЛАСС",105],["ЗВАНИЕ",106],["СВЯЗЬ",91],["УР.",57],["ГС",86],["МОЩЬ",112],["ЭНЕРГИЯ",88],["ВЗНОС",96]]:_header_cell(header,pair[0],pair[1])
+	_header_cell(header,"УПРАВЛЕНИЕ",365)
 	for idx in range(member_page*limit,mini(members.size(),(member_page+1)*limit)):
 		var a=members[idx]
 		var id=str(a.get("id",""));var rank=str(a.get("guild_rank","member"));var online=bool(a.get("online",id=="player"))
@@ -431,14 +440,14 @@ func _render_members(guild:Dictionary,actor:Dictionary)->void:
 		row.set_meta("guild_member_row",id)
 		var who=ui._h(row,6);who.custom_minimum_size.x=226;who.size_flags_horizontal=Control.SIZE_EXPAND_FILL;who.size_flags_stretch_ratio=1.5
 		ui._portrait(who,a,30)
-		_column(who,str(a.get("nick","?"))+(" · вы" if id==str(actor.get("id","")) else ""),175,17,ui._nick_color(a),true)
+		ui._reading_role(_column(who,str(a.get("nick","?"))+(" · вы" if id==str(actor.get("id","")) else ""),175,17,ui._nick_color(a),true),"name")
 		_column(row,ui._class(a),105,15,ui._class_color(str(a.get("class_id","warrior"))),false,true)
 		var rank_label=_column(row,Guild.rank_name(rank),106,15,RANK_COLOR.get(rank,MUTED),false,true);rank_label.tooltip_text=str(RANK_INFO.get(rank,""))
 		var job=Timing.actor_job(ui.game,id)
 		var connection=_column(row,"Занят" if online and not job.is_empty() else ("В сети" if online else "Офлайн"),91,15,GOLD if not job.is_empty() else (GREEN if online else MUTED),false,true)
 		if not job.is_empty():connection.tooltip_text=("В сети" if online else "Офлайн")+" · "+Timing.job_caption(job,int(ui.game.time_scale)==0)
 		_column(row,str(a.get("level",1)),57,16,IVORY,false,true)
-		_column(row,ui._fmt(ui._gear_score(a)),86,15,TEAL,false,true)
+		_column(row,ui._fmt(ui._gear_score(a)),86,16,TEAL,false,true)
 		_column(row,ui._fmt(ui._stat_power(a)),112,16,GOLD,false,true)
 		var energy=ui._energy(a)
 		_column(row,str(energy),88,15,GREEN if energy>=50 else (GOLD if energy>=20 else RED),false,true)
@@ -1156,9 +1165,9 @@ func _public_roster(guild:Dictionary,actor:Dictionary)->void:
 	var limit=16 if not ui.chat_expanded else 13
 	var pages=maxi(1,ceili(float(members.size())/float(limit)));public_page=clampi(public_page,0,pages-1)
 	var table=_table(ui.center);var header=_table_row(table,0,true)
-	_column(header,"ГЕРОЙ",240,13,MUTED,true,false,1.3)
-	for pair in [["КЛАСС",120],["ЗВАНИЕ",125],["СВЯЗЬ",95],["УР.",60],["ГС",90],["МОЩЬ",115],["ELO",95],["БОЕВАЯ РОЛЬ · ПРЕДПОЧТЕНИЕ",270]]:_column(header,pair[0],pair[1],13,MUTED,pair[1]==270,true)
-	_column(header,"ПРОФИЛЬ",140,13,MUTED,false,true)
+	_header_cell(header,"ГЕРОЙ",240,true,false,1.3)
+	for pair in [["КЛАСС",120],["ЗВАНИЕ",125],["СВЯЗЬ",95],["УР.",60],["ГС",90],["МОЩЬ",115],["ELO",95],["БОЕВАЯ РОЛЬ · ПРЕДПОЧТЕНИЕ",270]]:_header_cell(header,pair[0],pair[1],pair[1]==270)
+	_header_cell(header,"ПРОФИЛЬ",140)
 	for idx in range(public_page*limit,mini(members.size(),(public_page+1)*limit)):
 		var a=members[idx];var id=str(a.get("id",""));var rank=str(a.get("guild_rank","member"));var online=bool(a.get("online",id=="player"))
 		var row=_table_row(table,idx);row.set_meta("guild_public_member_row",id)
@@ -1166,6 +1175,7 @@ func _public_roster(guild:Dictionary,actor:Dictionary)->void:
 		ui._portrait(who,a,30)
 		var nick=ui._button(who,str(a.get("nick","?"))+(" · вы" if id==str(actor.get("id","")) else ""),func():_open_member_equipment(id),0,29,ui._nick_color(a))
 		nick.flat=true;nick.size_flags_horizontal=Control.SIZE_EXPAND_FILL;nick.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;nick.set_meta("guild_public_actor_id",id)
+		nick.tooltip_text=nick.text
 		_column(row,ui._class(a),120,16,ui._class_color(str(a.get("class_id","warrior"))),false,true)
 		_column(row,Guild.rank_name(rank),125,16,RANK_COLOR.get(rank,MUTED),false,true)
 		var job=Timing.actor_job(ui.game,id)

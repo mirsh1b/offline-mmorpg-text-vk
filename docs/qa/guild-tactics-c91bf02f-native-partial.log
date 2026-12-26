@@ -1,0 +1,106 @@
+Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org
+WARNING: Could not set V-Sync mode, as changing V-Sync mode is not supported by the graphics driver.
+     at: set_use_vsync (platform/linuxbsd/x11/gl_manager_x11.cpp:372)
+OpenGL API 4.5 (Core Profile) Mesa 25.0.7-2+deb13u1 - Compatibility - Using Device: Mesa - llvmpipe (LLVM 19.1.7, 256 bits)
+
+CHECK PASS  actual isolated 1000 NPC world | 
+CHECK PASS  actual guild action settlement | 
+CHECK PASS  actual guild action settlement | 
+CHECK PASS  actual guild action settlement | 
+CHECK PASS  actual guild members | 
+GEOMETRY requested=(1280, 720) actual=(1280, 720) logical=(1920.0, 1080.0) renderer=X11
+CHECK PASS 1280x720 exact requested window | (1280, 720)
+CHECK PASS 1280x720 actionable actual guild navigation | 
+CHECK PASS 1280x720 live actual guild navigation | 
+CHECK PASS 1280x720 actual button fully within logical viewport actual guild navigation | [P: (1321.0, 84.0), S: (113.0, 30.0)]
+CHECK PASS 1280x720 one real pointer dispatch actual guild navigation | [1, (1377.5, 99.0)]
+CHECK PASS 1280x720 real compact commander card | 
+CHECK PASS 1280x720 native renderer required | 
+CHECK PASS 1280x720 actual game frame 01_role_empty | 
+CHECK PASS 1280x720 actual PNG dimensions | (1280, 720)
+CHECK PASS 1280x720 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-c91bf02f/captures/1280x720_01_role_empty.png
+CHECK PASS 1280x720 actionable open real candidates | 
+CHECK PASS 1280x720 live open real candidates | 
+CHECK PASS 1280x720 actual button fully within logical viewport open real candidates | [P: (1749.0, 349.0), S: (140.0, 31.0)]
+CHECK PASS 1280x720 one real pointer dispatch open real candidates | [1, (1819.0, 364.5)]
+CHECK PASS 1280x720 real bounded candidate overlay | 
+CHECK PASS 1280x720 candidate modal fully visible in root viewport | 
+CHECK PASS 1280x720 actionable select exact real candidate | 
+CHECK PASS 1280x720 live select exact real candidate | 
+CHECK PASS 1280x720 actual button fully within logical viewport select exact real candidate | [P: (620.0, 495.0), S: (680.0, 35.0)]
+CHECK PASS 1280x720 one real pointer dispatch select exact real candidate | [1, (960.0, 512.5)]
+CHECK PASS 1280x720 native renderer required | 
+CHECK PASS 1280x720 actual game frame 02_candidates | 
+CHECK PASS 1280x720 actual PNG dimensions | (1280, 720)
+CHECK PASS 1280x720 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-c91bf02f/captures/1280x720_02_candidates.png
+CHECK PASS 1280x720 actionable actual offer confirm | 
+CHECK PASS 1280x720 live actual offer confirm | 
+CHECK PASS 1280x720 actual button fully within logical viewport actual offer confirm | [P: (1044.0, 729.0), S: (256.0, 38.0)]
+CHECK PASS 1280x720 one real pointer dispatch actual offer confirm | [1, (1172.0, 748.0)]
+CHECK PASS 1280x720 pointer offer only; not accepted yet | 
+CHECK PASS 1280x720 actual isolated durable save/reload | 
+CHECK PASS 1280x720 pointer offer durable | 
+CHECK PASS 1280x720 NPC's own actual decision accepts offer | 
+CHECK PASS 1280x720 native renderer required | 
+CHECK PASS 1280x720 actual game frame 03_appointed | 
+CHECK PASS 1280x720 actual PNG dimensions | (1280, 720)
+CHECK PASS 1280x720 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-c91bf02f/captures/1280x720_03_appointed.png
+CHECK PASS 1280x720 actionable actual current commander portfolio | 
+CHECK PASS 1280x720 live actual current commander portfolio | 
+CHECK PASS 1280x720 actual button fully within logical viewport actual current commander portfolio | [P: (1749.0, 422.0), S: (140.0, 34.0)]
+CHECK PASS 1280x720 one real pointer dispatch actual current commander portfolio | [1, (1819.0, 439.0)]
+CHECK PASS 1280x720 real progress portfolio overlay | 
+CHECK PASS 1280x720 native renderer required | 
+CHECK PASS 1280x720 actual game frame 04_portfolio | 
+CHECK PASS 1280x720 actual PNG dimensions | (1280, 720)
+CHECK PASS 1280x720 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-c91bf02f/captures/1280x720_04_portfolio.png
+CHECK PASS 1280x720 actionable close actual portfolio | 
+CHECK PASS 1280x720 live close actual portfolio | 
+CHECK PASS 1280x720 actual button fully within logical viewport close actual portfolio | [P: (1080.0, 744.0), S: (220.0, 38.0)]
+CHECK PASS 1280x720 one real pointer dispatch close actual portfolio | [1, (1190.0, 763.0)]
+CHECK PASS 1280x720 actionable actual raid navigation | 
+CHECK PASS 1280x720 live actual raid navigation | 
+CHECK PASS 1280x720 actual button fully within logical viewport actual raid navigation | [P: (727.0, 267.0), S: (230.0, 34.0)]
+CHECK PASS 1280x720 one real pointer dispatch actual raid navigation | [1, (842.0, 284.0)]
+CHECK PASS 1280x720 actionable explicit delegate switch | 
+CHECK PASS 1280x720 live explicit delegate switch | 
+CHECK PASS 1280x720 actual button fully within logical viewport explicit delegate switch | [P: (607.0, 771.0), S: (1277.0, 30.0)]
+CHECK PASS 1280x720 one real pointer dispatch explicit delegate switch | [1, (1245.5, 786.0)]
+CHECK PASS 1280x720 actionable request exact real plan | 
+CHECK PASS 1280x720 live request exact real plan | 
+CHECK PASS 1280x720 actual button fully within logical viewport request exact real plan | [P: (607.0, 807.0), S: (1277.0, 40.0)]
+CHECK PASS 1280x720 one real pointer dispatch request exact real plan | [1, (1245.5, 827.0)]
+CHECK PASS 1280x720 actual consent overlay | 
+CHECK PASS 1280x720 consent modal fully visible in root viewport | 
+CHECK PASS 1280x720 commander is actual prepared participant | 
+CHECK PASS 1280x720 real consent roster player | 
+CHECK PASS 1280x720 real consent roster npc_000 | 
+CHECK PASS 1280x720 real consent roster npc_001 | 
+CHECK PASS 1280x720 native renderer required | 
+CHECK PASS 1280x720 actual game frame 05_consents | 
+CHECK PASS 1280x720 actual PNG dimensions | (1280, 720)
+CHECK PASS 1280x720 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-c91bf02f/captures/1280x720_05_consents.png
+CHECK PASS 1280x720 actionable confirm exact consent and book | 
+CHECK PASS 1280x720 live confirm exact consent and book | 
+CHECK PASS 1280x720 actual button fully within logical viewport confirm exact consent and book | [P: (1002.0, 754.0), S: (298.0, 38.0)]
+CHECK PASS 1280x720 one real pointer dispatch confirm exact consent and book | [1, (1151.0, 773.0)]
+CHECK PASS 1280x720 actual canonical GUI-booked command | 
+CHECK PASS 1280x720 actual GUI booking compute | 
+CHECK PASS 1280x720 exact actual battle result | 
+CHECK PASS 1280x720 actual GUI-booked settlement | 
+CHECK PASS 1280x720 actual command portfolio evidence after settlement | 
+CHECK FAIL 1280x720 actionable actual guild navigation | 
+CHECK FAIL 1280x720 actionable actual members tab | 
+CHECK PASS 1280x720 native renderer required | 
+CHECK PASS 1280x720 actual game frame 06_role_receipt | 
+CHECK PASS 1280x720 actual PNG dimensions | (1280, 720)
+CHECK PASS 1280x720 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-c91bf02f/captures/1280x720_06_role_receipt.png
+SCRIPT ERROR: Cannot call method 'get_children' on a null value.
+          at: descendants (res://tests/ui_tactics_pointer_qa.gd:28)
+          GDScript backtrace (most recent call first):
+              [0] descendants (res://tests/ui_tactics_pointer_qa.gd:28)
+              [1] meta (res://tests/ui_tactics_pointer_qa.gd:31)
+              [2] scenario (res://tests/ui_tactics_pointer_qa.gd:162)
+              [3] capture (res://tests/ui_tactics_pointer_qa.gd:70)
+CHECK FAIL 1280x720 actionable open actual postbattle portfolio | 
+TACTICS POINTER QA checks=92 failures=3 actual_pointer_clicks=10 raw_images=6

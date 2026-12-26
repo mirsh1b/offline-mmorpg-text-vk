@@ -18,14 +18,27 @@ static func _cycle(game)->Dictionary:
 static func _eligible(a:Dictionary,g:Dictionary,kind:String)->bool:
 	return not a.is_empty() and a.get("guild_id")==g.get("id") and a.get("id") in g.get("members",[]) and int(a.get("level",0))>=(20 if kind=="guild_mass_war" else 1)
 
-static func _register(game,c:Dictionary,a:Dictionary,kind:String)->bool:
+static func _registration_problem(game,c:Dictionary,a:Dictionary,kind:String)->String:
+	if c.is_empty() or not Bracket.MODES.has(kind):return "Турнир недоступен."
+	var now:int=Scheduler.now_ms(game)
+	var board:Dictionary=c["modes"][kind]
+	if board["closed"] or now>=Bracket.registration_end(c):return "Регистрация завершена."
 	var g:=Guild.guild_of(game,a)
-	if g.is_empty() or not Bracket.MODES.has(kind) or not Guild._can_manage(g,a) or (kind=="guild_mass_war" and int(g.get("level",0))<9):return false
-	if not Guild._available(game,a,20 if kind=="guild_mass_war" else 1,0,true):return false
+	if g.is_empty():return "Сначала вступите в гильдию."
+	if board["entries"].has(g["id"]):return "Гильдия уже зарегистрирована."
+	if board["entries"].size()>=Bracket.MAX_ENTRIES:return "Все места регистрации заняты."
+	if not Guild._can_manage(g,a):return "Регистрирует глава или офицер."
+	if kind=="guild_mass_war" and int(g.get("level",0))<9:return "Нужна гильдия уровня 9."
+	if not Guild._available(game,a,20 if kind=="guild_mass_war" else 1,0,true):return "Герой недоступен или не достиг нужного уровня."
 	var count:=0
 	for m in Guild.members(game,str(g["id"])):
 		if _eligible(m,g,kind):count+=1
-	if count<int(Bracket.MODES[kind]):return false
+	if count<int(Bracket.MODES[kind]):return "Нужны %d реальных участников подходящего уровня."%int(Bracket.MODES[kind])
+	return ""
+
+static func _register(game,c:Dictionary,a:Dictionary,kind:String)->bool:
+	if not _registration_problem(game,c,a,kind).is_empty():return false
+	var g:=Guild.guild_of(game,a)
 	var rating_key:String="mass_rating" if kind=="guild_mass_war" else "rating"
 	return Bracket.register(c,kind,{"guild_id":g["id"],"name":g["name"],"manager_id":a["id"],"rating":int(g.get(rating_key,1000)),"registered_ms":Scheduler.now_ms(game)},Scheduler.now_ms(game))
 
@@ -33,9 +46,10 @@ static func register_player(game,kind:String)->Dictionary:
 	if not game.activity_scheduler_enabled() or game.offline_catchup_active or game.activity_busy("player"):return _bad("Дождитесь окончания текущего действия.")
 	var before:Dictionary=game.season_tournaments.duplicate(true)
 	var c:=_cycle(game)
-	if c.is_empty() or not _register(game,c,game.player,kind):
+	var problem:=_registration_problem(game,c,game.player,kind)
+	if not problem.is_empty() or not _register(game,c,game.player,kind):
 		game.season_tournaments=before
-		return _bad("Регистрация недоступна: нужны подходящая гильдия и полномочия.")
+		return _bad(problem if not problem.is_empty() else "Регистрация недоступна.")
 	if game.save_enabled and not game.save_game():
 		game.season_tournaments=before
 		return _bad("Регистрация не сохранена. Изменения отменены.")
@@ -172,3 +186,94 @@ static func record(game,ctx:Dictionary,evidence:Dictionary)->void:
 
 static func view(game)->Dictionary:
 	return game.season_tournaments.duplicate(true)
+
+static func _name(board:Dictionary,id:String)->String:
+	if id.is_empty():return "Нет участника"
+	return str(board["entries"].get(id,{}).get("name","Гильдия"))
+
+static func _ready_count(game,row:Dictionary,gid:String,kind:String)->int:
+	var g:=Guild.get_guild(game,gid)
+	if g.is_empty():return 0
+	var count:=0
+	for a in Guild.members(game,gid):
+		if Bracket.consented(row,gid,str(a["id"])) and _eligible(a,g,kind) and Guild._available(game,a,20 if kind=="guild_mass_war" else 1,25 if kind=="guild_mass_war" else 15,true):count+=1
+	return count
+
+static func status(game,kind:String,epoch_id:String="")->Dictionary:
+	# Bounded read model. Never copies stored Combat event archives into UI
+	# or writes tournament state while rendering a fresh world.
+	if not Bracket.MODES.has(kind):return {"ok":false}
+	var now:int=Scheduler.now_ms(game)
+	var season:Dictionary=game.season_state
+	var base:Dictionary={"ok":true,"available":false,"now_ms":now,"season_end_ms":Scheduler.to_ms(float(season.get("end",0))),"season_epoch":str(season.get("calendar_epoch","")),"epochs":[],"kind":kind,"size":Bracket.MODES[kind]}
+	var current:Dictionary={}
+	if season.get("calendar_epoch")=="season30" and int(season.get("days",0))==30:
+		var start:int=Scheduler.to_ms(float(season.get("start",0)))
+		if Scheduler.to_ms(float(season.get("end",0)))-start==30*Bracket.DAY_MS:
+			var current_id:=Bracket.epoch(int(season["index"]),start)
+			current=Bracket.find_cycle(game.season_tournaments,current_id)
+			if current.is_empty():current=Bracket.cycle(int(season["index"]),start)
+	var choices:Array=[]
+	if not current.is_empty():choices.append(current)
+	var cycles:Array=game.season_tournaments["cycles"]
+	for i in range(cycles.size()-1,-1,-1):
+		if current.is_empty() or cycles[i]["id"]!=current["id"]:choices.append(cycles[i])
+	if choices.is_empty():return base
+	var c:Dictionary=choices[0]
+	for choice in choices:
+		var current_choice:bool=not current.is_empty() and choice["id"]==current["id"]
+		base["epochs"].append({"id":choice["id"],"index":choice["index"],"start_ms":choice["start_ms"],"end_ms":choice["end_ms"],"current":current_choice})
+		if choice["id"]==epoch_id:c=choice
+	var is_current:bool=not current.is_empty() and current["id"]==c["id"]
+	var b:Dictionary=c["modes"][kind]
+	var own:=Guild.guild_of(game,game.player)
+	var own_id:String=str(own.get("id",""))
+	var active_allowed:bool=is_current and game.activity_scheduler_enabled() and not game.offline_catchup_active and not game.activity_busy("player")
+	var registration_open:bool=is_current and now<Bracket.registration_end(c) and not b["closed"]
+	var problem:String=_registration_problem(game,c,game.player,kind) if is_current else "Исторический сезон."
+	if not active_allowed and problem.is_empty():problem="Дождитесь окончания текущего действия."
+	base.merge({"available":true,"epoch_id":c["id"],"index":c["index"],"start_ms":c["start_ms"],"end_ms":c["end_ms"],"current":is_current,
+		"registration_open":registration_open,"registration_end_ms":Bracket.registration_end(c),"registered":b["entries"].size(),"qualified":b["seeded"].size(),"closed":b["closed"],"champion":b["champion"],"champion_name":_name(b,b["champion"]) if not b["champion"].is_empty() else "",
+		"own_id":own_id,"own_name":str(own.get("name","")),"own_registered":b["entries"].has(own_id),"can_register":active_allowed and registration_open and problem.is_empty(),"registration_problem":problem,"rounds":[],"standings":[],"next":{}},true)
+	var records:Dictionary={}
+	for id in b["entries"]:
+		var entry:Dictionary=b["entries"][id]
+		records[id]={"id":id,"name":entry["name"],"seed_rating":entry["rating"],"seed":b["seeded"].find(id)+1,"wins":0,"losses":0,"played":0}
+	var next:Dictionary={}
+	for round_rows in b["rounds"]:
+		var rows:Array=[]
+		for row in round_rows:
+			var gids:Array=row["guild_ids"];var e:Dictionary=row["result"]
+			var ui_row:Dictionary={"id":row["id"],"guild_ids":gids.duplicate(),"names":[_name(b,gids[0]),_name(b,gids[1])],"status":row["status"],"open_ms":row["open_ms"],"close_ms":row["close_ms"],"winner":row["winner"],"winner_name":_name(b,row["winner"]) if not row["winner"].is_empty() else "","consent":[0,0],"ready":[0,0],"own":not own_id.is_empty() and own_id in gids,"rsvp":"","can_rsvp":false,"receipt":"","started_ms":-1,"ended_ms":-1}
+			for side in [0,1]:
+				for response in row["rsvp"].get(gids[side],{}).values():
+					if bool(response.get("yes",false)):ui_row["consent"][side]+=1
+				if is_current and row["status"]=="waiting" and now>=int(row["open_ms"]) and now<int(row["close_ms"]):ui_row["ready"][side]=_ready_count(game,row,gids[side],kind)
+			if ui_row["own"]:
+				var reply:Dictionary=row["rsvp"].get(own_id,{}).get("player",{})
+				ui_row["rsvp"]="yes" if reply.get("yes")==true else ("no" if reply.get("yes")==false else "")
+				ui_row["can_rsvp"]=active_allowed and row["status"]=="waiting" and now<int(row["close_ms"]) and _eligible(game.player,own,kind)
+			if row["status"]=="running":
+				var job:=Scheduler.job(game,str(row["job_id"]))
+				ui_row["started_ms"]=int(job.get("start_ms",-1));ui_row["ended_ms"]=int(job.get("end_ms",-1))
+			elif row["status"]=="settled":
+				ui_row["receipt"]=str(e["id"]);ui_row["ended_ms"]=int(e["end_ms"]);ui_row["started_ms"]=Scheduler.to_ms(float(row["context"]["started_at"]))
+				for id in gids:
+					if records.has(id):records[id]["played"]+=1
+				if not row["winner"].is_empty():
+					for id in gids:
+						if records.has(id):
+							if id==row["winner"]:records[id]["wins"]+=1
+							else:records[id]["losses"]+=1
+			if row["status"] in ["waiting","running"] and (next.is_empty() or (ui_row["own"] and not next["own"]) or (ui_row["own"]==next["own"] and int(ui_row["open_ms"])<int(next["open_ms"]))):next=ui_row
+			rows.append(ui_row)
+		base["rounds"].append(rows)
+	base["next"]=next
+	var standings:Array=records.values()
+	standings.sort_custom(func(a,b):
+		if a["wins"]!=b["wins"]:return int(a["wins"])>int(b["wins"])
+		if a["losses"]!=b["losses"]:return int(a["losses"])<int(b["losses"])
+		if a["seed_rating"]!=b["seed_rating"]:return int(a["seed_rating"])>int(b["seed_rating"])
+		return str(a["id"])<str(b["id"]))
+	base["standings"]=standings
+	return base

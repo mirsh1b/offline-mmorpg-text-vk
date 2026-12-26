@@ -32,6 +32,9 @@ var _last_boundary:Dictionary={}
 var _has_snapshot:bool=false
 var _sort:String="dps"
 var _expanded:bool=false
+var _mass_compact:bool=false
+var _heading:Label
+var _options:HBoxContainer
 var _built:bool=false
 var _dirty:bool=false
 var _timer:Timer
@@ -61,9 +64,9 @@ func _build()->void:
 	if _built:return
 	_built=true;add_theme_stylebox_override("panel",_box(PANEL,EDGE,7));custom_minimum_size.x=344
 	_root=_v(self,5);_header=_h(_root,5)
-	_label(_header,"БОЕВЫЕ ПОКАЗАТЕЛИ",16,GOLD)
+	_heading=_label(_header,"БОЕВЫЕ ПОКАЗАТЕЛИ",16,GOLD)
 	_toggle=Button.new();_toggle.text="Все бойцы";_toggle.custom_minimum_size=Vector2(103,31);_header.add_child(_toggle);_toggle.pressed.connect(func():set_expanded(not _expanded))
-	var options:=_h(_root,4);_mode_label=_label(options,"0,000 с · данных нет",13,MUTED)
+	var options:=_h(_root,4);_options=options;_mode_label=_label(options,"0,000 с · данных нет",13,MUTED)
 	_sort_option=OptionButton.new();_sort_option.custom_minimum_size=Vector2(142,31)
 	for k in SORT_KEYS:_sort_option.add_item(str(NAMES[k]))
 	options.add_child(_sort_option);_sort_option.item_selected.connect(func(i):
@@ -222,8 +225,33 @@ func _sorted(rows:Array,side:int=-1)->Array:
 func set_sort_metric(key:String)->bool:
 	if not key in SORT_KEYS:return false
 	_sort=key;_sort_option.select(SORT_KEYS.find(key));_queue_refresh(true);return true
+func set_mass_compact(enabled:bool)->void:
+	_mass_compact=enabled
+	_apply_density()
+
+func _apply_density()->void:
+	custom_minimum_size.x=790 if _expanded else (276 if _mass_compact else 344)
+	if is_instance_valid(_heading):
+		_heading.text="ПОКАЗАТЕЛИ" if _mass_compact and not _expanded else "БОЕВЫЕ ПОКАЗАТЕЛИ"
+		_heading.add_theme_font_size_override("font_size",15 if _mass_compact and not _expanded else 16)
+		_mode_label.add_theme_font_size_override("font_size",14 if _mass_compact and not _expanded else 13)
+		_detail_note.add_theme_font_size_override("font_size",13 if _mass_compact and not _expanded else 12)
+		_toggle.custom_minimum_size.x=84 if _mass_compact and not _expanded else 103
+		_sort_option.custom_minimum_size.x=122 if _mass_compact and not _expanded else 142
+		size_flags_vertical=Control.SIZE_SHRINK_BEGIN if _mass_compact and not _expanded else Control.SIZE_FILL
+		_toggle.text="Свернуть" if _expanded else ("Все %d"%_roster.size() if _mass_compact else "Все бойцы")
+		if _mass_compact and not _expanded:
+			if _mode_label.get_parent()!=_root:
+				_mode_label.reparent(_root,false);_root.move_child(_mode_label,_options.get_index())
+			_sort_option.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		else:
+			if _mode_label.get_parent()!=_options:
+				_mode_label.reparent(_options,false);_options.move_child(_mode_label,0)
+			_sort_option.size_flags_horizontal=Control.SIZE_FILL
+	_queue_refresh(true)
+
 func set_expanded(enabled:bool)->void:
-	_expanded=enabled;custom_minimum_size.x=790 if enabled else 344;_toggle.text="Свернуть" if enabled else "Все бойцы";_compact.visible=not enabled;_large.visible=enabled;_queue_refresh(true);expanded_changed.emit(enabled)
+	_expanded=enabled;_compact.visible=not enabled;_large.visible=enabled;_apply_density();expanded_changed.emit(enabled)
 func _queue_refresh(now:bool=false)->void:
 	if not _built:return
 	_dirty=true
@@ -238,18 +266,19 @@ func _dps(row:Dictionary)->String:return ("%.1f"%float(row["dps"])).replace(".",
 func _refresh()->void:
 	_dirty=false
 	if not _built:return
+	if _mass_compact and not _expanded:_toggle.text="Все %d"%_roster.size()
 	var rows:Array=_rows()
 	_mode_label.text=("%.3f с"% (float(_elapsed)/1000.0)).replace(".",",")+(" · точный снимок" if _has_snapshot else (" · события" if _detailed else " · данных нет"))
 	for side in 2:
 		_clear(_top_rows[side])
 		var sorted:Array=_sorted(rows,side)
 		for a in sorted.slice(0,mini(TOP_COUNT,sorted.size())):
-			var line:=_h(_top_rows[side],5);var who:=_label(line,str(a["nick"]),13,IVORY);who.tooltip_text=str(a["nick"])
+			var line:=_h(_top_rows[side],5);var who:=_label(line,str(a["nick"]),14 if _mass_compact and not _expanded else 13,IVORY);who.tooltip_text=str(a["nick"])
 			var m:Dictionary=a["metrics"]
 			var values:String=_format(m.get("damage"))+"  |  "+_dps(a)
 			var tip:String="Урон по HP "+_format(m.get("damage"))+" · DPS "+_dps(a)
 			if not _sort in ["damage","dps"]:values+="  |  "+_format(m.get(_sort));tip+=" · "+str(NAMES[_sort])+" "+_format(m.get(_sort))
-			var val:=_label(line,values,13,TEAL if side==0 else RED);val.custom_minimum_size.x=185 if not _sort in ["damage","dps"] else 130;val.size_flags_horizontal=Control.SIZE_SHRINK_END;val.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT;val.tooltip_text=tip
+			var val:=_label(line,values,14 if _mass_compact and not _expanded else 13,TEAL if side==0 else RED);val.custom_minimum_size.x=185 if not _sort in ["damage","dps"] else 130;val.size_flags_horizontal=Control.SIZE_SHRINK_END;val.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT;val.tooltip_text=tip
 		if sorted.is_empty():_label(_top_rows[side],"Нет данных.",13,MUTED)
 	_large.clear()
 	if _expanded:
@@ -261,4 +290,4 @@ func _refresh()->void:
 			for i in values.size():
 				item.set_text(i+2,values[i]);item.set_text_alignment(i+2,HORIZONTAL_ALIGNMENT_RIGHT)
 				if values[i]=="—":item.set_custom_color(i+2,MUTED)
-	_detail_note.text=("Урон | DPS | "+str(NAMES[_sort]) if not _sort in ["damage","dps"] else "Урон | DPS")+"  ·  — нет записи; без учёта анимации"
+	_detail_note.text="Урон | DPS · без анимации" if _mass_compact and not _expanded else ("Урон | DPS | "+str(NAMES[_sort]) if not _sort in ["damage","dps"] else "Урон | DPS")+"  ·  — нет записи; без учёта анимации"

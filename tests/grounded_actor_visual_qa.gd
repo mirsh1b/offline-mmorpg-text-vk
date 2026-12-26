@@ -6,6 +6,7 @@ const Combat=preload("res://scripts/combat.gd")
 const Economy=preload("res://scripts/economy.gd")
 const Worker=preload("res://scripts/activity_combat_worker.gd")
 const Grounded=preload("res://scripts/grounded_actor_visual.gd")
+const ArenaFloor=preload("res://scripts/arena_floor_projection.gd")
 const View=preload("res://scripts/battle_view.gd")
 const Team=preload("res://scripts/team_battle_view.gd")
 const CLASSES=["warrior","assassin","mage","berserker","archer"]
@@ -54,6 +55,45 @@ func body_check(body:Node2D,sprites:Array,label:String)->void:
 		check(projected<=.10,label+" projected actual sole touches floor in screen pixels "+str(projected))
 		if sprite.modulate.a>.15:total+=sprite.transform*Vector2(sprite.get_meta("foot_offset"));n+=1
 	if n>0:check(body.to_local(shadow.global_position).distance_to(total/float(n)+Vector2(0,.8))<=.08,label+" tight shadow at actual animated sole")
+# Independently project a real fitted sole through the actual stage CanvasItem
+# transform and the actual AtlasTexture region, then compare to the conservative
+# floor band authored from the existing painting. This does not read the actor's
+# self-referential ground_floor metadata or merely assert parent-child alignment.
+func painted_source_uv(view:TeamBattleView,p:Vector2)->Vector2:
+	var t:Texture2D=view.stage.background
+	var region:=Rect2(Vector2.ZERO,t.get_size())
+	if t is AtlasTexture:
+		var atlas:AtlasTexture=t as AtlasTexture
+		region=atlas.region;t=atlas.atlas
+	var local:Vector2=view.stage.get_global_transform_with_canvas().affine_inverse()*p
+	return (region.position+(local/view.arena_dimensions())*region.size)/t.get_size()
+func painted_ground_ok(view:TeamBattleView,body:Node2D,sprite:Sprite2D)->bool:
+	var sole:Vector2=sprite.get_global_transform_with_canvas()*Vector2(sprite.get_meta("foot_offset",Vector2.ZERO))
+	var parent_floor:Vector2=body.get_global_transform_with_canvas()*Vector2.ZERO
+	if sole.distance_to(parent_floor)>.10:return false
+	var uv:Vector2=painted_source_uv(view,sole)
+	# Actual existing arena and environment source-art limits (exclude railing,
+	# pillars, sky, walls, foreground rocks). Fixed independent visual bounds.
+	var safe:=Rect2(.045,.445,.910,.412) if view._ground_scene=="arena" else Rect2(.045,.610,.910,.221)
+	return safe.has_point(uv) and view.ground_contains(view.stage.get_global_transform_with_canvas().affine_inverse()*parent_floor)
+func motion_frame(label:String,view:TeamBattleView,id:int,event_index:int)->bool:
+	if capture_dir.is_empty():return true
+	var exact_end:int=view.event_ndx
+	await RenderingServer.frame_post_draw
+	if view.event_ndx!=exact_end:return false
+	var body:Node2D=view.bodies[id];var sprite:Sprite2D=body.get_node_or_null("BaseSprite")
+	# Actual frame includes an observed nonzero movement, not an earlier or
+	# later image merely named 'moving'. Keep observing if this tween settled.
+	if body.position.distance_to(Vector2(view.positions[id]))<=1.0:return false
+	check(painted_ground_ok(view,body,sprite),label+" actual moving sole on visible painted floor")
+	var img:Image=root.get_texture().get_image()
+	check(img!=null and not img.is_empty() and img.get_size()==root.size,label+" exact native moving image")
+	if img==null or img.is_empty():return false
+	var path:String=capture_dir.path_join("grounded_%dx%d_%s.png"%[root.size.x,root.size.y,label])
+	check(img.save_png(path)==OK,label+" raw native moving PNG")
+	native_frames+=1;print("GROUNDED_RAW_MOTION_FRAME ",path," actor=",id," raw_event=",event_index," delta=",body.position-Vector2(view.positions[id])," source_uv=",painted_source_uv(view,sprite.get_global_transform_with_canvas()*Vector2(sprite.get_meta("foot_offset"))))
+	return true
+
 func team_check(view:TeamBattleView,want:int,label:String)->void:
 	check(view.rows.size()==want and view.bodies.size()==want,label+" actual engine roster count")
 	for id in view.bodies:
@@ -62,6 +102,7 @@ func team_check(view:TeamBattleView,want:int,label:String)->void:
 		if is_instance_valid(sprite):
 			check(Vector2(sprite.get_meta("ground_floor",Vector2.INF))==Vector2.ZERO,label+" actual depth floor from actor parent")
 			check(sprite.flip_h==(int(view.rows[id].get("side",0))==1),label+" actual mirrored team side")
+			check(painted_ground_ok(view,body,sprite),label+" actual sole projects to visible floor of existing source art")
 func team_fixture(n:int)->Dictionary:
 	var a:Array=[];var b:Array=[]
 	for i in n:
@@ -71,47 +112,82 @@ func team_replay(n:int)->void:
 	var raw:Dictionary=team_fixture(n);var digest:String=Worker.digest(raw)
 	check(raw.get("ok",false) and raw.initial_units.size()==n*2,"actual team engine result "+str(n))
 	var view:=Team.new();root.add_child(view);view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var count:=[0];var terminal:=[false]
-	view.visible_events_changed.connect(func(c:int,t:bool):count[0]=c;terminal[0]=t)
-	view.set_speed(8.0 if n<30 else 16.0);view.play(raw);await frames()
-	team_check(view,n*2,"actual %dx%d initial"%[n,n])
+	var seen:Dictionary={"count":0,"from":0,"terminal":false}
+	view.visible_events_changed.connect(func(c:int,t:bool):
+		if c>int(seen.count):seen.from=seen.count
+		seen.count=c;seen.terminal=t
+	)
+	# Pause only the real replay presentation before its first event, so the
+	# raw initial PNG/zoom sample cannot accidentally pass as settled while a
+	# previous tween is moving. Raw Combat and its events remain unchanged.
+	view.set_speed(.75);view.play(raw);view._t.pause();await frames()
+	check(int(seen.count)==0,"actual paused initial raw prefix0")
+	team_check(view,n*2,"actual %dx%d settled initial"%[n,n])
 	await capture("%dx%d_initial"%[n,n])
 	if n==30:
 		check(view.mass_mode,"actual 30×30 mass renderer")
+		check(view.stage.background is AtlasTexture,"actual mass floor-dominant source art crop")
+		check(view.mass_nameplate_rect(0).size.x==174.0,"released compact two-line plate retained")
 		if not capture_dir.is_empty():
-			root.size=Vector2i(2560,1440);await frames(5)
+			root.size=Vector2i(2560,1440);await frames(4)
 			team_check(view,60,"actual mass 1440 projected depth floor")
 			await capture("30x30_depth")
-			root.size=Vector2i(1920,1080);await frames(5)
-	var deadline:int=Time.get_ticks_msec()+12000
-	var ground_path_ok:bool=true;var mass_move_seen:bool=false
-	while int(count[0])<mini(12,raw.events.size()) and not bool(terminal[0]) and Time.get_ticks_msec()<deadline:
+		var chosen:int=0;var sample:Node2D=view.bodies[chosen]
+		var original_uv:Vector2=painted_source_uv(view,sample.get_global_transform_with_canvas()*Vector2.ZERO)
+		view.zoom_at(1.75,view.size*Vector2(.51,.48));view.pan_camera(Vector2(-36,24));await frames()
+		check(painted_source_uv(view,sample.get_global_transform_with_canvas()*Vector2.ZERO).distance_to(original_uv)<.00001,"actual floor UV fixed under stage zoom and pan")
+		team_check(view,60,"actual mass zoom and pan projected floor")
+		await capture("30x30_zoom_floor")
+		view.set_zoom(1.0)
+		if not capture_dir.is_empty():root.size=Vector2i(1920,1080);await frames(4)
+		team_check(view,60,"actual mass fit restored")
+	view._t.play()
+	var deadline:int=Time.get_ticks_msec()+18000
+	var ground_path_ok:bool=true;var active_ground_ok:bool=true;var motion_seen:bool=false;var motion_saved:bool=false
+	var recover_seen:bool=false;var tracked:int=-1;var motion_event:int=-1
+	while not bool(seen.terminal) and Time.get_ticks_msec()<deadline:
 		await process_frame
+		# Small team: exactly the in-flight raw event (event_ndx includes its
+		# windup before publication). Mass: the exact latest emitted batch.
+		var end:int=mini(raw.events.size(),view.event_ndx)
+		var start:int=int(seen.from) if view.mass_mode else maxi(0,end-1)
+		if tracked>=0 and view.bodies[tracked].position.distance_to(Vector2(view.positions[tracked]))<=1.0:recover_seen=true
+		var capture_id:int=-1;var capture_event:int=-1
 		for id in view.bodies:
-			var body:Node2D=view.bodies[id];var delta:Vector2=body.position-Vector2(view.positions[id])
+			var body:Node2D=view.bodies[id];var sprite:Sprite2D=body.get_node_or_null("BaseSprite")
+			var delta:Vector2=body.position-Vector2(view.positions[id])
 			if not body.scale.is_equal_approx(Vector2.ONE):ground_path_ok=false
-			if delta.length()<=.75:continue
-			mass_move_seen=true
+			if not painted_ground_ok(view,body,sprite):active_ground_ok=false
+			if delta.length()<=1.0:continue
 			var valid:bool=false
-			# Current/visible actual event only: formation-plane movement
-			# towards its real target, small anticipation or true HP recoil.
-			for ev in raw.events.slice(0,mini(raw.events.size(),maxi(int(count[0]),view.event_ndx))):
+			for k in range(start,end):
+				var ev:Dictionary=raw.events[k]
 				if int(ev.actor)==int(id) and str(ev.kind) in ["attack","miss"] and view.positions.has(int(ev.target)):
 					var direction:Vector2=(Vector2(view.positions[int(ev.target)])-Vector2(view.positions[id])).normalized()
-					if not direction.is_zero_approx() and absf(delta.cross(direction))<=1.5 and delta.dot(direction)>=-10.0 and delta.length()<=(36.0 if n==30 else 105.0):valid=true;break
+					if not direction.is_zero_approx() and absf(delta.cross(direction))<=1.5 and delta.dot(direction)>=-10.0 and delta.length()<=(36.0 if n==30 else 105.0):
+						valid=true
+						if tracked<0:tracked=int(id);motion_event=k;motion_seen=true
+						if capture_id<0:capture_id=int(id);capture_event=k
+						break
 				if int(ev.target)==int(id) and int(ev.damage)>0 and absf(delta.y)<=.10 and absf(delta.x)<=9.0:valid=true;break
 			if not valid:ground_path_ok=false
-	check(ground_path_ok,"actual active team movement stays on authored formation-ground trajectory, no stretch/airborne recoil")
-	print("GROUNDED_TEAM_MOTION ",n," ground_path_ok=",ground_path_ok," observed_motion=",mass_move_seen)
-	check(int(count[0])>0,"actual visible prefix advances %dx%d"%[n,n])
-	team_check(view,n*2,"actual %dx%d moving prefix"%[n,n])
-	await capture("%dx%d_moving"%[n,n])
+		if capture_id>=0 and not motion_saved:
+			motion_saved=await motion_frame("%dx%d_actual_motion"%[n,n],view,capture_id,capture_event)
+		if motion_seen and recover_seen and (motion_saved or capture_dir.is_empty()) and int(seen.count)>=mini(12,raw.events.size()):break
+	check(ground_path_ok,"actual active team movement stays on current raw event/batch ground trajectory, no stretch/airborne recoil")
+	check(active_ground_ok,"all actual moving team soles remain on the painted floor, not architecture")
+	check(motion_seen and recover_seen,"actual nonzero attack-body motion observed and recovered, not vacuous")
+	if not capture_dir.is_empty():check(motion_saved,"actual native frame caught nonzero motion")
+	print("GROUNDED_TEAM_MOTION ",n," ground_path_ok=",ground_path_ok," active_floor_ok=",active_ground_ok," observed_motion=",motion_seen," recovered=",recover_seen," captured=",motion_saved," exact_event=",motion_event," actor=",tracked)
+	check(int(seen.count)>0,"actual visible prefix advances %dx%d"%[n,n])
+	team_check(view,n*2,"actual %dx%d visible prefix"%[n,n])
+	await capture("%dx%d_prefix"%[n,n])
 	view.skip();await frames()
-	check(bool(terminal[0]) and int(count[0])==raw.events.size(),"skip actual terminal boundary")
+	check(bool(seen.terminal) and int(seen.count)==raw.events.size(),"skip actual terminal boundary")
 	for id in view.bodies:check(view.bodies[id].position==view.positions[id],"actual settled formation floor "+str(id))
 	team_check(view,n*2,"actual %dx%d settled"%[n,n])
 	check(Worker.digest(raw)==digest,"grounded visual never modifies raw full team result")
-	print("GROUNDED_TEAM actual=",n*2," prefix=",count[0]," raw_events=",raw.events.size())
+	print("GROUNDED_TEAM actual=",n*2," prefix=",seen.count," raw_events=",raw.events.size())
 	view.queue_free();await frames()
 func solo_replay(cls:String,i:int)->void:
 	var raw:Dictionary=Combat.fight(actor("solo_"+cls,cls,111+i),foe("guard_"+cls),rng(72119+i),true);var digest:String=Worker.digest(raw)

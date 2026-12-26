@@ -84,7 +84,25 @@ func team_replay(n:int)->void:
 			await capture("30x30_depth")
 			root.size=Vector2i(1920,1080);await frames(5)
 	var deadline:int=Time.get_ticks_msec()+12000
-	while int(count[0])<mini(12,raw.events.size()) and not bool(terminal[0]) and Time.get_ticks_msec()<deadline:await process_frame
+	var ground_path_ok:bool=true;var mass_move_seen:bool=false
+	while int(count[0])<mini(12,raw.events.size()) and not bool(terminal[0]) and Time.get_ticks_msec()<deadline:
+		await process_frame
+		for id in view.bodies:
+			var body:Node2D=view.bodies[id];var delta:Vector2=body.position-Vector2(view.positions[id])
+			if not body.scale.is_equal_approx(Vector2.ONE):ground_path_ok=false
+			if delta.length()<=.75:continue
+			mass_move_seen=true
+			var valid:bool=false
+			# Current/visible actual event only: formation-plane movement
+			# towards its real target, small anticipation or true HP recoil.
+			for ev in raw.events.slice(0,mini(raw.events.size(),maxi(int(count[0]),view.event_ndx))):
+				if int(ev.actor)==int(id) and str(ev.kind) in ["attack","miss"] and view.positions.has(int(ev.target)):
+					var direction:Vector2=(Vector2(view.positions[int(ev.target)])-Vector2(view.positions[id])).normalized()
+					if not direction.is_zero_approx() and absf(delta.cross(direction))<=1.5 and delta.dot(direction)>=-10.0 and delta.length()<=(36.0 if n==30 else 105.0):valid=true;break
+				if int(ev.target)==int(id) and int(ev.damage)>0 and absf(delta.y)<=.10 and absf(delta.x)<=9.0:valid=true;break
+			if not valid:ground_path_ok=false
+	check(ground_path_ok,"actual active team movement stays on authored formation-ground trajectory, no stretch/airborne recoil")
+	print("GROUNDED_TEAM_MOTION ",n," ground_path_ok=",ground_path_ok," observed_motion=",mass_move_seen)
 	check(int(count[0])>0,"actual visible prefix advances %dx%d"%[n,n])
 	team_check(view,n*2,"actual %dx%d moving prefix"%[n,n])
 	await capture("%dx%d_moving"%[n,n])
@@ -99,14 +117,30 @@ func solo_replay(cls:String,i:int)->void:
 	var raw:Dictionary=Combat.fight(actor("solo_"+cls,cls,111+i),foe("guard_"+cls),rng(72119+i),true);var digest:String=Worker.digest(raw)
 	var view:=View.new();root.add_child(view);view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var count:=[0];view.visible_events_changed.connect(func(c:int,_t:bool):count[0]=c)
-	view.set_speed(16.0);view.play(raw);await frames()
+	view.set_speed(2.0);view.play(raw);await frames()
 	check(view.fighters.size()==2,"actual solo hero and defender")
 	for j in 2:
 		body_check(view.fighters[j],view.group_sprites[j],"actual "+cls+" solo initial "+str(j))
 		check(view.group_sprites[j][0].flip_h==(j==1),"actual mirrored solo side "+str(j))
 	await capture(cls+"_initial")
-	var deadline:int=Time.get_ticks_msec()+7000
-	while int(count[0])<mini(7,raw.events.size()) and view.running and Time.get_ticks_msec()<deadline:await process_frame
+	var deadline:int=Time.get_ticks_msec()+11000
+	var active_ground_ok:bool=true;var lean_seen:bool=false;var return_seen:bool=false;var moving_capture:bool=false
+	while int(count[0])<mini(7,raw.events.size()) and view.running and Time.get_ticks_msec()<deadline:
+		await process_frame
+		for j in 2:
+			var body:Node2D=view.fighters[j]
+			if not is_equal_approx(body.position.y,358.0) or not body.scale.is_equal_approx(Vector2.ONE):active_ground_ok=false
+			for sp in view.group_sprites[j]:
+				if Grounded.planted_error(sp)>.05:active_ground_ok=false
+		var actor_sprite:Sprite2D=view.group_sprites[0][0]
+		if absf(actor_sprite.rotation)>.025:
+			lean_seen=true
+			if not moving_capture and cls not in ["archer","berserker"]:
+				moving_capture=true;await capture(cls+"_actual_lean")
+		elif lean_seen and absf(actor_sprite.rotation)<.005:return_seen=true
+	check(active_ground_ok,"all active solo actor/defender parents stay at independent arena floor y358, no stretch")
+	if cls not in ["archer","berserker"]:check(lean_seen and return_seen,"actual idle-art class windup lean observed and recovered "+cls)
+	print("GROUNDED_SOLO_MOTION ",cls," ground_ok=",active_ground_ok," lean_seen=",lean_seen," return=",return_seen)
 	check(int(count[0])>0,"actual visible solo prefix")
 	for j in 2:body_check(view.fighters[j],view.group_sprites[j],"actual "+cls+" moving "+str(j))
 	await capture(cls+"_moving")

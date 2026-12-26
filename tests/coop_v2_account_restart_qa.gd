@@ -70,7 +70,7 @@ func saved_actor(source:Dictionary,id:String)->Dictionary:
 	var found:Array=peers(source).filter(func(a):return a is Dictionary and a.get("id","")==id)
 	return found[0] if found.size()==1 else {}
 func account_shape(a:Dictionary,id:String)->bool:
-	return a.size()==5 and a.get("actor_id","")==id and a.get("token_hash","") is String and str(a.get("token_hash","")).length()==64 and a.has("created_ms") and a.get("jobs") is Dictionary and a.get("receipt") is Dictionary
+	return a.size()==6 and a.get("market_events") is Array and a["market_events"].is_empty() and a.get("actor_id","")==id and a.get("token_hash","") is String and str(a.get("token_hash","")).length()==64 and a.has("created_ms") and a.get("jobs") is Dictionary and a.get("receipt") is Dictionary
 func identity(a:Dictionary)->Dictionary:
 	var out:Dictionary={}
 	for k in ["id","nick","class_id","avatar","budget_mode"]:

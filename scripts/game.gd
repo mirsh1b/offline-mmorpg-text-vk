@@ -6,6 +6,8 @@ const Economy = preload("res://scripts/economy.gd")
 const World = preload("res://scripts/world.gd")
 const Guild = preload("res://scripts/guilds.gd")
 const SaveWorker = preload("res://scripts/save_worker.gd")
+const SaveIntegrity = preload("res://scripts/save_integrity.gd")
+const SaveLease = preload("res://scripts/save_lease.gd")
 const TeamArena = preload("res://scripts/team_arena.gd")
 
 signal changed
@@ -76,6 +78,14 @@ var _autosave_generation := 0
 var _autosave_temp := ""
 var _autosave_destination := ""
 var _autosave_queued := false
+var _save_lease = SaveLease.new()
+# A missing file has a different identity from an unreadable one. These are
+# transient guards, not save format fields or gameplay RNG.
+var _save_expected_path := ""
+var _save_expected_hash := ""
+var _journal_expected_hash := ""
+var _save_expected_stamp: Array = []
+var _save_conflict_path := ""
 var _next_farm := 0.0
 var _last_boss_announced := -1
 var _last_boss_warning := -1
@@ -95,7 +105,7 @@ func _ready() -> void:
 			call_deferred("_visual_qa", arg.trim_prefix("--rubezh-visual="))
 			return
 	# UI stays responsive while the offline elapsed period is actually simulated.
-	if FileAccess.file_exists(save_path) and not load_game(true, true):
+	if FileAccess.file_exists(save_path) and not load_game(true, true) and save_load_error.is_empty():
 		save_load_error = "Не удалось открыть сохранение. Игра не будет перезаписывать его автоматически."
 
 # Dynamically loaded only by the Visual QA feature. Production exports omit
@@ -141,10 +151,16 @@ func _notification(what: int) -> void:
 		# The real elapsed time will be replayed deterministically on next load.
 		save_game()
 		_drain_autosave(false)
+	elif what == NOTIFICATION_PREDELETE:
+		# Fresh Game objects used by headless tests need cleanup even when
+		# they were never added to a SceneTree.
+		_drain_autosave(true)
+		if _save_lease!=null:_save_lease.release()
 
 func _exit_tree() -> void:
 	# A Thread must always be joined; no writer survives this autoload.
 	_drain_autosave(true)
+	_save_lease.release()
 
 func _advance_world(minutes: float, allow_farm: bool) -> void:
 	time_min += minutes
@@ -247,6 +263,9 @@ func create_character(nick: String, avatar: int, class_id: String, server: Strin
 		return _reject("Выберите класс.")
 	if not mode in MODES:
 		return _reject("Выберите режим виртуального бюджета.")
+	if save_enabled:
+		if not _prepare_save_write():return _reject(save_load_error)
+		if FileAccess.file_exists(save_path):return _reject("Сохранение уже существует. Создавать новый мир поверх него нельзя.")
 	time_min = 0.0
 	time_scale = 1
 	var local_clock := Time.get_datetime_dict_from_system(false)
@@ -1573,6 +1592,56 @@ func auction_history(actor_id: String = "", limit: int = 100) -> Array:
 	var module: Variant = _auction_script()
 	return [] if module == null else module.history(self, actor_id, limit)
 
+func _save_absolute() -> String:
+	return SaveLease.canonical(save_path)
+
+func _file_identity(path: String) -> String:
+	return FileAccess.get_sha256(path) if FileAccess.file_exists(path) else "missing"
+
+func _file_stamp(path:String)->Array:
+	if not FileAccess.file_exists(path):return [-1,0]
+	var file:=FileAccess.open(path,FileAccess.READ)
+	if file==null:return []
+	return [file.get_length(),FileAccess.get_modified_time(path)]
+
+func _save_problem(message: String) -> bool:
+	save_load_error = message
+	push_warning(message)
+	return false
+
+func _prepare_save_write() -> bool:
+	var destination := _save_absolute()
+	if _save_conflict_path==destination:return _save_problem("Сохранение изменено вне этого сеанса. Запись запрещена; перезапустите игру.")
+	# A live world may be exported to a new (unused) test slot, but may never
+	# overwrite an existing slot it has not successfully loaded.
+	if _save_expected_path!=destination and FileAccess.file_exists(destination):
+		return _save_problem("Сохранение не было успешно открыто. Запись запрещена.")
+	if not _save_lease.acquire(destination):return _save_problem(_save_lease.last_error)
+	if _save_expected_path!=destination:
+		_save_expected_path=destination
+		_save_expected_hash="missing"
+		_save_expected_stamp=[-1,0]
+		_journal_expected_hash=_file_identity(destination+".manual")
+	return _save_identity_matches(destination,false)
+
+func _save_identity_matches(destination: String, full_world_hash: bool = true) -> bool:
+	# The exclusive lease serializes cooperating clients. Exact on-disk
+	# identity additionally prevents stale overwrite after an external edit.
+	if destination!=_save_expected_path or not _save_lease.held(destination):
+		_save_conflict_path=destination
+		return _save_problem("Право записи сохранения утрачено. Файл защищён.")
+	# The manual journal is small, and a cooperating writer cannot change
+	# the full checkpoint during our lease. Avoid rereading the entire
+	# compressed world on every tactical click. If its file metadata has
+	# changed, use the same exact hash guard as a full world commit.
+	var stamp:=_file_stamp(destination)
+	var check_base:=full_world_hash or stamp.is_empty() or stamp!=_save_expected_stamp
+	if _save_expected_hash.is_empty() or _journal_expected_hash.is_empty() or (check_base and _file_identity(destination)!=_save_expected_hash) or _file_identity(destination+".manual")!=_journal_expected_hash:
+		_save_conflict_path=destination
+		return _save_problem("Сохранение изменено вне этого сеанса. Запись запрещена; перезапустите игру.")
+	if check_base:_save_expected_stamp=stamp
+	return true
+
 func _capture_save_state(timestamp_override: float = -1.0) -> Dictionary:
 	return {
 		"version": SAVE_VERSION,
@@ -1588,17 +1657,27 @@ func _capture_save_state(timestamp_override: float = -1.0) -> Dictionary:
 		"last_boss_announced": _last_boss_announced, "last_boss_warning": _last_boss_warning
 	}
 
-func _commit_save_blob(temp_absolute: String, destination_absolute: String, generation: int) -> bool:
+func _commit_save_blob(temp_absolute: String, destination_absolute: String, generation: int, clear_journal: bool = false, verified_hash: String = "") -> bool:
 	# Old background snapshots can never overwrite a newer synchronous save.
-	if generation <= _save_committed_generation or destination_absolute != ProjectSettings.globalize_path(save_path):
-		if FileAccess.file_exists(temp_absolute):
-			DirAccess.remove_absolute(temp_absolute)
+	if generation <= _save_committed_generation or destination_absolute != _save_absolute():
+		if FileAccess.file_exists(temp_absolute):DirAccess.remove_absolute(temp_absolute)
 		return false
+	if not _save_identity_matches(destination_absolute):
+		if FileAccess.file_exists(temp_absolute):DirAccess.remove_absolute(temp_absolute)
+		return false
+	var written_hash:=verified_hash if not verified_hash.is_empty() else _file_identity(temp_absolute)
+	if written_hash.is_empty() or written_hash=="missing":
+		if FileAccess.file_exists(temp_absolute):DirAccess.remove_absolute(temp_absolute)
+		return _save_problem("Не удалось подтвердить временное сохранение.")
 	var result := DirAccess.rename_absolute(temp_absolute, destination_absolute)
 	if result != OK:
 		push_warning("Не удалось заменить сохранение: %s" % result)
+		if FileAccess.file_exists(temp_absolute):DirAccess.remove_absolute(temp_absolute)
 		return false
+	_save_expected_hash=written_hash
+	_save_expected_stamp=_file_stamp(destination_absolute)
 	_save_committed_generation = generation
+	if clear_journal:_clear_manual_journal()
 	return true
 
 func save_game(timestamp_override: float = -1.0) -> bool:
@@ -1607,25 +1686,25 @@ func save_game(timestamp_override: float = -1.0) -> bool:
 	# cannot supersede their generations.
 	if not save_enabled or player.is_empty() or offline_catchup_active:
 		return false
+	if not _prepare_save_write():return false
 	_save_generation += 1
 	var generation := _save_generation
-	var destination := ProjectSettings.globalize_path(save_path)
-	var temp := destination + ".tmp"
+	var destination := _save_absolute()
+	var temp := destination + ".sync_%s_%d.tmp" % [_save_lease.token,generation]
 	var result := SaveWorker.write_blob(_capture_save_state(timestamp_override), temp)
 	if not bool(result.get("ok", false)):
 		push_warning(str(result.get("error", "Не удалось сохранить игру.")))
+		if FileAccess.file_exists(temp):DirAccess.remove_absolute(temp)
 		return false
 	_autosave_queued = false
-	var committed := _commit_save_blob(temp, destination, generation)
-	if committed and manual_pending.is_empty():
-		_clear_manual_journal()
-	return committed
+	return _commit_save_blob(temp, destination, generation, manual_pending.is_empty(), str(result.get("sha256","")))
 
 func request_save() -> bool:
 	# Coalesced, non-critical autosave: one immutable snapshot per worker;
 	# all file compression/IO occurs off the UI/render thread.
 	if not save_enabled or player.is_empty() or offline_catchup_active:
 		return false
+	if not _prepare_save_write():return false
 	_save_generation += 1
 	if _autosave_thread != null:
 		_autosave_queued = true
@@ -1633,12 +1712,12 @@ func request_save() -> bool:
 	return _start_autosave()
 
 func _start_autosave() -> bool:
-	if not save_enabled or player.is_empty() or offline_catchup_active:
+	if not save_enabled or player.is_empty() or offline_catchup_active or not _prepare_save_write():
 		_autosave_queued = false
 		return false
 	_autosave_generation = _save_generation
-	_autosave_destination = ProjectSettings.globalize_path(save_path)
-	_autosave_temp = _autosave_destination + ".async_%d.tmp" % _autosave_generation
+	_autosave_destination = _save_absolute()
+	_autosave_temp = _autosave_destination + ".async_%s_%d.tmp" % [_save_lease.token,_autosave_generation]
 	# Duplicate on the game thread: no background read of a changing actor,
 	# auction escrow, manual combat, or guild roster.
 	var frozen := _capture_save_state().duplicate(true)
@@ -1658,7 +1737,7 @@ func _poll_autosave() -> void:
 	var result: Variant = _autosave_thread.wait_to_finish()
 	_autosave_thread = null
 	if result is Dictionary and bool(result.get("ok", false)):
-		_commit_save_blob(_autosave_temp, _autosave_destination, _autosave_generation)
+		_commit_save_blob(_autosave_temp, _autosave_destination, _autosave_generation,false,str(result.get("sha256","")))
 	else:
 		push_warning("Фоновое сохранение не удалось.")
 		if FileAccess.file_exists(_autosave_temp):
@@ -1674,7 +1753,7 @@ func _drain_autosave(commit_latest: bool) -> void:
 	var result: Variant = _autosave_thread.wait_to_finish()
 	_autosave_thread = null
 	if commit_latest and result is Dictionary and bool(result.get("ok", false)):
-		_commit_save_blob(_autosave_temp, _autosave_destination, _autosave_generation)
+		_commit_save_blob(_autosave_temp, _autosave_destination, _autosave_generation,false,str(result.get("sha256","")))
 	elif FileAccess.file_exists(_autosave_temp):
 		DirAccess.remove_absolute(_autosave_temp)
 
@@ -1682,9 +1761,11 @@ func _manual_journal_path() -> String:
 	return save_path + ".manual"
 
 func _clear_manual_journal() -> void:
-	var path := _manual_journal_path()
-	if FileAccess.file_exists(path):
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	var destination:=_save_absolute()
+	var path := destination+".manual"
+	if not _save_lease.held(destination) or _save_expected_path!=destination or _file_identity(path)!=_journal_expected_hash:return
+	if FileAccess.file_exists(path):DirAccess.remove_absolute(path)
+	_journal_expected_hash=_file_identity(path)
 
 func _save_manual_journal() -> bool:
 	# The full world/energy reservation was committed at encounter start.
@@ -1693,14 +1774,15 @@ func _save_manual_journal() -> bool:
 	if not save_enabled or manual_pending.is_empty() or str(manual_pending.get("nonce", "")).is_empty():
 		return false
 	var revision := int(manual_pending.get("revision", 0))
-	if revision <= 0:
+	if revision <= 0 or not _prepare_save_write():
 		return false
 	var payload := {
 		"version": SAVE_VERSION, "world_nonce": world_nonce, "nonce": manual_pending["nonce"],
 		"revision": revision, "context": manual_pending["context"], "session": manual_pending["session"]
 	}
-	var path := _manual_journal_path()
-	var temp := path + ".tmp"
+	var destination:=_save_absolute()
+	var path := destination+".manual"
+	var temp := path + ".%s.tmp"%_save_lease.token
 	var large_battle := str(manual_pending.get("context", {}).get("kind", "")) == "guild_mass_war"
 	var file := FileAccess.open_compressed(temp, FileAccess.WRITE, FileAccess.COMPRESSION_ZSTD) if large_battle else FileAccess.open(temp, FileAccess.WRITE)
 	if file == null:
@@ -1710,11 +1792,19 @@ func _save_manual_journal() -> bool:
 	var error := file.get_error()
 	file = null
 	if error != OK:
+		DirAccess.remove_absolute(temp)
 		return false
 	var saved: Variant = _read_save_data(temp)
-	if not saved is Dictionary or saved != payload:
+	if not saved is Dictionary or saved != payload or not _save_identity_matches(destination,false):
+		DirAccess.remove_absolute(temp)
 		return false
-	return DirAccess.rename_absolute(ProjectSettings.globalize_path(temp), ProjectSettings.globalize_path(path)) == OK
+	var written_hash:=_file_identity(temp)
+	if written_hash.is_empty() or written_hash=="missing":
+		DirAccess.remove_absolute(temp);return false
+	if DirAccess.rename_absolute(temp,path)!=OK:
+		DirAccess.remove_absolute(temp);return false
+	_journal_expected_hash=written_hash
+	return true
 
 func _apply_manual_journal() -> void:
 	# Ignore stale or foreign journals, including one left after a successfully
@@ -1759,9 +1849,21 @@ func _read_save_data(path: String) -> Variant:
 
 func load_game(apply_offline: bool = true, async_catchup: bool = false) -> bool:
 	_drain_autosave(false)
-	if not FileAccess.file_exists(save_path):
-		return false
-	var raw: Variant = _read_save_data(save_path)
+	var destination:=_save_absolute()
+	if not FileAccess.file_exists(destination):return false
+	if save_enabled and not _save_lease.acquire(destination):return _save_problem(_save_lease.last_error)
+	var base_hash:=_file_identity(destination)
+	var journal_hash:=_file_identity(destination+".manual")
+	var loaded:=not base_hash.is_empty() and base_hash!="missing" and not journal_hash.is_empty() and _load_game_checked(apply_offline,async_catchup,destination,base_hash,journal_hash)
+	if not loaded:
+		# Do not leave a failed load path authorized for a later autosave.
+		_save_expected_path=""; _save_expected_hash=""; _journal_expected_hash=""; _save_expected_stamp=[]
+		_save_lease.release()
+		if save_load_error.is_empty():save_load_error="Не удалось открыть сохранение. Файл защищён от перезаписи."
+	return loaded
+
+func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:String, base_hash:String, journal_hash:String) -> bool:
+	var raw: Variant = _read_save_data(destination)
 	if not raw is Dictionary:
 		return false
 	var data: Dictionary = raw
@@ -1784,6 +1886,8 @@ func load_game(apply_offline: bool = true, async_catchup: bool = false) -> bool:
 			return false
 		seen_ids[id] = true
 	# Reject a damaged snapshot before replacing any live state.
+	var integrity_error:=SaveIntegrity.validate(data)
+	if not integrity_error.is_empty():return _save_problem(integrity_error+" Исходный файл защищён.")
 	for key in ["guilds", "parties", "events", "chat", "rare_drops"]:
 		if not data.get(key, []) is Array:
 			return false
@@ -1839,6 +1943,10 @@ func load_game(apply_offline: bool = true, async_catchup: bool = false) -> bool:
 		return false
 	if not is_finite(float(data.get("time_min", 0.0))) or float(data.get("time_min", 0.0)) < 0.0:
 		return false
+	if _file_identity(destination)!=base_hash or _file_identity(destination+".manual")!=journal_hash:
+		return _save_problem("Сохранение изменилось при чтении. Повторите запуск.")
+	_save_expected_path=destination; _save_expected_hash=base_hash; _journal_expected_hash=journal_hash; _save_expected_stamp=_file_stamp(destination)
+	if _save_conflict_path==destination:_save_conflict_path=""
 	player = loaded_player
 	npcs.assign(loaded_npcs)
 	_rebuild_actor_index()
@@ -1985,11 +2093,25 @@ func _finish_offline() -> void:
 func reset_game(confirmation: String = "") -> void:
 	if offline_catchup_active:
 		return
-	if save_path == DEFAULT_SAVE and (not player.is_empty() or FileAccess.file_exists(save_path)) and confirmation != server_name:
+	var destination:=_save_absolute()
+	if destination in [SaveLease.canonical(DEFAULT_SAVE),SaveLease.canonical("user://rubezh_beta_v4.save")] and (not player.is_empty() or FileAccess.file_exists(destination)) and confirmation != server_name:
 		notice.emit("Для удаления единственного сервера введите его точное название.")
 		return
 	# UI owns explicit typed confirmation. No unrelated files are touched.
 	_drain_autosave(false)
+	if _save_conflict_path==destination:
+		notice.emit("Сохранение изменено вне этого сеанса. Перезапустите игру перед удалением.");return
+	if not _save_lease.acquire(destination):
+		notice.emit(_save_lease.last_error);return
+	if _save_expected_path!=destination:
+		# An explicit reset is permitted to remove a protected/damaged slot,
+		# but only while no other running session owns it.
+		_save_expected_path=destination
+		_save_expected_hash=_file_identity(destination)
+		_save_expected_stamp=_file_stamp(destination)
+		_journal_expected_hash=_file_identity(destination+".manual")
+	if not _save_identity_matches(destination):
+		notice.emit(save_load_error);return
 	_save_generation += 1
 	_save_committed_generation = _save_generation
 	if FileAccess.file_exists(save_path):
@@ -2006,6 +2128,8 @@ func reset_game(confirmation: String = "") -> void:
 	manual_sequence = 0
 	world_nonce = ""
 	_clear_manual_journal()
+	_save_expected_path=""; _save_expected_hash=""; _journal_expected_hash=""; _save_expected_stamp=[]
+	_save_lease.release()
 	season_state.clear()
 	auction_state.clear()
 	team_arena_data.clear()

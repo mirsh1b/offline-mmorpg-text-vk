@@ -1,0 +1,66 @@
+extends RefCounted
+## Validation of authoritative ownership, before any loaded world is installed.
+## Historical snapshots (manual fighters, combat/career reports, loot news,
+## collection and receipt ledgers) intentionally repeat item IDs and are not
+## ownership containers. The v4 codec and valid legacy records stay unchanged.
+
+static func _remember_item(item:Variant,place:String,seen:Dictionary,empty_slot:bool=false)->String:
+	if not item is Dictionary:
+		return "Повреждён предмет в сохранении (%s)."%place
+	if item.is_empty() and empty_slot:return ""
+	var uid:Variant=item.get("id","")
+	if not uid is String or uid.is_empty():return "Предмет без идентификатора в сохранении (%s)."%place
+	if seen.has(uid):return "Повторяющийся идентификатор предмета в сохранении (%s и %s)."%[seen[uid],place]
+	seen[uid]=place
+	return ""
+
+static func _inventory(items:Variant,place:String,seen:Dictionary)->String:
+	if not items is Array:return "Повреждён список предметов в сохранении (%s)."%place
+	for item in items:
+		var error:=_remember_item(item,place,seen)
+		if not error.is_empty():return error
+	return ""
+
+static func _actor(actor:Dictionary,seen:Dictionary)->String:
+	var who:=str(actor.get("id",""))
+	var error:=_inventory(actor.get("inventory",[]),who+"/inventory",seen)
+	if not error.is_empty():return error
+	var gear:Variant=actor.get("equipment",{})
+	if not gear is Dictionary:return "Повреждена экипировка в сохранении (%s)."%who
+	for slot in gear:
+		error=_remember_item(gear[slot],who+"/equipment/"+str(slot),seen,true)
+		if not error.is_empty():return error
+	return ""
+
+static func validate(data:Dictionary)->String:
+	# A typed Array[Dictionary].assign() can emit an engine error and continue
+	# instead of rejecting an incompatible element. Validate before assignment.
+	for key in ["guilds","parties","events","chat","rare_drops"]:
+		var rows:Variant=data.get(key,[])
+		if not rows is Array:return "Повреждён список в сохранении (%s)."%key
+		for row in rows:
+			if not row is Dictionary:return "Повреждена запись в сохранении (%s)."%key
+	var seen:Dictionary={}
+	var hero:Variant=data.get("player")
+	var npcs:Variant=data.get("npcs")
+	if not hero is Dictionary or not npcs is Array:return "Повреждён список владельцев предметов."
+	var error:=_actor(hero,seen)
+	if not error.is_empty():return error
+	for npc in npcs:
+		if not npc is Dictionary:return "Повреждён виртуальный игрок."
+		error=_actor(npc,seen)
+		if not error.is_empty():return error
+	for guild:Dictionary in data.get("guilds",[]):
+		error=_inventory(guild.get("bank",[]),str(guild.get("id",""))+"/bank",seen)
+		if not error.is_empty():return error
+	var auction:Variant=data.get("auction_state",{})
+	if not auction is Dictionary:return "Повреждён аукцион в сохранении."
+	var listings:Variant=auction.get("listings",[])
+	if not listings is Array:return "Повреждён список лотов в сохранении."
+	for listing in listings:
+		if not listing is Dictionary:return "Повреждён лот в сохранении."
+		# An active listing owns escrow. Completed sales are historical records.
+		if str(listing.get("status","active"))!="active":continue
+		error=_remember_item(listing.get("item"),"auction/"+str(listing.get("id","")),seen)
+		if not error.is_empty():return error
+	return ""

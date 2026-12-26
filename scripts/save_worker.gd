@@ -15,4 +15,8 @@ static func write_blob(state: Dictionary, temp_absolute: String) -> Dictionary:
 	if verify == null or verify.get_length() <= 0:
 		return {"ok": false, "error": "Не удалось проверить временное сохранение."}
 	verify = null
-	return {"ok": true}
+	# Hash our unique completed blob on the writer thread. The coordinator
+	# compares the previous durable world identity before its atomic rename.
+	var digest:=FileAccess.get_sha256(temp_absolute)
+	if digest.is_empty():return {"ok":false,"error":"Не удалось подтвердить временное сохранение."}
+	return {"ok": true,"sha256":digest}

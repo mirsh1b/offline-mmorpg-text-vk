@@ -34,7 +34,7 @@ func render(owner)->void:
 	var pending=ui.game.get("auction_state")
 	var owed=0
 	if pending is Dictionary:owed=int(pending.get("pending_gold",{}).get(str(p.get("id","")),0))
-	if owed>0:ui._button(header,"Забрать %s зол." % ui._fmt(owed),func():ui._action("auction_claim_pending"),170,39,GREEN)
+	if owed>0:ui._timed_button("auction_claim_pending",header,"Забрать %s зол." % ui._fmt(owed),func():ui._action("auction_claim_pending"),170,39,GREEN)
 	ui._text(header,"Снимок "+ui._short_time(float(ui.game.time_min)),14,MUTED)
 	ui._button(header,"Обновить",ui._render_center,122,39)
 	var tabs=ui._h(ui.center,5)
@@ -180,15 +180,15 @@ func _listing(parent:Control,l:Dictionary,p:Dictionary)->void:
 	ui._text(controls,"%s: %s зол. · %s" % ["Старт" if bid==0 else "Ставка",ui._fmt(current),"Ваша ставка" if high else str(l.get("bidder_nick",""))],16,GOLD)
 	if own:
 		if bid==0:
-			var cancel=ui._button(controls,"Снять лот",func():ui._action("auction_cancel",[id]),0,32,RED);cancel.disabled=not _available()
+			var cancel=ui._timed_button("auction_cancel",controls,"Снять лот",func():ui._action("auction_cancel",[id]),0,32,RED);cancel.disabled=not _available()
 		else:ui._text(controls,"Есть ставка: лот нельзя снять.",15,MUTED,true)
 		return
 	var actions=ui._h(controls,4)
 	var amount=SpinBox.new();amount.min_value=maxi(1,next_bid);amount.max_value=maxf(amount.min_value,minf(10000000,float(p.get("gold",0))+(bid if high else 0)));amount.value=amount.min_value;amount.custom_minimum_size=Vector2(104,31);actions.add_child(amount)
-	var b=ui._button(actions,"Ставка",func():ui._action("auction_bid",[id,int(amount.value)]),96,32,GREEN)
+	var b=ui._timed_button("auction_bid",actions,"Ставка",func():ui._action("auction_bid",[id,int(amount.value)]),96,32,GREEN)
 	b.disabled=high or int(p.get("gold",0))<next_bid or not _available()
 	if buy_now>0:
-		var buy=ui._button(actions,"Выкупить: %s зол."%ui._fmt(buy_now),func():ui._action("auction_buy",[id]),0,32,GOLD);buy.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		var buy=ui._timed_button("auction_buy",actions,"Выкупить: %s зол."%ui._fmt(buy_now),func():ui._action("auction_buy",[id]),0,32,GOLD);buy.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		buy.disabled=int(p.get("gold",0))+(bid if high else 0)<buy_now or not _available()
 	else:b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 
@@ -221,11 +221,13 @@ func _sell(p:Dictionary)->void:
 	var dur_row=ui._h(v,7);ui._text(dur_row,"Длительность, мин.",16,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var dur=SpinBox.new();dur.min_value=60;dur.max_value=1440;dur.step=30;dur.value=180;dur.custom_minimum_size=Vector2(150,34);dur_row.add_child(dur)
 	var fee=ui._text(v,"",16,MUTED,true)
-	var list=ui._button(v,"Выставить на аукцион",func():ui._action("auction_list",[str(loot[select.selected].get("id","")),int(start.value),int(now.value),int(dur.value)]),0,43,GREEN)
+	var list=ui._timed_button("auction_list",v,"Выставить на аукцион",func():ui._action("auction_list",[str(loot[select.selected].get("id","")),int(start.value),int(now.value),int(dur.value)]),0,43,GREEN)
 	var update_fee=func():
 		var amount=int(Auction.listing_fee(int(start.value)))
 		fee.text="Комиссия выставления: %s зол. (не возвращается)." % ui._fmt(amount)
-		list.disabled=not _available() or int(p.get("gold",0))<amount or (int(now.value)>0 and now.value<start.value)
+		var unavailable=not _available() or int(p.get("gold",0))<amount or (int(now.value)>0 and now.value<start.value)
+		list.set_meta("timing_base_disabled",unavailable)
+		list.disabled=unavailable or ui._timing_blocked("auction_list")
 	var update=func(index):
 		var item=loot[index]
 		var suggested=maxi(1,int(Auction.estimate_price(item,ui.game)))

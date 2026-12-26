@@ -3,6 +3,7 @@ extends SceneTree
 # no special items, forced wins, gold or paid-pack rewards are granted here.
 const GameScript=preload("res://scripts/game.gd")
 const Economy=preload("res://scripts/economy.gd")
+const EconomyTiming=preload("res://scripts/economy_timing.gd")
 const Telemetry=preload("res://tests/economy_rarity_telemetry.gd")
 var failures:int=0
 var ownership:Dictionary={}
@@ -130,6 +131,21 @@ func report(game,minute:int)->void:
 	for sale in game.auction_state.get("history",[]):
 		if str(sale.get("status",""))=="sold":
 			bump(recent_sales,"r"+str(sale.get("rarity",0)))
+	# Timed inputs are still real escrow, not spent rewards or missing gold.
+	# Held item IDs remain in their physical owner/auction custody above.
+	var timed_holds:Dictionary={"count":0,"gold":0,"crystals":0,"budget":0,"keys":{},"pending_claim_gold":0}
+	var actors_by_id:Dictionary={}
+	for actor in [game.player]+game.npcs:
+		actors_by_id[str(actor["id"])]=actor
+		var marker:Dictionary=actor.get(EconomyTiming.MARKER,{})
+		if marker.is_empty():continue
+		timed_holds["count"]+=1
+		var reserve:Dictionary=marker.get("reserve",{})
+		for key in ["gold","crystals","budget"]:timed_holds[key]+=int(reserve.get(key,0))
+		for key in reserve.get("keys",{}):bump(timed_holds["keys"],str(key),int(reserve["keys"][key]))
+		var job:Dictionary=game.activity_data.get("jobs",{}).get(str(marker.get("job_id","")),{})
+		timed_holds["pending_claim_gold"]+=int(job.get("context",{}).get("claim",0))
+	check(EconomyTiming.validate_loaded(game.activity_data,actors_by_id,game.auction_state),"actual timed economy holds and physical custody validate")
 	check(game.npcs.size()==1000,"persistent 1000 roster")
 	check(game.player==previous_player or _same_player(game.player,previous_player),"absent player not awarded economy while auditing")
 	for g in groups.values():
@@ -138,7 +154,7 @@ func report(game,minute:int)->void:
 		g.erase("levels");g.erase("wallets")
 	print("RARITY_AUDIT ",JSON.stringify({"minute":minute,"wall_s":float(Time.get_ticks_msec()-start_ms)/1000.0,
 		"groups":groups,"owned_rare_sources":sources,"actual_escrow":custody,"ownership_ids":ownership.size(),
-		"recent_auction_sales":recent_sales,"auction_lots_created":int(game.auction_state.get("next_id",1))-1,
+		"recent_auction_sales":recent_sales,"timed_input_escrow":timed_holds,"auction_lots_created":int(game.auction_state.get("next_id",1))-1,
 		"fees":int(game.auction_state.get("fees_collected",0)),"actual_transaction_observer":Telemetry.snapshot()}))
 	# Keep retained and acquired ledgers separate. Acquired records come from
 	# actual initial ownership assignments; held source counts are snapshots.

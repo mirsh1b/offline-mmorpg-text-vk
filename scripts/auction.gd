@@ -94,8 +94,12 @@ static func _next_bid(listing: Dictionary) -> int:
 static func _active(listing: Dictionary) -> bool:
 	return str(listing.get("status","active")) == "active"
 
+static func _at_or_after(game, minute:float)->bool:
+	if _timing_enabled(game):return roundi(float(game.time_min)*60000.0)>=roundi(minute*60000.0)
+	return float(game.time_min)>=minute
+
 static func _is_expired(game, listing: Dictionary) -> bool:
-	return float(game.time_min) >= float(listing.get("expires_at",0.0))
+	return _at_or_after(game,float(listing.get("expires_at",0.0)))
 
 static func _view(game, listing: Dictionary) -> Dictionary:
 	var view: Dictionary = listing.duplicate()
@@ -231,7 +235,41 @@ static func _owe(state: Dictionary, actor: Dictionary, amount: int) -> int:
 		state["pending_gold"][id] = int(state["pending_gold"].get(id,0)) + remaining
 	return credited
 
-static func claim_pending(game, actor: Dictionary) -> Dictionary:
+# Active market calls on a timed world must use a real scheduler job.
+# This token accepts only the actual matching main-thread settling job,
+# never a caller-provided price waiver or arbitrary wallet adjustment.
+static func _timing_enabled(game) -> bool:
+	return game.has_method("activity_scheduler_enabled") and bool(game.activity_scheduler_enabled())
+
+static func _timing_context(game, actor: Dictionary, kind: String, token: String) -> Dictionary:
+	if token.is_empty():return {}
+	var data: Variant=game.get("activity_data")
+	if not data is Dictionary:return {}
+	var jobs: Variant=data.get("jobs",{})
+	if not jobs is Dictionary:return {}
+	var job: Variant=jobs.get(token,{})
+	if not job is Dictionary or job.get("status")!="settling" or job.get("kind")!=kind:return {}
+	var ctx: Variant=job.get("context",{})
+	if not ctx is Dictionary or ctx.get("adapter")!="economy_v1" or ctx.get("actor_id")!=str(actor.get("id","")) or job.get("real_ids")!=[str(actor.get("id",""))]:return {}
+	return ctx
+
+static func _allowed_active(game,ctx:Dictionary,token:String)->bool:
+	return not _timing_enabled(game) if token.is_empty() else not ctx.is_empty()
+
+static func _market_action(game, actor:Dictionary, kind:String, args:Dictionary={}) -> Dictionary:
+	if _timing_enabled(game):
+		if not game.has_method("activity_start_economy"):return _bad("Планировщик аукциона ещё не подключён.")
+		return game.activity_start_economy(actor,kind,args)
+	match kind:
+		"auction_list":return list_item(game,actor,str(args["item_id"]),int(args["start_price"]),int(args["buy_now"]),int(args["duration"]))
+		"auction_bid":return bid(game,actor,str(args["listing_id"]),int(args["amount"]))
+		"auction_buy":return buy_now(game,actor,str(args["listing_id"]))
+		"auction_cancel":return cancel(game,actor,str(args["listing_id"]))
+		"auction_claim":return claim_pending(game,actor)
+	return _bad("Неизвестное действие аукциона.")
+
+static func claim_pending(game, actor: Dictionary, passive:bool=false) -> Dictionary:
+	if _timing_enabled(game) and not passive:return _bad("Получение выплаты требуется начать через планировщик.")
 	if not _valid_wallet(actor) or not _real_actor(game,actor):
 		return _bad("Кошелёк или владелец недоступен.")
 	var state: Dictionary = ensure_state(game)
@@ -275,7 +313,11 @@ static func _record(game, state: Dictionary, listing: Dictionary, status: String
 	if status == "sold" and (int(item.get("rarity",0)) >= 4 or price >= 10000):
 		game.add_event("Аукцион","%s купил у %s «%s» за %d золота." % [row["buyer_nick"],row["seller_nick"],row["item_name"],price])
 
-static func list_item(game, actor: Dictionary, item_id: String, start_price: int, buy_now: int = 0, duration: int = 180) -> Dictionary:
+static func list_item(game, actor: Dictionary, item_id: String, start_price: int, buy_now: int = 0, duration: int = 180, timing_job:String="") -> Dictionary:
+	var ctx:Dictionary=_timing_context(game,actor,"auction_list",timing_job)
+	if not _allowed_active(game,ctx,timing_job):return _bad("Выставление лота требуется начать через планировщик.")
+	var prepaid:bool=not ctx.is_empty()
+	if prepaid and ctx.get("args")!={"item_id":item_id,"start_price":start_price,"buy_now":buy_now,"duration":duration}:return _bad("Резерв лота не совпадает.")
 	if not _valid_wallet(actor) or not _real_actor(game,actor):
 		return _bad("Кошелёк или владелец недоступен.")
 	if start_price < 1 or start_price > MAX_PRICE or buy_now < 0 or buy_now > MAX_PRICE or (buy_now > 0 and buy_now < start_price):
@@ -286,12 +328,13 @@ static func list_item(game, actor: Dictionary, item_id: String, start_price: int
 	var actor_id: String = str(actor.get("id",""))
 	if actor_id.is_empty() or _actor(game,actor_id).is_empty():
 		return _bad("Продавец не найден.")
-	if int(state["pending_gold"].get(actor_id,0)) > 0:
+	if not prepaid and int(state["pending_gold"].get(actor_id,0)) > 0:
 		return _bad("Сначала получите ожидающие выплаты.")
 	if state["listings"].size() >= MAX_LISTINGS or _count_seller(state,actor_id) >= MAX_PER_SELLER:
 		return _bad("Лимит активных лотов.")
 	var fee: int = listing_fee(start_price)
-	if int(actor["gold"]) < fee:
+	if prepaid and int(ctx.get("reserve",{}).get("gold",-1))!=fee:return _bad("Резерв комиссии не совпадает.")
+	if not prepaid and int(actor["gold"]) < fee:
 		return _bad("Недостаточно золота для комиссии выставления.")
 	var held: Dictionary = Economy.find_item(actor,item_id)
 	if held.is_empty():
@@ -308,7 +351,7 @@ static func list_item(game, actor: Dictionary, item_id: String, start_price: int
 	var transferred: Dictionary = Economy.transfer_owned_item(actor,escrow,item_id)
 	if not transferred.get("ok",false):
 		return transferred
-	actor["gold"] -= fee
+	if not prepaid:actor["gold"] -= fee
 	state["fees_collected"] = int(state["fees_collected"]) + fee
 	state["next_id"] = serial+1
 	var listing: Dictionary = {
@@ -321,7 +364,11 @@ static func list_item(game, actor: Dictionary, item_id: String, start_price: int
 	state["next_expiry"] = float(listing["expires_at"]) if nearest < 0.0 else minf(nearest,float(listing["expires_at"]))
 	return _ok({"listing":_view(game,listing),"id":id,"fee":fee,"item":transferred["item"]})
 
-static func bid(game, actor: Dictionary, listing_id: String, amount: int) -> Dictionary:
+static func bid(game, actor: Dictionary, listing_id: String, amount: int, timing_job:String="") -> Dictionary:
+	var ctx:Dictionary=_timing_context(game,actor,"auction_bid",timing_job)
+	if not _allowed_active(game,ctx,timing_job):return _bad("Ставку требуется начать через планировщик.")
+	var prepaid:bool=not ctx.is_empty()
+	if prepaid and ctx.get("args")!={"listing_id":listing_id,"amount":amount}:return _bad("Резерв ставки не совпадает.")
 	if not _valid_wallet(actor) or not _real_actor(game,actor):
 		return _bad("Кошелёк или владелец недоступен.")
 	var state: Dictionary = ensure_state(game)
@@ -331,7 +378,7 @@ static func bid(game, actor: Dictionary, listing_id: String, amount: int) -> Dic
 	var actor_id: String = str(actor.get("id",""))
 	if actor_id.is_empty() or actor_id == str(listing["seller_id"]) or _actor(game,actor_id).is_empty():
 		return _bad("Нельзя ставить на собственный лот.")
-	if int(state["pending_gold"].get(actor_id,0)) > 0:
+	if not prepaid and int(state["pending_gold"].get(actor_id,0)) > 0:
 		return _bad("Сначала получите ожидающие выплаты.")
 	var old_bid: int = int(listing["highest_bid"])
 	var old_id: String = str(listing["bidder_id"])
@@ -340,12 +387,13 @@ static func bid(game, actor: Dictionary, listing_id: String, amount: int) -> Dic
 	if old_id != actor_id and _count_bidder(state,actor_id) >= MAX_PER_BIDDER:
 		return _bad("Лимит активных ставок.")
 	var debit: int = amount-old_bid if old_id == actor_id else amount
-	if debit <= 0 or int(actor["gold"]) < debit:
+	if debit <= 0 or (not prepaid and int(actor["gold"]) < debit):
 		return _bad("Недостаточно золота для ставки.")
+	if prepaid and int(ctx.get("reserve",{}).get("gold",-1))!=debit:return _bad("Резерв ставки не совпадает.")
 	var old_bidder: Dictionary = _actor(game,old_id)
 	if old_bid > 0 and old_id != actor_id and not _valid_wallet(old_bidder):
 		return _bad("Не удалось вернуть предыдущую ставку.")
-	actor["gold"] -= debit
+	if not prepaid:actor["gold"] -= debit
 	if old_bid > 0 and old_id != actor_id:
 		_owe(state,old_bidder,old_bid)
 	listing["highest_bid"] = amount
@@ -383,7 +431,11 @@ static func _settle(game, state: Dictionary, listing: Dictionary, buyer: Diction
 	_recompute_expiry(state)
 	return _ok({"item":moved["item"],"items":[moved["item"]],"price":price,"fee":fee,"seller_gold":price-fee,"mode":mode,"id":listing["id"],"buyer_id":buyer["id"],"seller_id":seller["id"]})
 
-static func buy_now(game, actor: Dictionary, listing_id: String) -> Dictionary:
+static func buy_now(game, actor: Dictionary, listing_id: String, timing_job:String="") -> Dictionary:
+	var ctx:Dictionary=_timing_context(game,actor,"auction_buy",timing_job)
+	if not _allowed_active(game,ctx,timing_job):return _bad("Выкуп требуется начать через планировщик.")
+	var prepaid:bool=not ctx.is_empty()
+	if prepaid and ctx.get("args")!={"listing_id":listing_id}:return _bad("Резерв выкупа не совпадает.")
 	if not _valid_wallet(actor) or not _real_actor(game,actor):
 		return _bad("Кошелёк или владелец недоступен.")
 	var state: Dictionary = ensure_state(game)
@@ -393,13 +445,14 @@ static func buy_now(game, actor: Dictionary, listing_id: String) -> Dictionary:
 	var actor_id: String = str(actor.get("id",""))
 	if actor_id.is_empty() or actor_id == str(listing["seller_id"]) or _actor(game,actor_id).is_empty():
 		return _bad("Нельзя выкупить собственный лот.")
-	if int(state["pending_gold"].get(actor_id,0)) > 0:
+	if not prepaid and int(state["pending_gold"].get(actor_id,0)) > 0:
 		return _bad("Сначала получите ожидающие выплаты.")
 	var price: int = int(listing["buy_now"])
 	if price <= 0:
 		return _bad("Для лота доступен только аукцион.")
 	var debit: int = price-int(listing["highest_bid"]) if str(listing["bidder_id"]) == actor_id else price
-	return _settle(game,state,listing,actor,price,"buy_now",debit)
+	if debit<0 or (prepaid and int(ctx.get("reserve",{}).get("gold",-1))!=debit):return _bad("Резерв выкупа не совпадает.")
+	return _settle(game,state,listing,actor,price,"buy_now",0 if prepaid else debit)
 
 static func _return_unsold(game, state: Dictionary, listing: Dictionary, status: String) -> Dictionary:
 	var seller: Dictionary = _actor(game,str(listing["seller_id"]))
@@ -415,7 +468,10 @@ static func _return_unsold(game, state: Dictionary, listing: Dictionary, status:
 	_recompute_expiry(state)
 	return _ok({"item":moved["item"],"items":[moved["item"]],"id":listing["id"],"status":status})
 
-static func cancel(game, actor: Dictionary, listing_id: String) -> Dictionary:
+static func cancel(game, actor: Dictionary, listing_id: String, timing_job:String="") -> Dictionary:
+	var ctx:Dictionary=_timing_context(game,actor,"auction_cancel",timing_job)
+	if not _allowed_active(game,ctx,timing_job):return _bad("Отмену лота требуется начать через планировщик.")
+	if not ctx.is_empty() and ctx.get("args")!={"listing_id":listing_id}:return _bad("Резерв отмены не совпадает.")
 	var state: Dictionary = ensure_state(game)
 	var listing: Dictionary = _find(state,listing_id)
 	if listing.is_empty() or not _active(listing) or _is_expired(game,listing):
@@ -429,7 +485,7 @@ static func cancel(game, actor: Dictionary, listing_id: String) -> Dictionary:
 static func tick(game, _minutes: float = 0.0) -> void:
 	var state: Dictionary = ensure_state(game)
 	var now: float = float(game.time_min)
-	if now>=float(state.get("next_market_prune",0)):
+	if _at_or_after(game,float(state.get("next_market_prune",0))):
 		state["next_market_prune"]=now+1440.0
 		for id in state["market_seen_items"].keys():
 			if now-float(state["market_seen_items"][id])>1440.0:
@@ -440,16 +496,21 @@ static func tick(game, _minutes: float = 0.0) -> void:
 				if row is Dictionary and now-float(row["time"])<=MARKET_DAYS*1440.0:live.append(row)
 			if live.is_empty():state["market_samples"].erase(key)
 			else:state["market_samples"][key]=live
-	if now >= float(state["next_pending_check"]):
+	if _at_or_after(game,float(state["next_pending_check"])):
 		state["next_pending_check"] = now+5.0
 		for id in state["pending_gold"].keys():
 			var actor: Dictionary = _actor(game,str(id))
 			if _valid_wallet(actor):
-				claim_pending(game,actor)
+				claim_pending(game,actor,true)
 	var nearest: float = float(state["next_expiry"])
-	if nearest < 0.0 or now < nearest:
+	if nearest < 0.0 or not _at_or_after(game,nearest):
 		return
-	for listing in state["listings"].duplicate():
+	var expiries:Array=state["listings"].duplicate()
+	expiries.sort_custom(func(a,b):
+		var x:int=roundi(float(a.get("expires_at",0.0))*60000.0);var y:int=roundi(float(b.get("expires_at",0.0))*60000.0)
+		if x!=y:return x<y
+		return int(str(a.get("id","")).trim_prefix("auction_"))<int(str(b.get("id","")).trim_prefix("auction_")))
+	for listing in expiries:
 		if not _active(listing) or not _is_expired(game,listing):
 			continue
 		var amount: int = int(listing["highest_bid"])
@@ -489,11 +550,12 @@ static func actor_action(game, actor: Dictionary) -> bool:
 	# The decision source is individual taste, need, and a finite wallet.
 	if not _valid_wallet(actor) or not _real_actor(game,actor) or str(actor.get("id","")) == "player":
 		return false
+	if _timing_enabled(game) and game.has_method("activity_busy") and game.activity_busy(str(actor["id"])):return false
 	var state: Dictionary = ensure_state(game)
 	var rng: RandomNumberGenerator = game.rng
 	var actor_id: String = str(actor["id"])
 	if int(state["pending_gold"].get(actor_id,0)) > 0:
-		return bool(claim_pending(game,actor).get("ok",false))
+		return bool(_market_action(game,actor,"auction_claim").get("ok",false))
 	var profile: Dictionary = actor.get("profile",{})
 	var risk: float = clampf(float(profile.get("risk",0.5)),0.0,1.0)
 	var builds: float = clampf(float(profile.get("builds",0.5)),0.0,1.0)
@@ -508,7 +570,7 @@ static func actor_action(game, actor: Dictionary) -> bool:
 			if str(listing["seller_id"])!=actor_id or not _active(listing) or int(listing["highest_bid"])>0 or float(game.time_min)-float(listing["created_at"])<90.0:continue
 			var fair: int=estimate_price(listing["item"],game)
 			if int(listing["buy_now"])>roundi(float(fair)*1.3) and risk<0.7:
-				var removed: Dictionary=cancel(game,actor,str(listing["id"]))
+				var removed: Dictionary=_market_action(game,actor,"auction_cancel",{"listing_id":str(listing["id"])})
 				if removed.get("ok",false):
 					actor["activity"]="Пересматривает цену непроданного лота"
 					return true
@@ -561,7 +623,7 @@ static func actor_action(game, actor: Dictionary) -> bool:
 			if competing>0 and (cash_need or gold<500 or risk<0.5):
 				buy_price=clampi(mini(buy_price,maxi(start_price,roundi(float(competing)*0.97))),start_price,MAX_PRICE)
 			if gold >= listing_fee(start_price):
-				var posted: Dictionary = list_item(game,actor,str(selected["id"]),start_price,buy_price,180 if rng.randf()<0.65 else 360)
+				var posted: Dictionary = _market_action(game,actor,"auction_list",{"item_id":str(selected["id"]),"start_price":start_price,"buy_now":buy_price,"duration":180 if rng.randf()<0.65 else 360})
 				if posted.get("ok",false):
 					actor["activity"] = "Продаёт редкий трофей ради золота" if rare and cash_need else "Выставляет трофей на аукцион"
 					return true
@@ -614,10 +676,10 @@ static func actor_action(game, actor: Dictionary) -> bool:
 			should_buy = buy
 	if chosen.is_empty():
 		return false
-	var result: Dictionary = buy_now(game,actor,str(chosen["id"])) if should_buy else bid(game,actor,str(chosen["id"]),chosen_bid)
+	var result: Dictionary = _market_action(game,actor,"auction_buy",{"listing_id":str(chosen["id"])}) if should_buy else _market_action(game,actor,"auction_bid",{"listing_id":str(chosen["id"]),"amount":chosen_bid})
 	if result.get("ok",false):
 		actor["activity"] = "Покупает экипировку на аукционе" if should_buy else "Делает ставку на аукционе"
-		if should_buy:
+		if should_buy and not bool(result.get("pending",false)):
 			Economy.quick_equip(actor)
 		return true
 	return false

@@ -43,11 +43,40 @@ GAME_TESTS = [
     "tests/art_body_scale.gd",
     "tests/art_weapon_masks.gd",
     "tests/weapon_glow_qa.gd",
+    "tests/art_mass_smoke.gd",
     "scripts/ui_smoke_classes.gd",
     "scripts/ui_smoke_dense.gd",
     "scripts/ui_smoke_layout.gd",
     "scripts/ui_smoke_party.gd",
     "scripts/ui_smoke_group.gd",
+    # External tester regressions, kept unchanged under explicit source-only
+    # compatibility for the historical immediate-action contract.
+    "tests/combat_formation_receipt_guards.gd",
+    "tests/offline_battle_participation.gd",
+    "tests/legacy_pack_save_qa.gd",
+    "tests/economy_durable_transactions.gd",
+    "tests/save_integrity_guard.gd",
+    "tests/ui_profile_navigation.gd", "tests/ui_battle_reward_layout.gd",
+]
+CANONICAL_TESTS = [
+    "tests/activity_production_gate_qa.gd",
+    "tests/activity_scheduler_qa.gd",
+    "tests/rest_physiology_qa.gd",
+    "tests/economy_timing_qa.gd",
+    "tests/timed_group_adapters_qa.gd",
+    "tests/group_timing_qa.gd",
+    "tests/world_guild_timing_qa.gd",
+    "tests/world_sleep_policy_qa.gd",
+    "tests/world_burnout_active_qa.gd",
+    "tests/economy_active_season_cosmetic.gd",
+    "tests/activity_game_solo_qa.gd",
+    "tests/activity_game_groups_qa.gd",
+    "tests/activity_game_guild_qa.gd",
+    "tests/activity_game_economy_rest_qa.gd",
+    "tests/activity_game_offline_pack_qa.gd",
+    "tests/activity_ui_group_timing_qa.gd",
+    "scripts/ui_smoke_activity_economy.gd",
+    "scripts/ui_smoke_art_scale.gd",
 ]
 # Updater and UI owners provide these independent, non-network regression
 # entrypoints; a missing script blocks a release instead of skipping checks.
@@ -122,7 +151,7 @@ def strict_art(project: Path) -> None:
     names += [f"hero_{cls}{suffix}_attack.png" for cls in ("berserker", "archer") for suffix in suffixes]
     masks = [name.removesuffix(".png") + "_weapon_mask.png" for name in names]
     missing = [name for name in [*names, *masks] if not (base / name).is_file()]
-    rel.require(not missing, "Stable art/mask gate: missing " + ", ".join(missing))
+    rel.require(not missing, "Release art/mask gate: missing " + ", ".join(missing))
     def dimensions(path: Path) -> tuple[int,int]:
         with path.open("rb") as f:
             head = f.read(24)
@@ -136,7 +165,7 @@ def strict_art(project: Path) -> None:
         path = base / name
         rel.require(dimensions(path) == dimensions(base / mask_name), f"Weapon glow mask must match actual pose dimensions: {name}")
         hashes.add(rel.sha256_file(path))
-    rel.require(len(hashes) == len(names), "Stable art gate: duplicated idle or attack sprites")
+    rel.require(len(hashes) == len(names), "Release art gate: duplicated idle or attack sprites")
 
 
 def checked_run(args: list[str], *, cwd: Path, env: dict, log: Path,
@@ -164,13 +193,14 @@ def copy_launcher(root: Path, target: Path) -> None:
     shutil.copytree(root / "launcher", target, ignore=shutil.ignore_patterns(".godot", "__pycache__", "*.exe", "*.save"))
 
 
-def run_script(godot: Path, project: Path, script: str, env: dict, logs: Path, *, suffix: list[str] | None = None) -> None:
+def run_script(godot: Path, project: Path, script: str, env: dict, logs: Path, *, suffix: list[str] | None = None, timeout: int = 450) -> None:
     rel.require((project / script).is_file(), f"Required QA script missing: {script}")
     args = [str(godot), "--headless", "--path", str(project), "--script", "res://" + script]
     if suffix:
         args += ["--", *suffix]
     tag = "-" + "-".join(re.sub(r"[^a-zA-Z0-9_-]", "_", x.split("=")[0]).strip("_") for x in suffix) if suffix else ""
-    checked_run(args, cwd=project, env=env, log=logs / (script.replace("/", "-") + tag + ".log"), timeout=450)
+    test_env = {**env, "XDG_DATA_HOME": str(logs.parent / "script-data" / (script.replace("/", "-") + tag))}
+    checked_run(args, cwd=project, env=test_env, log=logs / (script.replace("/", "-") + tag + ".log"), timeout=timeout)
 
 
 def game_qa(godot: Path, source: Path, project: Path, scratch: Path, env: dict, logs: Path, channel: str) -> None:
@@ -178,17 +208,32 @@ def game_qa(godot: Path, source: Path, project: Path, scratch: Path, env: dict, 
                 cwd=project, env=env, log=logs / "game-parse.log")
     checked_run(["bash", "tests/run_core_regression.sh", str(scratch / "core-qa")], cwd=project,
                 env={**env, "GODOT": str(godot)}, log=logs / "game-core.log", timeout=2400)
+    legacy = ["--legacy-immediate-qa"]
     for script in GAME_TESTS:
+        # These two pre-existing pure Combat benches accept a positional
+        # sample count. Preserve their original full default workloads; a
+        # compatibility switch must not accidentally parse as zero samples.
+        count = {"tests/combat_berserker_roles.gd": "70", "tests/combat_berserker_balance.gd": "100"}.get(script)
+        run_script(godot, project, script, env, logs, suffix=([count, *legacy] if count else legacy))
+    checked_run([sys.executable, str(project / "tests" / "run_save_lease_regression.py"), "--godot", str(godot), "--project", str(project), "--output", str(scratch / "save-lease-qa")], cwd=project, env=env, log=logs / "save-lease-multiprocess.log", timeout=480)
+    run_script(godot, project, "tests/world_berserker_qa.gd", env, logs, suffix=[*legacy, "progression"])
+    run_script(godot, project, "tests/combat_archer.gd", env, logs, suffix=[*legacy, "world-only"])
+    run_script(godot, project, "tests/combat_archer.gd", env, logs, suffix=[*legacy, "gear", "mass"])
+    run_script(godot, project, "scripts/ui_smoke_archer.gd", env, logs, suffix=[*legacy, "--size=2560x1440"])
+    # Both beta and stable user-ready builds require all exact real art.
+    run_script(godot, project, "tests/art_prestige_assets.gd", env, logs, suffix=["--atlas=" + str(scratch / "art-atlas.png")])
+    run_script(godot, project, "tests/art_new_class_pose_assets.gd", env, logs)
+    run_script(godot, project, "tests/art_recovered_matrix.gd", env, logs)
+    # Real default production scheduler and bounded deterministic system QA.
+    # The legacy switch must never appear in these argument lists.
+    for script in CANONICAL_TESTS:
         run_script(godot, project, script, env, logs)
-    run_script(godot, project, "tests/world_berserker_qa.gd", env, logs, suffix=["progression"])
-    run_script(godot, project, "tests/combat_archer.gd", env, logs, suffix=["world-only"])
-    run_script(godot, project, "tests/combat_archer.gd", env, logs, suffix=["gear", "mass"])
-    run_script(godot, project, "scripts/ui_smoke_archer.gd", env, logs, suffix=["--size=2560x1440"])
-    if channel == "stable":
-        run_script(godot, project, "tests/art_prestige_assets.gd", env, logs, suffix=["--atlas=" + str(scratch / "art-atlas.png")])
-        run_script(godot, project, "tests/art_new_class_pose_assets.gd", env, logs)
-    else:
-        print("Beta: strict production art gate intentionally not claimed; separate channel and save required", flush=True)
+    # This one actual fixture explicitly checks the preserved direct legacy
+    # receipt guard FIRST, then enables and exercises the canonical adapter.
+    run_script(godot, project, "tests/guild_receipt_timed_guard_qa.gd", env, logs, suffix=legacy)
+    run_script(godot, project, "tests/guild_canonical_actor_guard_qa.gd", env, logs, suffix=legacy)
+    run_script(godot, project, "tests/activity_game_world_parity_qa.gd", env, logs, suffix=["--minutes=60"], timeout=900)
+    run_script(godot, project, "tests/activity_game_world_soak_qa.gd", env, logs, suffix=["--minutes=1440"], timeout=1800)
     # Test the actual pre-upgrade save rather than synthesizing old schema
     # from current scripts; the fixture remains temporary and isolated.
     for count, baseline, player_class in [(3, BASELINE, "warrior"), (4, BASELINE_FOUR, "berserker")]:
@@ -232,7 +277,10 @@ def prepare(source: Path, channel: str, commit: str, output: Path, godot: Path, 
     # exporting or running release code.
     for kind in changed:
         preflight_project(source if kind == "game" else source / "launcher", kind, channel, versions[kind])
-    if channel == "stable" and "game" in changed:
+    if "game" in changed:
+        # User-ready beta is no longer the old incomplete technical artifact.
+        game_source = (source / "scripts" / "game.gd").read_text(encoding="utf-8")
+        rel.require(re.search(r"(?m)^const ACTIVITY_TIMING_READY\s*:=\s*true\s*$", game_source) is not None, "Production canonical timing gate is still disabled")
         strict_art(source)
     scratch.mkdir(parents=True, exist_ok=False)
     output.mkdir(parents=True, exist_ok=False)

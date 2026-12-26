@@ -1,6 +1,7 @@
 extends RefCounted
 
 # Guild interface exclusively presents and invokes the persistent Guild/Game API.
+const Timing=preload("res://scripts/ui_group_timing.gd")
 const Heraldry=preload("res://scripts/ui_heraldry.gd")
 const GOLD = Color("e4c28a")
 const IVORY = Color("eee9df")
@@ -66,10 +67,12 @@ func render(owner) -> void:
 	if not public_guild_id.is_empty():
 		var inspected=Guild.get_guild(ui.game,public_guild_id)
 		if not inspected.is_empty():
+			Timing.mount(ui,ui.center,inspected)
 			_render_public(inspected,actor)
 			return
 		public_guild_id=""
 	if guild.is_empty() or browse_mode:
+		Timing.mount(ui,ui.center)
 		_render_catalog(actor)
 		return
 	# Compact identity plate, then one persistent tab strip. Each panel below
@@ -93,12 +96,13 @@ func render(owner) -> void:
 	_guild_stat(row,"ВАШЕ ЗВАНИЕ",Guild.rank_name(rank),str(RANK_INFO.get(rank,"")))
 	ui._button(row,"Реестр",func():browse_mode=true;ui._render_center(),84,34,TEAL)
 	ui._button(row,"Обновить",ui._render_center,100,34,TEAL)
-	ui._button(row,"Выйти",func():_confirm_leave(),76,34,RED)
+	ui._button(row,"Выйти",func():_confirm_leave(),76,34,RED).disabled=not _available() or Timing.pending_record(guild)
 	var xp_row=ui._h(v,8)
 	var bar=ProgressBar.new();var level=int(guild.get("level",1))
 	bar.max_value=maxi(1,int(Guild.xp_needed(level)));bar.value=guild.get("xp",0);bar.show_percentage=false;bar.custom_minimum_size.y=7;bar.size_flags_horizontal=Control.SIZE_EXPAND_FILL;bar.tooltip_text="Опыт до следующего уровня гильдии"
 	xp_row.add_child(bar)
 	ui._text(xp_row,"Опыт %s / %s" % [ui._fmt(guild.get("xp",0)),ui._fmt(bar.max_value)],13,MUTED)
+	Timing.mount(ui,ui.center,guild)
 	var tabs=ui._h(ui.center,5)
 	var sections=[["members","Состав"],["recruit","Набор и заявки"],["raid","Боссы и рейды"],["war","Войны"],["treasury","Казна и трофеи"],["log","Хроника и отчёты"]]
 	if Guild.has_method("career_snapshot"):
@@ -122,6 +126,11 @@ func render(owner) -> void:
 			else:section="members";_render_members(guild,actor)
 		"log":_render_log(guild,actor)
 		_:section="members";_render_members(guild,actor)
+
+func timing_signature()->String:
+	if ui==null or Guild==null:return ""
+	var guild=Guild.get_guild(ui.game,public_guild_id) if not public_guild_id.is_empty() else Guild.guild_of(ui.game,ui._actor())
+	return str([guild.get("id",""),Timing.group_signature(ui.game,guild),guild.get("level",0),guild.get("treasury",0),hash(guild.get("applications",[])),hash(guild.get("log",[])),hash(guild.get("activity_plan",{})),hash(guild.get("members",[])),int(Time.get_ticks_msec()/5000.0)])
 
 func _guild_stat(parent:Control,caption:String,value:String,tip:String)->void:
 	var v=ui._v(parent,1)
@@ -195,7 +204,7 @@ func _is_manager(actor:Dictionary)->bool:
 	return str(actor.get("guild_rank","")) in ["leader","officer"]
 
 func _available()->bool:
-	return not ui._catching_up()
+	return not ui._catching_up() and not ui._manual_active() and not Timing.busy(ui.game) and not Timing.pending_record(Guild.guild_of(ui.game,ui._actor()))
 
 func _render_catalog(actor:Dictionary)->void:
 	var all_guilds:Array=ui.game.guilds.duplicate()
@@ -425,7 +434,9 @@ func _render_members(guild:Dictionary,actor:Dictionary)->void:
 		_column(who,str(a.get("nick","?"))+(" · вы" if id==str(actor.get("id","")) else ""),175,17,ui._nick_color(a),true)
 		_column(row,ui._class(a),105,15,ui._class_color(str(a.get("class_id","warrior"))),false,true)
 		var rank_label=_column(row,Guild.rank_name(rank),106,15,RANK_COLOR.get(rank,MUTED),false,true);rank_label.tooltip_text=str(RANK_INFO.get(rank,""))
-		_column(row,"В сети" if online else "Офлайн",91,15,GREEN if online else MUTED,false,true)
+		var job=Timing.actor_job(ui.game,id)
+		var connection=_column(row,"Занят" if online and not job.is_empty() else ("В сети" if online else "Офлайн"),91,15,GOLD if not job.is_empty() else (GREEN if online else MUTED),false,true)
+		if not job.is_empty():connection.tooltip_text=("В сети" if online else "Офлайн")+" · "+Timing.job_caption(job,int(ui.game.time_scale)==0)
 		_column(row,str(a.get("level",1)),57,16,IVORY,false,true)
 		_column(row,ui._fmt(ui._gear_score(a)),86,15,TEAL,false,true)
 		_column(row,ui._fmt(ui._stat_power(a)),112,16,GOLD,false,true)
@@ -698,7 +709,7 @@ func _render_raid(guild:Dictionary,actor:Dictionary)->void:
 	var headline=ui._h(detail,7)
 	ui._text(headline,str(raid.get("boss_name","Босс рейда")),26,GOLD,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var remaining=maxi(0,ceili(float(guild.get("next_raid_at",0))-float(ui.game.time_min)))
-	ui._text(headline,("Готов к рейду" if remaining==0 else "Перезарядка · %d мин."%remaining),16,GREEN if remaining==0 else GOLD)
+	ui._text(headline,("Гильдия занята" if Timing.pending_record(guild) else ("Готов к рейду" if remaining==0 else "Перезарядка · %d мин."%remaining)),16,GREEN if remaining==0 and not Timing.pending_record(guild) else GOLD)
 	ui._text(detail,str(raid.get("description","")),16,IVORY,true)
 	if not str(raid.get("trait_description","")).is_empty():ui._text(detail,"Механики: "+str(raid.get("trait_description","")),15,TEAL,true)
 	var rewards=ui._h(detail,10)
@@ -709,7 +720,7 @@ func _render_raid(guild:Dictionary,actor:Dictionary)->void:
 	var eligible:Array=[]
 	for a in members:
 		var id=str(a.get("id",""))
-		var able=bool(a.get("online",id=="player")) and int(a.get("level",1))>=int(raid.get("min_level",1)) and ui._energy(a)>=int(raid.get("energy",20))
+		var able=Guild._available(ui.game,a,int(raid.get("min_level",1)),int(raid.get("energy",20)),true)
 		if able:eligible.append(id)
 		else:selected_members.erase(id)
 	var actor_ready=str(actor.get("id","")) in eligible
@@ -731,7 +742,7 @@ func _render_raid(guild:Dictionary,actor:Dictionary)->void:
 				else:selected_members.erase(id))
 			grid.add_child(check)
 		var run=ui._button(detail,"Начать ручной рейд" if ui.manual_mode else "Собрать отряд и начать рейд",func():ui._battle_action("guild_raid",[selected_raid,selected_members.duplicate()]),0,45,GREEN)
-		run.disabled=not _available() or remaining>0 or not actor_ready or eligible.size()<int(raid.get("min_members",2)) or int(guild.get("level",1))<int(raid.get("min_guild_level",1))
+		run.disabled=not _available() or Timing.pending_record(guild) or remaining>0 or not actor_ready or eligible.size()<int(raid.get("min_members",2)) or int(guild.get("level",1))<int(raid.get("min_guild_level",1))
 		if run.disabled:run.tooltip_text="Не все требования готовы: уровень гильдии, энергия, уровень участников и срок перезарядки."
 	else:ui._text(detail,"Созвать рейд могут глава или офицеры. Вы сможете участвовать, когда вас включат в отряд.",17,MUTED,true)
 	_render_result(guild.get("last_raid",{}),"Последний рейд")
@@ -748,7 +759,7 @@ func _render_war(guild:Dictionary,actor:Dictionary)->void:
 	var remaining=maxi(0,ceili(float(guild.get("next_war_at",0))-float(ui.game.time_min)))
 	var summary=ui._h(ui.center,8)
 	ui._text(summary,"Отряд войны · 3–5 бойцов · 15 энергии",21,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	ui._text(summary,"Готов к войне" if remaining==0 else "Перезарядка · %d мин."%remaining,16,GREEN if remaining==0 else GOLD)
+	ui._text(summary,"Гильдия занята" if Timing.pending_record(guild) else ("Готов к войне" if remaining==0 else "Перезарядка · %d мин."%remaining),16,GREEN if remaining==0 and not Timing.pending_record(guild) else GOLD)
 	if _is_manager(actor):
 		var team_card=ui._panel(ui.center,PANEL,EDGE,5)
 		var team_col=ui._v(team_card,4)
@@ -759,7 +770,7 @@ func _render_war(guild:Dictionary,actor:Dictionary)->void:
 		for a in Guild.members(ui.game,str(guild.get("id",""))):
 			var member_id=str(a.get("id",""))
 			if member_id==str(actor.get("id","")):continue
-			var able=bool(a.get("online",false)) and ui._energy(a)>=15
+			var able=Guild._available(ui.game,a,1,15,true)
 			if not able:selected_war_members.erase(member_id)
 			var check=CheckButton.new();check.text="%s · %d эн." % [a.get("nick","?"),ui._energy(a)];check.add_theme_font_size_override("font_size",15);check.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;check.size_flags_horizontal=Control.SIZE_EXPAND_FILL;check.set_pressed_no_signal(member_id in selected_war_members);check.disabled=not able;team.add_child(check)
 			check.toggled.connect(func(on):
@@ -791,10 +802,10 @@ func _render_war(guild:Dictionary,actor:Dictionary)->void:
 		_column(row,"Elo "+ui._fmt(rival.get("rating",1000)),130,16,GOLD,false,true)
 		_column(row,"Побед %d"%rival.get("wins",0),120,15,MUTED,false,true)
 		var cooldown=maxi(0,ceili(float(rival.get("next_war_at",0))-float(ui.game.time_min)))
-		_column(row,"Готов" if cooldown==0 else "Через %d мин."%cooldown,140,15,GREEN if cooldown==0 else MUTED,false,true)
+		_column(row,"Занята" if Timing.pending_record(rival) else ("Готов" if cooldown==0 else "Через %d мин."%cooldown),140,15,GREEN if cooldown==0 and not Timing.pending_record(rival) else MUTED,false,true)
 		if _is_manager(actor):
 			var attack=ui._button(row,"Ручная война" if ui.manual_mode else "Объявить войну",func():ui._battle_action("guild_war",[id,selected_war_members.duplicate()]),172,32,RED)
-			attack.disabled=remaining>0 or not _available() or ui._energy(actor)<15 or cooldown>0
+			attack.disabled=Timing.pending_record(guild) or Timing.pending_record(rival) or remaining>0 or not _available() or ui._energy(actor)<15 or cooldown>0
 	if rivals.is_empty():_column(_table_row(table,0),"Нет соперников по этому запросу.",0,16,MUTED,true)
 	_pager(ui.center,war_page,pages,rivals.size(),limit,func(page):war_page=page;ui._render_center())
 	_render_result(guild.get("last_war",{}),"Последняя война")
@@ -864,7 +875,7 @@ func _render_mass_war(guild:Dictionary,actor:Dictionary)->void:
 			if rival_cooldown>0:ui._text(col,"Перезарядка соперника: %d мин." % rival_cooldown,14,MUTED)
 			if _is_manager(actor):
 				var start=ui._button(row,"Ручная война" if ui.manual_mode else "Война 30×30",func():ui._battle_action("guild_mass_war",[id,mass_members.duplicate()]),190,45,RED)
-				start.disabled=not qualified or not entry.get("can_attack",false) or ready<30 or remaining>0 or rival_cooldown>0 or not _available() or (not mass_members.is_empty() and mass_members.size()!=29)
+				start.disabled=Timing.pending_record(guild) or Timing.pending_record(rival) or not qualified or not entry.get("can_attack",false) or ready<30 or remaining>0 or rival_cooldown>0 or not _available() or (not mass_members.is_empty() and mass_members.size()!=29)
 	_render_result(guild.get("last_mass_war",{}),"Последняя массовая война")
 
 func _render_treasury(guild:Dictionary,actor:Dictionary)->void:
@@ -999,7 +1010,7 @@ func _loot_candidates(guild:Dictionary,item:Dictionary,rows:Array)->void:
 	ui.add_child(dialog);dialog.confirmed.connect(dialog.queue_free);dialog.canceled.connect(dialog.queue_free);dialog.popup_centered(Vector2i(1070,590))
 
 func _render_result(result, title:String)->void:
-	if not result is Dictionary or result.is_empty():return
+	if not result is Dictionary or result.is_empty() or Timing.status(ui.game).get("pending_save",false):return
 	var card=ui._panel(ui.center,PANEL,GREEN if result.get("won",false) else RED,8)
 	var v=ui._v(card,4)
 	ui._text(v,title+" · "+("ПОБЕДА" if result.get("won",false) else "ПОРАЖЕНИЕ"),22,GREEN if result.get("won",false) else RED)
@@ -1157,7 +1168,9 @@ func _public_roster(guild:Dictionary,actor:Dictionary)->void:
 		nick.flat=true;nick.size_flags_horizontal=Control.SIZE_EXPAND_FILL;nick.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;nick.set_meta("guild_public_actor_id",id)
 		_column(row,ui._class(a),120,16,ui._class_color(str(a.get("class_id","warrior"))),false,true)
 		_column(row,Guild.rank_name(rank),125,16,RANK_COLOR.get(rank,MUTED),false,true)
-		_column(row,"В сети" if online else "Офлайн",95,15,GREEN if online else MUTED,false,true)
+		var job=Timing.actor_job(ui.game,id)
+		var connection=_column(row,"Занят" if online and not job.is_empty() else ("В сети" if online else "Офлайн"),95,15,GOLD if not job.is_empty() else (GREEN if online else MUTED),false,true)
+		if not job.is_empty():connection.tooltip_text=("В сети" if online else "Офлайн")+" · "+Timing.job_caption(job,int(ui.game.time_scale)==0)
 		_column(row,str(a.get("level",1)),60,16,IVORY,false,true)
 		_column(row,ui._fmt(metrics[id].gear),90,16,TEAL,false,true)
 		_column(row,ui._fmt(metrics[id].power),115,16,GOLD,false,true)

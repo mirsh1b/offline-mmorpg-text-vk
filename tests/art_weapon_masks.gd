@@ -29,14 +29,16 @@ func _initialize()->void:
 				for x in range(0,mi.get_width(),5):
 					assert(mi.get_pixel(x,y).a<=bi.get_pixel(x,y).a+.02,key+" source mask alpha outside base")
 			var fitted:Texture2D=Art.weapon_mask(actor,144,0)
-			assert(fitted!=null and fitted.get_size()==Vector2(144,144))
+			var layout:Dictionary=Art.hero_render_layout(actor,144,0)
+			assert(fitted!=null and fitted.get_size()==Vector2(layout.canvas_size))
 			assert(Art.weapon_mask(actor,144,0)==fitted)
 			var f:Image=fitted.get_image()
 			var b:Image=Art.base_sprite(actor,144,0).get_image()
 			var visible:int=0
 			var body_pixels:int=0
-			for y in 144:
-				for x in 144:
+			assert(b.get_size()==f.get_size())
+			for y in f.get_height():
+				for x in f.get_width():
 					if b.get_pixel(x,y).a>.2:body_pixels+=1
 					if f.get_pixel(x,y).a>.25:
 						visible+=1

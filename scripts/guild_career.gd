@@ -46,7 +46,7 @@ static func _arena_evidence(row:Dictionary,lookup:Dictionary)->Dictionary:
 	# bounded by opponent identity without inventing a power ratio.
 	var label:String=str(row.get("opponent",""))
 	var key:String=str(float(row.get("time",-1.0)))+"|"+label
-	var h:Dictionary=lookup.get(key,{})
+	var h:Dictionary=row if row.has("own_power_before") and row.has("opponent_power_before") else lookup.get(key,{})
 	if not h.is_empty():
 		var own:float=float(h.get("own_power_before",0));var foe:float=float(h.get("opponent_power_before",0))
 		var weight:float=0.7 if own<=0 or foe<=0 else (0.15 if foe/own<0.60 else (0.55 if foe/own<0.80 else 1.0))
@@ -54,7 +54,7 @@ static func _arena_evidence(row:Dictionary,lookup:Dictionary)->Dictionary:
 	return {"id":label,"weight":0.55}
 
 static func evidence(actor:Dictionary,now:float)->Dictionary:
-	var history:Array=actor.get("combat_stats_history",[])
+	var history:Array=actor.get("career_active_history",actor.get("combat_stats_history",[]))
 	var arena_lookup:Dictionary={}
 	var arena_loaded:bool=false
 	var seen:Dictionary={};var opponents:Dictionary={};var buckets:Dictionary={}
@@ -65,6 +65,7 @@ static func evidence(actor:Dictionary,now:float)->Dictionary:
 	for i in range(history.size()-1,-1,-1):
 		if accepted>=HISTORY_LIMIT:break
 		var row:Dictionary=history[i]
+		if bool(row.get("passive_defense",row.get("passive",false))):continue
 		var t:float=float(row.get("time",-1.0))
 		if t<0.0 or t>now+0.1 or now-t>HISTORY_WINDOW:continue
 		var receipt:String=str(row.get("receipt",""))

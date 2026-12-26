@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Run the same 24 functional core and 2 gear regressions before/after integration.
+# Legacy source-only compatibility: retain all original 24 functional core + 2 visual/gear assertions.
+# Production canonical timing has separate mandatory actual Game/system tests.
 # Usage: bash tests/run_core_regression.sh /absolute/path/to/new-dedicated-output-dir
 set -u
 project=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -10,7 +11,7 @@ godot=${GODOT:-godot}
 failed=0
 for t in integration combat_checks combat_manual_team combat_endgame_progression combat_stat_stress economy_balance economy_adversarial economy_cosmetics economy_gear_score economy_rub_crystals economy_guild_integration manual_transaction guild_manual_transaction party_transaction party_game_transaction mass_war_transaction combat_stats_transaction auction_market auction_adversarial manual_journal endgame_integration async_save save_format world_social_test combat_gear_visuals art_gear_progression; do
   mkdir -p "$output/data/$t"
-  timeout 300 env XDG_DATA_HOME="$output/data/$t" "$godot" --headless --path "$project" --script "tests/$t.gd" > "$output/logs/$t.log" 2>&1
+  timeout 300 env XDG_DATA_HOME="$output/data/$t" "$godot" --headless --path "$project" --script "tests/$t.gd" -- --legacy-immediate-qa > "$output/logs/$t.log" 2>&1
   code=$?
   # Some Godot assert/parse paths produce an engine zero; surface script errors too.
   if [[ "$code" == 0 ]] && grep -Eq 'SCRIPT ERROR:|FAIL |FAILURES=[1-9]|failures=[1-9]' "$output/logs/$t.log"; then code=1; fi

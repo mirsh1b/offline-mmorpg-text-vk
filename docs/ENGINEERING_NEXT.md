@@ -1,6 +1,6 @@
 # Следующий инженерный этап: единое время и параллельная симуляция
 
-Владельцем утверждены требования, но этот документ **не означает, что scheduler/worker pool уже реализованы**. Текущая игра применяет фактические результаты боевого движка, расход энергии и расписания NPC; автоматические бои обычно рассчитываются и рассчитывают награды сразу в одном шаге симуляции. Длительность показа анимации не является канонической длительностью задания. Ручной незавершённый ход блокирует часть действий. Не выдавать это за одинаковую временную дисциплину всех режимов.
+Эти утверждённые требования были исходным инженерным планом. На объединённом кандидате scheduler/worker pool и фактические mode adapters подключены; 60m exact parity и 24h natural/offline proof подтверждены на промежуточном коде. После узкой коррекции добровольного сна/пассивной нагрузки нужен окончательный повтор и native benchmark. Исторический 0.1.0 мгновенный цикл не является доказательством временной справедливости.
 
 ## Единое каноническое время (предстоящий scheduler)
 
@@ -43,4 +43,4 @@
 
 ## Состояние staged реализации
 
-Отдельная разработка scheduler/worker уже имеет реальные изолированные checks: 166/166 scheduler, 2125/2125 sleep/passive-lock, 108/108 group adapters, 111/111 EconomyTiming; independent 36 actual Combat jobs across 1/4/6/12 exact digest, no worker shared mutation. Это модульные/adapter тесты **не доказательство production-паритета**. Main source пока использует прежний активный цикл: ранняя активация запрещена до полной координации Game/World/Guild/Team/Party/Economy, exact save/journal/offline catch-up и native FPS. Нужен также фиксированный chronological service loop для всех систем и тесты пассивной career/season eligibility. Auto использует фактически доступные логические threads; облачные измерения не обещают Ryzen throughput.
+Отдельная разработка scheduler/worker уже имеет реальные изолированные checks: 166/166 scheduler, 2125/2125 sleep/passive-lock, 108/108 group adapters, 111/111 EconomyTiming; independent 36 actual Combat jobs across 1/4/6/12 exact digest, no worker shared mutation. Это модульные/adapter тесты **не доказательство production-паритета**. Кандидат использует реальный production default scheduler; основная ветка исходников публикуется только после окончательного QA/CAS. Source-only legacy regression флаг существует только в редакторе headless, не в экспортированной игре. Нужен также фиксированный chronological service loop для всех систем и тесты пассивной career/season eligibility. Auto использует фактически доступные логические threads; облачные измерения не обещают Ryzen throughput.

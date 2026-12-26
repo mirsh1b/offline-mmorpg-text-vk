@@ -5,12 +5,81 @@ extends RefCounted
 const Economy=preload("res://scripts/economy.gd")
 const Guild=preload("res://scripts/guilds.gd")
 const Art=preload("res://scripts/art.gd")
+const Scheduler=preload("res://scripts/activity_scheduler.gd")
+const SaveLease=preload("res://scripts/save_lease.gd")
 var game: Variant
 func _init(host: Variant)->void:game=host
+
+func _qa_finish(ticket:Dictionary,manual:bool=false)->Dictionary:
+	# In the exported QA fixture, use the actual default canonical clock and
+	# real pending ticket. Never enable the source-only legacy bypass.
+	if not bool(ticket.get("ok",false)) or not game.activity_scheduler_enabled() or not ticket.has("job_id"):return ticket
+	var id:String=str(ticket["job_id"]);var output:Array=[]
+	var handler:Callable=func(outcome:Dictionary):
+		if str(outcome.get("job_id",""))==id:output.append(outcome.get("result",{}).duplicate(true))
+	game.activity_completed.connect(handler)
+	for _i in range(8):
+		var job:Dictionary=Scheduler.job(game,id)
+		if job.is_empty():break
+		var event_ms:int=int(job.get("due_ms",Scheduler.now_ms(game)))
+		var before:int=Scheduler.now_ms(game)
+		if event_ms>before:game._advance_world(Scheduler.to_minutes(event_ms-before),false)
+		else:game.activity_process_due_until(before)
+		if not str(game.activity_status().get("clock_error","")).is_empty():break
+		job=Scheduler.job(game,id)
+		if manual and job.get("status")=="manual_wait":
+			game.activity_completed.disconnect(handler)
+			return {"ok":true,"manual":true,"snapshot":game.manual_state()}
+	game.activity_completed.disconnect(handler)
+	if not Scheduler.job(game,id).is_empty():return {"ok":false,"error":"QA: реальное действие не завершилось."}
+	if not output.is_empty():return output[-1]
+	if str(game.last_battle.get("canonical_job_id",""))==id:return game.last_battle
+	# NPC-only successful scheduling does not emit a human presentation;
+	# callers below check the actual resulting guild/member state.
+	return {"ok":true,"settled":true,"job_id":id}
+
+func _qa_percentile(values:Array,p:float)->float:
+	if values.is_empty():return 0.0
+	var sorted:=values.duplicate();sorted.sort()
+	return float(sorted[clampi(ceili(float(sorted.size()-1)*p),0,sorted.size()-1)])
+
+func _qa_perf_sample(label:String,mult:int,real_seconds:float=12.0)->Dictionary:
+	# Actual native rendered process; monotonic frame deltas, real world time,
+	# OS logical processors and Godot memory, not a headless FPS estimate.
+	game.set_speed(mult)
+	var start_time:float=game.time_min;var start:int=Time.get_ticks_usec();var last:int=start;var frames:Array=[]
+	while Time.get_ticks_usec()-start<int(real_seconds*1000000.0):
+		await game.get_tree().process_frame
+		var now:int=Time.get_ticks_usec();frames.append(float(now-last)/1000.0);last=now
+	var elapsed:float=float(Time.get_ticks_usec()-start)/1000000.0
+	var status:Dictionary=game.activity_status()
+	var result:Dictionary={"label":label,"speed":mult,"elapsed_s":elapsed,"fps":float(frames.size())/maxf(.001,elapsed),"frame_p50_ms":_qa_percentile(frames,.5),"frame_p95_ms":_qa_percentile(frames,.95),"frame_p99_ms":_qa_percentile(frames,.99),"world_minutes":float(game.time_min)-start_time,"logical_cpus":OS.get_processor_count(),"worker_count":game.activity_worker_count,"godot_static_mib":float(Performance.get_monitor(Performance.MEMORY_STATIC))/1048576.0,"godot_peak_static_mib":float(Performance.get_monitor(Performance.MEMORY_STATIC_MAX))/1048576.0,"npc":game.npcs.size(),"clock_error":status.get("clock_error","")}
+	print("QA_NATIVE_PERFORMANCE ",JSON.stringify(result));return result
+
+func _qa_native_lease(mode:String)->void:
+	# Explicit exported QA mode. Only a fresh path next to this isolated
+	# QA executable is used, never a user's production or beta save slot.
+	var folder:=OS.get_executable_path().get_base_dir()
+	var slot:=folder.path_join("qa_native_shared_lease.save")
+	var lease:=SaveLease.new()
+	var acquired:=lease.acquire(slot)
+	var expected:=mode!="lease_peer"
+	print("QA_NATIVE_SAVE_LEASE ",JSON.stringify({"mode":mode,"acquired":acquired,"expected":expected,"pid":OS.get_process_id(),"ok":acquired==expected}))
+	if acquired and mode=="lease_host":
+		var marker:=FileAccess.open(folder.path_join("qa_lease_host.ready"),FileAccess.WRITE)
+		if marker==null:lease.release();game.get_tree().quit(1);return
+		marker.store_string(str(OS.get_process_id()));marker.flush();marker=null
+		var deadline:=Time.get_ticks_msec()+30000
+		while Time.get_ticks_msec()<deadline and not FileAccess.file_exists(folder.path_join("qa_lease_host.stop")):
+			await game.get_tree().create_timer(.05).timeout
+	lease.release()
+	game.get_tree().quit(0 if acquired==expected else 1)
 
 func run(mode: String) -> void:
 	game.save_enabled = false
 	game.save_path = OS.get_executable_path().get_base_dir().path_join("rubezh_qa_%d.save" % OS.get_process_id())
+	if mode in ["lease_host","lease_peer","lease_recover"]:
+		await _qa_native_lease(mode);return
 	_qa_configure_capture_window()
 	await game.get_tree().process_frame
 	if mode == "creation":
@@ -40,12 +109,11 @@ func run(mode: String) -> void:
 	var qa_world = "Рубеж · визуальные фикстуры QA" if qa_tier >= 0 or mode == "guilds_mass" else "Рубеж · тестовый мир"
 	game.create_character(qa_nick, 2, qa_class, qa_world, "whale" if mode in ["packs", "cosmetics"] else "f2p", 5193781)
 	game.set_speed(0)
-	game.claim_daily()
-	var free_reward = Economy.open_pack(game.player, "free", 1, game.calendar_minutes(), game.rng)
-	game.notify_reward(game.player, free_reward)
+	_qa_finish(game.claim_daily())
+	_qa_finish(game.open_pack("free",1))
 	for _i in range(3):
-		game.do_dungeon(game.player, 0, 1, false)
-	Economy.quick_equip(game.player)
+		_qa_finish(game.do_dungeon(game.player, 0, 1, false))
+	_qa_finish(game.quick_equip())
 	game.advance_minutes(30, false)
 	game.changed.emit()
 	await game.get_tree().process_frame
@@ -53,7 +121,7 @@ func run(mode: String) -> void:
 		game.save_enabled = true
 		var first = game.save_game()
 		var old_gold = int(game.player["gold"])
-		var battle = game.do_dungeon(game.player, 0, 1, false)
+		var battle = _qa_finish(game.do_dungeon(game.player, 0, 1, false))
 		var second = game.save_game()
 		var expected = game.player.duplicate(true)
 		game.player = {}
@@ -97,6 +165,22 @@ func run(mode: String) -> void:
 	if ui == null or not ui.has_method("_go"):
 		push_warning("QA UI not ready")
 		return
+	if mode in ["canonical_perf","canonical_perf_mass"]:
+		if not game.activity_scheduler_enabled():
+			push_warning("QA: production canonical timing is disabled");game.get_tree().quit(1);return
+		if mode=="canonical_perf":
+			ui.call("_go","city")
+			await _qa_perf_sample("x1 actual city",1)
+			await _qa_perf_sample("x20 actual city",20)
+		else:
+			ui.call("_go","guilds")
+			var battle:=_qa_mass_match(false)
+			if not bool(battle.get("ok",false)) or battle.get("initial_units",[]).size()!=60:
+				push_warning("QA: actual 60-participant replay unavailable "+str(battle.get("error","")));game.get_tree().quit(1);return
+			await _qa_perf_sample("actual mass replay",0)
+		game.set_speed(0)
+		game.get_tree().quit(1 if not str(game.activity_status().get("clock_error","")).is_empty() else 0)
+		return
 	if qa_tier >= 0:
 		if not _qa_prepare_prestige_fixture(qa_tier):
 			push_warning("QA: prestige fixture did not meet the requested tier")
@@ -104,7 +188,7 @@ func run(mode: String) -> void:
 		if strike_mode:
 			ui.call("_go", "dungeon")
 			game.player["energy"]=float(game.ENERGY_MAX);game.player["energy_time"]=game.time_min
-			var actual:Dictionary=game.player_dungeon(0,1)
+			var actual:Dictionary=_qa_finish(game.player_dungeon(0,1))
 			if not bool(actual.get("ok",false)):return
 			# Wait for the real replay to display the actual strike pose. No
 			# arbitrary pose override, no fabricated action, no screenshot mock.
@@ -134,7 +218,7 @@ func run(mode: String) -> void:
 		ui.call("_go", "hero")
 	elif mode in ["berserker_battle", "berserker_manual"]:
 		ui.call("_go", "dungeon")
-		var berserker_result = game.player_dungeon(0, 1, mode == "berserker_manual")
+		var berserker_result = _qa_finish(game.player_dungeon(0, 1, mode == "berserker_manual"),mode == "berserker_manual")
 		print("QA_BERSERKER actual battle=", berserker_result.get("ok", false), " class=", game.player.get("class_id"), " error=", berserker_result.get("error", ""))
 	elif mode in ["guild_public", "guild_public_history"]:
 		ui.call("_go", "guilds")
@@ -154,7 +238,7 @@ func run(mode: String) -> void:
 		var item_id = str(game.player.get("equipment", {}).get("weapon", {}).get("id", ""))
 		for _attempt in 500:
 			if int(game.player["equipment"]["weapon"].get("upgrade", 0)) >= n: break
-			var attempt = game.upgrade(item_id)
+			var attempt = _qa_finish(game.upgrade(item_id))
 			if not bool(attempt.get("ok", false)): break
 		if int(game.player.get("equipment", {}).get("weapon", {}).get("upgrade", 0)) != n:
 			push_warning("QA: actual weapon rank not reached")
@@ -163,7 +247,7 @@ func run(mode: String) -> void:
 		if mode.contains("battle"):
 			ui.call("_go", "dungeon")
 			game.player["energy"] = float(game.ENERGY_MAX);game.player["energy_time"] = game.time_min
-			var outcome = game.player_dungeon(0, 1)
+			var outcome = _qa_finish(game.player_dungeon(0, 1))
 			if not bool(outcome.get("ok", false)): return
 			await game.get_tree().create_timer(.12).timeout
 		else: ui.call("_go", "hero")
@@ -190,13 +274,13 @@ func run(mode: String) -> void:
 		print("QA_VISUAL_READY ranking")
 		await game.get_tree().create_timer(1.0).timeout
 		ui.call("_go", "dungeon")
-		game.player_dungeon(0, 1)
+		_qa_finish(game.player_dungeon(0, 1))
 		print("QA_VISUAL_READY battle")
 		await game.get_tree().create_timer(2.0).timeout
 		if ui.has_method("_go"):
 			ui.call("_go", "packs")
-		game.buy_pack("normal", 1)
-		game.open_pack("normal", 1)
+		_qa_finish(game.buy_pack("normal", 1))
+		_qa_finish(game.open_pack("normal", 1))
 		print("QA_VISUAL_READY F2P normal pack actual spending=", game.player.get("donated"))
 	elif mode == "team" or mode == "manual_team":
 		ui.call("_go", "guilds")
@@ -212,34 +296,34 @@ func run(mode: String) -> void:
 	elif mode == "party" or mode == "party_battle" or mode == "manual_party":
 		ui.call("_go", "party")
 		var module: Variant = game._party_script()
-		var created = game.party_create("Искатели Рассвета", true, 3)
+		var created = _qa_finish(game.party_create("Искатели Рассвета", true, 3))
 		var roster: Array = ["player"]
 		if bool(created.get("ok", false)) and module != null:
-			game.party_set_goal(0, 1, "normal", 3, true)
+			_qa_finish(game.party_set_goal(0, 1, "normal", 3, true))
 			var pid = str(game.player.get("party_id", ""))
 			for npc in game.npcs:
 				if roster.size() >= 3: break
-				if not bool(npc.get("online", false)) or game.energy_of(npc) < 15 or not str(npc.get("party_id", "")).is_empty(): continue
-				var invite = game.party_invite(str(npc["id"]))
-				if bool(invite.get("ok", false)) and bool(module.respond_invite(game, npc, pid, true).get("ok", false)):
+				if not bool(npc.get("online", false)) or game.energy_of(npc) < 15 or not str(npc.get("party_id", "")).is_empty() or game.activity_busy(str(npc["id"])): continue
+				var invite = _qa_finish(game.party_invite(str(npc["id"])))
+				if bool(invite.get("ok", false)) and bool(_qa_finish(module.respond_invite(game, npc, pid, true)).get("ok", false)) and str(npc.get("party_id",""))==pid:
 					roster.append(str(npc["id"]))
 			game.changed.emit()
 			if mode != "party" and roster.size() >= 2:
-				var outcome = game.party_dungeon(0, 1, mode == "manual_party", "normal", roster)
+				var outcome = _qa_finish(game.party_dungeon(0, 1, mode == "manual_party", "normal", roster),mode == "manual_party")
 				print("QA_PARTY real result/start=", outcome.get("ok", false), " members=", roster.size(), " error=", outcome.get("error", ""), " units=", outcome.get("initial_units", outcome.get("snapshot", {}).get("units", [])).size())
 	elif mode == "battle" or mode == "manual":
 		ui.call("_go", "dungeon")
-		game.player_dungeon(0, 1, mode == "manual")
+		_qa_finish(game.player_dungeon(0, 1, mode == "manual"),mode == "manual")
 	elif mode == "packs":
 		ui.call("_go", "packs")
-		game.buy_crystals("whale", 5)
-		game.buy_pack("mythic", 10)
-		game.open_pack("mythic", 10)
+		_qa_finish(game.buy_crystals("whale", 5))
+		_qa_finish(game.buy_pack("mythic", 10))
+		_qa_finish(game.open_pack("mythic", 10))
 	elif mode == "cosmetics":
-		game.buy_crystals("whale", 5)
-		game.equip_cosmetic("wing", "wing_vip8")
-		game.equip_cosmetic("aura", "aura_vip8")
-		game.equip_cosmetic("weapon_skin", "weapon_vip6")
+		_qa_finish(game.buy_crystals("whale", 5))
+		_qa_finish(game.equip_cosmetic("wing", "wing_vip8"))
+		_qa_finish(game.equip_cosmetic("aura", "aura_vip8"))
+		_qa_finish(game.equip_cosmetic("weapon_skin", "weapon_vip6"))
 		ui.call("_go", "hero")
 		print("QA_COSMETICS real spent=", game.player.get("donated"), " actual equipped=", game.player.get("cosmetic_equipped"))
 	else:
@@ -342,25 +426,25 @@ func _qa_prepare_guild_screen(section: String, mass_fixture: bool = false) -> bo
 	# the long guild-level prerequisites; no production save is touched.
 	if not OS.has_feature("rubezh_qa") or game.save_enabled:return false
 	if Guild.guild_of(game, game.player).is_empty():
-		if not bool(game.guild_create("QA Стражи Рассвета", true).get("ok", false)):return false
+		if not bool(_qa_finish(game.guild_create("QA Стражи Рассвета", true)).get("ok", false)):return false
 	var guild: Dictionary = Guild.guild_of(game, game.player)
 	if guild.is_empty():return false
 	if mass_fixture:guild["level"] = 9
 	var cap: int = Guild.capacity(guild)
-	game.guild_set_recruit_policy(cap, "mass" if mass_fixture else "balanced", true, 1)
+	_qa_finish(game.guild_set_recruit_policy(cap, "mass" if mass_fixture else "balanced", true, 1))
 	var target: int = mini(cap, 30) if mass_fixture else mini(cap, 5 if section == "recruit" else 8)
 	for npc in game.npcs:
 		if guild["members"].size() >= target:break
 		if not str(npc.get("guild_id", "")).is_empty():continue
-		Guild.apply(game, npc, str(guild["id"]))
+		_qa_finish(Guild.apply(game, npc, str(guild["id"])))
 	if section == "recruit":
 		# Real pending applications, via the same closed-guild route as play.
-		game.guild_set_recruit_policy(cap, "balanced", false, 1)
+		_qa_finish(game.guild_set_recruit_policy(cap, "balanced", false, 1))
 		for npc in game.npcs:
 			if guild.get("applications", []).size() >= 3:break
-			if str(npc.get("guild_id", "")).is_empty():Guild.apply(game, npc, str(guild["id"]))
+			if str(npc.get("guild_id", "")).is_empty():_qa_finish(Guild.apply(game, npc, str(guild["id"])))
 	if section in ["treasury", "log"] and int(game.player.get("gold",0)) >= 25:
-		game.guild_contribute(25)
+		_qa_finish(game.guild_contribute(25))
 	game.changed.emit()
 	return guild["members"].size() >= target
 
@@ -369,12 +453,12 @@ func _qa_ready_guild_members(guild: Dictionary, include_player: bool) -> Array:
 	if include_player and str(game.player.get("guild_id", "")) == str(guild.get("id", "")) and game.energy_of() >= 15:
 		result.append(str(game.player["id"]))
 	for actor: Dictionary in Guild.members(game, str(guild.get("id", ""))):
-		if actor.get("id") != "player" and bool(actor.get("online", false)) and game.energy_of(actor) >= 15:
+		if actor.get("id") != "player" and bool(actor.get("online", false)) and game.energy_of(actor) >= 15 and not game.activity_busy(str(actor["id"])):
 			result.append(str(actor["id"]))
 	return result
 
 func _qa_war_ready(guild: Dictionary) -> bool:
-	return not guild.is_empty() and float(guild.get("next_war_at", 0.0)) <= game.time_min and str(guild.get("pending_war", "")).is_empty() and str(guild.get("pending_raid", "")).is_empty()
+	return not guild.is_empty() and float(guild.get("next_war_at", 0.0)) <= game.time_min and str(guild.get("pending_war", "")).is_empty() and str(guild.get("pending_raid", "")).is_empty() and str(guild.get("pending_action"," ")).strip_edges().is_empty()
 
 func _qa_gear_candidates(require_online: bool = true, energy_floor: int = 15) -> Array:
 	# Visual QA selects existing genuinely equipped heroes; sorting their
@@ -382,7 +466,7 @@ func _qa_gear_candidates(require_online: bool = true, energy_floor: int = 15) ->
 	# a visual tier or item that this actor has not really earned.
 	var eligible: Array = []
 	for a in game.npcs:
-		if not str(a.get("guild_id", "")).is_empty(): continue
+		if not str(a.get("guild_id", "")).is_empty() or (game.activity_scheduler_enabled() and game.activity_busy(str(a["id"]))): continue
 		if require_online and (not bool(a.get("online", false)) or game.energy_of(a) < energy_floor): continue
 		eligible.append({"actor": a, "gear": Economy.gear_score(a), "tier": Economy.gear_visual_tier(a)})
 	eligible.sort_custom(func(a, b): return int(a["tier"]) > int(b["tier"]) if int(a["tier"]) != int(b["tier"]) else int(a["gear"]) > int(b["gear"]))
@@ -394,22 +478,22 @@ func _qa_find_team_match(manual: bool) -> Dictionary:
 	# select online rested heroes and call the normal battle transaction.
 	# No synthetic actors, altered stats, forced online flags or fake outcome.
 	if Guild.guild_of(game, game.player).is_empty():
-		var founded = game.guild_create("Орден Странника", true)
+		var founded = _qa_finish(game.guild_create("Орден Странника", true))
 		if not bool(founded.get("ok", false)):
 			return founded
 	var own: Dictionary = Guild.guild_of(game, game.player)
 	var own_id = str(own["id"])
-	game.guild_set_recruit_policy(Guild.capacity(own), "mass", true, 1)
+	_qa_finish(game.guild_set_recruit_policy(Guild.capacity(own), "mass", true, 1))
 	var enemy: Dictionary = {}
 	var chief: Dictionary = {}
 	for npc in game.npcs:
 		if not bool(npc.get("online", false)) or not str(npc.get("guild_id", "")).is_empty(): continue
 		if int(npc.get("gold", 0)) < 200: continue
-		var created: Dictionary = Guild.create(game, npc, "Союз Лазури", true)
-		if bool(created.get("ok", false)):
+		var created: Dictionary = _qa_finish(Guild.create(game, npc, "Союз Лазури", true))
+		if bool(created.get("ok", false)) and not Guild.guild_of(game,npc).is_empty():
 			chief = npc
 			enemy = Guild.guild_of(game, chief)
-			Guild.set_recruit_policy(game, chief, Guild.capacity(enemy), "mass", true, 1)
+			_qa_finish(Guild.set_recruit_policy(game, chief, Guild.capacity(enemy), "mass", true, 1))
 			break
 	if enemy.is_empty():
 		return {"ok": false, "error": "Не удалось основать гильдию для визуального теста."}
@@ -425,18 +509,18 @@ func _qa_find_team_match(manual: bool) -> Dictionary:
 			var human = bool(record["human"])
 			for item: Dictionary in Guild.members(game, str(g["id"])):
 				if str(item["id"]) != str(leader["id"]):
-					Guild.kick(game, leader, str(item["id"]))
+					_qa_finish(Guild.kick(game, leader, str(item["id"])))
 			var chosen = _qa_ready_guild_members(g, human)
 			for candidate in _qa_gear_candidates():
 				if chosen.size() >= 5: break
 				var npc: Dictionary = candidate["actor"]
-				var joined: Dictionary = Guild.apply(game, npc, str(g["id"]))
-				if bool(joined.get("joined", false)):
+				var joined: Dictionary = _qa_finish(Guild.apply(game, npc, str(g["id"])))
+				if bool(joined.get("ok",false)) and str(npc.get("guild_id",""))==str(g["id"]):
 					chosen.append(str(npc["id"]))
 		var left = _qa_ready_guild_members(own, true)
 		var right = _qa_ready_guild_members(enemy, false)
 		if left.size() >= 5 and right.size() >= 5:
-			var result = game.guild_war(str(enemy["id"]), left.slice(0, 5), manual)
+			var result = _qa_finish(game.guild_war(str(enemy["id"]), left.slice(0, 5), manual),manual)
 			if bool(result.get("ok", false)):
 				return result
 		game.advance_minutes(5, false)
@@ -447,41 +531,44 @@ func _qa_mass_match(manual: bool) -> Dictionary:
 	# units are distinct persistent real actors; level/energy prerequisites
 	# are prepared for testing. The normal shared battle, damage, results,
 	# guild roster and reward transaction run unchanged.
-	if not bool(game.guild_create("Стражи Рассвета", true).get("ok", false)):
+	if not bool(_qa_finish(game.guild_create("Стражи Рассвета", true)).get("ok", false)):
 		return {"ok": false, "error": "Не создана тестовая гильдия."}
 	var own: Dictionary = Guild.guild_of(game, game.player)
 	var chief: Dictionary = {}
 	for a in game.npcs:
-		if str(a.get("guild_id", "")).is_empty() and int(a.get("gold", 0)) >= 200:
-			if bool(Guild.create(game, a, "Легион Сумерек", true).get("ok", false)):
+		if str(a.get("guild_id", "")).is_empty() and int(a.get("gold", 0)) >= 200 and not game.activity_busy(str(a["id"])):
+			if bool(_qa_finish(Guild.create(game, a, "Легион Сумерек", true)).get("ok", false)) and not Guild.guild_of(game,a).is_empty():
 				chief = a
 				break
 	if chief.is_empty(): return {"ok": false, "error": "Не создана вторая тестовая гильдия."}
 	var enemy: Dictionary = Guild.guild_of(game, chief)
 	for g in [own, enemy]: g["level"] = 9
-	game.guild_set_recruit_policy(32, "mass", true, 1)
-	Guild.set_recruit_policy(game, chief, 32, "mass", true, 1)
+	_qa_finish(game.guild_set_recruit_policy(32, "mass", true, 1))
+	_qa_finish(Guild.set_recruit_policy(game, chief, 32, "mass", true, 1))
 	var left: Array = ["player"]
 	var right: Array = [str(chief["id"])]
 	for candidate in _qa_gear_candidates(false, 0):
 		var npc: Dictionary = candidate["actor"]
 		if left.size() < 30 and left.size() <= right.size():
-			if bool(Guild.apply(game, npc, str(own["id"])).get("joined", false)):
+			if bool(_qa_finish(Guild.apply(game,npc,str(own["id"]))).get("ok",false)) and str(npc.get("guild_id",""))==str(own["id"]):
 				left.append(str(npc["id"]))
 		elif right.size() < 30:
-			if bool(Guild.apply(game, npc, str(enemy["id"])).get("joined", false)):
+			if bool(_qa_finish(Guild.apply(game,npc,str(enemy["id"]))).get("ok",false)) and str(npc.get("guild_id",""))==str(enemy["id"]):
 				right.append(str(npc["id"]))
 		else: break
 	if left.size() != 30 or right.size() != 30:
 		return {"ok": false, "error": "Не удалось собрать 60 постоянных акторов."}
-	game.time_min = maxf(game.time_min, maxf(float(own.get("next_mass_war_at", 0.0)), float(enemy.get("next_mass_war_at", 0.0))))
+	# Explicit isolated endgame readiness fixture. Do not jump the live
+	# canonical clock past other real pending jobs; only QA cooldown setup.
+	for g in [own,enemy]:g["next_mass_war_at"]=game.time_min
 	for id in left + right:
 		var a = game.get_actor(str(id))
 		a["level"] = 20
 		a["online"] = true
 		a["energy"] = 100.0
 		a["energy_time"] = game.time_min
+		if game.activity_scheduler_enabled():Scheduler.transition_presence(game,str(id),true)
 	# A durable manual test hero can survive multiple actual turns.
 	if manual: game.player["level"] = 40
-	return game.guild_mass_war(str(enemy["id"]), left, manual)
+	return _qa_finish(game.guild_mass_war(str(enemy["id"]), left, manual),manual)
 

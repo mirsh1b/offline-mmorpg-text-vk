@@ -3,6 +3,7 @@ extends RefCounted
 ## same completed matches, plus actual accumulated personal actions.
 const Economy=preload("res://scripts/economy.gd")
 const Burnout=preload("res://scripts/world_burnout.gd")
+const Availability=preload("res://scripts/world_availability.gd")
 const SEASON_HISTORY_LIMIT=24
 const ACTOR_HISTORY_LIMIT=16
 const FOCUSES=["Подземелья","Арена","Башня","Коллекция","Экономика","Гильдия"]
@@ -53,7 +54,11 @@ static func roll_to(game,at:float)->bool:
 
 static func _snapshot(a:Dictionary)->Dictionary:
 	var s:Dictionary=a.get("season",{})
-	return {"id":str(a.get("id","")),"nick":str(a.get("nick","")),"index":int(s.get("index",0)),"rating":int(s.get("rating",1000)),"wins":int(s.get("wins",0)),"losses":int(s.get("losses",0)),"pve_attempts":int(s.get("pve_attempts",0)),"pack_opened":int(s.get("pack_opened",0)),"mythic_drops":int(s.get("mythic_drops",0)),"recharges":int(s.get("recharges",0)),"spent":maxi(0,int(a.get("donated",0))-int(s.get("spent_start",0))),"level_gain":maxi(0,int(a.get("level",1))-int(s.get("level_start",1))),"level":int(a.get("level",1)),"playtime":maxf(0.0,float(a.get("playtime_min",0.0))-float(s.get("playtime_start",0.0))),"sessions":int(s.get("sessions",0)),"long_returns":int(s.get("long_returns",0)),"active_days":int(a.get("schedule",{}).get("active_days",7)),"focus":str(s.get("focus","")),"activity_mult":float(s.get("activity_mult",1.0)),"donation_mult":float(s.get("donation_mult",1.0)),"note":str(s.get("note","")),"burnout":float(a.get("burnout",0.0)),"burnout_breaks":int(s.get("burnout_breaks",0)),"income_received":int(s.get("income_received",0))}
+	var result:Dictionary={"id":str(a.get("id","")),"nick":str(a.get("nick","")),"index":int(s.get("index",0)),"rating":int(s.get("rating",1000)),"wins":int(s.get("wins",0)),"losses":int(s.get("losses",0)),"pve_attempts":int(s.get("pve_attempts",0)),"pack_opened":int(s.get("pack_opened",0)),"mythic_drops":int(s.get("mythic_drops",0)),"recharges":int(s.get("recharges",0)),"spent":maxi(0,int(a.get("donated",0))-int(s.get("spent_start",0))),"level_gain":maxi(0,int(a.get("level",1))-int(s.get("level_start",1))),"level":int(a.get("level",1)),"playtime":maxf(0.0,float(a.get("playtime_min",0.0))-float(s.get("playtime_start",0.0))),"sessions":int(s.get("sessions",0)),"long_returns":int(s.get("long_returns",0)),"active_days":int(a.get("schedule",{}).get("active_days",7)),"focus":str(s.get("focus","")),"activity_mult":float(s.get("activity_mult",1.0)),"donation_mult":float(s.get("donation_mult",1.0)),"note":str(s.get("note","")),"burnout":float(a.get("burnout",0.0)),"burnout_breaks":int(s.get("burnout_breaks",0)),"income_received":int(s.get("income_received",0))}
+	if s.has("active_arena_wins"):
+		result["active_arena_wins"]=int(s["active_arena_wins"])
+		result["active_arena_losses"]=int(s.get("active_arena_losses",0))
+	return result
 
 static func _rollover(game,boundary:float)->void:
 	var state:Dictionary=game.season_state
@@ -96,8 +101,8 @@ static func _rollover(game,boundary:float)->void:
 			actor["season_history"][-1]["rank"]=i+1
 			var economy_module:Variant=Economy
 			if economy_module.has_method("record_season_achievement"):
-				economy_module.record_season_achievement(actor,old_index,i+1,int(standings[i]["wins"]))
-			if str(actor.get("id",""))!="player" and economy_module.has_method("auto_cosmetics"):
+				economy_module.record_season_achievement(actor,old_index,i+1,int(standings[i].get("active_arena_wins",standings[i]["wins"])))
+			if str(actor.get("id",""))!="player" and economy_module.has_method("auto_cosmetics") and not (game.has_method("activity_scheduler_enabled") and game.activity_scheduler_enabled()):
 				economy_module.auto_cosmetics(actor)
 	var leaders=standings.slice(0,mini(20,standings.size()))
 	var summary={"index":old_index,"start":float(state["start"]),"end":boundary,"leaders":leaders,"matches":total_wins,"pve_attempts":total_pve,"spent":total_spent,"mythic_drops":total_mythic}
@@ -121,8 +126,9 @@ static func _new_rhythm(game,a:Dictionary,old:Dictionary,days:float,boundary:flo
 	var change=1.0-stability
 	var ambition=float(identity.get("ambition",0.5))
 	var novelty=float(identity.get("novelty",0.5))
-	var attempted=float(old["wins"])+float(old["losses"])
-	var loss_rate=float(old["losses"])/maxf(1.0,attempted)
+	var active_losses:int=int(old.get("active_arena_losses",old["losses"]))
+	var attempted=float(old.get("active_arena_wins",old["wins"]))+float(active_losses)
+	var loss_rate=float(active_losses)/maxf(1.0,attempted)
 	var played_daily=float(old["playtime"])/days
 	var normal_daily=lerpf(75.0,260.0,float(profile.get("activity",0.5)))
 	var activity=1.0+game.rng.randf_range(-0.45,0.50)*change
@@ -144,10 +150,10 @@ static func _new_rhythm(game,a:Dictionary,old:Dictionary,days:float,boundary:flo
 		if float(profile.get("persistence",0.5))>0.55:
 			activity+=0.24*change
 			donation+=0.16*change
-			note="Хочет отыграться после %d поражений в сезоне." % int(old["losses"])
+			note="Хочет отыграться после %d поражений в сезоне." % active_losses
 		else:
 			activity-=0.25*change
-			note="Меняет подход после %d поражений в сезоне." % int(old["losses"])
+			note="Меняет подход после %d поражений в сезоне." % active_losses
 	elif played_daily<normal_daily*0.45 and game.rng.randf()<0.55*ambition*change:
 		activity+=0.35*change
 		note="Возвращается к более активной игре после тихого сезона."
@@ -191,7 +197,7 @@ static func _new_rhythm(game,a:Dictionary,old:Dictionary,days:float,boundary:flo
 		schedule["active_days"]=count
 		schedule["max_session"]=clampf(float(base.get("max_session",90.0))*float(s["activity_mult"]),25.0,200.0)
 		schedule["rest"]=clampf(float(base.get("rest",30.0))/float(s["activity_mult"]),8.0,90.0)
-		a["schedule"]=schedule
+		a["schedule"]=Availability.ensure_schedule(a,schedule) if Availability.valid(a.get("time_profile",{})) else schedule
 		# Offline actors reevaluate availability shortly after the change, never
 		# earn items/levels by the passage of time, and can still be offline.
 		if not bool(a.get("online",false)):
@@ -204,7 +210,7 @@ static func metric(a:Dictionary,key:String,delta:int=1)->void:
 	if a.has("season") and key in METRICS:
 		a["season"][key]=int(a["season"].get(key,0))+delta
 
-static func apply_match(game,a:Dictionary,b:Dictionary,a_won:bool)->int:
+static func apply_match(game,a:Dictionary,b:Dictionary,a_won:bool,passive_defense:bool=false)->int:
 	if not a.has("season") or not b.has("season"):
 		ensure(game)
 	var sa:Dictionary=a["season"]
@@ -217,6 +223,13 @@ static func apply_match(game,a:Dictionary,b:Dictionary,a_won:bool)->int:
 	sb["rating"]=br-delta
 	var key_a="wins" if a_won else "losses"
 	var key_b="losses" if a_won else "wins"
+	if passive_defense or sa.has("active_arena_wins") or sb.has("active_arena_wins"):
+		for season in [sa,sb]:
+			if not season.has("active_arena_wins"):
+				season["active_arena_wins"]=int(season["wins"])
+				season["active_arena_losses"]=int(season["losses"])
+		sa["active_arena_"+key_a]+=1
+		if not passive_defense:sb["active_arena_"+key_b]+=1
 	sa[key_a]=int(sa[key_a])+1
 	sb[key_b]=int(sb[key_b])+1
 	return delta

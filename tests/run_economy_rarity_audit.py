@@ -60,7 +60,13 @@ static func _has_owned_id'''
     src=replace_once(src,marker,marker.replace("\n\tif status", "\n\tRarityAudit.sale(row,item,game.get_actor(str(row[\"seller_id\"])),buyer)\n\tif status"),"actual settled trade")
     # Updated NPC policy records only an actual successful posting (not a
     # quote, attempted action, or fictional market sample).
-    if "static func npc_rare_quote(" in src:
+    if "static func _timing_context(" in src:
+        # In a timed world actor_action returns a reservation, NOT a listing.
+        # Count only the validated actual escrow/listing creation at due.
+        marker='''	state["listings"].append(listing)
+	var nearest: float = float(state["next_expiry"])'''
+        src=replace_once(src,marker,marker.replace("\n\tvar nearest", "\n\tif str(actor.get(\"id\",\"\"))!=\"player\":RarityAudit.post(actor,transferred[\"item\"],start_price,buy_now,bool(ctx.get(\"cash_need\",false)) if prepaid else int(actor[\"gold\"])+fee<Economy.npc_gold_reserve(actor))\n\tvar nearest"),"actual canonical NPC rare posting")
+    elif "static func npc_rare_quote(" in src:
         marker='''				if posted.get("ok",false):
 					actor["activity"] = "Продаёт редкий трофей ради золота" if rare and cash_need else "Выставляет трофей на аукцион"'''
         src=replace_once(src,marker,marker.replace("\n\t\t\t\t\tactor", "\n\t\t\t\t\tRarityAudit.post(actor,selected,start_price,buy_price,cash_need)\n\t\t\t\t\tactor"),"actual NPC rare posting")

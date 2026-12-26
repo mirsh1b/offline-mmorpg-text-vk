@@ -464,13 +464,16 @@ static func sprite(class_id: Variant, size: int=144, skin: int=0) -> Texture2D:
 		var ck:String="cosmetic_sprite_%s_%d_%d_%d_%s"%[key,size,skin,tier,signature]
 		if _cache.has(ck):return _cache[ck]
 		var base:Texture2D=sprite(_base_actor(class_id),size,skin)
-		var merged:Image=_img(size,size)
+		# Wide original feathers remain at true body scale even with equipped
+		# cosmetics. Center nominal square layers at that same world anchor;
+		# never squeeze a rectangular body into a cosmetic's square atlas.
+		var merged:Image=_img(base.get_width(),base.get_height())
 		for slot in ["aura","wing"]:
 			var tex:Texture2D=_cosmetic_layer(visuals,slot,size)
-			if tex!=null:_blend_texture(merged,tex)
-		_blend_texture(merged,base)
+			if tex!=null:_blend_texture_centered(merged,tex)
+		_blend_texture_centered(merged,base)
 		var weapon:Texture2D=_cosmetic_layer(visuals,"weapon_skin",size)
-		if weapon!=null:_blend_texture(merged,weapon)
+		if weapon!=null:_blend_texture_centered(merged,weapon)
 		var rendered:Texture2D=ImageTexture.create_from_image(merged)
 		_put_dynamic(ck,rendered)
 		return rendered
@@ -2370,11 +2373,11 @@ static func _anchor_for_source(name:String,source_size:Vector2)->Dictionary:
 	return {"source_size":Vector2i(data[0],data[1]),"body_x":float(data[2]),"head_top":float(data[3]),"feet":float(data[4]),"head_x":float(data[5]),
 		"crop":Rect2i(int(data[6]),int(data[7]),int(data[8]-data[6]),int(data[9]-data[7])),"reference_height":reference,"authored_pose":data.size()==11}
 
-## Exact shared placement for body sprite and weapon-only mask. Idle always
-## uses the square viewport, actual head-to-foot height, and common sole.
-## Deep lunges use the standing-equivalent physical scale, NOT the shortened
-## crown-to-sole distance. Attack-only horizontal canvas expansion accounts
-## for a genuine wide sword/bow without shrinking or clipping the actor.
+## Exact shared placement for body sprite and weapon-only mask. Actual
+## anatomy, not full wings/weapon extent, governs scale. Recovered poses
+## retain the same nominal square character anchor and may expand the atlas
+## symmetrically in both axes; a centered Sprite2D stays at the same world
+## position and its true feet stay at the same world baseline, no clipping.
 static func _hero_layout(name:String,source_size:Vector2,size:int)->Dictionary:
 	var a:Dictionary=_anchor_for_source(name,source_size)
 	if a.is_empty():return {}
@@ -2383,22 +2386,25 @@ static func _hero_layout(name:String,source_size:Vector2,size:int)->Dictionary:
 	var reference:float=float(a.reference_height)
 	var k:float=body_h/maxf(1.0,reference)
 	var wh:=Vector2i(maxi(1,roundi(crop.size.x*k)),maxi(1,roundi(crop.size.y*k)))
-	var baseline:int=size-maxi(2,roundi(float(size)*.025))
-	var cw:int=size
+	var nominal_baseline:int=size-maxi(2,roundi(float(size)*.025))
 	var left:float=(float(a.body_x)-crop.position.x)*k
 	var right:float=(crop.end.x-float(a.body_x))*k
-	if bool(a.authored_pose) and name.ends_with("_attack"):
-		# Center the body anchor inside the wider texture, so Sprite2D's
-		# centered render does not move the real unit or HP/cosmetic positions.
-		if left>float(size)*.5 or right>float(size)*.5:
-			cw=maxi(size,ceili(2.0*maxf(left,right))+4)
+	var expandable:bool=name.begins_with("hero_berserker") or name.begins_with("hero_archer")
+	var padx:int=0
+	if expandable:padx=maxi(0,ceili(maxf(left,right)-float(size)*.5))
+	var cw:int=size+2*padx
 	var px:int=roundi(float(cw)*.5-left)
 	if wh.x<=cw:px=clampi(px,0,cw-wh.x)
-	var py:int=roundi(baseline-(float(a.feet)-crop.position.y)*k)
-	return {"crop":crop,"wh":wh,"position":Vector2i(px,py),"scale":k,"baseline":baseline,"body_h":body_h,
-		"reference_height":reference,"visible_body_h":(float(a.feet)-float(a.head_top))*k,"canvas_size":Vector2i(cw,size),
+	var nominal_py:int=roundi(nominal_baseline-(float(a.feet)-crop.position.y)*k)
+	var pady:int=maxi(0,maxi(-nominal_py,nominal_py+wh.y-size)) if expandable else 0
+	var ch:int=size+2*pady
+	var py:int=nominal_py+pady
+	var baseline:int=nominal_baseline+pady
+	return {"crop":crop,"wh":wh,"position":Vector2i(px,py),"scale":k,"baseline":baseline,
+		"nominal_baseline":nominal_baseline,"canvas_padding":Vector2i(padx,pady),"nominal_size":size,"body_h":body_h,
+		"reference_height":reference,"visible_body_h":(float(a.feet)-float(a.head_top))*k,"canvas_size":Vector2i(cw,ch),
 		"body_x_canvas":px+left,"head_y":py+(float(a.head_top)-crop.position.y)*k,"feet_y":py+(float(a.feet)-crop.position.y)*k,
-		"clips":px<0 or py<0 or px+wh.x>cw or py+wh.y>size}
+		"clips":px<0 or py<0 or px+wh.x>cw or py+wh.y>ch}
 
 static func hero_render_layout(actor:Variant,size:int=144,skin:int=0,pose:String="idle")->Dictionary:
 	var key:String=_class_key(actor)
@@ -2964,6 +2970,15 @@ static func _blend_texture(dest:Image,tex:Texture2D)->void:
 	i.convert(Image.FORMAT_RGBA8)
 	if i.get_size()!=dest.get_size():i.resize(dest.get_width(),dest.get_height(),Image.INTERPOLATE_LANCZOS)
 	dest.blend_rect(i,Rect2i(Vector2i.ZERO,i.get_size()),Vector2i.ZERO)
+
+## For a wide hero only: no resize, no crop, nominal square overlays are centered.
+static func _blend_texture_centered(dest:Image,tex:Texture2D)->void:
+	var i:Image=tex.get_image()
+	if i==null or i.is_empty():return
+	if i.is_compressed():i.decompress()
+	i.convert(Image.FORMAT_RGBA8)
+	var pos:Vector2i=(dest.get_size()-i.get_size())/2
+	dest.blend_rect(i,Rect2i(Vector2i.ZERO,i.get_size()),pos)
 
 static func base_sprite(actor:Variant,size:int=144,skin:int=0)->Texture2D:
 	return sprite(_base_actor(actor),size,skin)

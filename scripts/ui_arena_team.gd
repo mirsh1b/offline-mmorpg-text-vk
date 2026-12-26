@@ -2,6 +2,7 @@ extends RefCounted
 
 # A presentation layer over Game.team_arena_*; no synthetic opponents, results,
 # rating changes, readiness, NPC approval, scheduling or battle simulation.
+const Timing=preload("res://scripts/ui_group_timing.gd")
 const Heraldry=preload("res://scripts/ui_heraldry.gd")
 const GOLD=Color("e4c28a")
 const IVORY=Color("eee9df")
@@ -23,6 +24,7 @@ var target_ids={2:"",5:""}
 var form_roster={}
 var form_values={}
 var draft_schedule={}
+var own_team:Dictionary={}
 
 func render(owner)->void:
 	ui=owner
@@ -40,7 +42,9 @@ func render(owner)->void:
 		ui._text(ui.center,str(state.get("error","Рейтинговый формат пока недоступен.")) if state is Dictionary else "Нет данных арены.",18,MUTED,true);return
 	var team=state.get("team",{})
 	if not team is Dictionary:team={}
+	own_team=team
 	_summary(state,team)
+	Timing.mount(ui,ui.center,team,"team_arena_2v2" if mode==2 else "team_arena_5v5")
 	var tabs=ui._h(ui.center,6)
 	for pair in [["team","Команда и поиск"],["ladder","Рейтинг и команды"],["calendar","Расписание и защита"],["history","История боёв"]]:
 		var button=ui._button(tabs,pair[1],func():sections[mode]=pair[0];ui._render_center(),0,35)
@@ -60,7 +64,7 @@ func _action(method:String,args:Array=[],refresh:bool=true)->void:
 	ui._action(method,args,refresh)
 
 func _available()->bool:
-	return not ui._catching_up() and not ui._manual_active()
+	return not ui._catching_up() and not ui._manual_active() and not Timing.busy(ui.game) and not Timing.group_locked(ui.game,own_team,"team_arena_2v2" if mode==2 else "team_arena_5v5")
 
 func _table(parent:Control)->VBoxContainer:
 	var panel=ui._panel(parent,Color("182129"),Color("3e474b"),0)
@@ -204,7 +208,9 @@ func _roster(state:Dictionary,team:Dictionary)->void:
 		var reliability=roundi(float(m.get("reliability",0))*100.0)
 		var trust=_cell(row,"%d%%"%reliability,105,15,GREEN if reliability>=75 else MUTED)
 		trust.tooltip_text="Надёжность: %d%% · заслуги %d%% · участвовал %d · пропустил %d"%[reliability,roundi(float(m.get("merit",0))*100.0),m.get("attended",0),m.get("missed",0)]
-		_cell(row,"Готов" if ready else str(m.get("reason","Не готов")),220,15,GREEN if ready else MUTED,true)
+		var job=Timing.actor_job(ui.game,id)
+		var availability=Timing.job_caption(job,int(ui.game.time_scale)==0) if not job.is_empty() else ("Готов" if ready else str(m.get("reason","Не готов")))
+		_cell(row,availability,220,15,GREEN if ready and job.is_empty() else MUTED,true)
 		var profile=ui._button(row,"Профиль",func():ui._profile(id),105,30,TEAL);profile.disabled=actor.is_empty()
 	if members.size()<mode:
 		_cell(_row(table,members.size()),"Свободных мест: %d"%(mode-members.size()),0,16,MUTED,true,false)
@@ -354,7 +360,9 @@ func _calendar(state:Dictionary,team:Dictionary)->void:
 				var a=int(choice.get("start_hour",0));var b=int(choice.get("end_hour",0))
 				var suggestion=ui._button(line,"%02d:00–%02d:00"%[a,b],func():start.select(a);finish.select(b);update.call(0),126,30,TEAL)
 				suggestion.tooltip_text="Доступных получасовых отрезков: %d · пересечений с отмеченными гильдейскими событиями: %d"%[choice.get("slots",[]).size(),choice.get("guild_conflicts",0)]
-	var upcoming:Array=state.get("upcoming",[]).duplicate()
+	var upcoming:Array=state.get("attendance_windows",state.get("upcoming",[])).duplicate()
+	for event in upcoming:
+		if event.has("end_calendar_min"):event["end_min"]=event["end_calendar_min"]
 	upcoming.append_array(state.get("guild_upcoming",[]))
 	upcoming.sort_custom(func(a,b):return float(a.get("calendar_min",0))<float(b.get("calendar_min",0)))
 	if not upcoming.is_empty():
@@ -365,8 +373,19 @@ func _calendar(state:Dictionary,team:Dictionary)->void:
 			_cell(line,ui._time_string(float(e.get("calendar_min",ui._display_time()))),157,15,TEAL)
 			var col=ui._v(line,1);col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			ui._text(col,str(e.get("title","Событие")),16,IVORY,true)
-			ui._text(col,"Запланировано" if e.get("state","")=="planned" else "Доступно с этого времени",14,MUTED,true)
+			var reserved=bool(e.get("reserved",false))
+			var is_window=e.has("window_key")
+			var caption="Запланировано" if e.get("state","")=="planned" else "Доступно с этого времени"
+			if is_window:
+				caption="Участие отмечено" if reserved else "Согласованное окно"
+				caption+=" · до "+ui._time_string(float(e.get("end_calendar_min",ui._calendar())))
+			ui._text(col,caption,14,MUTED,true)
 			if bool(e.get("conflict",false)):_cell(line,"Пересечение",108,14,RED)
+			if is_window and ui.game.has_method("team_arena_set_attendance"):
+				var window_key=str(e["window_key"])
+				var button=ui._button(line,"Снять" if reserved else "Участвовать",func():_action("team_arena_set_attendance",[window_key,not reserved]),115,32,TEAL if reserved else GREEN)
+				button.disabled=not bool(e.get("can_reserve",false)) or not _available()
+				button.tooltip_text="Добровольная отметка действует после завершения операции. Матч не гарантирован."
 		ui._button(left,"Все события · общий календарь",func():ui._go("calendar"),0,33,TEAL)
 	_defense(state,team,defense,right)
 

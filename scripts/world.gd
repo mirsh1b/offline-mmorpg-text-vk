@@ -9,6 +9,8 @@ const WorldChat = preload("res://scripts/world_chat.gd")
 const Finance = preload("res://scripts/world_finance.gd")
 const Relations = preload("res://scripts/world_relations.gd")
 const Burnout = preload("res://scripts/world_burnout.gd")
+const Scheduler=preload("res://scripts/activity_scheduler.gd")
+const Availability=preload("res://scripts/world_availability.gd")
 const HISTORY_LIMIT = 120
 const MEMORY_LIMIT = 60
 const LEAGUES = ["Бронза", "Серебро", "Золото", "Платина", "Алмаз", "Мастер", "Легенда"]
@@ -136,11 +138,16 @@ static func make_npcs(game, count: int = 1000) -> Array[Dictionary]:
 			vip_goal = rng.randi_range(1, maxi(1,mini(4, affordable)))
 		a["vip_goal"] = mini(affordable, vip_goal)
 		var activity: float = profile["activity"]
-		a["schedule"] = _generate_schedule(rng, kind, activity)
+		# Independent actual leisure/work schedule, not an archetype/donation
+		# entitlement. Existing loaded actors never pass this creation path.
+		a["time_profile"]=Availability.build(a)
+		activity=float(a["time_profile"]["free_time"])
+		a["schedule"] = _generate_schedule(rng,"",float(a["time_profile"]["free_time"]))
 		var weekly_mask = _weekly_mask(a)
 		a["schedule"]["week_mask"] = weekly_mask
-		a["schedule"]["week_version"] = 2
+		a["schedule"]["week_version"] = 3
 		a["schedule"]["active_days"] = _mask_count(weekly_mask)
+		a["schedule"]=Availability.ensure_schedule(a,a["schedule"])
 		a["base_schedule"] = a["schedule"].duplicate(true)
 		a["break_until"] = 0.0
 		a["fatigue"] = 0.0
@@ -152,7 +159,7 @@ static func make_npcs(game, count: int = 1000) -> Array[Dictionary]:
 		var within_window = float(window["start"]) <= 0.01
 		# The opening of a fresh server attracts a launch cohort even outside
 		# their normal hours. They return to their own daily schedules afterwards.
-		var launch = rng.randf() < 0.07 + 0.12 * activity
+		var launch = rng.randf() < 0.07 + 0.12 * activity and not Availability.work_conflict(a,float(game.clock_origin_min),float(game.clock_origin_min)+65.0+35.0*activity)
 		var online = launch or (within_window and rng.randf() < lerpf(0.42, 0.92, activity))
 		a["online"] = online
 		a["activity"] = "Готовится к приключению" if online else "Не в сети"
@@ -165,7 +172,7 @@ static func make_npcs(game, count: int = 1000) -> Array[Dictionary]:
 		if online and not within_window:
 			max_length = rng.randf_range(30.0, 65.0) + 35.0 * activity
 		a["session_end"] = minf(float(window["end"]), start + max_length) if within_window else start + max_length
-		a["next_action"] = rng.randf_range(0.05, 1.6) if online else start
+		a["next_action"] = rng.randf_range(0.05, 1.6) if online else (minf(start,0.1+rng.randf_range(0.0,2.0)) if _timed(game) else start)
 		_refresh_goals(a)
 		result.append(a)
 	return result
@@ -249,6 +256,7 @@ static func _mask_count(mask:int)->int:
 	return count
 
 static func _weekly_mask(a:Dictionary)->int:
+	if Availability.valid(a.get("time_profile",{})):return Availability.weekly_mask(a)
 	# Stable availability comes from identity/profile, not the current world
 	# level, loot, or arbitrary fake logins. Cycle days are relative to the
 	# server calendar; a resident may be away for several real game days.
@@ -288,13 +296,75 @@ static func _next_window(game, a: Dictionary, earliest: float) -> Dictionary:
 		for w in a["schedule"]["windows"]:
 			var real_start = float(day + offset) * 1440.0 + float(w["start"])
 			var real_end = real_start + float(w["duration"])
-			if real_end <= absolute + 0.2:
-				continue
-			var start = maxf(absolute, real_start)
-			if start < best_start or (is_equal_approx(start, best_start) and real_end > best_end):
-				best_start = start
-				best_end = real_end
+			for segment in Availability.segments(a,real_start,real_end):
+				if float(segment[1])<=absolute+0.2:continue
+				var start:float=maxf(absolute,float(segment[0]))
+				if start<best_start or (is_equal_approx(start,best_start) and float(segment[1])>best_end):
+					best_start=start;best_end=float(segment[1])
+	var override:Dictionary=a.get("attendance_override",{})
+	if not override.is_empty() and float(override.get("expires",-1.0))>=earliest:
+		var os:float=origin+float(override.get("start",-1.0));var oe:float=origin+float(override.get("end",-1.0))
+		for segment in Availability.segments(a,os,oe):
+			if float(segment[1])<=absolute+0.2:continue
+			var start:float=maxf(absolute,float(segment[0]))
+			if start<best_start or (is_equal_approx(start,best_start) and float(segment[1])>best_end):
+				best_start=start;best_end=float(segment[1])
 	return {"start":best_start-origin,"end":best_end-origin}
+
+static func availability_profile(a:Dictionary)->Dictionary:
+	return Availability.profile(a)
+
+static func _timed(game)->bool:return game.has_method("activity_scheduler_enabled") and bool(game.activity_scheduler_enabled())
+static func _physiology(game)->bool:return _timed(game) and game.has_method("activity_physiology_enabled") and bool(game.activity_physiology_enabled())
+
+# Read-only actual feasibility, not a promise or a fake attendance action.
+# All times are relative game minutes; hard work and a started sleep cannot
+# be overridden by willingness, VIP, or the user's own presence.
+static func attendance_option(game,a:Dictionary,at_min:float,duration_min:float=5.0)->Dictionary:
+	var no:Dictionary={"possible":false,"hard_conflict":true,"adjustable":false,"reason":"Событие недоступно.","start":at_min,"end":at_min+duration_min}
+	if a.is_empty() or not is_finite(at_min) or not is_finite(duration_min) or duration_min<=0.0 or at_min<float(game.time_min)-0.02:return no
+	var origin:float=float(game.clock_origin_min);var end:float=at_min+duration_min
+	if Availability.work_conflict(a,origin+at_min,origin+end):no["reason"]="Рабочее время";return no
+	if float(a.get("break_until",0.0))>at_min:no["reason"]="Настоящий длительный перерыв";return no
+	if _timed(game):
+		var id:String=str(a["id"])
+		if Scheduler.active_busy(game,id):
+			var j:Dictionary=Scheduler.job(game,Scheduler.busy_job(game,id));var due:int=int(j.get("end_ms",-1))
+			if due<0 or Scheduler.to_minutes(due)>at_min:
+				no["reason"]="Спит" if j.get("kind","")=="sleep" else "Занят действительным действием";return no
+		if _physiology(game):
+			var rest:Dictionary=Scheduler.physiology_view(game,id)
+			if not bool(rest.get("can_active",true)) and str(rest.get("mode",""))=="awake":no["reason"]="Нужен настоящий отдых";return no
+	var natural:Dictionary=_next_window(game,a,at_min)
+	if float(natural.get("start",INF))<=at_min+0.01 and float(natural.get("end",-1.0))>=end:
+		return {"possible":true,"hard_conflict":false,"adjustable":false,"reason":"В собственном игровом окне","start":at_min,"end":end}
+	var p:Dictionary=Availability.profile(a);var flexibility:float=8.0+float(p["flexibility"])*32.0
+	var earliest:float=maxf(float(game.time_min),at_min-flexibility)
+	var nearby:Dictionary=_next_window(game,a,earliest)
+	var gap:float=maxf(0.0,float(nearby.get("start",INF))-at_min)
+	if float(nearby.get("end",-1.0))<at_min:gap=at_min-float(nearby.get("end",-1.0))
+	if gap<=flexibility and float(p["free_time"])>=0.15 and not Availability.work_conflict(a,origin+maxf(float(game.time_min),at_min-3.0),origin+end):
+		return {"possible":true,"hard_conflict":false,"adjustable":true,"reason":"Может немного сдвинуть собственное игровое окно","start":maxf(float(game.time_min),at_min-3.0),"end":end}
+	no["reason"]="Вне обычного игрового времени";no["hard_conflict"]=false;return no
+
+static func install_attendance_override(game,a:Dictionary,key:String,at_min:float,duration_min:float=5.0)->void:
+	if str(a.get("id",""))=="player" or key.is_empty():return
+	var option:Dictionary=attendance_option(game,a,at_min,duration_min)
+	if not bool(option.get("possible",false)):return
+	if not bool(option.get("adjustable",false)):
+		if bool(a.get("online",false)) and at_min-float(a.get("session_end",0.0))<=20.0 and float(a.get("fatigue",0.0))<0.92:
+			a["session_end"]=maxf(float(a["session_end"]),at_min+duration_min)
+		return
+	# Call only on actual completed RSVP. Do not edit base schedule, wake a
+	# sleeper, or grant energy. This temporary window can still be missed.
+	a["attendance_override"]={"key":key,"start":option["start"],"end":option["end"],"expires":at_min+duration_min+15.0}
+	if bool(a.get("online",false)) and at_min-float(a.get("session_end",0.0))<=20.0 and float(a.get("fatigue",0.0))<0.92:
+		a["session_end"]=maxf(float(a["session_end"]),at_min+duration_min)
+	if not bool(a.get("online",false)) and (not _timed(game) or not Scheduler.active_busy(game,str(a["id"]))):
+		a["next_action"]=minf(float(a.get("next_action",INF)),float(option["start"]))
+
+static func clear_attendance_override(a:Dictionary,key:String)->void:
+	if str(a.get("attendance_override",{}).get("key",""))==key:a.erase("attendance_override")
 
 static func _auto_cosmetics(a:Dictionary)->void:
 	if str(a.get("id",""))=="player":return
@@ -424,6 +494,8 @@ static func ensure_season(game)->void:
 static func tick(game, minutes: float) -> void:
 	if minutes <= 0.0 or game.npcs.is_empty():
 		return
+	if _timed(game):
+		_tick_timed(game,minutes);return
 	# Execute by chronological order, not by player level or per-frame randomness.
 	# Temporarily stamp each event with the exact due time, then restore the clock.
 	var end = float(game.time_min)
@@ -467,6 +539,223 @@ static func tick(game, minutes: float) -> void:
 	Seasons.roll_to(game,end)
 	game.time_min = end
 
+# All real NPC/finance decision events share one canonical millisecond queue.
+# At a timestamp settle prior jobs FIRST, then reserve disjoint new jobs in
+# stable actor order; one final dispatcher pass batches that timestamp.
+static func _tick_timed(game,minutes:float)->void:
+	var end:int=Scheduler.to_ms(float(game.time_min))
+	var start:int=Scheduler.to_ms(maxf(0.0,float(game.time_min)-minutes))
+	game.time_min=Scheduler.to_minutes(start)
+	var queue:Array=[]
+	for i in game.npcs.size():
+		var a:Dictionary=game.npcs[i]
+		var at:float=float(a.get("next_action",INF))
+		if is_finite(at):
+			var due:int=maxi(start,ceili(at*60000.0-0.00001))
+			if due<=end:queue.append([due,i,a,1])
+		if Finance.due(a,Scheduler.to_minutes(end)):
+			queue.append([maxi(start,ceili(float(a["next_income_min"])*60000.0-0.00001)),i,a,0])
+	queue.sort_custom(_due_order)
+	var steps:int=0;var stamp:int=-1
+	while not queue.is_empty() and steps<100000:
+		var entry:Array=queue.pop_back()
+		var at:int=int(entry[0]);var a:Dictionary=entry[2]
+		if at!=stamp:
+			var before:Dictionary=game.activity_process_due_until(at)
+			if not before.get("ok",false):push_error("World canonical dispatch: "+str(before));return
+			stamp=at
+		if int(entry[3])==0:
+			var credited:int=Finance.credit(game,a)
+			if credited>0:_metric(a,"income_received",credited)
+			if Finance.due(a,Scheduler.to_minutes(end)):
+				var payday:int=maxi(at+1,ceili(float(a["next_income_min"])*60000.0-0.00001))
+				queue.append([payday,entry[1],a,0])
+		else:
+			if float(a.get("next_action",INF))<=Scheduler.to_minutes(at)+0.0000001:_process_actor(game,a)
+			var next_time:float=float(a.get("next_action",INF))
+			if is_finite(next_time):
+				var next:int=maxi(at+1,ceili(next_time*60000.0-0.00001))
+				if next<=end:queue.append([next,entry[1],a,1])
+		queue.sort_custom(_due_order)
+		steps+=1
+	if not queue.is_empty():push_error("World canonical decision limit exceeded.");return
+	var final:Dictionary=game.activity_process_due_until(end)
+	if not final.get("ok",false):push_error("World canonical dispatch: "+str(final))
+
+static func _presence(game,a:Dictionary,online:bool)->void:
+	if _physiology(game):Scheduler.transition_presence(game,str(a["id"]),online)
+
+const VOLUNTARY_SLEEP_PERIOD_MIN:float=1440.0
+const SLEEP_MIN_MINUTES:int=360
+const SLEEP_MAX_MINUTES:int=480
+
+# Actual last accepted start only. Old v4 completed sleeps retain their
+# factual history; because their previous start was not stored, wait a
+# conservative 18h after completion (old duration 6–8h) before another
+# voluntary start. Emergency exception is exclusively true exhausted debt.
+static func voluntary_sleep_earliest(a:Dictionary,now:float)->float:
+	var started:Variant=a.get("last_sleep_started",-1.0)
+	if (started is int or started is float) and is_finite(float(started)) and float(started)>=0.0 and float(started)<=now+0.001:
+		return float(started)+VOLUNTARY_SLEEP_PERIOD_MIN
+	var completed:Variant=a.get("last_sleep_completed",-1.0)
+	if (completed is int or completed is float) and is_finite(float(completed)) and float(completed)>=0.0 and float(completed)<=now+0.001:
+		return float(completed)+VOLUNTARY_SLEEP_PERIOD_MIN-float(SLEEP_MIN_MINUTES)
+	return now
+
+# Only genuinely committed calendar activity blocks sleep, not a bare
+# hypothetical availability row. This is read-only and uses actual current
+# membership/manager/RSVP, including the independent team's true interval.
+static func _sleep_commitments(game,a:Dictionary,horizon:float)->Array:
+	var result:Array=[];var now:float=float(game.time_min)
+	var id:String=str(a["id"]);var gid:String=str(a.get("guild_id",""))
+	if not gid.is_empty() and game.has_method("_guild_script"):
+		var module:Variant=game._guild_script()
+		if module!=null:
+			var guild:Dictionary=module.guild_of(game,a);var plan:Dictionary=guild.get("activity_plan",{})
+			if not plan.is_empty() and float(plan.get("expires",-1.0))>now and (id==str(plan.get("manager_id","")) or id in plan.get("reserved_ids",[])):
+				result.append([float(plan["at"])-5.0,float(plan["expires"])])
+	var team_data:Variant=game.get("team_arena_data")
+	if team_data is Dictionary and not team_data.is_empty():
+		var own_team:bool=false
+		for roster in team_data.get("membership",{}).values():
+			if roster is Dictionary and roster.has(id):own_team=true;break
+		if own_team:
+			var team:Variant=load("res://scripts/team_arena.gd")
+			if team!=null and team.has_method("attendance_windows"):
+				for row in team.attendance_windows(game,id,clampf(horizon-now,0.0,1440.0)):
+					if bool(row.get("reserved",false)):
+						result.append([float(row.get("window_start_min",row["time_min"])),float(row["end_time_min"])])
+	return result
+
+# Find the first real contiguous 6–8h block, without changing ordinary
+# habits, work shifts, or a voluntary commitment. Future proposals are
+# checked again at the actual start; no fake sleep or resource receipt.
+static func sleep_opportunity(game,a:Dictionary,until_min:float,forced:bool=false)->Dictionary:
+	var now:float=float(game.time_min)
+	if not is_finite(until_min) or not _physiology(game):return {}
+	var rest:Dictionary=Scheduler.physiology_view(game,str(a["id"]))
+	var emergency:bool=forced and not bool(rest.get("can_active",true))
+	var ready:float=now if emergency else maxf(now,voluntary_sleep_earliest(a,now))
+	# A truly exhausted hero can forgo an ordinary optional play window;
+	# actual work and accepted team/guild commitments remain hard constraints.
+	var end:float=maxf(until_min,now+1440.0) if emergency else until_min
+	end=minf(end,now+VOLUNTARY_SLEEP_PERIOD_MIN+float(SLEEP_MAX_MINUTES))
+	if end-ready<float(SLEEP_MIN_MINUTES):return {}
+	var origin:float=float(game.clock_origin_min)
+	var available:Array=Availability.segments(a,origin+ready,origin+end)
+	for blocked in _sleep_commitments(game,a,end):
+		var first:float=origin+float(blocked[0]);var last:float=origin+float(blocked[1])
+		var next:Array=[]
+		for span in available:
+			if last<=float(span[0]) or first>=float(span[1]):next.append(span);continue
+			if float(span[0])<first:next.append([float(span[0]),first])
+			if float(span[1])>last:next.append([last,float(span[1])])
+		available=next
+		if available.is_empty():return {}
+	var desired:int=int(Availability.profile(a)["sleep_minutes"])
+	for span in available:
+		# Round start up and end down on the exact canonical ms lattice;
+		# even a fractional calendar origin cannot cross a work/event edge.
+		var start_ms:int=maxi(Scheduler.now_ms(game),ceili((float(span[0])-origin)*60000.0-0.000001))
+		var end_ms:int=floori((float(span[1])-origin)*60000.0+0.000001)
+		var gap:int=floori(float(end_ms-start_ms)/60000.0)
+		if gap<SLEEP_MIN_MINUTES:continue
+		return {"start":Scheduler.to_minutes(start_ms),"minutes":clampi(mini(desired,gap),SLEEP_MIN_MINUTES,SLEEP_MAX_MINUTES),"emergency":emergency}
+	return {}
+
+static func _try_sleep(game,a:Dictionary,until_min:float,forced:bool=false)->bool:
+	if not _physiology(game):return false
+	var now:float=float(game.time_min)
+	var option:Dictionary=sleep_opportunity(game,a,until_min,forced)
+	if option.is_empty():return false
+	var start:float=float(option["start"])
+	if start>now+0.0000001:
+		# A future check is not a reservation. The actor remains genuinely
+		# off duty, and the decision is revalidated at the actual timestamp.
+		var old:float=float(a.get("next_action",INF))
+		if old<=now+0.0000001 or start<old:a["next_action"]=start
+		return false
+	var duration:int=int(option["minutes"])
+	var result:Dictionary=game.activity_start_rest(a,"sleep",duration) if game.has_method("activity_start_rest") else Scheduler.reserve_activity(game,"sleep",{"actor_id":str(a["id"]),"mode":"npc","planned_minutes":duration,"energy_before":int(game.energy_of(a))},[str(a["id"])],{},duration)
+	if not result.get("ok",false):return false
+	a["last_sleep_started"]=Scheduler.to_minutes(int(result["started_ms"]))
+	a["online"]=false
+	a["activity"]="Спит"
+	a["next_action"]=Scheduler.to_minutes(int(result["due_ms"]))
+	return true
+
+# Same real rest job and exact 5–15 minute range as the player. A genuine
+# short break is optional and fits the remaining real online leisure.
+# No immediate fatigue, energy, or stat modification here.
+static func _try_short_rest(game,a:Dictionary)->bool:
+	if not _physiology(game) or not bool(a.get("online",false)):return false
+	var now:float=float(game.time_min)
+	var remaining:int=floori(float(a.get("session_end",now))-now)
+	if remaining<5:return false
+	var window:Dictionary=_next_window(game,a,now)
+	remaining=mini(remaining,floori(float(window.get("end",now))-now))
+	if float(window.get("start",INF))>now+0.01 or remaining<5:return false
+	var energy:int=int(game.energy_of(a))
+	var fatigue:Dictionary=Scheduler.physiology_view(game,str(a["id"]))
+	if energy>=12 and float(fatigue.get("fatigue_percent",0))<85.0:return false
+	var duration:int=mini(remaining,clampi(5+roundi(float(maxi(0,12-energy))*0.6+float(fatigue.get("fatigue_percent",0))/30.0),5,15))
+	var result:Dictionary=game.activity_start_rest(a,"rest",duration) if game.has_method("activity_start_rest") else Scheduler.reserve_activity(game,"rest",{"actor_id":str(a["id"]),"kind":"rest","minutes":duration,"energy_before":energy},[str(a["id"])],{},duration)
+	if not result.get("ok",false):return false
+	a["activity"]="Короткий отдых"
+	a["next_action"]=Scheduler.to_minutes(int(result["due_ms"]))
+	return true
+
+static func on_sleep_completed(game,a:Dictionary,ctx:Dictionary,result:Dictionary)->void:
+	if a.is_empty() or str(a.get("id",""))=="player":return
+	var now:float=float(game.time_min)
+	a["online"]=false
+	# Completion of a pending pre-patch sleep has exact canonical elapsed
+	# evidence; record its actual historical start, not an invented one.
+	var duration:float=Scheduler.to_minutes(int(result["elapsed_ms"])) if result.has("elapsed_ms") else float(result.get("interaction_units",ctx.get("minutes",ctx.get("planned_minutes",0))))
+	if duration>0.0 and (not a.has("last_sleep_started") or now-float(a["last_sleep_started"])>float(SLEEP_MAX_MINUTES)+0.01):a["last_sleep_started"]=maxf(0.0,now-duration)
+	if not bool(result.get("interrupted",false)):a["last_sleep_completed"]=now
+	a["activity"]="Не в сети"
+	var window:Dictionary=_next_window(game,a,now)
+	var next:float=maxf(now+0.01,float(window.get("start",INF)))
+	# A multi-day absence may include another genuine daily sleep, but
+	# never a second voluntary start in the same rolling day.
+	var earliest:float=voluntary_sleep_earliest(a,now)
+	if next-earliest>=float(SLEEP_MIN_MINUTES):next=minf(next,maxf(now+0.01,earliest))
+	a["next_action"]=next
+
+static func _consider_attendance(game,a:Dictionary)->bool:
+	var guild:Variant=game._guild_script() if game.has_method("_guild_script") else null
+	if guild!=null and guild.has_method("consider_attendance") and guild.consider_attendance(game,a):return true
+	if not game.has_method("group_start_scheduled"):return false
+	var team:Variant=load("res://scripts/team_arena.gd")
+	if team==null or not team.has_method("attendance_windows"):return false
+	var now:float=float(game.time_min)
+	for row in team.attendance_windows(game,str(a["id"]),90.0):
+		var key:String=str(row.get("window_key",""));var at:float=maxf(now+0.05,float(row.get("time_min",now)))
+		if key.is_empty() or not bool(row.get("available",false)) or bool(row.get("reserved",false)) or str(a.get("last_team_rsvp_decision",""))==key:continue
+		if not attendance_option(game,a,at,5.0).get("possible",false):continue
+		var focus:String=_focus(a);var p:Dictionary=a.get("profile",{});var availability:Dictionary=Availability.profile(a)
+		var chance:float=0.22+0.20*float(p.get("aggression",0.5))+0.22*float(p.get("sociability",0.5))+0.15*float(availability["free_time"])+(0.20 if focus=="Арена" else 0.0)
+		a["last_team_rsvp_decision"]=key
+		if game.rng.randf()>=clampf(chance,0.10,0.94):continue
+		var result:Dictionary=game.group_start_scheduled(a,"team_attendance",{"window_key":key,"attend":true})
+		if result.get("ok",false):
+			a["activity"]="Записывается на командную арену";return true
+	return false
+
+static func _start_economy(game,a:Dictionary,kind:String,args:Dictionary,activity:String)->bool:
+	if not game.has_method("activity_start_economy"):return false
+	var result:Dictionary=game.activity_start_economy(a,kind,args)
+	if not bool(result.get("ok",false)) or not bool(result.get("pending",false)):return false
+	a["activity"]=activity
+	return true
+
+static func _start_solo(game,a:Dictionary,kind:String,parameters:Dictionary,activity:String)->bool:
+	var result:Dictionary=game.activity_start_solo(a,kind,parameters,false,false)
+	if not bool(result.get("ok",false)):return false
+	a["activity"]=activity
+	return true
+
 static func _due_order(x: Array, y: Array) -> bool:
 	if float(x[0]) != float(y[0]):
 		return float(x[0]) > float(y[0])
@@ -477,7 +766,14 @@ static func _process_actor(game, a: Dictionary) -> void:
 	var now = float(game.time_min)
 	var rng: RandomNumberGenerator = game.rng
 	var sch: Dictionary = a["schedule"]
-	if game.has_method("actor_in_manual_battle") and game.actor_in_manual_battle(str(a["id"])):
+	var timed:bool=_timed(game)
+	var actor_id:String=str(a["id"])
+	if timed and Scheduler.active_busy(game,actor_id):
+		var pending:Dictionary=Scheduler.job(game,Scheduler.busy_job(game,actor_id))
+		var due:int=int(pending.get("due_ms",-1))
+		a["next_action"]=maxf(now+0.001,Scheduler.to_minutes(due)) if due>=0 else now+1.0
+		return
+	if game.has_method("actor_in_manual_battle") and game.actor_in_manual_battle(str(a["id"])) and (not timed or not Scheduler.is_defense_busy(game,actor_id)):
 		# Reserved fighters cannot trade, duel, join a second party or farm
 		# while their real manual encounter is awaiting resolution.
 		a["next_action"]=now+1.0
@@ -488,17 +784,23 @@ static func _process_actor(game, a: Dictionary) -> void:
 		if float(window["start"]) > now + 0.01:
 			a["next_action"] = float(window["start"]) + rng.randf_range(0.5, 6.0)
 			a["activity"] = "Длительный перерыв" if float(a.get("break_until",0.0))>now else "Не в сети"
+			if timed:_try_sleep(game,a,float(window["start"]))
 			return
 		var rested = now - float(a.get("last_logout", -10000.0))
 		a["fatigue"] = clampf(float(a.get("fatigue", 0.0)) - rested / maxf(1.0, float(sch["rest"])), 0.0, 1.0)
+		if _physiology(game) and not Scheduler.physiology_view(game,actor_id).get("can_active",true):
+			if _try_sleep(game,a,now+360.0,true):return
+			if float(a.get("next_action",0.0))<=now+0.001:a["next_action"]=now+5.0
+			return
 		a["online"] = true
+		_presence(game,a,true)
 		a["session_start"] = now
 		a["session_end"] = minf(float(window["end"]),now + float(sch["max_session"])*rng.randf_range(0.78,1.15)*(1.0-0.4*float(a["fatigue"]))*(1.0-0.28*float(a.get("burnout",0.0))))
 		a["last_online_update"] = now
 		a["activity"] = "Вошёл в игру"
 		a["next_action"] = minf(float(a["session_end"]), now + rng.randf_range(0.05, 1.1))
 		_metric(a, "sessions")
-		_auto_cosmetics(a)
+		if not timed:_auto_cosmetics(a)
 		if float(a.get("last_logout",-10000.0))>=0.0 and rested>=1440.0:
 			_metric(a,"long_returns")
 			var days=maxi(1,floori(rested/1440.0))
@@ -515,25 +817,39 @@ static func _process_actor(game, a: Dictionary) -> void:
 	a["playtime_min"] = float(a.get("playtime_min", 0.0)) + elapsed_online
 	a["fatigue"] = clampf(float(a.get("fatigue", 0.0)) + elapsed_online / float(sch["max_session"]),0.0,1.0)
 	var long_break=Burnout.should_break(game,a)
-	if long_break or now >= float(a.get("session_end", 0.0)) or float(a["fatigue"]) >= 0.99:
+	var need_sleep:bool=_physiology(game) and not Scheduler.physiology_view(game,actor_id).get("can_active",true)
+	if long_break or need_sleep or now >= float(a.get("session_end", 0.0)) or float(a["fatigue"]) >= 0.99:
 		if long_break:
 			_metric(a,"burnout_breaks")
 			_remember(game,a,"Сервер",str(a["burnout_reason"]))
 			WorldChat.say(game,a,"Последние дни слишком много игры. Возьму длинный перерыв.",0.6,"Мир",{"kind":"session","break_until":a["break_until"]})
 		else:_say(game, a, "Устал, сделаю перерыв. Ещё увидимся!", 0.18)
 		a["online"] = false
+		_presence(game,a,false)
 		a["last_logout"] = now
 		var rested_at = now + float(sch["rest"]) * rng.randf_range(0.85,1.25)
 		var window = _next_window(game, a, rested_at)
 		a["next_action"] = float(window["start"]) + rng.randf_range(0.1, 5.0)
 		a["activity"] = "Длительный перерыв" if float(a.get("break_until",0.0))>now else ("Отдыхает" if float(a["next_action"]) - now < 90.0 else "Не в сети")
+		if timed:_try_sleep(game,a,float(window["start"]),need_sleep)
 		return
+	if timed and Scheduler.is_defense_busy(game,actor_id):
+		if _try_short_rest(game,a):return
+		a["next_action"]=maxf(now+0.001,Scheduler.to_minutes(Scheduler.busy_until_ms(game,actor_id)))
+		return
+	if timed and _consider_attendance(game,a):
+		a["next_action"]=now+1.0/60.0;return
 	var profile: Dictionary = a["profile"]
 	var focus = _focus(a)
 	# Daily claim and free pack use the same economy rules as the human actor.
 	var calendar = float(game.calendar_minutes())
 	var day = floori(calendar / 1440.0)
-	if int(a.get("last_world_daily", -1)) != day:
+	if int(a.get("last_world_daily", -1)) != day and timed:
+		if _start_economy(game,a,"daily",{},"Получает ежедневную награду"):
+			a["next_action"]=now+1.0/60.0;return
+		# Already claimed today (e.g. migrated daily receipt), not a new grant.
+		if int(a.get("last_daily",-1))==day:a["last_world_daily"]=day
+	if int(a.get("last_world_daily", -1)) != day and not timed:
 		a["last_world_daily"] = day
 		Economy.claim_daily(a, calendar)
 		var free_result: Dictionary = Economy.open_pack(a, "free", -1, calendar, rng)
@@ -552,6 +868,11 @@ static func _process_actor(game, a: Dictionary) -> void:
 	if not str(a.get("guild_id","" )).is_empty() and game.has_method("_guild_script"):
 		var reservation_module:Variant=game._guild_script()
 		if reservation_module!=null:reserve=int(reservation_module.reserved_energy(game,a))
+	if timed:
+		if game.has_method("reserved_group_energy"):reserve=int(game.reserved_group_energy(a))
+		else:
+			var team:Variant=load("res://scripts/team_arena.gd")
+			if team!=null and team.has_method("reserved_energy"):reserve+=int(team.reserved_energy(game,a))
 	var solo_energy:int=maxi(0,energy-reserve)
 	var test_build = solo_energy >= 10 and combat_due and rng.randf() < ((0.95 if style == "Конкурентный" else 0.74) if rich else 0.45)
 	var acted = false
@@ -566,7 +887,7 @@ static func _process_actor(game, a: Dictionary) -> void:
 	var progress_chance=pve_preference*(1.15 if style=="Планирующий" else (0.65 if style=="Импульсивный" else 0.95))
 	if progress_due and rng.randf()<clampf(progress_chance,0.0,0.9):
 		acted=_farm(game,a)
-		if acted:a["last_combat"]=now
+		if acted and not timed:a["last_combat"]=now
 	if not acted and not test_build:
 		acted = _try_recharge(game, a)
 	if not acted and not test_build:
@@ -590,9 +911,9 @@ static func _process_actor(game, a: Dictionary) -> void:
 		if guild_module != null:
 			var prior_guild=str(a.get("guild_id",""))
 			acted = bool(guild_module.actor_action(game, a))
-			if acted and not str(a.get("guild_id","")).is_empty():
+			if acted and not timed and not str(a.get("guild_id","")).is_empty():
 				WorldChat.say(game,a,"Дела гильдии: %s."%str(a.get("activity","Помогаю группе")).to_lower(),0.55,"Гильдия",{"kind":"guild","guild_id":a["guild_id"]})
-			if acted and prior_guild != str(a.get("guild_id","")) and not str(a.get("guild_id","")).is_empty():
+			if acted and not timed and prior_guild != str(a.get("guild_id","")) and not str(a.get("guild_id","")).is_empty():
 				for g in game.guilds:
 					if str(g.get("id","")) == str(a["guild_id"]):
 						var leader:Dictionary=game.get_actor(str(g.get("leader_id","")))
@@ -602,9 +923,9 @@ static func _process_actor(game, a: Dictionary) -> void:
 		var target = _choose_target(game, a)
 		if not target.is_empty():
 			a["activity"] = "Арена против %s" % target["nick"]
-			var result: Dictionary = game.do_arena(a, target, false)
+			var result:Dictionary=game.activity_start_solo(a,"arena",{"npc_id":str(target["id"])},false,false) if timed else game.do_arena(a,target,false)
 			acted = bool(result.get("ok", false))
-			if acted:
+			if acted and not timed:
 				a["last_attack"] = now
 				a["last_combat"] = now
 	if not acted and solo_energy>=15 and rng.randf()<0.09+0.12*float(profile["sociability"]):
@@ -616,15 +937,16 @@ static func _process_actor(game, a: Dictionary) -> void:
 		acted = _try_special_pve(game, a)
 	if not acted and solo_energy >= 12:
 		acted = _farm(game, a)
-		if acted:
+		if acted and not timed:
 			a["last_combat"] = now
 	if not acted:
+		if timed and _try_short_rest(game,a):return
 		a["activity"] = "Готовится к гильдейскому окну" if reserve>0 and solo_energy<12 else ("Отдыхает" if energy<12 else "Планирует развитие")
 	_refresh_goals(a)
 	WorldChat.idle(game,a)
 	var interval = lerpf(18.0, 3.6, float(profile["activity"])) * rng.randf_range(0.72, 1.45)
-	if rich and int(a.get("vip", 0)) < int(a.get("vip_goal", 8)):
-		# Purchasing/opening packs takes less time than a dungeon run.
+	if not timed and rich and int(a.get("vip", 0)) < int(a.get("vip_goal", 8)):
+		# Legacy purchasing/opening packs takes less time than a dungeon run.
 		interval *= 0.63 if style == "Импульсивный" else (0.90 if style == "Планирующий" else 0.78)
 	interval *= 1.0 + 0.35 * float(a.get("fatigue", 0.0))
 	interval *= 1.0+0.50*float(a.get("burnout",0.0))
@@ -635,6 +957,11 @@ static func _process_actor(game, a: Dictionary) -> void:
 	if now - float(a.get("last_loss", -10000.0)) < 1.0:
 		interval *= lerpf(1.35, 0.85, float(profile["persistence"]))
 	a["next_action"] = minf(float(a["session_end"]), now + maxf(0.7, interval))
+	if timed and Scheduler.active_busy(game,actor_id):
+		var due:int=Scheduler.busy_until_ms(game,actor_id)
+		# Combat duration is resolved by the canonical queue; do not make a
+		# second action early. Personal thinking interval isn't combat time.
+		a["next_action"]=maxf(now+0.001,maxf(Scheduler.to_minutes(due),float(a["next_action"])))
 
 static func _gear_age(a:Dictionary)->float:
 	var equipped:Dictionary=a.get("equipment",{})
@@ -707,10 +1034,16 @@ static func _try_recharge(game, a: Dictionary) -> bool:
 	if offer.is_empty():return false
 	var vip_before = int(a["vip"])
 	var donated_before = int(a["donated"])
+	if _timed(game):return _start_economy(game,a,"buy_crystals",{"offer_id":offer,"count":1},"Пополняет кристаллы")
 	var result: Dictionary = Economy.buy_crystals(a, offer)
 	if not bool(result.get("ok", false)):
 		return false
-	a["last_recharge"] = now
+	_record_recharge(game,a,vip_before,donated_before)
+	_try_pack(game,a,true)
+	return true
+
+static func _record_recharge(game,a:Dictionary,vip_before:int,donated_before:int)->void:
+	a["last_recharge"] = float(game.time_min)
 	a["activity"] = "Пополняет кристаллы"
 	_metric(a, "recharges")
 	var amount = int(a["donated"]) - donated_before
@@ -726,14 +1059,11 @@ static func _try_recharge(game, a: Dictionary) -> bool:
 		var public_text="%s пополнил кристаллы на %d виртуальных ₽; всего %d ₽, VIP %d." % [a["nick"],amount,a["donated"],new_vip]
 		game.add_event("VIP",public_text,{"important":true,"actor_id":a["id"],"amount":amount,"donated":a["donated"],"vip":new_vip,"context":"vip"})
 	if new_vip > vip_before:
-		_auto_cosmetics(a)
+		if not _timed(game):_auto_cosmetics(a)
 		var vip_text = "%s повысил VIP до %d!" % [a["nick"], a["vip"]]
 		_remember(game, a, "VIP", vip_text)
 		_say(game, a, "VIP %d, теперь проверим паки." % a["vip"], 0.65)
-	# A whale may immediately use the acquired crystals, but keys, currency, pity
-	# and loot are all handled by the real shared economy.
-	_try_pack(game, a, true)
-	return true
+
 
 static func _try_pack(game, a: Dictionary, just_funded: bool = false) -> bool:
 	var profile: Dictionary = a["profile"]
@@ -748,6 +1078,7 @@ static func _try_pack(game, a: Dictionary, just_funded: bool = false) -> bool:
 	var elite_price = int(Economy.pack_info("elite").get("price",180))
 	var normal_price = int(Economy.pack_info("normal").get("price",110))
 	if not just_funded and Economy.available_pack_count(a, "free", game.calendar_minutes()) > 0:
+		if _timed(game):return _start_economy(game,a,"pack_open",{"pack_id":"free","count":-1},"Открывает бесплатный сундук")
 		var free_result: Dictionary = Economy.open_pack(a, "free", -1, game.calendar_minutes(), rng)
 		if bool(free_result.get("ok", false)):
 			a["activity"] = "Открывает бесплатный сундук"
@@ -759,6 +1090,7 @@ static func _try_pack(game, a: Dictionary, just_funded: bool = false) -> bool:
 			continue
 		var owned = int(keys.get(pack_id, 0))
 		if owned > 0:
+			if _timed(game):return _start_economy(game,a,"pack_open",{"pack_id":pack_id,"count":mini(owned,10)},"Открывает паки")
 			var existing: Dictionary = Economy.open_pack(a, pack_id, mini(owned, 10), game.calendar_minutes(), rng)
 			if bool(existing.get("ok", false)):
 				a["activity"] = "Открывает паки"
@@ -790,6 +1122,7 @@ static func _try_pack(game, a: Dictionary, just_funded: bool = false) -> bool:
 		amount = mini(int((gold - 50) / normal_price), rng.randi_range(1, 3))
 	if desired.is_empty() or amount < 1:
 		return false
+	if _timed(game):return _start_economy(game,a,"pack_buy",{"pack_id":desired,"count":amount},"Покупает ключи к пакам")
 	var bought: Dictionary = Economy.purchase_pack(a, desired, amount)
 	if not bool(bought.get("ok", false)):
 		return false
@@ -881,9 +1214,9 @@ static func _build_score(a:Dictionary,item:Dictionary)->float:
 	# Expert builders weight real stats highly. Other NPCs may value rarity more.
 	return base + bonus*lerpf(0.9,0.50,builds) + float(item.get("rarity",0))*lerpf(3.0,0.2,builds)
 
-static func _maybe_equip(game, a: Dictionary, force: bool = false) -> void:
+static func _maybe_equip(game, a: Dictionary, force: bool = false) -> bool:
 	var builds = float(a.get("profile", {}).get("builds", 0.5))
-	if not force and game.rng.randf() >= 0.38 + 0.62 * builds:return
+	if not force and game.rng.randf() >= 0.38 + 0.62 * builds:return false
 	var candidates:Dictionary={}
 	var equipped:Dictionary=a.get("equipment",{})
 	var set_slots:Dictionary={}
@@ -897,8 +1230,9 @@ static func _maybe_equip(game, a: Dictionary, force: bool = false) -> void:
 		if slots.size()>=2:
 			# Real multi-piece synergy matters more than isolated item scoring.
 			# Shared economy chooses the best valid bundle, never grants pieces.
+			if _timed(game):return _start_economy(game,a,"quick_equip",{},"Подбирает комплект")
 			Economy.quick_equip(a)
-			return
+			return true
 	for item in a.get("inventory",[]):
 		if not Economy.can_equip_item(a,item):continue
 		if Economy.npc_protected_loot(item) and Economy.npc_loot_intent(a,item)!="equip":continue
@@ -907,7 +1241,9 @@ static func _maybe_equip(game, a: Dictionary, force: bool = false) -> void:
 		if _build_score(a,item)>_build_score(a,best)*1.002:
 			candidates[slot]=item
 	for slot in candidates:
+		if _timed(game):return _start_economy(game,a,"equip",{"item_id":str(candidates[slot]["id"])},"Меняет экипировку")
 		Economy.equip(a,str(candidates[slot]["id"]))
+	return not candidates.is_empty()
 
 static func _sell_ordinary_npc_rarity(a: Dictionary, rarity: int) -> void:
 	var inv: Array = a.get("inventory",[])
@@ -924,9 +1260,21 @@ static func _try_maintenance(game, a: Dictionary) -> bool:
 	var profile: Dictionary = a["profile"]
 	var rng: RandomNumberGenerator = game.rng
 	var inv: Array = a.get("inventory", [])
+	var timed:bool=_timed(game)
+	if timed and not inv.is_empty() and _maybe_equip(game,a):return true
+	if timed and rng.randf()<0.035:
+		var best:Dictionary={}
+		var current:Dictionary=Economy.cosmetic_visuals(a)
+		for row in Economy.COSMETIC_DEFS:
+			var slot:String=str(row["slot"])
+			if not Economy._cosmetic_earned(a,row):continue
+			if int(row["prestige"])>int(current.get(slot,{}).get("prestige",0)) and int(row["prestige"])>int(best.get(slot,{}).get("prestige",0)):best[slot]=row
+		for slot in best:
+			if _start_economy(game,a,"cosmetic_equip",{"slot":slot,"cosmetic_id":str(best[slot]["id"])},"Выбирает заслуженное украшение"):return true
 	if rng.randf()<(0.17 if _focus(a)=="Коллекция" else 0.035):
 		for collection in Economy.collection_catalog(a):
 			if not bool(collection.get("can_claim",false)):continue
+			if timed:return _start_economy(game,a,"collection_claim",{"collection_id":str(collection["id"])},"Получает награду коллекции")
 			var reward:Dictionary=Economy.claim_collection(a,str(collection["id"]))
 			if bool(reward.get("ok",false)):
 				a["activity"]="Получает награду коллекции"
@@ -944,6 +1292,21 @@ static func _try_maintenance(game, a: Dictionary) -> bool:
 	if late_build and rng.randf()<0.20+0.20*float(profile["builds"]):
 		if _try_equipment_upgrade(game,a,true,true):return true
 	if inv.size() > 25 or (inv.size() > 8 and rng.randf() < 0.13):
+		if timed:
+			if _maybe_equip(game,a,true):return true
+			for rarity in [0,1]:
+				if rarity==1 and inv.size()<=25:continue
+				var ids:Array=[]
+				for item in inv:
+					if int(item.get("rarity",0))==rarity and not Economy.npc_protected_loot(item):ids.append(str(item["id"]))
+				if not ids.is_empty() and _start_economy(game,a,"sell_rarity",{"rarity":rarity,"item_ids":ids},"Продаёт ненужные предметы"):return true
+			for item in inv:
+				var equipped:Dictionary=a.get("equipment",{}).get(str(item.get("slot","")),{})
+				if equipped.is_empty() or Economy.npc_protected_loot(item) or int(item.get("level",1))>int(a.get("level",1)):continue
+				var score:float=_build_score(a,item);var current:float=_build_score(a,equipped)
+				if score<current*0.92 and (int(item.get("level",1))+3<=int(a["level"]) or score<current*0.72):
+					if _start_economy(game,a,"sell",{"item_id":str(item["id"])},"Продаёт устаревший предмет"):return true
+			return false
 		_maybe_equip(game, a, true)
 		var before = int(a.get("gold", 0))
 		# NPC bulk cleanup must not vendor an unusually high-rank common item.
@@ -983,6 +1346,7 @@ static func _try_maintenance(game, a: Dictionary) -> bool:
 				worst = age
 				slot = candidate
 		if worst >= 2.0 and not slot.is_empty():
+			if timed:return _start_economy(game,a,"buy_gear",{"slot":slot},"Покупает снаряжение за золото")
 			var purchased: Dictionary = Economy.buy_gear(a, slot, rng)
 			if bool(purchased.get("ok", false)):
 				a["activity"] = "Покупает снаряжение за золото"
@@ -1021,6 +1385,7 @@ static func _try_equipment_upgrade(game,a:Dictionary,late_build:bool,stable_only
 				sy-=roundi(5.0*chase)
 		return sx<sy)
 	if choices.is_empty():return false
+	if _timed(game):return _start_economy(game,a,"upgrade",{"item_id":str(choices[0]["id"])},"Пробует заточку")
 	var result:Dictionary=Economy.upgrade(a,str(choices[0]["id"]),game.rng)
 	if bool(result.get("ok",false)):
 		if bool(result.get("upgraded",false)):
@@ -1038,6 +1403,7 @@ static func _try_special_pve(game, a: Dictionary) -> bool:
 	if level >= 3 and int(game.energy_of(a)) >= 20 and bool(status.get("active", false)) and int(a.get("boss_cycle_attempted", -1)) != int(status.get("cycle", -1)):
 		var boss = Combat.world_boss(int(status.get("level", 5)))
 		if own_power / maxf(1.0, float(Combat.power(boss))) > lerpf(1.3, 0.8, float(profile["risk"])) and game.rng.randf() < 0.38:
+			if _timed(game):return _start_solo(game,a,"boss",{},"Охота на древнего дракона")
 			var result: Dictionary = game.do_boss(a, false)
 			if bool(result.get("ok", false)):
 				_metric(a, "pve_attempts")
@@ -1056,6 +1422,7 @@ static func _try_special_pve(game, a: Dictionary) -> bool:
 	if level >= 3 and int(game.energy_of(a)) >= 15 and game.rng.randf() < tower_interest:
 		var floor = int(a.get("tower", 0)) + 1
 		if floor <= 100 and own_power / maxf(1.0, float(Combat.power(Combat.tower_enemy(floor)))) > 0.95:
+			if _timed(game):return _start_solo(game,a,"tower",{"floor":floor},"Башня испытаний, этаж %d"%floor)
 			var result: Dictionary = game.do_tower(a, floor, false)
 			if bool(result.get("ok", false)):
 				_metric(a, "pve_attempts")
@@ -1193,6 +1560,7 @@ static func _farm(game, a: Dictionary) -> bool:
 	var old_progress=int(progress.get(key,0))
 	var title="%s · %s"%[chosen["name"],_mode_label(difficulty)]
 	a["activity"]="%s · этап %d"%[title,stage]
+	if _timed(game):return _start_solo(game,a,"dungeon",{"dungeon_id":dungeon_id,"stage":stage,"difficulty":difficulty},str(a["activity"]))
 	var result:Dictionary=game.do_dungeon(a,dungeon_id,stage,false,difficulty)
 	if not bool(result.get("ok",false)):return false
 	var reward:Dictionary=result.get("reward",{})
@@ -1281,6 +1649,10 @@ static func _class_matchup_cost(a:Dictionary,b:Dictionary)->float:
 			"assassin","mage":modifier=-0.08
 	return modifier*lerpf(0.4,1.0,expertise)
 
+static func _defender_available(game,b:Dictionary)->bool:
+	if _timed(game):return Scheduler.can_passive_defend(game,str(b["id"]))
+	return not (str(b["id"])=="player" and _player_busy(game)) and not (game.has_method("actor_in_manual_battle") and game.actor_in_manual_battle(str(b["id"])))
+
 static func _choose_target(game, a: Dictionary) -> Dictionary:
 	var rng: RandomNumberGenerator = game.rng
 	var own_power = maxf(1.0, float(Combat.power(a)))
@@ -1294,16 +1666,16 @@ static func _choose_target(game, a: Dictionary) -> Dictionary:
 			if str(h.get("kind","")) != "arena" or bool(h.get("won",true)) or game.time_min - float(h.get("time_min",0.0)) < 45.0:
 				continue
 			var rival: Dictionary = game.get_actor(str(h.get("opponent_id","")))
-			if rival.is_empty() or (str(rival.get("id","")) == "player" and (_player_busy(game))) or (game.has_method("actor_in_manual_battle") and game.actor_in_manual_battle(str(rival["id"]))):
+			if rival.is_empty() or not _defender_available(game,rival):
 				continue
 			if own_power / maxf(1.0,float(Combat.power(rival))) >= 0.90 and not _recent_opponent(a,rival,game.time_min):
 				return rival
 	# A sample of real persistent server characters, never generated opponents.
 	# Arena targeting depends on rank, expected strength, risk, and recent matches.
 	for i in 28:
-		var idx = rng.randi_range(0 if _player_busy(game) else -1, game.npcs.size() - 1)
+		var idx = rng.randi_range(0 if not _timed(game) and _player_busy(game) else -1, game.npcs.size() - 1)
 		var b: Dictionary = game.player if idx < 0 else game.npcs[idx]
-		if b.is_empty() or str(b.get("id", "")) == str(a.get("id", "")) or (game.has_method("actor_in_manual_battle") and game.actor_in_manual_battle(str(b["id"]))):
+		if b.is_empty() or str(b.get("id", "")) == str(a.get("id", "")) or not _defender_available(game,b):
 			continue
 		if idx >= 0 and not bool(b.get("online", false)) and rng.randf() < 0.8:
 			continue
@@ -1439,16 +1811,23 @@ static func apply_arena_result(game, a: Dictionary, b: Dictionary, result: Dicti
 	var pre_power_a = int(result.get("a_power_before",0))
 	var pre_power_b = int(result.get("b_power_before",0))
 	var a_won = int(result.get("winner", 1)) == 0
+	var passive:bool=result.get("passive_defense",false)==true
+	if passive and result.get("passive_ids",[str(b["id"])])!=[str(b["id"])]:return {"ok":false,"error":"Неверный пассивный защитник"}
+	if passive:result["passive_ids"]=[str(b["id"])]
+	var reward_rng:RandomNumberGenerator=game.rng
+	if result.has("reward_seed"):
+		reward_rng=RandomNumberGenerator.new()
+		reward_rng.seed=int(result["reward_seed"])
 	# Standard zero-sum Elo; all participants use the same K and real result.
 	var delta = int(round(36.0 * ((1.0 if a_won else 0.0) - expected)))
 	delta = clampi(delta, -before_a, before_b)
 	a["rating"] = before_a + delta
 	b["rating"] = before_b - delta
 	_bond(game,a,b,"Арена",a_won)
-	_bond(game,b,a,"Арена",not a_won)
-	var season_delta=Seasons.apply_match(game,a,b,a_won)
-	var reward_a = _arena_record(game,a,b,a_won,before_a,delta,bool(result.get("forfeit",false)),not bool(result.get("forfeit",false)),pre_power_a,pre_power_b,before_b)
-	var reward_b = _arena_record(game,b,a,not a_won,before_b,-delta,false,not bool(result.get("forfeit",false)),pre_power_b,pre_power_a,before_a)
+	if not passive:_bond(game,b,a,"Арена",not a_won)
+	var season_delta=Seasons.apply_match(game,a,b,a_won,passive)
+	var reward_a = _arena_record(game,a,b,a_won,before_a,delta,bool(result.get("forfeit",false)),not bool(result.get("forfeit",false)),pre_power_a,pre_power_b,before_b,false,reward_rng)
+	var reward_b = _arena_record(game,b,a,not a_won,before_b,-delta,false,not bool(result.get("forfeit",false)),pre_power_b,pre_power_a,before_a,passive,reward_rng)
 	result["season_rating_delta"]=season_delta
 	# The leader event is based on the actual standings after the match.
 	var winner: Dictionary = a if a_won else b
@@ -1464,12 +1843,12 @@ static func apply_arena_result(game, a: Dictionary, b: Dictionary, result: Dicti
 			game.season_state["leader_event_at"]=game.time_min
 			game.season_state["leader_event_rating"]=leader["rating"]
 			game.season_state["leader_event_id"]=leader["id"]
-		_remember(game, leader, "Арена", "Первое место рейтинга: %d." % leader["rating"])
+		if not passive or str(leader["id"])!=str(b["id"]):_remember(game, leader, "Арена", "Первое место рейтинга: %d." % leader["rating"])
 	if pre_power_a > 0 and pre_power_b > 0 and ((a_won and pre_power_a < pre_power_b) or (not a_won and pre_power_b < pre_power_a)):
-		_say(game, winner, "Победил %s, хотя у него мощь выше!" % loser["nick"], 0.45)
+		if not passive or a_won:_say(game, winner, "Победил %s, хотя у него мощь выше!" % loser["nick"], 0.45)
 	else:
-		_say(game, winner, "Хороший бой с %s, теперь рейтинг %d." % [loser["nick"], winner["rating"]], 0.19)
-	_say(game, loser, "Проиграл %s. Нужен другой билд." % winner["nick"], 0.16)
+		if not passive or a_won:_say(game, winner, "Хороший бой с %s, теперь рейтинг %d." % [loser["nick"], winner["rating"]], 0.19)
+	if not passive or not a_won:_say(game, loser, "Проиграл %s. Нужен другой билд." % winner["nick"], 0.16)
 	result["ok"] = true
 	result["arena_applied"] = true
 	result["kind"] = "arena"
@@ -1493,28 +1872,39 @@ static func _competitive_arena_loot(actor:Dictionary,opponent:Dictionary,now:flo
 	var weights:Array=[12,36,43,8,0.98,0.02] if tier<60 else ([3,23,54,18,1.95,0.05] if tier<85 else [0,14,54,27,4.9,0.1])
 	return {"chance":0.26 if tier<60 else 0.32,"tier":tier,"weights":weights,"source":"Арена · заслуженный трофей","set_family":wanted_set_family(actor) if tier>=75 else "","set_chance":0.06 if tier>=75 else 0.0}
 
-static func _arena_record(game, actor: Dictionary, opponent: Dictionary, won: bool, old_rating: int, delta: int, forfeited:bool=false, activity_reward:bool=true,own_power:float=0.0,foe_power:float=0.0,opponent_rating:int=1000) -> Dictionary:
+static func _arena_record(game, actor: Dictionary, opponent: Dictionary, won: bool, old_rating: int, delta: int, forfeited:bool=false, activity_reward:bool=true,own_power:float=0.0,foe_power:float=0.0,opponent_rating:int=1000,passive:bool=false,reward_rng:RandomNumberGenerator=null) -> Dictionary:
 	var key = "wins" if won else "losses"
+	if passive or actor.has("active_arena_wins"):
+		if not actor.has("active_arena_wins"):
+			actor["active_arena_wins"]=int(actor.get("wins",0))
+			actor["active_arena_losses"]=int(actor.get("losses",0))
+		if not passive:actor["active_arena_"+key]=int(actor.get("active_arena_"+key,0))+1
 	actor[key] = int(actor.get(key, 0)) + 1
-	actor["last_arena"] = game.time_min
-	_metric(actor, "pvp_matches")
-	if won:
-		_metric(actor, "arena_wins")
-	else:
-		actor["last_loss"] = game.time_min
+	if not passive:
+		actor["last_arena"] = game.time_min
+		_metric(actor, "pvp_matches")
+		if won:_metric(actor, "arena_wins")
+		else:actor["last_loss"] = game.time_min
 	if not actor.has("history"):
 		actor["history"] = []
 	var history: Array = actor["history"]
-	var loot:Dictionary=_competitive_arena_loot(actor,opponent,float(game.time_min),own_power,foe_power,won,activity_reward and not forfeited)
+	var loot:Dictionary=_competitive_arena_loot(actor,opponent,float(game.time_min),own_power,foe_power,won,activity_reward and not forfeited and not passive)
 	history.append({"time":game.time_min,"time_min":game.time_min,"kind":"arena","result":"Сдача" if forfeited else ("Победа" if won else "Поражение"),"opponent_id":str(opponent.get("id", "")),"opponent":str(opponent["nick"]),"opponent_nick":str(opponent["nick"]),"won":won,"winner":won,"rating_before":old_rating,"rating_after":int(actor["rating"]),"delta":delta,"rating_delta":delta,"own_power_before":own_power,"opponent_power_before":foe_power,"opponent_rating_before":opponent_rating,"competitive_loot":not loot.is_empty()})
+	if passive:history[-1]["passive_defense"]=true
 	while history.size() > HISTORY_LIMIT:
 		history.pop_front()
+	if passive:
+		# Rating milestones reached by unsolicited passive defense are never
+		# converted into assets here or on a later active match.
+		actor["best_league"]=maxi(int(actor.get("best_league",0)),_league_index(int(actor["rating"])))
+		_mark_passive_rank(game,actor,won)
+		return {"gold":0,"xp":0,"items":[],"crystals":0,"passive_defense":true}
 	# Reward both active participants by identical rules, allowing PvP-oriented F2P to progress.
 	var lv = int(actor.get("level", 1))
 	var gold = (24 + lv * 5) if won else (5 + lv)
 	var xp = (18 + lv * 3) if won else (4 + lv)
 	if not loot.is_empty():gold+=lv*2;xp+=lv
-	var reward: Dictionary = {"gold":0,"xp":0,"items":[]} if forfeited else Economy.grant_rewards(actor,gold,xp,loot,game.rng)
+	var reward: Dictionary = {"gold":0,"xp":0,"items":[]} if forfeited else Economy.grant_rewards(actor,gold,xp,loot,reward_rng if reward_rng!=null else game.rng)
 	_metric(actor, "gold_earned", int(reward.get("gold", 0)))
 	_metric(actor, "xp_earned", int(reward.get("xp", 0)))
 	if won and not forfeited and activity_reward:
@@ -1527,12 +1917,12 @@ static func _arena_record(game, actor: Dictionary, opponent: Dictionary, won: bo
 	game.notify_reward(actor,reward)
 	if not reward.get("items",[]).is_empty():
 		_record_loot(game,actor,reward["items"],false)
-		if str(actor["id"])!="player":_maybe_equip(game,actor)
+		if not _timed(game) and str(actor["id"])!="player":_maybe_equip(game,actor)
 	var new_league = _league_index(int(actor["rating"]))
 	var best_league = int(actor.get("best_league", 0))
 	if new_league > best_league and not forfeited:
 		actor["best_league"] = new_league
-		_auto_cosmetics(actor)
+		if not _timed(game):_auto_cosmetics(actor)
 		var extra_gold = Economy._credit(actor, "gold", 100 * new_league)
 		var extra_crystals = Economy._credit(actor, "crystals", 25 * new_league)
 		Economy._credit(actor,"gold_earned",extra_gold)
@@ -1545,7 +1935,7 @@ static func _arena_record(game, actor: Dictionary, opponent: Dictionary, won: bo
 		game.add_event("Арена", message,{"important":true,"actor_id":actor["id"],"context":"league"})
 		_remember(game, actor, "Арена", message)
 	# Award milestones only once, and only on a real position after five wins/matches.
-	if won and int(actor.get("wins", 0)) >= 5 and int(actor["rating"]) >= 1100:
+	if won and int(actor.get("active_arena_wins",actor.get("wins",0))) >= 5 and int(actor["rating"]) >= 1100:
 		var rank = 1
 		for other in _all_actors(game):
 			if _rating_before(other,actor):
@@ -1553,10 +1943,89 @@ static func _arena_record(game, actor: Dictionary, opponent: Dictionary, won: bo
 		if not actor.has("rank_rewards"):
 			actor["rank_rewards"] = []
 		for target in [50, 10, 1]:
-			if rank <= target and not actor["rank_rewards"].has(target):
+			if rank <= target and not actor["rank_rewards"].has(target) and not actor.get("passive_rank_milestones",[]).has(target):
 				actor["rank_rewards"].append(target)
 				var bonus = Economy._credit(actor,"crystals",25 if target == 50 else (100 if target == 10 else 250))
 				reward["crystals"] = int(reward.get("crystals",0)) + bonus
 				reward["rank_bonus_crystals"] = int(reward.get("rank_bonus_crystals",0)) + bonus
 				_remember(game, actor, "Арена", "Вошёл в топ-%d: награда %d кристаллов." % [target, bonus])
 	return reward
+
+
+static func _mark_passive_rank(game,actor:Dictionary,won:bool)->void:
+	if not won or int(actor.get("wins",0))<5 or int(actor.get("rating",0))<1100:return
+	var rank:int=1
+	for other in _all_actors(game):
+		if _rating_before(other,actor):rank+=1
+	for target in [50,10,1]:
+		if rank<=target and not actor.get("rank_rewards",[]).has(target):
+			if not actor.has("passive_rank_milestones"):actor["passive_rank_milestones"]=[]
+			if not actor["passive_rank_milestones"].has(target):actor["passive_rank_milestones"].append(target)
+
+
+# Called by Game after the actual canonical solo reward/progress has been
+# applied. The prior snapshot is strictly actual pre-settlement state.
+static func on_solo_completed(game,a:Dictionary,kind:String,ctx:Dictionary,result:Dictionary,prior:Dictionary={})->void:
+	if a.is_empty() or str(a.get("id",""))=="player" or not result.get("ok",false):return
+	a["last_combat"]=float(game.time_min)
+	if kind=="arena":
+		a["last_attack"]=float(game.time_min)
+		return # World.apply_arena_result already settled all arena evidence.
+	if not kind in ["dungeon","tower","boss"]:return
+	a["last_pve"]=float(game.time_min)
+	_metric(a,"pve_attempts")
+	var won:bool=int(result.get("winner",1))==0
+	if won:
+		var reward:Dictionary=result.get("reward",{})
+		_record_loot(game,a,reward.get("items",[]),false)
+		if kind=="dungeon":
+			_metric(a,"dungeon_wins")
+			var difficulty:String=str(ctx.get("difficulty","normal"))
+			if difficulty!="normal":_metric(a,difficulty+"_wins")
+			_metric(a,"gold_earned",int(reward.get("gold",0)))
+			_metric(a,"xp_earned",int(reward.get("xp",0)))
+			var previous:int=int(prior.get("level",a.get("level",1)))
+			if int(a.get("level",1))>previous:_remember(game,a,"Мир","Достиг %d уровня."%int(a["level"]))
+			var key:String=str(ctx.get("progress_key",""))
+			var prior_progress:Variant=prior.get("progress",{})
+			var cleared:int=int(prior_progress.get(key,0)) if prior_progress is Dictionary else int(prior_progress)
+			if not key.is_empty() and int(a.get("progress",{}).get(key,0))>cleared:
+				var title:String=str(ctx.get("dungeon_name",ctx.get("title","Подземелье")))
+				_remember(game,a,"Подземелья","Пройден этап %d: %s."%[int(ctx.get("stage",1)),title])
+				_say(game,a,"Прошёл %s, этап %d!"%[title,int(ctx.get("stage",1))],0.18)
+			if difficulty=="heroic" and _dungeons_complete(a,"heroic") and not bool(prior.get("heroic_completion_announced",false)):
+				_metric(a,"heroic_full_clear")
+		else:_metric(a,"tower_wins" if kind=="tower" else "boss_wins")
+	elif kind=="dungeon":
+		_metric(a,"dungeon_losses")
+		a["last_loss"]=float(game.time_min)
+		a["last_failed_stage"]="%s:%d:%d"%[str(ctx.get("difficulty","normal")),int(ctx.get("dungeon_id",0)),int(ctx.get("stage",1))]
+		a["last_dungeon_fail"]=float(game.time_min)
+		_say(game,a,"Не прошёл этап %d в «%s», нужно усилиться."%[int(ctx.get("stage",1)),str(ctx.get("dungeon_name","Подземелье"))],0.16)
+
+# Called once after a successful actual EconomyTiming settlement. No direct
+# follow-up spending, equipping or reward in this callback.
+static func on_economy_completed(game,a:Dictionary,kind:String,args:Dictionary,result:Dictionary,prior:Dictionary={})->void:
+	if a.is_empty() or str(a.get("id",""))=="player" or not result.get("ok",false):return
+	match kind:
+		"daily":a["last_world_daily"]=int(a.get("last_daily",Economy.day_index(float(game.calendar_minutes()))))
+		"pack_open":_record_pack(game,a,result)
+		"buy_crystals":_record_recharge(game,a,int(prior.get("vip",a.get("vip",0))),int(prior.get("donated",a.get("donated",0))))
+		"upgrade":a["activity"]="Улучшил экипировку до +%d"%int(result.get("rank_after",0)) if result.get("upgraded",false) else "Неудачная заточка: потрачено золото"
+		"collection_claim":
+			_metric(a,"collections_completed")
+			var title:String=str(args.get("collection_id",""))
+			for row in Economy.collection_catalog(a):
+				if str(row["id"])==title:title=str(row["name"]);break
+			_remember(game,a,"Коллекция","Завершена коллекция «%s»; получено звание."%title)
+			game.add_event("Коллекция","%s завершил коллекцию «%s» и получил звание!"%[a["nick"],title],{"important":true,"actor_id":a["id"],"context":"collection"})
+		"auction_claim":
+			if int(result.get("gold",0))>0:WorldChat.say(game,a,"Получил %d золота от аукционной сделки."%int(result["gold"]),0.65,"Торговля",{"kind":"trade"})
+	_refresh_goals(a)
+
+
+static func on_team_attendance_completed(game,a:Dictionary,result:Dictionary)->void:
+	if a.is_empty() or str(a.get("id",""))=="player" or not result.get("ok",false):return
+	var row:Dictionary=result.get("window",{})
+	if not row.is_empty() and bool(row.get("reserved",false)):
+		install_attendance_override(game,a,str(row.get("window_key","")),maxf(float(game.time_min),float(row.get("time_min",game.time_min))),5.0)

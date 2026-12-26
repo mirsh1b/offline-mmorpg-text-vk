@@ -9,6 +9,15 @@ const SaveWorker = preload("res://scripts/save_worker.gd")
 const SaveIntegrity = preload("res://scripts/save_integrity.gd")
 const SaveLease = preload("res://scripts/save_lease.gd")
 const TeamArena = preload("res://scripts/team_arena.gd")
+const ActivityScheduler = preload("res://scripts/activity_scheduler.gd")
+const ActivityGameClock = preload("res://scripts/activity_game_clock.gd")
+const TimedEconomy = preload("res://scripts/economy_timing.gd")
+const GroupTiming = preload("res://scripts/group_timing.gd")
+const ActiveCareer = preload("res://scripts/activity_career_history.gd")
+# Integration branch only: all mode adapters and global chronology must pass
+# before this constant becomes true in a user-facing build. Tests explicitly
+# enable the staged bridge; there is no production UI toggle for partial timing.
+const ACTIVITY_TIMING_READY := true
 
 signal changed
 signal battle_started(result: Dictionary)
@@ -16,6 +25,7 @@ signal pack_opened(items: Array)
 signal notice(message: String)
 signal session_created
 signal manual_updated(snapshot: Dictionary)
+signal activity_completed(outcome: Dictionary)
 
 const SAVE_VERSION := 4
 const DEFAULT_SAVE := "user://rubezh_v4.save"
@@ -46,6 +56,18 @@ var season_state: Dictionary = {}
 var season_days := 7
 var auction_state: Dictionary = {}
 var team_arena_data: Dictionary = {}
+var activity_data: Dictionary = {}
+var activity_worker_count: int = 0 # Auto: all available logical processors.
+var activity_timing_test_enabled := false
+# Only the source/editor headless regression harness may request the legacy
+# instantaneous contract. Exported games never honor this argument.
+var _legacy_immediate_qa := OS.has_feature("editor") and DisplayServer.get_name()=="headless" and "--legacy-immediate-qa" in OS.get_cmdline_user_args()
+# A failed completion write cannot announce success or permit new player
+# actions. The prior durable reservation remains replayable with exact seeds.
+var _activity_unsaved: Dictionary = {}
+var _activity_clock_error := ""
+var _sleep_fast_forward := false
+var _sleep_restore_speed := 1
 var _auction_module: Variant = null
 var save_load_error := ""
 var rng := RandomNumberGenerator.new()
@@ -91,6 +113,7 @@ var _last_boss_announced := -1
 var _last_boss_warning := -1
 
 func _ready() -> void:
+	_legacy_immediate_qa = OS.has_feature("editor") and DisplayServer.get_name()=="headless" and "--legacy-immediate-qa" in OS.get_cmdline_user_args()
 	rng.randomize()
 	_last_tick_ms = Time.get_ticks_msec()
 	# The separately exported QA/beta executable defaults to its own save
@@ -98,7 +121,7 @@ func _ready() -> void:
 	# normal beta play never opens or replaces the production save.
 	if OS.has_feature("rubezh_qa"):
 		save_path = "user://rubezh_beta_v4.save"
-		get_window().title = "Рубеж — Бета (незавершённая графика)"
+		get_window().title = "Рубеж — Бета"
 	for arg in OS.get_cmdline_user_args():
 		if OS.has_feature("rubezh_qa") and arg.begins_with("--rubezh-visual="):
 			# QA export only. Never open or overwrite a player's production save.
@@ -136,6 +159,9 @@ func _process(_delta: float) -> void:
 		request_save()
 	if time_scale == 0:
 		return
+	if _sleep_fast_forward:
+		_process_sleep_forward()
+		return
 	# x1: one real hour equals one game hour, not one minute per second.
 	# Monotonic time avoids FPS-dependent sim progress, and chunks avoid UI stalls.
 	_carry += real_seconds * float(time_scale) / 60.0
@@ -163,6 +189,15 @@ func _exit_tree() -> void:
 	_save_lease.release()
 
 func _advance_world(minutes: float, allow_farm: bool) -> void:
+	if activity_scheduler_enabled():
+		if not _activity_clock_error.is_empty():return
+		var advanced := ActivityGameClock.advance_world(self,minutes,allow_farm)
+		if not bool(advanced.get("ok",false)) or not _activity_clock_error.is_empty():
+			_activity_clock_error=str(advanced.get("error",_activity_clock_error))
+			time_scale = 0
+			push_error("Canonical world clock: "+str(advanced))
+			notice.emit("Мир приостановлен: не удалось подтвердить следующее действие.")
+		return
 	time_min += minutes
 	World.tick(self, minutes)
 	if not guilds.is_empty():
@@ -178,11 +213,22 @@ func _advance_world(minutes: float, allow_farm: bool) -> void:
 	if allow_farm and farm_enabled and manual_pending.is_empty() and time_min >= _next_farm:
 		_run_farm()
 
+func _activity_service_boundary(allow_farm: bool) -> void:
+	# A fixed one-game-minute epoch, independent of x1/x20/offline chunks.
+	# Auction expiry/credits already use their own exact due clock.
+	if not guilds.is_empty(): Guild.tick(self,1.0)
+	var party: Variant = _party_script()
+	if party != null: party.tick(self,1.0)
+	TeamArena.tick(self,1.0)
+	_boss_clock()
+	if allow_farm and farm_enabled and not activity_busy("player") and time_min >= _next_farm: _run_farm()
+
 func advance_minutes(minutes: int, allow_farm: bool = true) -> void:
 	# Same API used by offline catch-up and deterministic headless integration.
 	if player.is_empty() or minutes <= 0:
 		return
 	for _i in range(minutes):
+		if activity_scheduler_enabled() and not _activity_clock_error.is_empty():break
 		_advance_world(1.0, allow_farm)
 
 func calendar_minutes() -> float:
@@ -210,6 +256,7 @@ func _consume_energy(actor: Dictionary, kind: String) -> bool:
 	return true
 
 func rest_player(minutes: int = 15) -> Dictionary:
+	if activity_scheduler_enabled(): return activity_start_rest(player,"rest",minutes)
 	if offline_catchup_active:
 		return _reject("Подождите, мир догоняет реальное время.")
 	if not manual_pending.is_empty():
@@ -233,6 +280,12 @@ func rest_player(minutes: int = 15) -> Dictionary:
 
 func set_speed(mult: int) -> void:
 	if mult in SPEEDS and not offline_catchup_active:
+		if mult!=0 and not _activity_clock_error.is_empty():
+			notice.emit("Мир приостановлен. Требуется восстановить сохранение.");return
+		_sleep_fast_forward = false
+		if activity_scheduler_enabled() and mult != 0:
+			var id := ActivityScheduler.busy_job(self, "player")
+			if not id.is_empty() and bool(ActivityScheduler.job(self, id).get("manual", false)): mult = 1
 		time_scale = mult
 		changed.emit()
 
@@ -268,6 +321,7 @@ func create_character(nick: String, avatar: int, class_id: String, server: Strin
 		if FileAccess.file_exists(save_path):return _reject("Сохранение уже существует. Создавать новый мир поверх него нельзя.")
 	time_min = 0.0
 	time_scale = 1
+	_activity_unsaved.clear();_sleep_fast_forward=false;_activity_clock_error=""
 	var local_clock := Time.get_datetime_dict_from_system(false)
 	clock_origin_min = 1080.0 if requested_seed != 0 else float(int(local_clock.get("hour", 0)) * 60 + int(local_clock.get("minute", 0)))
 	offline_catchup_active = false
@@ -304,6 +358,7 @@ func create_character(nick: String, avatar: int, class_id: String, server: Strin
 	auction_state.clear()
 	_ensure_auction()
 	team_arena_data = TeamArena.new_state(int(rng.seed))
+	activity_data = ActivityScheduler.new_state(int(rng.seed)) if activity_scheduler_enabled() else {}
 	save_load_error = ""
 	add_event("Сервер", "Сервер «%s» открыт! В мир вступили %s и %d виртуальных игроков." % [server_name, clean_nick, npcs.size()])
 	add_chat("Система", "Добро пожаловать в Рубеж! Все игроки начинают с первого уровня.", "Система", {"context": "welcome"})
@@ -367,6 +422,18 @@ func chat_replies(channel: String = "Мир", target_id: String = "", context: D
 func chat_reply(reply_id: String, target_id: String = "", channel: String = "Мир", context: Dictionary = {}) -> Dictionary:
 	if offline_catchup_active or player.is_empty():
 		return _reject("Чат пока недоступен.")
+	if activity_scheduler_enabled():
+		var selected: Dictionary = {}
+		for option in chat_replies(channel,target_id,context):
+			if str(option.get("id",""))==reply_id and bool(option.get("enabled",false)): selected=option;break
+		if selected.is_empty(): return _reject("Реплика больше не подходит.")
+		var actual_target := str(selected.get("target_id",target_id))
+		if reply_id == "party_help": return group_start_scheduled(player,"party_offer_help",{"target_id":actual_target})
+		if reply_id == "apply":
+			var guild := Guild.guild_of(self,get_actor(actual_target))
+			if guild.is_empty(): return _reject("Гильдия недоступна.")
+			return guild_apply(str(guild["id"]))
+		return activity_start_simple(player,"chat_reply",{"kind":"chat_reply","reply_id":reply_id,"target_id":actual_target,"channel":channel,"context":selected.get("context",{})})
 	var module: Variant = World
 	if not module.has_method("chat_reply"):
 		return _reject("Реплики пока недоступны.")
@@ -429,9 +496,13 @@ func _record_pve(actor: Dictionary, kind: String, rival: String, won: bool) -> v
 		history.pop_front()
 	actor["history"] = history
 
-func _reward(actor: Dictionary, gold: int, xp: int, loot: Dictionary) -> Dictionary:
+func _reward(actor: Dictionary, gold: int, xp: int, loot: Dictionary, reward_seed: Variant = null) -> Dictionary:
 	var before := int(actor.get("level", 1))
-	var result: Dictionary = Economy.grant_rewards(actor, gold, xp, loot, rng)
+	var reward_rng: RandomNumberGenerator = rng
+	if reward_seed is int:
+		reward_rng = RandomNumberGenerator.new()
+		reward_rng.seed = int(reward_seed)
+	var result: Dictionary = Economy.grant_rewards(actor, gold, xp, loot, reward_rng)
 	# Make the level-up flag canonical even if economy reports another key.
 	result["level_up"] = maxi(0, int(actor.get("level", 1)) - before)
 	notify_reward(actor, result)
@@ -494,6 +565,8 @@ func record_battle_stats(result: Dictionary, kind: String, receipt_id: String = 
 		if opposite_count > opponents.size():
 			opponent_label += " +%d" % (opposite_count - opponents.size())
 		var entry := {"receipt": receipt, "time": time_min, "kind": kind, "won": bool(row["won"]), "opponent": opponent_label, "title": title, "forfeit": bool(result.get("forfeit", false))}
+		if str(row["id"]) in result.get("passive_ids", []):
+			entry["passive_defense"] = true;row["passive_defense"] = true
 		var totals: Dictionary = actor.get("combat_stats_totals", {})
 		totals["battles"] = int(totals.get("battles", 0)) + 1
 		var outcome := "wins" if bool(row["won"]) else "losses"
@@ -505,6 +578,7 @@ func record_battle_stats(result: Dictionary, kind: String, receipt_id: String = 
 		# Max HP is a property of the battle, not a cumulative amount.
 		entry["final_hp"] = int(row.get("final_hp", 0))
 		entry["max_hp"] = int(row.get("max_hp", 0))
+		if activity_scheduler_enabled(): ActiveCareer.record(actor,history,entry)
 		history.append(entry)
 		var player_row := str(row["id"]) == "player"
 		var limit := 100 if player_row else 24
@@ -512,6 +586,18 @@ func record_battle_stats(result: Dictionary, kind: String, receipt_id: String = 
 			history.pop_front()
 		actor["combat_stats_history"] = history
 		actor["combat_stats_totals"] = totals
+		var mode_totals:Dictionary=actor.get("combat_stats_kind_totals",{})
+		mode_totals[kind]=int(mode_totals.get(kind,0))+1
+		actor["combat_stats_kind_totals"]=mode_totals
+		if activity_scheduler_enabled():
+			# Active-work/load evidence is not the same as all actual battle stats.
+			# Old actors acquire this new basis only at a real receipt; no
+			# retroactive inference from their clipped historical participation.
+			var active_totals:Dictionary=actor.get("active_combat_totals",{"version":1,"battles":0,"losses":0})
+			if not bool(entry.get("passive_defense",false)):
+				active_totals["battles"]=int(active_totals.get("battles",0))+1
+				if not bool(row["won"]):active_totals["losses"]=int(active_totals.get("losses",0))+1
+			actor["active_combat_totals"]=active_totals
 		player_recorded = player_recorded or player_row
 	result["scoreboard"] = rows
 	result["stats_recorded"] = true
@@ -603,7 +689,7 @@ func _complete_dungeon(actor: Dictionary, ctx: Dictionary, result: Dictionary) -
 	result["title"] = ctx["title"]
 	var reward: Dictionary = {}
 	if won:
-		reward = _reward(actor, int(ctx["gold"]), int(ctx["xp"]), ctx["loot"])
+		reward = _reward(actor, int(ctx["gold"]), int(ctx["xp"]), ctx["loot"], ctx.get("reward_seed", null))
 		_grant_activity_bonus(actor, "party_dungeon" if str(ctx.get("activity_receipt_id", "")).ends_with(":party_dungeon") else "dungeon", ctx, reward)
 		if stage > cleared:
 			progress[key] = stage
@@ -628,6 +714,7 @@ func _complete_dungeon(actor: Dictionary, ctx: Dictionary, result: Dictionary) -
 	return result
 
 func do_dungeon(actor: Dictionary, dungeon_id: int, stage: int, detailed: bool = false, difficulty: String = "normal") -> Dictionary:
+	if activity_scheduler_enabled(): return activity_start_solo(actor,"dungeon",{"dungeon_id":dungeon_id,"stage":stage,"difficulty":difficulty},detailed,false)
 	if actor_in_manual_battle(str(actor.get("id", ""))):
 		return _actor_error(actor, "Герой уже участвует в незавершённом бою.")
 	var ctx := _dungeon_context(actor, dungeon_id, stage, difficulty)
@@ -656,7 +743,7 @@ func _complete_tower(actor: Dictionary, ctx: Dictionary, battle: Dictionary) -> 
 		var rules: Dictionary = Combat.tower_reward(floor)
 		var gold := int(rules.get("gold", 30))
 		var xp := int(rules.get("xp", 15))
-		reward = _reward(actor, gold if new_floor else roundi(gold * 0.5), xp if new_floor else roundi(xp * 0.5), {"chance": float(rules.get("loot_chance", 0.7)) if new_floor else 0.35, "tier": int(rules.get("loot_tier", maxi(1, floor))), "source": "Башня испытаний", "weights": rules.get("loot_weights", [65, 27, 7.5, 0.45, 0.049, 0.001])})
+		reward = _reward(actor, gold if new_floor else roundi(gold * 0.5), xp if new_floor else roundi(xp * 0.5), {"chance": float(rules.get("loot_chance", 0.7)) if new_floor else 0.35, "tier": int(rules.get("loot_tier", maxi(1, floor))), "source": "Башня испытаний", "weights": rules.get("loot_weights", [65, 27, 7.5, 0.45, 0.049, 0.001])}, ctx.get("reward_seed", null))
 		_grant_activity_bonus(actor, "tower", ctx, reward)
 		actor["tower"] = maxi(int(actor.get("tower", 0)), floor)
 		if new_floor and floor % 10 == 0:
@@ -680,6 +767,7 @@ func _complete_tower(actor: Dictionary, ctx: Dictionary, battle: Dictionary) -> 
 	return battle
 
 func do_tower(actor: Dictionary, floor: int, detailed: bool = false) -> Dictionary:
+	if activity_scheduler_enabled(): return activity_start_solo(actor,"tower",{"floor":floor},detailed,false)
 	if actor_in_manual_battle(str(actor.get("id", ""))):
 		return _actor_error(actor, "Герой уже участвует в незавершённом бою.")
 	var ctx := _tower_context(actor, floor)
@@ -723,7 +811,7 @@ func _complete_boss(actor: Dictionary, ctx: Dictionary, result: Dictionary) -> D
 	result["title"] = ctx["title"]
 	var reward: Dictionary = {}
 	if won:
-		reward = _reward(actor, 500, 140, {"chance": 1.0, "tier": maxi(5, int(actor.get("level", 1))), "weights": [10, 35, 42, 11.5, 1.45, 0.05], "source": "Древний дракон"})
+		reward = _reward(actor, 500, 140, {"chance": 1.0, "tier": maxi(5, int(actor.get("level", 1))), "weights": [10, 35, 42, 11.5, 1.45, 0.05], "source": "Древний дракон"}, ctx.get("reward_seed", null))
 		_grant_activity_bonus(actor, "boss", ctx, reward)
 		add_event("Босс", "%s одолел Древнего дракона!" % actor.get("nick", ""))
 	_record_pve(actor, "boss", str(ctx["enemy"].get("nick", "Дракон")), won)
@@ -732,6 +820,7 @@ func _complete_boss(actor: Dictionary, ctx: Dictionary, result: Dictionary) -> D
 	return result
 
 func do_boss(actor: Dictionary, detailed: bool = false) -> Dictionary:
+	if activity_scheduler_enabled(): return activity_start_solo(actor,"boss",{},detailed,false)
 	if actor_in_manual_battle(str(actor.get("id", ""))):
 		return _actor_error(actor, "Герой уже участвует в незавершённом бою.")
 	var ctx := _boss_context(actor)
@@ -744,6 +833,7 @@ func do_boss(actor: Dictionary, detailed: bool = false) -> Dictionary:
 	return _complete_boss(actor, ctx, Combat.fight(actor, ctx["enemy"], rng, detailed))
 
 func do_arena(a: Dictionary, b: Dictionary, detailed: bool = false) -> Dictionary:
+	if activity_scheduler_enabled(): return activity_start_solo(a,"arena",{"npc_id":str(b.get("id",""))},detailed,false)
 	if actor_in_manual_battle(str(a.get("id", ""))) or actor_in_manual_battle(str(b.get("id", ""))):
 		return _actor_error(a, "Герой уже участвует в незавершённом бою.")
 	if a.is_empty() or b.is_empty() or a.get("id") == b.get("id"):
@@ -753,6 +843,356 @@ func do_arena(a: Dictionary, b: Dictionary, detailed: bool = false) -> Dictionar
 	if not _consume_energy(a, "arena"):
 		return _actor_error(a, "Усталость: нужно 10 энергии. Отдохните или ускорьте время.")
 	return World.arena_fight(self, a, b, detailed)
+
+func activity_scheduler_enabled() -> bool:
+	return activity_timing_test_enabled or (ACTIVITY_TIMING_READY and not _legacy_immediate_qa)
+
+func activity_physiology_enabled() -> bool:
+	return activity_scheduler_enabled()
+
+func _activity_job_summary(data:Dictionary,job_id:String) -> Dictionary:
+	if job_id.is_empty():return {}
+	var job:Dictionary=data.get("jobs",{}).get(job_id,{})
+	if job.is_empty():return {}
+	var now:=ActivityScheduler.now_ms(self)
+	# No worker request, immutable actor gear, seed, result or reward is exposed.
+	return {"job_id":job_id,"kind":str(job.get("kind","")),"category":str(job.get("category","")),"status":str(job.get("status","")),"start_ms":int(job.get("start_ms",now)),"due_ms":int(job.get("due_ms",now)),"remaining_ms":maxi(0,int(job.get("due_ms",now))-now),"manual":bool(job.get("manual",false)),"deadline_ms":int(job.get("deadline_ms",-1)),"manual_wait_ms":int(job.get("manual_wait_ms",0))}
+
+func activity_status(actor_id:String="player") -> Dictionary:
+	if not activity_scheduler_enabled() or get_actor(actor_id).is_empty():return {"ok":false,"disabled":true}
+	var data:=ActivityScheduler.ensure_data(self)
+	var active:=_activity_job_summary(data,str(data.get("busy",{}).get(actor_id,"")))
+	var defense:=_activity_job_summary(data,str(data.get("defense_busy",{}).get(actor_id,"")))
+	var pending_save:=actor_id=="player" and not _activity_unsaved.is_empty()
+	return {"ok":true,"busy":not active.is_empty() or not defense.is_empty() or pending_save,"active":active,"defense":defense,"pending_save":pending_save,"fast_forward":actor_id=="player" and _sleep_fast_forward,"now_ms":ActivityScheduler.now_ms(self),"clock_error":_activity_clock_error}
+
+func activity_group_status(group_key:String) -> Dictionary:
+	if not activity_scheduler_enabled() or group_key.is_empty():return {}
+	var data:=ActivityScheduler.ensure_data(self)
+	var id:=str(data.get("group_locks",{}).get(group_key,""))
+	if id.is_empty() and group_key.begins_with("party:"):
+		var group_id:=group_key.trim_prefix("party:")
+		for party in parties:
+			if str(party.get("id",""))==group_id:id=str(party.get("pending_activity",""));break
+	elif id.is_empty() and group_key.begins_with("guild:"):
+		var guild:=Guild.get_guild(self,group_key.trim_prefix("guild:"))
+		id=str(guild.get("pending_activity",""))
+		if id.is_empty():id=str(guild.get("pending_action",""))
+	elif id.is_empty() and group_key.begins_with("team:"):
+		var group_id:=group_key.trim_prefix("team:")
+		for mode in ["2","5"]:
+			var team:Dictionary=team_arena_data.get("teams",{}).get(mode,{}).get(group_id,{})
+			if not team.is_empty():
+				id=str(team_arena_data.get("pending",{}).get(str(team.get("pending_match","")),{}).get("job_id",""));break
+	return _activity_job_summary(data,id)
+
+func activity_physiology_view(actor_id: String = "player") -> Dictionary:
+	if not activity_physiology_enabled(): return {"ok":false,"disabled":true}
+	return ActivityScheduler.physiology_view(self, actor_id)
+
+func activity_start_rest(actor: Dictionary, kind: String, minutes: int) -> Dictionary:
+	if not activity_physiology_enabled() or actor.is_empty() or not kind in ["rest","sleep"]:
+		return _actor_error(actor,"Отдых недоступен.")
+	var id := str(actor.get("id", ""))
+	if not is_same(actor,get_actor(id)) or ActivityScheduler.active_busy(self,id) or (actor_in_manual_battle(id) and not ActivityScheduler.is_defense_busy(self,id)):
+		return _actor_error(actor,"Герой уже занят активным действием.")
+	if id == "player" and (offline_catchup_active or not _activity_unsaved.is_empty()): return _reject("Сначала завершите сохранение или загрузку.")
+	if (kind == "rest" and not minutes in range(5,16)) or (kind == "sleep" and not minutes in range(360,481)):
+		return _actor_error(actor,"Короткий отдых 5–15 минут, сон 6–8 игровых часов.")
+	var ctx := {"actor_id":id,"kind":kind,"minutes":minutes,"energy_before":energy_of(actor)}
+	var started := ActivityScheduler.reserve_activity(self,kind,ctx,[id],{},minutes)
+	if not bool(started.get("ok",false)): return _actor_error(actor,str(started.get("error","Отдых недоступен.")))
+	var old_farm := farm_enabled
+	if id == "player":
+		farm_enabled = false;player_resting = true
+		if save_enabled and not offline_catchup_active and not save_game():
+			ActivityScheduler.rollback_start(self,str(started["job_id"]))
+			player_resting = false;farm_enabled = old_farm
+			return _reject("Не удалось записать начало отдыха.")
+		changed.emit()
+	started["pending"] = true
+	return started
+
+func sleep_player(minutes: int = 420, advance_until_wake: bool = false) -> Dictionary:
+	var result := activity_start_rest(player,"sleep",minutes)
+	if bool(result.get("ok",false)) and advance_until_wake: activity_advance_until_wake()
+	return result
+
+func activity_advance_until_wake() -> Dictionary:
+	var active:Dictionary=activity_status().get("active",{})
+	if str(active.get("kind",""))!="sleep" or offline_catchup_active or not _activity_unsaved.is_empty():return _reject("Нет начатого сна, который можно промотать.")
+	if not _sleep_fast_forward:
+		_sleep_restore_speed=time_scale;_sleep_fast_forward=true
+		# Fast-forward is an explicit user choice, including from paused world.
+		if time_scale==0:time_scale=1
+		changed.emit()
+	return {"ok":true,"pending":true,"job_id":active["job_id"]}
+
+func activity_cancel_fast_forward() -> void:
+	if not _sleep_fast_forward:return
+	_sleep_fast_forward=false;time_scale=_sleep_restore_speed;changed.emit()
+
+func _process_sleep_forward() -> void:
+	# Real canonical world advances in small chunks; no multi-hour UI freeze
+	# or fabricated skip. The same scheduler processes every intervening job.
+	var frame_started:=Time.get_ticks_usec()
+	for _i in range(20):
+		var active:Dictionary=activity_status().get("active",{})
+		if str(active.get("kind",""))!="sleep" or not _activity_unsaved.is_empty():
+			activity_cancel_fast_forward();return
+		var left:=int(active.get("remaining_ms",0))
+		if left<=0:
+			ActivityGameClock.process_until(self,ActivityScheduler.now_ms(self))
+			break
+		_advance_world(ActivityScheduler.to_minutes(mini(3000,left)),false)
+		if Time.get_ticks_usec()-frame_started>=16000:break
+	changed.emit()
+
+func reserved_group_energy(actor: Dictionary) -> int:
+	return Guild.reserved_energy(self,actor)+TeamArena.reserved_energy(self,actor)
+
+func activity_busy(id: String) -> bool:
+	if id.is_empty(): return false
+	if id=="player" and activity_scheduler_enabled() and not _activity_unsaved.is_empty():return true
+	if activity_scheduler_enabled() and ActivityScheduler.is_busy(self, id): return true
+	return actor_in_manual_battle(id)
+
+func activity_process_due_until(target_ms: int) -> Dictionary:
+	if not activity_scheduler_enabled(): return _reject("Единый планировщик ещё не активирован.")
+	var response:=ActivityGameClock.process_until(self,target_ms)
+	if not bool(response.get("ok",false)):_activity_clock_error=str(response.get("error","Некорректная очередь мира."))
+	return response
+
+# First real mode adapter. No combat, reward, XP or rating at submission;
+# Scheduler owns the one energy reservation and every occupied actor.
+func activity_start_solo(actor: Dictionary, kind: String, parameters: Dictionary = {}, detailed: bool = false, manual: bool = false) -> Dictionary:
+	if not activity_scheduler_enabled(): return _actor_error(actor, "Единый планировщик ещё не активирован.")
+	if actor.is_empty() or not is_same(actor,get_actor(str(actor.get("id","")))) or activity_busy(str(actor.get("id", ""))): return _actor_error(actor, "Герой недоступен или уже занят другим действием.")
+	var ctx: Dictionary = {}
+	var enemy: Dictionary = {}
+	match kind:
+		"dungeon": ctx = _dungeon_context(actor, int(parameters.get("dungeon_id", 0)), int(parameters.get("stage", 1)), str(parameters.get("difficulty", "normal")))
+		"tower": ctx = _tower_context(actor, int(parameters.get("floor", 1)))
+		"boss": ctx = _boss_context(actor)
+		"arena":
+			enemy = get_actor(str(parameters.get("npc_id", "")))
+			if enemy.is_empty() or enemy.get("id") == actor.get("id") or not ActivityScheduler.can_passive_defend(self,str(enemy.get("id", ""))) or actor_in_manual_battle(str(enemy.get("id", ""))): return _actor_error(actor, "Соперник недоступен.")
+			ctx = {"ok": true, "kind": "arena", "passive_defense": true, "npc_id": str(enemy["id"]), "title": "Арена · %s" % enemy.get("nick", ""), "a_power_before": Combat.power(actor), "b_power_before": Combat.power(enemy)}
+		_: return _actor_error(actor, "Неизвестное одиночное действие.")
+	if not bool(ctx.get("ok", false)): return ctx
+	if kind != "arena": enemy = ctx.get("enemy", {})
+	if enemy.is_empty(): return _actor_error(actor, "Не удалось подготовить реальный бой.")
+	var id := str(actor["id"])
+	if manual and id != "player": return _actor_error(actor, "Ручной бой доступен игроку.")
+	var cost := int(ENERGY_COST[kind])
+	# Preserve actual guild attendance energy reservations as separate committed
+	# promises; do not steal them for a new incompatible personal activity.
+	if energy_of(actor) - reserved_group_energy(actor) < cost: return _actor_error(actor, "Не хватает свободной энергии.")
+	ctx["actor_id"] = id;ctx["kind"] = kind
+	ctx["auto_farm"] = bool(parameters.get("auto_farm",false)) and kind == "dungeon" and id == "player" and not manual
+	var opts := {"detailed": detailed or manual, "controlled_ids": ["player"] if manual else [], "previous_speed": time_scale}
+	if kind == "arena": opts["passive_ids"] = [str(enemy["id"])]
+	var started := ActivityScheduler.reserve_combat(self, kind, ctx, [actor], [enemy], {id: cost}, opts)
+	if not bool(started.get("ok", false)): return _actor_error(actor, str(started.get("error", "Действие недоступно.")))
+	var old_cycle: int = int(actor.get("boss_cycle_attempted", -1))
+	var old_speed := time_scale
+	var old_farm := farm_enabled
+	if kind == "boss": actor["boss_cycle_attempted"] = int(ctx["cycle"])
+	if manual and time_scale != 0: time_scale = 1
+	if id == "player":
+		if not bool(ctx["auto_farm"]): farm_enabled = false
+		if save_enabled and not offline_catchup_active and not save_game():
+			ActivityScheduler.rollback_start(self, str(started["job_id"]))
+			actor["boss_cycle_attempted"] = old_cycle;time_scale = old_speed;farm_enabled = old_farm
+			return _actor_error(actor, "Не удалось сохранить резерв действия.")
+		changed.emit()
+	started["pending"] = true
+	return started
+
+func _activity_sync_manual(job_id: String, waiting: bool) -> void:
+	var job := ActivityScheduler.job(self, job_id)
+	if waiting and job.get("status", "") == "manual_wait":
+		# Existing UI reads a mirror, not a second mutable authoritative session.
+		var revision := int(manual_pending.get("revision", 0)) if manual_pending.get("activity_job_id", "") == job_id else 0
+		if manual_pending.get("activity_job_id", "") != job_id: manual_sequence += 1
+		manual_pending = {"activity_job_id": job_id, "nonce": job_id, "revision": revision, "context": job["context"], "session": job["session"], "started_at": ActivityScheduler.to_minutes(int(job["start_ms"]))}
+		manual_updated.emit(manual_state())
+	elif str(manual_pending.get("activity_job_id", "")) == job_id:
+		manual_pending.clear()
+	changed.emit()
+
+func activity_manual_action(job_id: String, action: String, target_index: int = -1, skill_id: String = "") -> Dictionary:
+	if not activity_scheduler_enabled(): return _reject("Единый планировщик ещё не активирован.")
+	var old_jobs: Dictionary = activity_data.duplicate(true)
+	var old_manual: Dictionary = manual_pending.duplicate(true)
+	var old_sequence := manual_sequence
+	var result: Dictionary = {}
+	match action:
+		"step": result = ActivityScheduler.manual_step(self, job_id, target_index, skill_id)
+		"auto": result = ActivityScheduler.manual_auto(self, job_id)
+		"forfeit": result = ActivityScheduler.manual_forfeit(self, job_id)
+		_: return _reject("Неизвестное решение.")
+	if not bool(result.get("ok", false)): return result
+	_activity_sync_manual(job_id, false)
+	# Full atomic snapshot is the correctness-first path for new timed manual
+	# decisions; an old session-only journal cannot encode elapsed world time.
+	if save_enabled and not offline_catchup_active and not save_game():
+		activity_data = old_jobs;manual_pending = old_manual;manual_sequence = old_sequence
+		manual_updated.emit(manual_state());changed.emit()
+		return _reject("Не удалось записать ручное решение. Ход не изменён.")
+	return result
+
+func _activity_settle(packet: Dictionary) -> Dictionary:
+	# Called only by validated ActivityScheduler.complete in exact time order.
+	# No saving, yield or second energy consumption here. The scheduler removes
+	# locks and records the receipt before the outer layer emits/persists.
+	var ctx: Dictionary = packet.get("context", {}).duplicate(true)
+	var kind := str(packet.get("kind", ""))
+	# Pre-scheduler manual journals are always player-initiated. Their exact
+	# original stored context need not contain the new explicit actor_id.
+	var actor_id := str(ctx.get("actor_id", ""))
+	if actor_id.is_empty() and bool(packet.get("legacy",false)) and "player" in packet.get("real_ids",[]): actor_id = "player"
+	var actor := get_actor(actor_id)
+	var result: Dictionary = packet.get("result", {}).duplicate(true)
+	if actor.is_empty(): return {"ok":false,"error":"Нет подтверждённого участника."}
+	if TimedEconomy.supported(kind):
+		var prior := {"vip":int(actor.get("vip",0)),"donated":int(actor.get("donated",0))}
+		var economy_result := TimedEconomy.settle_scheduled(self,packet)
+		if bool(economy_result.get("ok",false)):
+			economy_result["prior"] = prior
+			economy_result["category"] = "economy"
+		return economy_result
+	if kind in Guild.ACTION_KINDS:
+		var guild_action_result := Guild.settle_scheduled_action(self,packet)
+		if bool(guild_action_result.get("ok",false)): guild_action_result["category"] = "action"
+		return guild_action_result
+	if kind in ["rest","sleep"]:
+		var duration := int(ctx.get("minutes",ctx.get("planned_minutes",0)))
+		if int(result.get("interaction_units",0)) != duration or not str(actor["id"]) in packet.get("real_ids",[]):
+			return {"ok":false,"error":"Некорректный резерв отдыха."}
+		if str(actor["id"]) == "player": player_resting = false
+		else:
+			var world_module: Variant = World
+			if kind == "sleep" and world_module.has_method("on_sleep_completed"):
+				world_module.on_sleep_completed(self,actor,ctx,result)
+		return {"ok":true,"category":"rest","actor_id":str(actor["id"]),"action":ctx,"result":{"ok":true,"minutes":duration,"energy":energy_of(actor),"restored":maxi(0,energy_of(actor)-int(ctx.get("energy_before",0)))}}
+	if kind == "chat_reply":
+		var reply := World.chat_reply(self,str(ctx.get("reply_id","")),str(ctx.get("target_id","")),str(ctx.get("channel","Мир")),ctx.get("context",{}))
+		return {"ok":true,"category":"action","actor_id":str(actor["id"]),"action":ctx,"result":reply}
+	if kind == "formation":
+		if not str(ctx.get("value","")) in ["auto","front","back"]: return {"ok":false,"error":"Недопустимый резерв позиции."}
+		actor["combat_formation"] = str(ctx["value"])
+		return {"ok":true,"category":"action","actor_id":str(actor["id"]),"action":ctx,"result":{"ok":true,"formation":ctx["value"],"message":"Личное предпочтение строя сохранено. На командной арене согласованная расстановка имеет приоритет; фактический ряд зависит от состава."}}
+	if GroupTiming.handles(kind):
+		var group_outcome := GroupTiming.settle_scheduled(self,packet)
+		if not bool(group_outcome.get("ok",false)): return group_outcome
+		var inner: Dictionary = group_outcome.get("action",{})
+		return {"ok":true,"category":"action","actor_id":str(actor["id"]),"action":{"kind":kind,"args":ctx.get("args",{})},"result":inner}
+	if not bool(result.get("ok", false)) or not int(result.get("winner", -1)) in [0, 1]: return {"ok":false,"error":"Нет подтверждённого результата боя."}
+	var prior := {"level":int(actor.get("level",1)),"progress":actor.get("progress",{}).duplicate(true),"heroic_completion_announced":bool(actor.get("heroic_completion_announced",false))}
+	ctx["reward_seed"] = int(packet["reward_seed"])
+	ctx["activity_receipt_id"] = str(packet["receipt"]) + ":" + kind
+	match kind:
+		"team_arena_2v2", "team_arena_5v5": result = TeamArena.settle_scheduled(self, packet)
+		"guild_raid", "guild_war", "guild_mass_war": result = Guild.settle_scheduled(self,packet)
+		"party_dungeon":
+			var module: Variant = _party_script()
+			if module == null: return {"ok":false,"error":"Не найден обработчик пати."}
+			result = module.settle_scheduled(self, packet)
+		"dungeon": result = _complete_dungeon(actor, ctx, result)
+		"tower": result = _complete_tower(actor, ctx, result)
+		"boss": result = _complete_boss(actor, ctx, result)
+		"arena":
+			var rival := get_actor(str(ctx.get("npc_id", "")))
+			if rival.is_empty(): return {"ok":false,"error":"Соперник исчез."}
+			result["a_power_before"] = ctx["a_power_before"];result["b_power_before"] = ctx["b_power_before"]
+			result["reward_seed"] = ctx["reward_seed"]
+			result["passive_ids"] = packet.get("passive_ids",[]).duplicate()
+			result["passive_defense"] = not result["passive_ids"].is_empty()
+			result = World.apply_arena_result(self, actor, rival, result)
+			result["kind"] = "arena"; result["title"] = ctx["title"]
+		_: return {"ok":false,"error":"Обработчик режима ещё не подключён."}
+	if not bool(result.get("ok", false)): return result
+	result["kind"] = kind
+	result["canonical_job_id"] = str(packet["job_id"]);result["start_ms"] = int(packet["start_ms"]);result["ended_ms"] = int(packet["ended_ms"])
+	result["canonical_duration_ms"] = int(packet["duration_ms"]);result["manual_wait_ms"] = int(packet["manual_wait_ms"])
+	return {"ok":true,"category":"combat","result":result,"actor_id":str(actor["id"]),"action":ctx,"prior":prior}
+
+func _activity_after_complete(completion: Dictionary) -> void:
+	# At this point job receipt committed and all actors released. Presentation
+	# must never change completion time, cost, result or reward.
+	var outcome: Dictionary = completion.get("outcome", {})
+	var id := str(completion.get("job_id", ""))
+	if bool(completion.get("manual", false)):
+		_activity_sync_manual(id, false)
+		if time_scale != 0: time_scale = int(completion.get("restore_speed", 1))
+	var actor := get_actor(str(outcome.get("actor_id","")))
+	var category := str(outcome.get("category","combat"))
+	var action: Dictionary = outcome.get("action",{})
+	var result: Dictionary = outcome.get("result",{})
+	var action_kind := str(action.get("kind",""))
+	var world_module: Variant = World
+	if not actor.is_empty() and str(actor["id"]) != "player":
+		if category == "combat" and action_kind in ["dungeon","tower","boss","arena"] and world_module.has_method("on_solo_completed"):
+			world_module.on_solo_completed(self,actor,action_kind,action,result,outcome.get("prior",{}))
+		elif category == "economy" and world_module.has_method("on_economy_completed"):
+			world_module.on_economy_completed(self,actor,action_kind,action.get("args",{}),result,outcome.get("prior",{}))
+		elif action_kind == "team_attendance":
+			world_module.on_team_attendance_completed(self,actor,result)
+	var human := str(outcome.get("actor_id","")) == "player"
+	if human and category == "economy":
+		if action_kind in ["pack_open","daily","collection_claim","tower_claim"]: notify_reward(player,result)
+		if action_kind == "buy_crystals" and int(player.get("vip",0)) > int(outcome.get("prior",{}).get("vip",0)):
+			add_event("VIP","%s повысил VIP до %d!" % [player.get("nick",""),player.get("vip",0)])
+	if human and category == "rest":
+		add_event("Отдых","%s отдыхал %d мин. Энергия +%d." % [player.get("nick",""),int(result.get("minutes",0)),int(result.get("restored",0))])
+	if human and category=="combat" and not bool(action.get("auto_farm",false)):
+		# Durable snapshot must contain current repeat/farm context; do not
+		# wait until presentation after the atomic write to assign it.
+		last_action={"kind":action.get("kind",""),"dungeon_id":action.get("dungeon_id",0),"stage":action.get("stage",1),"difficulty":action.get("difficulty","normal"),"progress_key":action.get("progress_key","0"),"floor":action.get("floor",1),"npc_id":action.get("npc_id",""),"member_ids":action.get("left_ids",[]),"size":action.get("size",0),"target_team_id":action.get("right_team_id",""),"asynchronous":action.get("asynchronous",false)}
+	if human and category=="combat" and bool(action.get("auto_farm",false)):
+		var reward:Dictionary=result.get("reward",{})
+		add_event("Автофарм","%s: %s · +%s золота, +%s опыта" % [result.get("title","Подземелье"),"победа" if bool(result.get("won",false)) else "поражение",reward.get("gold",0),reward.get("xp",0)])
+	outcome["job_id"]=id
+	var affects_human:bool="player" in completion.get("restored_actor_ids",[]) or "player" in completion.get("released_defense_ids",[])
+	if affects_human and save_enabled and not offline_catchup_active:
+		if not save_game():
+			var buffer:Array=_activity_unsaved.get("presentations",[])
+			if human:buffer.append(outcome.duplicate(true))
+			_activity_unsaved={"generation":_save_generation+1,"presentations":buffer}
+			notice.emit((save_load_error+" " if not save_load_error.is_empty() else "")+"Результат ожидает сохранения. Новые действия недоступны до успешной записи.")
+			changed.emit()
+			return
+	if human and not offline_catchup_active:
+		# save_enabled=false is only an explicit in-memory QA mode; production
+		# completion signals always follow the successful atomic write.
+		_activity_present_outcome(outcome,save_enabled)
+
+func _activity_flush_pending(generation:int) -> void:
+	if _activity_unsaved.is_empty() or generation<int(_activity_unsaved.get("generation",0)):return
+	var buffer:Array=_activity_unsaved.get("presentations",[])
+	_activity_unsaved.clear()
+	if bool(offline_summary.get("done",false)):offline_summary["saved"]=true
+	for outcome in buffer:_activity_present_outcome(outcome,true)
+	changed.emit()
+
+func _activity_present_outcome(outcome:Dictionary,durable:bool) -> void:
+	if offline_catchup_active:return
+	var result:Dictionary=outcome.get("result",{})
+	var action:Dictionary=outcome.get("action",{})
+	var category:=str(outcome.get("category","combat"));var kind:=str(action.get("kind",""))
+	outcome["durable"]=durable
+	if category!="combat":
+		if category=="economy" and kind=="pack_open":pack_opened.emit(result.get("items",[]))
+		if category=="economy" and kind=="upgrade":
+			notice.emit(("Заточка успешна: +%d. Потрачено %d зол." if bool(result.get("upgraded",false)) else "Заточка не удалась: +%d сохранён. Потрачено %d зол.") % [int(result.get("rank_after",0)),int(result.get("cost",0))])
+		elif not bool(result.get("ok",false)):notice.emit(str(result.get("error","Действие недоступно.")))
+		elif category=="rest":notice.emit("Отдых завершён: +%d энергии, мир продвинулся на %d мин." % [int(result.get("restored",0)),int(result.get("minutes",0))])
+		else:notice.emit(str(result.get("reply",result.get("message","Действие завершено."))))
+	elif not bool(action.get("auto_farm",false)) and not result.is_empty():
+		last_battle=result;battle_started.emit(result)
+	activity_completed.emit(outcome)
+	changed.emit()
 
 func actor_in_manual_battle(id: String) -> bool:
 	if id.is_empty() or manual_pending.is_empty():
@@ -789,6 +1229,7 @@ func _show_battle(result: Dictionary, action: Dictionary) -> Dictionary:
 	return result
 
 func _guard_battle() -> Dictionary:
+	if activity_scheduler_enabled() and activity_busy("player"): return _reject("Герой уже занят другим действием.")
 	if offline_catchup_active:
 		return _reject("Подождите, мир догоняет реальное время.")
 	if player.is_empty():
@@ -800,6 +1241,7 @@ func _guard_battle() -> Dictionary:
 func player_dungeon(id: int, stage: int, manual: bool = false, difficulty: String = "normal") -> Dictionary:
 	var guard := _guard_battle()
 	if not guard["ok"]: return guard
+	if activity_scheduler_enabled(): return activity_start_solo(player, "dungeon", {"dungeon_id":id,"stage":stage,"difficulty":difficulty}, true, manual)
 	if manual:
 		return _start_manual(_dungeon_context(player, id, stage, difficulty))
 	var result := do_dungeon(player, id, stage, true, difficulty)
@@ -808,6 +1250,7 @@ func player_dungeon(id: int, stage: int, manual: bool = false, difficulty: Strin
 func player_tower(floor: int, manual: bool = false) -> Dictionary:
 	var guard := _guard_battle()
 	if not guard["ok"]: return guard
+	if activity_scheduler_enabled(): return activity_start_solo(player, "tower", {"floor":floor}, true, manual)
 	if manual:
 		return _start_manual(_tower_context(player, floor))
 	return _show_battle(do_tower(player, floor, true), {"kind": "tower", "floor": floor})
@@ -815,6 +1258,7 @@ func player_tower(floor: int, manual: bool = false) -> Dictionary:
 func player_boss(manual: bool = false) -> Dictionary:
 	var guard := _guard_battle()
 	if not guard["ok"]: return guard
+	if activity_scheduler_enabled(): return activity_start_solo(player, "boss", {}, true, manual)
 	if manual:
 		return _start_manual(_boss_context(player))
 	return _show_battle(do_boss(player, true), {"kind": "boss"})
@@ -822,6 +1266,7 @@ func player_boss(manual: bool = false) -> Dictionary:
 func player_arena(npc_id: String, manual: bool = false) -> Dictionary:
 	var guard := _guard_battle()
 	if not guard["ok"]: return guard
+	if activity_scheduler_enabled(): return activity_start_solo(player, "arena", {"npc_id":npc_id}, true, manual)
 	var opponent := get_actor(npc_id)
 	if opponent.is_empty() or npc_id == str(player.get("id", "")):
 		return _reject("Соперник не найден.")
@@ -844,7 +1289,9 @@ func _team_arena_action(method: String, args: Array, success: String = "") -> Di
 	var module: Variant = TeamArena
 	var full_args: Array = [self, player]
 	full_args.append_array(args)
-	return _finish_economy(module.callv(method, full_args), success)
+	var result:Dictionary=module.callv(method,full_args)
+	if activity_scheduler_enabled() and bool(result.get("pending",false)) and result.has("job_id"): return result
+	return _finish_economy(result,success)
 
 func team_arena_create(size: int, name: String) -> Dictionary:
 	return _team_arena_action("create", [size, name], "Рейтинговая команда создана.")
@@ -875,6 +1322,8 @@ func team_arena_match(size: int, target_team_id: String = "", manual: bool = fal
 	if not guard["ok"]: return guard
 	var kind := TeamArena.kind(size)
 	if kind.is_empty(): return _reject("Доступны только арены 2×2 и 5×5.")
+	if activity_scheduler_enabled():
+		return _activity_accept_group(TeamArena, TeamArena.start_scheduled(self,player,size,target_team_id,asynchronous,manual), manual)
 	if manual:
 		return _start_group_manual(TeamArena.begin_manual(self, player, size, target_team_id, asynchronous), kind)
 	var result := TeamArena.run_match(self, player, size, target_team_id, asynchronous)
@@ -936,9 +1385,13 @@ func manual_state() -> Dictionary:
 	var snapshot: Dictionary = engine.battle_snapshot(session)
 	snapshot["context"] = manual_pending.get("context", {}).duplicate(true)
 	snapshot["choice"] = engine.battle_choice(session)
+	if manual_pending.has("activity_job_id") and activity_scheduler_enabled():
+		snapshot["choice"] = ActivityScheduler.manual_choice(self, str(manual_pending["activity_job_id"]))
 	return snapshot
 
 func manual_step(target_index: int, skill_id: String) -> Dictionary:
+	if activity_scheduler_enabled() and manual_pending.has("activity_job_id"):
+		return activity_manual_action(str(manual_pending["activity_job_id"]), "step", target_index, skill_id)
 	if offline_catchup_active:
 		return _reject("Подождите, мир догоняет реальное время.")
 	if manual_pending.is_empty():
@@ -959,6 +1412,8 @@ func manual_step(target_index: int, skill_id: String) -> Dictionary:
 	return {"ok": true, "manual": true, "snapshot": snapshot}
 
 func manual_auto() -> Dictionary:
+	if activity_scheduler_enabled() and manual_pending.has("activity_job_id"):
+		return activity_manual_action(str(manual_pending["activity_job_id"]), "auto")
 	if offline_catchup_active or manual_pending.is_empty():
 		return _reject("Нет доступного ручного боя.")
 	var engine: Variant = Combat
@@ -966,6 +1421,8 @@ func manual_auto() -> Dictionary:
 	return _finish_manual(result)
 
 func manual_forfeit() -> Dictionary:
+	if activity_scheduler_enabled() and manual_pending.has("activity_job_id"):
+		return activity_manual_action(str(manual_pending["activity_job_id"]), "forfeit")
 	if offline_catchup_active or manual_pending.is_empty():
 		return _reject("Нет доступного ручного боя.")
 	var engine: Variant = Combat
@@ -1086,6 +1543,10 @@ func _run_farm() -> void:
 	if energy_of() < int(ENERGY_COST["dungeon"]):
 		# Auto farm automatically waits for genuine energy recovery. No free loot.
 		return
+	if activity_scheduler_enabled():
+		if not activity_busy("player"):
+			activity_start_solo(player,"dungeon",{"dungeon_id":int(last_action.get("dungeon_id",0)),"stage":int(last_action.get("stage",1)),"difficulty":str(last_action.get("difficulty","normal")),"auto_farm":true},false,false)
+		return
 	var result := do_dungeon(player, int(last_action.get("dungeon_id", 0)), int(last_action.get("stage", 1)), false, str(last_action.get("difficulty", "normal")))
 	if not bool(result.get("ok", false)):
 		farm_enabled = false
@@ -1104,6 +1565,56 @@ func online_count() -> int:
 
 func league(rating: int) -> String:
 	return World.league(rating)
+
+# Every real economy request uses the same timed escrow path for player/NPC.
+# Immediate legacy path below remains for old core tests while staged gate false.
+func activity_start_economy(actor: Dictionary, kind: String, args: Dictionary = {}) -> Dictionary:
+	if not activity_scheduler_enabled() or actor.is_empty(): return _actor_error(actor,"Экономическое действие недоступно.")
+	var id := str(actor.get("id",""))
+	if id == "player" and (offline_catchup_active or not _activity_unsaved.is_empty()): return _reject("Сначала завершите сохранение или загрузку.")
+	var started := TimedEconomy.start_scheduled(self,actor,kind,args)
+	if not bool(started.get("ok",false)): return _actor_error(actor,str(started.get("error","Действие недоступно.")))
+	if not bool(started.get("pending",false)): return started
+	if id == "player":
+		if save_enabled and not offline_catchup_active and not save_game():
+			if not TimedEconomy.rollback_scheduled_start(self,str(started["job_id"])): push_error("Не удалось вернуть резерв экономики.")
+			return _reject("Не удалось записать резерв операции. Повторите после сохранения.")
+		notice.emit("Действие начато.");changed.emit()
+	return started
+
+func group_start_scheduled(actor: Dictionary,kind: String,args: Dictionary) -> Dictionary:
+	if not activity_scheduler_enabled() or actor.is_empty(): return _actor_error(actor,"Групповое действие недоступно.")
+	var id := str(actor.get("id",""))
+	if id == "player" and (offline_catchup_active or not _activity_unsaved.is_empty()): return _reject("Сначала завершите сохранение или загрузку.")
+	var started := GroupTiming.start_scheduled(self,actor,kind,args)
+	if not bool(started.get("ok",false)): return _actor_error(actor,str(started.get("error","Групповое действие недоступно.")))
+	if id == "player":
+		if save_enabled and not offline_catchup_active and not save_game():
+			if not GroupTiming.rollback_scheduled_start(self,str(started["job_id"])): push_error("Не удалось вернуть групповой резерв.")
+			return _reject("Не удалось записать резерв группового действия.")
+		changed.emit()
+	started["pending"]=true
+	return started
+
+func activity_start_simple(actor: Dictionary,kind: String,ctx: Dictionary) -> Dictionary:
+	if not activity_scheduler_enabled() or actor.is_empty() or not kind in ["formation","chat_reply"]: return _actor_error(actor,"Действие недоступно.")
+	var id := str(actor.get("id",""))
+	if id == "player" and (offline_catchup_active or not _activity_unsaved.is_empty()): return _reject("Сначала завершите сохранение или загрузку.")
+	if activity_busy(id) or not is_same(actor,get_actor(id)): return _actor_error(actor,"Герой уже занят другим действием.")
+	var context := ctx.duplicate(true);context["actor_id"] = id
+	var started := ActivityScheduler.reserve_activity(self,kind,context,[id])
+	if not bool(started.get("ok",false)): return started
+	if id == "player":
+		if save_enabled and not offline_catchup_active and not save_game():
+			ActivityScheduler.rollback_start(self,str(started["job_id"]))
+			return _reject("Не удалось записать резерв действия.")
+		changed.emit()
+	started["pending"] = true
+	return started
+
+func team_arena_set_attendance(window_key: String,attend: bool) -> Dictionary:
+	if activity_scheduler_enabled(): return group_start_scheduled(player,"team_attendance",{"window_key":window_key,"attend":attend})
+	return _finish_economy(TeamArena.set_attendance(self,player,window_key,attend))
 
 func _finish_economy(result: Dictionary, success_text: String = "", durable: bool = true) -> Dictionary:
 	if not bool(result.get("ok", false)):
@@ -1184,32 +1695,38 @@ func set_combat_formation(value: String) -> Dictionary:
 		return _reject("Расстановку нельзя изменить в незавершённом бою или во время загрузки.")
 	if not value in ["auto", "front", "back"]:
 		return _reject("Неизвестная позиция в строю.")
+	if activity_scheduler_enabled(): return activity_start_simple(player,"formation",{"kind":"formation","value":value})
 	player["combat_formation"] = value
 	return _finish_economy({"ok": true, "formation": value}, "Личное предпочтение строя сохранено. На командной арене согласованная расстановка имеет приоритет; фактический ряд зависит от состава.", false)
 
 func equip(item_id: String) -> Dictionary:
+	if activity_scheduler_enabled(): return activity_start_economy(player,"equip",{"item_id":item_id})
 	if offline_catchup_active or player.is_empty() or not manual_pending.is_empty():
 		return _reject("Действие недоступно во время загрузки или ручного боя.")
 	return _finish_economy(Economy.equip(player, item_id), "Экипировка изменена.", false)
 
 func quick_equip() -> Dictionary:
+	if activity_scheduler_enabled(): return activity_start_economy(player,"quick_equip",{})
 	if offline_catchup_active or player.is_empty() or not manual_pending.is_empty():
 		return _reject("Действие недоступно во время загрузки или ручного боя.")
 	return _finish_economy(Economy.quick_equip(player), "Подобрана лучшая экипировка.", false)
 
 func sell(item_id: String) -> Dictionary:
+	if activity_scheduler_enabled(): return activity_start_economy(player,"sell",{"item_id":item_id})
 	if offline_catchup_active or player.is_empty() or not manual_pending.is_empty():
 		return _reject("Действие недоступно во время загрузки или ручного боя.")
 	var before := _economy_checkpoint()
 	return _finish_durable_economy(Economy.sell(player, item_id), before, "Предмет продан.")
 
 func sell_rarity(rarity: int) -> Dictionary:
+	if activity_scheduler_enabled(): return activity_start_economy(player,"sell_rarity",{"rarity":rarity})
 	if offline_catchup_active or player.is_empty() or not manual_pending.is_empty():
 		return _reject("Действие недоступно во время загрузки или ручного боя.")
 	var before := _economy_checkpoint()
 	return _finish_durable_economy(Economy.sell_rarity(player, rarity), before, "Продажа завершена.")
 
 func upgrade(item_id: String) -> Dictionary:
+	if activity_scheduler_enabled(): return activity_start_economy(player,"upgrade",{"item_id":item_id})
 	if offline_catchup_active or player.is_empty() or not manual_pending.is_empty():
 		return _reject("Действие недоступно во время загрузки или ручного боя.")
 	# A failed paid attempt is also a real completed transaction. Persist both
@@ -1233,6 +1750,7 @@ func upgrade(item_id: String) -> Dictionary:
 	return result
 
 func open_pack(pack_id: String, count: int = 1) -> Dictionary:
+	if activity_scheduler_enabled(): return activity_start_economy(player,"pack_open",{"pack_id":pack_id,"count":count})
 	if offline_catchup_active or player.is_empty() or not manual_pending.is_empty():
 		return _reject("Действие недоступно во время загрузки или ручного боя.")
 	var before := _economy_checkpoint()
@@ -1242,23 +1760,27 @@ func open_pack(pack_id: String, count: int = 1) -> Dictionary:
 	return _finish_durable_economy(result, before, "", true)
 
 func buy_pack(pack_id: String, count: int = 1) -> Dictionary:
+	if activity_scheduler_enabled(): return activity_start_economy(player,"pack_buy",{"pack_id":pack_id,"count":count})
 	if offline_catchup_active or player.is_empty() or not manual_pending.is_empty():
 		return _reject("Действие недоступно во время загрузки или ручного боя.")
 	var before := _economy_checkpoint()
 	return _finish_durable_economy(Economy.purchase_pack(player, pack_id, count), before, "Ключи приобретены.")
 
 func buy_gear(slot: String) -> Dictionary:
+	if activity_scheduler_enabled(): return activity_start_economy(player,"buy_gear",{"slot":slot})
 	if offline_catchup_active or player.is_empty() or not manual_pending.is_empty():
 		return _reject("Действие недоступно во время загрузки или ручного боя.")
 	var before := _economy_checkpoint()
 	return _finish_durable_economy(Economy.buy_gear(player, slot, rng), before, "Предмет куплен.")
 
 func unequip(slot: String) -> Dictionary:
+	if activity_scheduler_enabled(): return activity_start_economy(player,"unequip",{"slot":slot})
 	if offline_catchup_active or player.is_empty() or not manual_pending.is_empty():
 		return _reject("Действие недоступно во время загрузки или ручного боя.")
 	return _finish_economy(Economy.unequip(player, slot), "Предмет снят.", false)
 
 func buy_crystals(offer_id: String, count: int = 1) -> Dictionary:
+	if activity_scheduler_enabled(): return activity_start_economy(player,"buy_crystals",{"offer_id":offer_id,"count":count})
 	if offline_catchup_active or player.is_empty() or not manual_pending.is_empty():
 		return _reject("Действие недоступно во время загрузки или ручного боя.")
 	var before := _economy_checkpoint()
@@ -1269,6 +1791,7 @@ func buy_crystals(offer_id: String, count: int = 1) -> Dictionary:
 	return _finish_durable_economy(result, before, "Виртуальная покупка завершена. Реальных платежей нет.")
 
 func claim_daily() -> Dictionary:
+	if activity_scheduler_enabled(): return activity_start_economy(player,"daily",{})
 	if offline_catchup_active or player.is_empty() or not manual_pending.is_empty():
 		return _reject("Действие недоступно во время загрузки или ручного боя.")
 	var before := _economy_checkpoint()
@@ -1284,6 +1807,7 @@ func cosmetics_catalog() -> Array:
 	return module.cosmetics_catalog(player)
 
 func equip_cosmetic(slot: String, cosmetic_id: String) -> Dictionary:
+	if activity_scheduler_enabled(): return activity_start_economy(player,"cosmetic_equip",{"slot":slot,"cosmetic_id":cosmetic_id})
 	if offline_catchup_active or player.is_empty() or not manual_pending.is_empty():
 		return _reject("Действие недоступно во время загрузки или ручного боя.")
 	var module: Variant = Economy
@@ -1292,6 +1816,7 @@ func equip_cosmetic(slot: String, cosmetic_id: String) -> Dictionary:
 	return _finish_economy(module.equip_cosmetic(player, slot, cosmetic_id), "Облик изменён.", false)
 
 func select_title(title: String) -> Dictionary:
+	if activity_scheduler_enabled(): return activity_start_economy(player,"title_equip",{"title":title})
 	if offline_catchup_active or player.is_empty() or not manual_pending.is_empty():
 		return _reject("Действие недоступно во время загрузки или ручного боя.")
 	if not title.is_empty() and not title in player.get("titles", []):
@@ -1306,6 +1831,7 @@ func tower_milestone_catalog() -> Array:
 	return module.tower_milestone_catalog(player)
 
 func claim_tower_milestone(floor: int) -> Dictionary:
+	if activity_scheduler_enabled(): return activity_start_economy(player,"tower_claim",{"floor":floor})
 	if offline_catchup_active or player.is_empty() or not manual_pending.is_empty():
 		return _reject("Действие недоступно во время загрузки или ручного боя.")
 	var module: Variant = Economy
@@ -1321,6 +1847,7 @@ func collection_catalog() -> Array:
 	return module.collection_catalog(player)
 
 func claim_collection(collection_id: String) -> Dictionary:
+	if activity_scheduler_enabled(): return activity_start_economy(player,"collection_claim",{"collection_id":collection_id})
 	if offline_catchup_active or player.is_empty() or not manual_pending.is_empty():
 		return _reject("Действие недоступно во время загрузки или ручного боя.")
 	var module: Variant = Economy
@@ -1341,6 +1868,7 @@ func _guild_script() -> Variant:
 	return Guild
 
 func _guild_action(method: String, args: Array, success: String = "") -> Dictionary:
+	if activity_scheduler_enabled() and not _activity_unsaved.is_empty():return _reject("Сначала завершите сохранение.")
 	if offline_catchup_active or player.is_empty() or not manual_pending.is_empty():
 		return _reject("Действие недоступно во время загрузки или ручного боя.")
 	var module: Variant = _guild_script()
@@ -1351,13 +1879,19 @@ func _guild_action(method: String, args: Array, success: String = "") -> Diction
 	# Founding/dissolution, treasury and physical loot have immediate
 	# economic consequences. Founding also removes pending requests across
 	# guilds; grants/allocation/leave may change other members and relations.
-	if method in ["create", "leave", "contribute", "invest", "grant_treasury", "allocate_loot"]:
+	if not activity_scheduler_enabled() and method in ["create", "leave", "contribute", "invest", "grant_treasury", "allocate_loot"]:
 		var own: Dictionary = Guild.guild_of(self, player)
 		var affected: Array = guilds if method == "create" else [own]
 		var actor_ids: Array = own.get("members", []) if method in ["leave", "grant_treasury", "allocate_loot"] else []
 		var before := _economy_checkpoint(actor_ids, affected, true)
 		return _finish_durable_economy(module.callv(method, full_args), before, success)
 	var result: Dictionary = module.callv(method, full_args)
+	if activity_scheduler_enabled() and bool(result.get("pending",false)) and result.has("job_id"):
+		if save_enabled and not offline_catchup_active and not save_game():
+			if not Guild.rollback_scheduled_action_start(self,str(result["job_id"])): push_error("Не удалось вернуть резерв гильдии.")
+			return _reject("Не удалось записать резерв гильдейского действия.")
+		changed.emit()
+		return result
 	return _finish_economy(result, success)
 
 func guild_create(guild_name: String, open: bool = true) -> Dictionary:
@@ -1405,6 +1939,19 @@ func guild_set_attendance(plan_id: String, attend: bool) -> Dictionary:
 func guild_set_loot_policy(policy: String) -> Dictionary:
 	return _guild_action("set_loot_policy", [policy], "Правила распределения трофеев обновлены.")
 
+func _activity_accept_group(module: Variant, started: Dictionary, manual: bool) -> Dictionary:
+	if not bool(started.get("ok", false)): return _reject(str(started.get("error", "Действие недоступно.")))
+	var old_speed := time_scale;var old_farm := farm_enabled
+	if manual and time_scale != 0: time_scale = 1
+	farm_enabled = false
+	if save_enabled and not offline_catchup_active and not save_game():
+		if not module.rollback_scheduled_start(self, str(started["job_id"])): push_error("Не удалось восстановить резерв группы после ошибки сохранения.")
+		time_scale = old_speed;farm_enabled = old_farm
+		return _reject("Не удалось сохранить резерв группы.")
+	started["pending"] = true
+	changed.emit()
+	return started
+
 func _start_group_manual(prepared: Dictionary, kind: String) -> Dictionary:
 	if not bool(prepared.get("ok", false)):
 		return _reject(str(prepared.get("error", "Групповой бой недоступен.")))
@@ -1437,6 +1984,7 @@ func _start_group_manual(prepared: Dictionary, kind: String) -> Dictionary:
 func guild_raid(raid_id: int, member_ids: Array = [], manual: bool = false) -> Dictionary:
 	var guard := _guard_battle()
 	if not guard["ok"]: return guard
+	if activity_scheduler_enabled(): return _activity_accept_group(Guild,Guild.start_scheduled(self,player,"guild_raid",{"raid_id":raid_id,"member_ids":member_ids,"attend_human":true},manual),manual)
 	if manual:
 		var module: Variant = Guild
 		if not module.has_method("begin_manual_raid"):
@@ -1451,6 +1999,7 @@ func guild_raid(raid_id: int, member_ids: Array = [], manual: bool = false) -> D
 func guild_war(target_guild_id: String, member_ids: Array = [], manual: bool = false) -> Dictionary:
 	var guard := _guard_battle()
 	if not guard["ok"]: return guard
+	if activity_scheduler_enabled(): return _activity_accept_group(Guild,Guild.start_scheduled(self,player,"guild_war",{"target_guild_id":target_guild_id,"member_ids":member_ids,"attend_human":true},manual),manual)
 	if manual:
 		var module: Variant = Guild
 		if not module.has_method("begin_manual_war"):
@@ -1465,6 +2014,7 @@ func guild_war(target_guild_id: String, member_ids: Array = [], manual: bool = f
 func guild_mass_war(target_guild_id: String, member_ids: Array = [], manual: bool = false) -> Dictionary:
 	var guard := _guard_battle()
 	if not guard["ok"]: return guard
+	if activity_scheduler_enabled(): return _activity_accept_group(Guild,Guild.start_scheduled(self,player,"guild_mass_war",{"target_guild_id":target_guild_id,"member_ids":member_ids,"attend_human":true},manual),manual)
 	var module: Variant = Guild
 	if not module.has_method("mass_war") or not module.has_method("begin_manual_mass_war"):
 		return _reject("Массовая война пока недоступна.")
@@ -1490,6 +2040,7 @@ func _party_action(method: String, args: Array, success: String = "") -> Diction
 	var full_args: Array = [self, player]
 	full_args.append_array(args)
 	var result: Dictionary = module.callv(method, full_args)
+	if activity_scheduler_enabled() and bool(result.get("pending",false)) and result.has("job_id"): return result
 	return _finish_economy(result, success)
 
 func party_lfg_candidates(difficulty: String = "normal", dungeon_id: int = 0, stage: int = 1, count: int = 10) -> Array:
@@ -1529,6 +2080,8 @@ func party_dungeon(id: int, stage: int, manual: bool = false, difficulty: String
 	var module: Variant = _party_script()
 	if module == null:
 		return _reject("Отряды пока недоступны.")
+	if activity_scheduler_enabled():
+		return _activity_accept_group(module, module.start_scheduled(self,player,id,stage,difficulty,member_ids,manual), manual)
 	if manual:
 		return _start_group_manual(module.begin_manual(self, player, id, stage, difficulty, member_ids), "party_dungeon")
 	var result: Dictionary = module.run_dungeon(self, player, id, stage, difficulty, member_ids)
@@ -1570,18 +2123,23 @@ func _auction_action(method: String, args: Array, success: String = "") -> Dicti
 	return _finish_durable_economy(result, before, success)
 
 func auction_list(item_id: String, start_price: int, buy_now: int = 0, duration: int = 180) -> Dictionary:
+	if activity_scheduler_enabled(): return activity_start_economy(player,"auction_list",{"item_id":item_id,"start_price":start_price,"buy_now":buy_now,"duration":duration})
 	return _auction_action("list_item", [item_id, start_price, buy_now, duration], "Лот выставлен.")
 
 func auction_buy(listing_id: String) -> Dictionary:
+	if activity_scheduler_enabled(): return activity_start_economy(player,"auction_buy",{"listing_id":listing_id})
 	return _auction_action("buy_now", [listing_id], "Лот приобретён.")
 
 func auction_bid(listing_id: String, amount: int) -> Dictionary:
+	if activity_scheduler_enabled(): return activity_start_economy(player,"auction_bid",{"listing_id":listing_id,"amount":amount})
 	return _auction_action("bid", [listing_id, amount], "Ставка размещена.")
 
 func auction_cancel(listing_id: String) -> Dictionary:
+	if activity_scheduler_enabled(): return activity_start_economy(player,"auction_cancel",{"listing_id":listing_id})
 	return _auction_action("cancel", [listing_id], "Лот снят.")
 
 func auction_claim_pending() -> Dictionary:
+	if activity_scheduler_enabled(): return activity_start_economy(player,"auction_claim",{})
 	return _auction_action("claim_pending", [], "Возвраты получены.")
 
 func auction_catalog() -> Array:
@@ -1648,7 +2206,7 @@ func _capture_save_state(timestamp_override: float = -1.0) -> Dictionary:
 		"server_name": server_name, "player": player, "npcs": npcs, "guilds": guilds, "parties": parties,
 		"manual_pending": manual_pending, "manual_sequence": manual_sequence, "world_nonce": world_nonce,
 		"season_state": season_state, "season_days": season_days,
-		"auction_state": auction_state, "team_arena_data": team_arena_data,
+		"auction_state": auction_state, "team_arena_data": team_arena_data, "activity_data": activity_data,
 		"time_min": time_min, "time_scale": time_scale, "clock_origin_min": clock_origin_min,
 		"carry": _carry, "saved_at_unix": Time.get_unix_time_from_system() if timestamp_override < 0.0 else timestamp_override,
 		"events": events, "chat": chat, "rare_drops": rare_drops,
@@ -1677,7 +2235,11 @@ func _commit_save_blob(temp_absolute: String, destination_absolute: String, gene
 	_save_expected_hash=written_hash
 	_save_expected_stamp=_file_stamp(destination_absolute)
 	_save_committed_generation = generation
+	save_load_error="" # confirmed identity and successful atomic rename
 	if clear_journal:_clear_manual_journal()
+	# Only after the verified atomic rename and matching journal cleanup may
+	# a previously failed canonical transaction publish its durable outcome.
+	_activity_flush_pending(generation)
 	return true
 
 func save_game(timestamp_override: float = -1.0) -> bool:
@@ -1938,7 +2500,27 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 		for member_id in party_context.get("left_ids", []):
 			if not member_id in party_record["members"]:
 				return false
-	if not TeamArena.validate_loaded(data.get("team_arena_data", {}), seen_ids, pending):
+	if not is_finite(float(data.get("time_min", 0.0))) or float(data.get("time_min", 0.0)) < 0.0:
+		return false
+	var loaded_actor_map: Dictionary = {"player":loaded_player}
+	for a in loaded_npcs: loaded_actor_map[str(a["id"])] = a
+	if not ActivityScheduler.validate_loaded(data.get("activity_data", {}), seen_ids, pending, ActivityScheduler.to_ms(float(data.get("time_min",0.0)))):
+		return false
+	if not ActivityGameClock.validate_loaded(data.get("activity_data",{}),ActivityScheduler.to_ms(float(data.get("time_min",0.0)))):
+		return false
+	if not GroupTiming.validate_loaded(data.get("activity_data",{}),data.get("parties",[]),data.get("team_arena_data",{}),seen_ids):
+		return false
+	if not Guild.validate_scheduled(data.get("guilds",[]),data.get("activity_data",{}),seen_ids,pending,loaded_actor_map):
+		return false
+	if not TimedEconomy.validate_loaded(data.get("activity_data",{}),loaded_actor_map,data.get("auction_state",{})):
+		return false
+	if not activity_scheduler_enabled() and not data.get("activity_data", {}).is_empty():
+		return false # never silently ignore a scheduled world on an incomplete build
+	if not TeamArena.validate_loaded(data.get("team_arena_data", {}), seen_ids, pending, data.get("activity_data", {})):
+		push_warning("Некорректная запись командной арены в сохранении.")
+		return false
+	var party_validator: Variant = _party_script()
+	if party_validator != null and party_validator.has_method("validate_scheduled") and not party_validator.validate_scheduled(data.get("parties", []), data.get("activity_data", {}), seen_ids, pending):
 		push_warning("Сохранение содержит неверный состав или незавершённый матч командной арены.")
 		return false
 	if not is_finite(float(data.get("time_min", 0.0))) or float(data.get("time_min", 0.0)) < 0.0:
@@ -1947,6 +2529,7 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 		return _save_problem("Сохранение изменилось при чтении. Повторите запуск.")
 	_save_expected_path=destination; _save_expected_hash=base_hash; _journal_expected_hash=journal_hash; _save_expected_stamp=_file_stamp(destination)
 	if _save_conflict_path==destination:_save_conflict_path=""
+	_activity_unsaved.clear();_sleep_fast_forward=false;_activity_clock_error=""
 	player = loaded_player
 	npcs.assign(loaded_npcs)
 	_rebuild_actor_index()
@@ -1959,6 +2542,7 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 	season_days = int(data.get("season_days", 7))
 	auction_state = data.get("auction_state", {})
 	team_arena_data = data.get("team_arena_data", {})
+	activity_data = data.get("activity_data", {})
 	server_name = str(data.get("server_name", "Рубеж"))
 	time_min = float(data.get("time_min", 0.0))
 	clock_origin_min = float(data.get("clock_origin_min", 0.0))
@@ -1984,6 +2568,18 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 	_ensure_season()
 	_ensure_auction()
 	_apply_manual_journal()
+	if activity_scheduler_enabled():
+		ActivityScheduler.recover_computations(self)
+		var player_job := ActivityScheduler.job(self, ActivityScheduler.busy_job(self,"player"))
+		player_resting = str(player_job.get("kind","")) in ["rest","sleep"]
+		if not manual_pending.is_empty() and not manual_pending.has("activity_job_id"):
+			var ctx: Dictionary = manual_pending.get("context", {})
+			var old_session: Dictionary = manual_pending.get("session", {})
+			var adopted := ActivityScheduler.adopt_legacy_manual(self, str(ctx.get("kind", "")), ctx, old_session)
+			if bool(adopted.get("ok", false)):
+				manual_pending["activity_job_id"] = str(adopted["job_id"])
+				if time_scale != 0: time_scale = 1
+			else: push_warning("Ожидающий старый бой пока не перенесён: %s"%adopted.get("error", ""))
 	save_load_error = ""
 	if apply_offline:
 		var elapsed_seconds := maxf(0.0, Time.get_unix_time_from_system() - float(data.get("saved_at_unix", Time.get_unix_time_from_system())))
@@ -1992,17 +2588,16 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 	return true
 
 func _world_metrics() -> Dictionary:
-	var totals := {"donated": 0, "packs": 0, "fights": 0, "levels": 0}
+	var totals := {"donated":0,"packs":0,"fights":0,"levels":0,"combat_by_mode":{}}
 	for npc in npcs:
-		totals["donated"] += int(npc.get("donated", 0))
-		totals["packs"] += int(npc.get("total_packs", 0))
-		# All settled battle kinds record one canonical stat per actual participant.
-		# Use cumulative totals: history is clipped and mode-specific counters omit
-		# team arena and guild PvP. Legacy saves without stats start at zero;
-		# the offline summary uses only the difference across the catch-up interval.
-		var battle_totals: Dictionary = npc.get("combat_stats_totals", {})
-		totals["fights"] += int(battle_totals.get("battles", 0))
-		totals["levels"] += int(npc.get("level", 1))
+		totals["donated"]+=int(npc.get("donated",0));totals["packs"]+=int(npc.get("total_packs",0))
+		# Authoritative monotonically recorded *participations*, not unique
+		# battles or unrelated mode counters. A 2v2 produces four receipts
+		# from distinct actors; passive defenders are actual participants too.
+		totals["fights"]+=int(npc.get("combat_stats_totals",{}).get("battles",0))
+		for kind in npc.get("combat_stats_kind_totals",{}):
+			totals["combat_by_mode"][kind]=int(totals["combat_by_mode"].get(kind,0))+int(npc["combat_stats_kind_totals"][kind])
+		totals["levels"]+=int(npc.get("level",1))
 	return totals
 
 func _prepare_offline(elapsed_seconds: float, async_catchup: bool) -> void:
@@ -2013,6 +2608,7 @@ func _prepare_offline(elapsed_seconds: float, async_catchup: bool) -> void:
 	if simulated <= 0:
 		return
 	offline_catchup_active = true
+	if activity_physiology_enabled(): ActivityScheduler.transition_presence(self,"player",false)
 	_offline_before = _world_metrics()
 	_offline_started_at = time_min
 	_offline_player_gold = int(player.get("gold", 0))
@@ -2021,30 +2617,35 @@ func _prepare_offline(elapsed_seconds: float, async_catchup: bool) -> void:
 		"elapsed_minutes": elapsed_minutes, "simulated_minutes": simulated,
 		"remaining_minutes": simulated, "completed_minutes": 0, "done": false,
 		"capped": elapsed_seconds / 60.0 > float(OFFLINE_CAP_MINUTES),
-		"npc_spent": 0, "npc_packs": 0, "npc_fights": 0, "npc_levels": 0,
+		"npc_spent": 0, "npc_packs": 0, "npc_fights": 0, "npc_team_fights":0, "npc_combat_by_mode":{}, "npc_levels": 0,
 		"player_market_sales": 0, "player_market_wins": 0, "player_market_returns": 0, "player_market_events": [], "player_gold_delta": 0,
 	}
 	if not async_catchup:
-		advance_minutes(simulated, false)
-		offline_summary["remaining_minutes"] = 0
-		offline_summary["completed_minutes"] = simulated
-		_finish_offline()
+		advance_minutes(simulated,false)
+		var actual:=clampi(floori(time_min-_offline_started_at+0.000001),0,simulated)
+		offline_summary["completed_minutes"]=actual;offline_summary["remaining_minutes"]=simulated-actual
+		if actual==simulated and _activity_clock_error.is_empty():_finish_offline()
+		else:offline_summary["error"]="Не удалось подтвердить дальнейшую офлайн-симуляцию. Предыдущее сохранение защищено."
 
 func _process_offline() -> void:
 	# 1–3 minutes per frame, up to 22 ms before yielding to the UI.
+	if not _activity_clock_error.is_empty() or offline_summary.has("error"):return
 	var start := Time.get_ticks_usec()
 	var remaining := int(offline_summary.get("remaining_minutes", 0))
 	var count := 0
 	while remaining > 0 and count < 3:
-		advance_minutes(1, false)
-		remaining -= 1
-		count += 1
+		var old_time:=time_min
+		advance_minutes(1,false)
+		if not _activity_clock_error.is_empty() or time_min<old_time+0.999999:
+			offline_summary["error"]="Не удалось подтвердить дальнейшую офлайн-симуляцию. Предыдущее сохранение защищено."
+			changed.emit();break
+		remaining-=1;count+=1
 		if Time.get_ticks_usec() - start > 22000:
 			break
 	offline_summary["remaining_minutes"] = remaining
 	offline_summary["completed_minutes"] = int(offline_summary.get("simulated_minutes", 0)) - remaining
 	_offline_refresh += count
-	if remaining <= 0:
+	if remaining<=0 and not offline_summary.has("error"):
 		_finish_offline()
 	elif _offline_refresh >= 10:
 		_offline_refresh = 0
@@ -2055,6 +2656,13 @@ func _finish_offline() -> void:
 	offline_summary["npc_spent"] = int(after["donated"]) - int(_offline_before.get("donated", 0))
 	offline_summary["npc_packs"] = int(after["packs"]) - int(_offline_before.get("packs", 0))
 	offline_summary["npc_fights"] = int(after["fights"]) - int(_offline_before.get("fights", 0))
+	var by_mode:Dictionary={};var team_count:int=0
+	for kind in after.get("combat_by_mode",{}):
+		var count:int=int(after["combat_by_mode"][kind])-int(_offline_before.get("combat_by_mode",{}).get(kind,0))
+		if count<=0:continue
+		by_mode[kind]=count
+		if str(kind) in ["team_arena_2v2","team_arena_5v5","party_dungeon","guild_raid","guild_war","guild_mass_war"]:team_count+=count
+	offline_summary["npc_combat_by_mode"]=by_mode;offline_summary["npc_team_fights"]=team_count
 	offline_summary["npc_levels"] = int(after["levels"]) - int(_offline_before.get("levels", 0))
 	# Offline characters never receive fabricated combat rewards. Real pending
 	# auction orders can, however, settle legitimately while the human is away.
@@ -2078,6 +2686,7 @@ func _finish_offline() -> void:
 		offline_summary["player_market_events"] = actual_events
 	offline_summary["done"] = true
 	offline_catchup_active = false
+	if activity_physiology_enabled(): ActivityScheduler.transition_presence(self,"player",true)
 	_last_tick_ms = Time.get_ticks_msec()
 	add_event("Сервер", "Пока вас не было (%d мин): NPC открыли %d паков, потратили %d виртуальных ₽ и набрали %d уровней.%s" % [
 		int(offline_summary["simulated_minutes"]), int(offline_summary["npc_packs"]), int(offline_summary["npc_spent"]),
@@ -2085,7 +2694,11 @@ func _finish_offline() -> void:
 	])
 	if not offline_summary.get("player_market_events", []).is_empty():
 		add_event("Аукцион", "Пока вас не было: продано %d ваших лотов, получено %d покупок, возвращено %d лотов." % [int(offline_summary["player_market_sales"]), int(offline_summary["player_market_wins"]), int(offline_summary["player_market_returns"])], {"important": true, "actor_id": str(player.get("id", "player")), "context": "offline_market"})
-	save_game()
+	if save_enabled:
+		offline_summary["saved"]=save_game()
+		if not bool(offline_summary["saved"]) and activity_scheduler_enabled():
+			_activity_unsaved={"generation":_save_generation+1,"presentations":[]}
+			notice.emit("Офлайн-симуляция завершена в памяти, но результат ожидает сохранения.")
 	changed.emit()
 	if not manual_pending.is_empty():
 		manual_updated.emit(manual_state())
@@ -2119,6 +2732,7 @@ func reset_game(confirmation: String = "") -> void:
 		if error != OK:
 			notice.emit("Не удалось удалить сохранение.")
 			return
+	_activity_unsaved.clear();_sleep_fast_forward=false;_activity_clock_error=""
 	player = {}
 	npcs.clear()
 	_actor_index.clear()
@@ -2133,6 +2747,7 @@ func reset_game(confirmation: String = "") -> void:
 	season_state.clear()
 	auction_state.clear()
 	team_arena_data.clear()
+	activity_data.clear()
 	save_load_error = ""
 	events.clear()
 	chat.clear()

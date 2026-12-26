@@ -7,6 +7,9 @@ const Relations=preload("res://scripts/world_relations.gd")
 const Party=preload("res://scripts/parties.gd")
 const World=preload("res://scripts/world.gd")
 const Guild=preload("res://scripts/guilds.gd")
+const Scheduler=preload("res://scripts/activity_scheduler.gd")
+const Locks=preload("res://scripts/group_activity_lock.gd")
+const Worker=preload("res://scripts/activity_combat_worker.gd")
 const VERSION=1
 const MODES=[2,5]
 const ENERGY=10
@@ -66,10 +69,15 @@ static func _same_roster(a:Array,b:Array)->bool:
 static func _full(t:Dictionary)->bool:return bool(t.get("active",false)) and t.get("members",[]).size()==int(t.get("size",0))
 static func _leader(t:Dictionary,a:Dictionary)->bool:return not t.is_empty() and str(t["captain_id"])==_actor_id(a)
 static func _locked(t:Dictionary)->bool:return not str(t.get("pending_match","")).is_empty()
+static func _timed(game)->bool:
+	return game.has_method("activity_scheduler_enabled") and bool(game.activity_scheduler_enabled())
 static func _busy(game,id:String)->bool:
+	if game.has_method("activity_busy") and bool(game.activity_busy(id)):return true
 	return game.has_method("actor_in_manual_battle") and bool(game.actor_in_manual_battle(id))
-static func _online(game,a:Dictionary)->bool:
-	if not _canonical(game,a) or _busy(game,_actor_id(a)):return false
+static func _online(game,a:Dictionary,jid:String="")->bool:
+	if not _canonical(game,a):return false
+	if Locks.participant_authorized(game,_actor_id(a),jid):return true
+	if _busy(game,_actor_id(a)):return false
 	if _actor_id(a)=="player":return not bool(game.offline_catchup_active) and not bool(game.player_resting) and game.manual_pending.is_empty()
 	return bool(a.get("online",false)) and float(a.get("break_until",0))<=_now(game)
 static func _ready_reason(game,data:Dictionary,a:Dictionary)->String:
@@ -174,7 +182,7 @@ static func _schedule_now(game,t:Dictionary)->bool:
 	return _approved(t["schedule"],t["members"]) and posmod(floori(_calendar(game)/30.0),336) in t["schedule"].get("slots",[])
 static func _invalidate(t:Dictionary)->void:
 	t["revision"]=int(t["revision"])+1
-	t["schedule"]={};t["defense"]={};t["session"]={}
+	t["schedule"]={};t["defense"]={};t["session"]={};t["rsvp"]={}
 
 # Genuine recruitment: interpersonal trust, actual history, gear strength,
 # schedule intersection and role coverage; VIP is never a recruitment input.
@@ -224,13 +232,13 @@ static func _score(game,data:Dictionary,t:Dictionary,a:Dictionary,prepared:Dicti
 	var value:float=0.24+0.25*fit+0.19*merit+0.16*reliability+0.20*trust+0.08*leader_trust+(0.055 if not duplicate_role else 0.0)+(0.075 if overlap else 0.0)-0.25*grievance
 	var threshold:float=(0.60 if int(t["size"])==2 else 0.64)+clampf(float(int(t["rating"])-1050)/1200.0,0.0,0.24)
 	return {"score":value,"threshold":threshold,"merit":merit,"reliability":reliability,"friendship":trust,"power_ratio":strength,"overlap":overlap,"loot_grievance":grievance}
-static func _recruit_reason(game,data:Dictionary,t:Dictionary,a:Dictionary,score:Dictionary={}) ->String:
+static func _recruit_reason(game,data:Dictionary,t:Dictionary,a:Dictionary,score:Dictionary={},jid:String="") ->String:
 	var size:int=int(t["size"]);var id=_actor_id(a)
 	if not _canonical(game,a) or id in t["members"]:return "Участник не найден или уже в составе."
-	if _full(t) or _locked(t):return "Состав заполнен или заблокирован боем."
+	if _full(t) or _locked(t) or Locks.occupied(game,Locks.team_key(str(t.get("id",""))),jid):return "Состав заполнен или заблокирован боем."
 	if not _team_of(data,size,id).is_empty():return "Герой уже в другой пачке этого формата."
 	if float(data["cooldowns"][_mode(size)].get(id,0))>_now(game):return "Период отдыха после ухода из команды."
-	if not _online(game,a):return "Герой не в сети или занят."
+	if not _online(game,a,jid):return "Герой не в сети или занят."
 	var s=score if not score.is_empty() else _score(game,data,t,a)
 	if size==5 and not bool(s["overlap"]):return "Участники не имеют общего игрового окна."
 	if float(s.get("loot_grievance",0))>=.60:return "Не улажены повторяющиеся реальные споры о добыче между участниками."
@@ -238,15 +246,17 @@ static func _recruit_reason(game,data:Dictionary,t:Dictionary,a:Dictionary,score
 	if int(t["rating"])>=1250 and float(s["power_ratio"])<0.42 and (float(s["merit"])<0.7 or float(s["friendship"])<0.45):
 		return "Для сильной пачки нужны доказанные результаты и подходящая сила."
 	return ""
-static func _free_reason(game,data:Dictionary,a:Dictionary,size:int)->String:
-	if not _canonical(game,a) or not _online(game,a):return "Герой не в сети или занят."
+static func _free_reason(game,data:Dictionary,a:Dictionary,size:int,jid:String="")->String:
+	if not _canonical(game,a) or not _online(game,a,jid):return "Герой не в сети или занят."
 	if not _team_of(data,size,_actor_id(a)).is_empty():return "Вы уже в команде этого формата."
 	if float(data["cooldowns"][_mode(size)].get(_actor_id(a),0))>_now(game):return "Действует период отдыха после ухода."
 	return ""
 
-static func create(game,actor:Dictionary,size:int,name:String)->Dictionary:
+static func create(game,actor:Dictionary,size:int,name:String,jid:String="")->Dictionary:
+	if jid.is_empty() and Locks.enabled(game):return Locks.request(game,actor,"team_create",{"size":size,"name":name})
+	if not jid.is_empty() and not Locks.authorized_action(game,_actor_id(actor),jid,"team_create",{"size":size,"name":name}):return _bad("Действие команды не подтверждено.")
 	if not size in MODES:return _bad("Доступно только 2×2 и 5×5.")
-	var d=ensure_data(game);var reason=_free_reason(game,d,actor,size)
+	var d=ensure_data(game);var reason=_free_reason(game,d,actor,size,jid)
 	if not reason.is_empty():return _bad(reason)
 	var book=_teams(d,size)
 	if book.size()>=MAX_RECORDS:return _bad("Архив команд заполнен.")
@@ -259,7 +269,7 @@ static func create(game,actor:Dictionary,size:int,name:String)->Dictionary:
 	d["team_seq"]=int(d["team_seq"])+1
 	var id="arena_%d_%d" % [size,d["team_seq"]];var aid=_actor_id(actor);var now=_now(game)
 	var team={"id":id,"name":clean,"size":size,"captain_id":aid,"members":[aid],"active":true,"created_at":now,"revision":0,
-		"rating":1000,"wins":0,"losses":0,"matches":0,"history":[],"log":[],"applications":[],"schedule":{},"defense":{},
+		"rating":1000,"wins":0,"losses":0,"matches":0,"history":[],"log":[],"applications":[],"schedule":{},"defense":{},"rsvp":{},
 		"pending_match":"","next_match_at":now,"cohesion":0.0,"conflict":0.0,"missed_sessions":0,"loss_streak":0,"last_conflict_at":-10000.0,
 		"last_departure_at":-10000.0,"last_departure_day":-1,"last_match_at":-1.0,"session":{},"member_stats":{aid:_stats_for(now)}}
 	book[id]=team;_member_map(d,size)[aid]=id;_record(d,size,aid)
@@ -277,39 +287,48 @@ static func _add(game,d:Dictionary,t:Dictionary,a:Dictionary)->Dictionary:
 	_clear_requests(d,size,id);_invalidate(t)
 	_log(game,t,"%s принят в «%s»." % [_nick(a),t["name"]])
 	return _ok({"team_id":t["id"],"member_id":id})
-static func recruit(game,actor:Dictionary,size:int,target_id:String)->Dictionary:
+static func recruit(game,actor:Dictionary,size:int,target_id:String,jid:String="")->Dictionary:
+	if jid.is_empty() and Locks.enabled(game):return Locks.request(game,actor,"team_recruit",{"size":size,"target_id":target_id})
+	if not jid.is_empty() and not Locks.authorized_action(game,_actor_id(actor),jid,"team_recruit",{"size":size,"target_id":target_id}):return _bad("Действие команды не подтверждено.")
 	if not size in MODES:return _bad("Неверный формат.")
 	var d=ensure_data(game);var t=_team_of(d,size,_actor_id(actor))
-	if not _leader(t,actor) or not _online(game,actor):return _bad("Набором занимается капитан.")
+	if not t.is_empty() and Locks.occupied(game,Locks.team_key(str(t["id"])),jid):return _bad("Другая операция команды ещё выполняется.")
+	if not _leader(t,actor) or not _online(game,actor,jid):return _bad("Набором занимается капитан.")
 	if target_id=="player":return _bad("Игрок сам подтверждает заявку на вступление.")
 	var target:Dictionary=game.get_actor(target_id)
-	var reason=_recruit_reason(game,d,t,target)
+	var reason=_recruit_reason(game,d,t,target,{},jid)
 	if not reason.is_empty():return _bad(reason)
 	return _add(game,d,t,target)
-static func apply(game,actor:Dictionary,size:int,target_team_id:String)->Dictionary:
+static func apply(game,actor:Dictionary,size:int,target_team_id:String,jid:String="")->Dictionary:
+	if jid.is_empty() and Locks.enabled(game):return Locks.request(game,actor,"team_apply",{"size":size,"target_team_id":target_team_id})
+	if not jid.is_empty() and not Locks.authorized_action(game,_actor_id(actor),jid,"team_apply",{"size":size,"target_team_id":target_team_id}):return _bad("Действие команды не подтверждено.")
 	if not size in MODES:return _bad("Неверный формат.")
-	var d=ensure_data(game);var free=_free_reason(game,d,actor,size)
+	var d=ensure_data(game);var free=_free_reason(game,d,actor,size,jid)
 	if not free.is_empty():return _bad(free)
 	var t=_team(d,size,target_team_id)
+	if not t.is_empty() and Locks.occupied(game,Locks.team_key(str(t["id"])),jid):return _bad("Другая операция команды ещё выполняется.")
 	if t.is_empty():return _bad("Команда не найдена.")
-	var reason=_recruit_reason(game,d,t,actor)
+	var reason=_recruit_reason(game,d,t,actor,{},jid)
 	if not reason.is_empty():return _bad(reason)
 	var captain:Dictionary=game.get_actor(str(t["captain_id"]))
-	if _actor_id(captain)!="player" and _online(game,captain):return _add(game,d,t,actor)
+	if not Locks.enabled(game) and jid.is_empty() and _actor_id(captain)!="player" and _online(game,captain):return _add(game,d,t,actor)
 	for request in t["applications"]:
 		if str(request.get("actor_id",""))==_actor_id(actor):return _bad("Заявка уже отправлена.")
 	if t["applications"].size()>=20:return _bad("Очередь заявок заполнена.")
 	t["applications"].append({"actor_id":_actor_id(actor),"nick":_nick(actor),"time":_now(game)})
 	return _ok({"team_id":t["id"],"pending":true})
-static func decide_application(game,actor:Dictionary,size:int,target_id:String,accept:bool)->Dictionary:
+static func decide_application(game,actor:Dictionary,size:int,target_id:String,accept:bool,jid:String="")->Dictionary:
+	if jid.is_empty() and Locks.enabled(game):return Locks.request(game,actor,"team_decide_application",{"size":size,"target_id":target_id,"accept":accept})
+	if not jid.is_empty() and not Locks.authorized_action(game,_actor_id(actor),jid,"team_decide_application",{"size":size,"target_id":target_id,"accept":accept}):return _bad("Действие команды не подтверждено.")
 	if not size in MODES:return _bad("Неверный формат.")
 	var d=ensure_data(game);var t=_team_of(d,size,_actor_id(actor))
-	if not _leader(t,actor) or not _online(game,actor) or _locked(t):return _bad("Решение доступно капитану вне боя.")
+	if not t.is_empty() and Locks.occupied(game,Locks.team_key(str(t["id"])),jid):return _bad("Другая операция команды ещё выполняется.")
+	if not _leader(t,actor) or not _online(game,actor,jid) or _locked(t):return _bad("Решение доступно капитану вне боя.")
 	for i in range(t["applications"].size()):
 		if str(t["applications"][i].get("actor_id",""))!=target_id:continue
 		if not accept:t["applications"].remove_at(i);return _ok()
 		var a:Dictionary=game.get_actor(target_id)
-		var reason=_recruit_reason(game,d,t,a)
+		var reason=_recruit_reason(game,d,t,a,{},jid)
 		if not reason.is_empty():return _bad(reason)
 		return _add(game,d,t,a)
 	return _bad("Заявка не найдена.")
@@ -331,37 +350,50 @@ static func _depart(game,d:Dictionary,t:Dictionary,id:String,voluntary:bool)->Di
 	if t["members"].is_empty():_archive(game,d,t)
 	elif str(t["captain_id"])==id:t["captain_id"]=t["members"][0]
 	return _ok({"team_id":t["id"]})
-static func leave(game,actor:Dictionary,size:int)->Dictionary:
+static func leave(game,actor:Dictionary,size:int,jid:String="")->Dictionary:
+	if jid.is_empty() and Locks.enabled(game):return Locks.request(game,actor,"team_leave",{"size":size})
+	if not jid.is_empty() and not Locks.authorized_action(game,_actor_id(actor),jid,"team_leave",{"size":size}):return _bad("Действие команды не подтверждено.")
 	if not size in MODES:return _bad("Неверный формат.")
 	var d=ensure_data(game);var t=_team_of(d,size,_actor_id(actor))
-	if t.is_empty() or not _online(game,actor):return _bad("Нет доступной команды.")
+	if not t.is_empty() and Locks.occupied(game,Locks.team_key(str(t["id"])),jid):return _bad("Другая операция команды ещё выполняется.")
+	if t.is_empty() or not _online(game,actor,jid):return _bad("Нет доступной команды.")
 	return _depart(game,d,t,_actor_id(actor),true)
-static func disband(game,actor:Dictionary,size:int)->Dictionary:
+static func disband(game,actor:Dictionary,size:int,jid:String="")->Dictionary:
+	if jid.is_empty() and Locks.enabled(game):return Locks.request(game,actor,"team_disband",{"size":size})
+	if not jid.is_empty() and not Locks.authorized_action(game,_actor_id(actor),jid,"team_disband",{"size":size}):return _bad("Действие команды не подтверждено.")
 	if not size in MODES:return _bad("Неверный формат.")
 	var d=ensure_data(game);var t=_team_of(d,size,_actor_id(actor))
-	if not _leader(t,actor) or not _online(game,actor) or _locked(t):return _bad("Закрыть команду может капитан вне боя.")
+	if not t.is_empty() and Locks.occupied(game,Locks.team_key(str(t["id"])),jid):return _bad("Другая операция команды ещё выполняется.")
+	if not _leader(t,actor) or not _online(game,actor,jid) or _locked(t):return _bad("Закрыть команду может капитан вне боя.")
 	_archive(game,d,t);return _ok()
 
-static func schedule(game,actor:Dictionary,size:int,start_hour:int,end_hour:int)->Dictionary:
+static func schedule(game,actor:Dictionary,size:int,start_hour:int,end_hour:int,jid:String="")->Dictionary:
+	if jid.is_empty() and Locks.enabled(game):return Locks.request(game,actor,"team_schedule",{"size":size,"start_hour":start_hour,"end_hour":end_hour})
+	if not jid.is_empty() and not Locks.authorized_action(game,_actor_id(actor),jid,"team_schedule",{"size":size,"start_hour":start_hour,"end_hour":end_hour}):return _bad("Действие команды не подтверждено.")
 	if not size in MODES or not _hour_ok(start_hour,end_hour):return _bad("Укажите окно 1–6 часов; часы от 0 до 23.")
 	var d=ensure_data(game);var t=_team_of(d,size,_actor_id(actor))
-	if t.is_empty() or _locked(t) or not _online(game,actor):return _bad("Согласование доступно участникам вне боя.")
+	if not t.is_empty() and Locks.occupied(game,Locks.team_key(str(t["id"])),jid):return _bad("Другая операция команды ещё выполняется.")
+	if t.is_empty() or _locked(t) or not _online(game,actor,jid):return _bad("Согласование доступно участникам вне боя.")
 	var old:Dictionary=t["schedule"]
 	var same=not old.is_empty() and int(old["start_hour"])==start_hour and int(old["end_hour"])==end_hour
 	if not same:
 		if not _leader(t,actor):return _bad("Капитан предлагает новое время; участники подтверждают его.")
 		var proposal=_window(_common(game,t["members"]),start_hour,end_hour)
 		if proposal.is_empty():return _bad("В этом интервале нет общего игрового окна.")
-		t["schedule"]=proposal;t["session"]={}
+		t["schedule"]=proposal;t["session"]={};t["rsvp"]={}
 		_log(game,t,"Предложено игровое окно %02d:00–%02d:00." % [start_hour,end_hour])
 	var p:Dictionary=t["schedule"]
 	if not _actor_id(actor) in p["approved_by"]:p["approved_by"].append(_actor_id(actor))
-	_approve_npcs(game,t,p)
+	if jid.is_empty() and not Locks.enabled(game):_approve_npcs(game,t,p)
+	else:p["approved"]=_same_roster(p["approved_by"],t["members"])
 	return _ok({"schedule":p.duplicate(true)})
-static func approve_defense(game,actor:Dictionary,size:int,member_ids:Array,formation:Array=[])->Dictionary:
+static func approve_defense(game,actor:Dictionary,size:int,member_ids:Array,formation:Array=[],jid:String="")->Dictionary:
+	if jid.is_empty() and Locks.enabled(game):return Locks.request(game,actor,"team_defense",{"size":size,"member_ids":member_ids,"formation":formation})
+	if not jid.is_empty() and not Locks.authorized_action(game,_actor_id(actor),jid,"team_defense",{"size":size,"member_ids":member_ids,"formation":formation}):return _bad("Действие команды не подтверждено.")
 	if not size in MODES:return _bad("Неверный формат.")
 	var d=ensure_data(game);var t=_team_of(d,size,_actor_id(actor))
-	if t.is_empty() or not _full(t) or _locked(t) or not _online(game,actor):return _bad("Нужен полный состав вне боя.")
+	if not t.is_empty() and Locks.occupied(game,Locks.team_key(str(t["id"])),jid):return _bad("Другая операция команды ещё выполняется.")
+	if t.is_empty() or not _full(t) or _locked(t) or not _online(game,actor,jid):return _bad("Нужен полный состав вне боя.")
 	if not _same_roster(member_ids,t["members"]):return _bad("Защита должна состоять ровно из текущих участников без повторов.")
 	var preferences:Array=formation.duplicate()
 	if preferences.is_empty():
@@ -377,7 +409,8 @@ static func approve_defense(game,actor:Dictionary,size:int,member_ids:Array,form
 		_log(game,t,"Предложена новая утверждаемая расстановка защиты.")
 	var p:Dictionary=t["defense"]
 	if not _actor_id(actor) in p["approved_by"]:p["approved_by"].append(_actor_id(actor))
-	_approve_npcs(game,t,p)
+	if jid.is_empty() and not Locks.enabled(game):_approve_npcs(game,t,p)
+	else:p["approved"]=_same_roster(p["approved_by"],t["members"])
 	return _ok({"defense":p.duplicate(true)})
 
 static func _pair_key(a:String,b:String)->String:return a+"|"+b if a<b else b+"|"+a
@@ -391,6 +424,7 @@ static func _pair_reason(game,d:Dictionary,size:int,a:Dictionary,b:Dictionary)->
 static func _attack_reason(game,d:Dictionary,t:Dictionary)->String:
 	if not _full(t):return "Соберите полный состав."
 	if _locked(t):return "Команда уже в бою."
+	if Locks.occupied(game,Locks.team_key(str(t["id"]))):return "Команда согласует состав или расписание."
 	if float(t["next_match_at"])>_now(game):return "Команда отдыхает."
 	if not _schedule_now(game,t):return "Ожидайте согласованного активного игрового окна."
 	var roster=_roster(game,t)
@@ -398,6 +432,7 @@ static func _attack_reason(game,d:Dictionary,t:Dictionary)->String:
 	for a in roster:
 		var reason=_ready_reason(game,d,a)
 		if not reason.is_empty():return _nick(a)+": "+reason
+		if game.energy_of(a)<ENERGY+_guild_reserved_energy(game,a)+reserved_energy(game,a,str(t["id"])):return _nick(a)+": Энергия сохранена для другой добровольной командной записи."
 		var member:Dictionary=t["member_stats"].get(_actor_id(a),{})
 		if _actor_id(a)!="player" and float(member.get("frustration",0))>=.25 and _now(game)-float(member.get("last_trust_event",-10000))<45.0:
 			var loot=_loot_evidence(game,t,_actor_id(a))
@@ -406,12 +441,19 @@ static func _attack_reason(game,d:Dictionary,t:Dictionary)->String:
 static func _target_reason(game,d:Dictionary,left:Dictionary,right:Dictionary,asynchronous:bool)->String:
 	if right.is_empty() or str(left["id"])==str(right["id"]) or int(left["size"])!=int(right["size"]):return "Неверная команда соперников."
 	if not _full(right) or _locked(right):return "Соперник не собран либо уже в бою."
+	if Locks.occupied(game,Locks.team_key(str(right["id"]))):return "Соперник согласует состав."
 	if float(right["next_match_at"])>_now(game):return "Соперник отдыхает после матча."
 	var reason=_pair_reason(game,d,int(left["size"]),left,right)
 	if not reason.is_empty():return reason
 	for id in right["members"]:
 		if id in left["members"] or not _canonical(game,game.get_actor(str(id))):return "Неверный или повторяющийся участник."
-		if _busy(game,str(id)):return "Соперник участвует в другом бою."
+		if asynchronous and _timed(game):
+			# A saved approved defense can be simulated while the real owner
+			# sleeps/rests. It cannot coexist with an actual active fight or
+			# another simultaneous passive defense.
+			if not Scheduler.can_passive_defend(game,str(id)):return "Защитник занят несовместимым боем или другой защитой."
+			if game.has_method("actor_in_manual_battle") and game.actor_in_manual_battle(str(id)) and not Scheduler.active_busy(game,str(id)):return "Соперник участвует в незавершённом ручном бою."
+		elif _busy(game,str(id)):return "Соперник участвует в другом бою."
 	if asynchronous:
 		if not _approved(right["defense"],right["members"]):return "Защита соперника не утверждена всеми участниками."
 		return ""
@@ -455,7 +497,7 @@ static func _initial_ids(units:Array,side:int)->Array:
 	for a in units:
 		if int(a.get("side",-1))==side:out.append(str(a.get("id","")))
 	return out
-static func _prepare(game,actor:Dictionary,size:int,target_id:String,asynchronous:bool,manual:bool)->Dictionary:
+static func _plan(game,actor:Dictionary,size:int,target_id:String,asynchronous:bool,manual:bool)->Dictionary:
 	if not size in MODES or not _canonical(game,actor):return _bad("Неверный формат или участник.")
 	var d=ensure_data(game);var left=_team_of(d,size,_actor_id(actor))
 	if left.is_empty():return _bad("Сначала соберите команду.")
@@ -464,8 +506,9 @@ static func _prepare(game,actor:Dictionary,size:int,target_id:String,asynchronou
 	if _actor_id(actor)!="player" and "player" in left["members"]:return _bad("Ожидается решение игрока.")
 	if manual and _actor_id(actor)!="player":return _bad("Ручной режим доступен только реальному игроку.")
 	var right=_find_target(game,d,left,asynchronous,_actor_id(actor)=="player") if target_id.is_empty() else _team(d,size,target_id)
+	if right.is_empty() and target_id.is_empty():return _bad("Нет доступных соперников: дождитесь готового состава или утверждённой защиты.")
 	reason=_target_reason(game,d,left,right,asynchronous)
-	if not reason.is_empty():return _bad("Нет доступного соперника. "+reason if target_id.is_empty() else reason)
+	if not reason.is_empty():return _bad(reason)
 	if not asynchronous and _actor_id(actor)!="player" and "player" in right["members"]:return _bad("Игрок должен сам согласовать активный матч.")
 	var left_line=_lineup(game,left);var right_line=_lineup(game,right)
 	if left_line.size()!=size or right_line.size()!=size:return _bad("Неполный реальный состав.")
@@ -474,10 +517,24 @@ static func _prepare(game,actor:Dictionary,size:int,target_id:String,asynchronou
 	if not asynchronous:charged.append_array(right_ids)
 	for id in charged:
 		if game.energy_of(game.get_actor(str(id)))<ENERGY:return _bad("Участник не готов по энергии.")
+	var nonce="team_arena:%d:%d" % [size,int(d["match_seq"])+1]
+	var ctx={"kind":kind(size),"size":size,"nonce":nonce,"left_team_id":left["id"],"right_team_id":right["id"],"left_ids":left_ids,"right_ids":right_ids,
+		"left_revision":left["revision"],"right_revision":right["revision"],"rating_before":[left["rating"],right["rating"]],"actor_id":_actor_id(actor),
+		"asynchronous":asynchronous,"charged_ids":charged,"started_at":_now(game),
+		"title":"Арена %d×%d · %s — %s" % [size,size,left["name"],right["name"]]}
+	return _ok({"context":ctx,"left":left_line,"right":right_line,"charged_ids":charged})
+
+static func _prepare(game,actor:Dictionary,size:int,target_id:String,asynchronous:bool,manual:bool)->Dictionary:
+	var plan=_plan(game,actor,size,target_id,asynchronous,manual)
+	if not plan["ok"]:return plan
+	var d=ensure_data(game);var ctx:Dictionary=plan["context"]
+	var left=_team(d,size,str(ctx["left_team_id"]));var right=_team(d,size,str(ctx["right_team_id"]))
+	var charged:Array=plan["charged_ids"]
 	var rng=_rng(d);var battle_rng=RandomNumberGenerator.new();battle_rng.seed=rng.randi()
-	var session=Combat.begin_battle(left_line,right_line,battle_rng,[_actor_id(actor)] if manual else [],_actor_id(actor)=="player")
+	var session=Combat.begin_battle(plan["left"],plan["right"],battle_rng,[_actor_id(actor)] if manual else [],_actor_id(actor)=="player")
 	if not bool(session.get("ok",false)):return _bad("Движок отклонил реальный состав.")
-	# Reserve charge atomically only after the actual engine accepted the lineup.
+	# Legacy immediate compatibility only; timed production uses Scheduler's
+	# atomic reserve, never this second charge or inline combat computation.
 	var before:Dictionary={}
 	for id in charged:
 		var a:Dictionary=game.get_actor(str(id))
@@ -490,20 +547,59 @@ static func _prepare(game,actor:Dictionary,size:int,target_id:String,asynchronou
 				if prior["had_time"]:old["energy_time"]=prior["energy_time"]
 				else:old.erase("energy_time")
 			return _bad("Не удалось зарезервировать энергию всех активных участников.")
-	_save_rng(d,rng)
-	d["match_seq"]=int(d["match_seq"])+1
-	var nonce="team_arena:%d:%d" % [size,d["match_seq"]]
-	var ctx={"kind":kind(size),"size":size,"nonce":nonce,"left_team_id":left["id"],"right_team_id":right["id"],"left_ids":left_ids,"right_ids":right_ids,
-		"left_revision":left["revision"],"right_revision":right["revision"],"rating_before":[left["rating"],right["rating"]],"actor_id":_actor_id(actor),
-		"asynchronous":asynchronous,"charged_ids":charged,"started_at":_now(game),"seed":battle_rng.seed,"initial_units":session["initial_units"].duplicate(true),
-		"title":"Арена %d×%d · %s — %s" % [size,size,left["name"],right["name"]]}
+	_save_rng(d,rng);d["match_seq"]=int(d["match_seq"])+1
+	ctx["seed"]=battle_rng.seed;ctx["initial_units"]=session["initial_units"].duplicate(true)
+	var nonce:String=ctx["nonce"]
 	left["pending_match"]=nonce;right["pending_match"]=nonce;d["pending"][nonce]=ctx.duplicate(true)
 	return _ok({"context":ctx,"session":session})
+
+static func prepare_scheduled(game,actor:Dictionary,size:int,target_id:String="",asynchronous:bool=false,manual:bool=false)->Dictionary:
+	# Read-only eligibility and exact real lineup. No energy, RNG, rating,
+	# receipt or own pending-lock is touched until the canonical scheduler
+	# accepts all actual participants together.
+	var plan=_plan(game,actor,size,target_id,asynchronous,manual)
+	if not plan["ok"]:return plan
+	var costs:Dictionary={}
+	for id in plan["charged_ids"]:costs[id]=ENERGY
+	plan["left"]=plan["left"].map(func(a):return Worker.project_actor(a));plan["right"]=plan["right"].map(func(a):return Worker.project_actor(a))
+	plan["costs"]=costs;plan["options"]={"controlled_ids":[_actor_id(actor)] if manual else [],"detailed":_actor_id(actor)=="player","rule":"normal","starting_hp":[],"passive_ids":plan["context"]["right_ids"].duplicate() if asynchronous else []}
+	return plan
+static func start_scheduled(game,actor:Dictionary,size:int,target_id:String="",asynchronous:bool=false,manual:bool=false)->Dictionary:
+	var plan=prepare_scheduled(game,actor,size,target_id,asynchronous,manual)
+	if not plan["ok"]:return plan
+	var ctx:Dictionary=plan["context"];var d=ensure_data(game)
+	var reserved=Scheduler.reserve_combat(game,kind(size),ctx,plan["left"],plan["right"],plan["costs"],plan["options"])
+	if not reserved["ok"]:return reserved
+	# Same synchronous start transaction as the canonical reservation. All
+	# mode-specific locks are published only after energy/busy is confirmed.
+	var left=_team(d,size,str(ctx["left_team_id"]));var right=_team(d,size,str(ctx["right_team_id"]))
+	if left.is_empty() or right.is_empty() or _locked(left) or _locked(right) or [left["rating"],right["rating"]]!=ctx["rating_before"] or int(left["revision"])!=int(ctx["left_revision"]) or int(right["revision"])!=int(ctx["right_revision"]):
+		Scheduler.rollback_start(game,str(reserved["job_id"]));return _bad("Состав изменился до начала боя.")
+	var nonce:String=ctx["nonce"];d["match_seq"]=int(d["match_seq"])+1
+	left["pending_match"]=nonce;right["pending_match"]=nonce
+	d["pending"][nonce]={"scheduled":true,"job_id":reserved["job_id"],"context":ctx.duplicate(true)}
+	reserved["scheduled"]=true;reserved["title"]=ctx["title"];return reserved
+static func rollback_scheduled_start(game,job_id:String)->bool:
+	# Only the same unpublished start transaction can be rolled back on a
+	# failed durable Game save. Scheduler restores energy/seed/occupation;
+	# the mode owns its nonce and two roster locks.
+	var j=Scheduler.job(game,job_id)
+	if j.is_empty() or j["status"]!="reserved" or str(j["kind"]) not in [kind(2),kind(5)] or bool(j.get("legacy",false)):return false
+	var ctx:Dictionary=j["context"];var size:int=int(ctx["size"]);var nonce:String=ctx["nonce"];var d=ensure_data(game)
+	var pending:Dictionary=d["pending"].get(nonce,{})
+	if not bool(pending.get("scheduled",false)) or pending.get("job_id")!=job_id or pending.get("context")!=ctx or int(nonce.get_slice(":",2))!=int(d["match_seq"]):return false
+	var left=_team(d,size,str(ctx["left_team_id"]));var right=_team(d,size,str(ctx["right_team_id"]))
+	if left.is_empty() or right.is_empty() or left["pending_match"]!=nonce or right["pending_match"]!=nonce:return false
+	if not Scheduler.rollback_start(game,job_id):return false
+	d["pending"].erase(nonce);d["match_seq"]=int(d["match_seq"])-1;left["pending_match"]="";right["pending_match"]=""
+	return true
 static func run_match(game,actor:Dictionary,size:int,target_id:String="",asynchronous:bool=false)->Dictionary:
+	if _timed(game):return start_scheduled(game,actor,size,target_id,asynchronous,false)
 	var prepared=_prepare(game,actor,size,target_id,asynchronous,false)
 	if not prepared["ok"]:return prepared
 	return _settle(game,prepared["context"],prepared["session"])
 static func begin_manual(game,actor:Dictionary,size:int,target_id:String="",asynchronous:bool=false)->Dictionary:
+	if _timed(game):return start_scheduled(game,actor,size,target_id,asynchronous,true)
 	return _prepare(game,actor,size,target_id,asynchronous,true)
 static func finish_manual(game,context:Dictionary,result:Dictionary)->Dictionary:
 	var pending:Dictionary=game.manual_pending
@@ -513,9 +609,9 @@ static func finish_manual(game,context:Dictionary,result:Dictionary)->Dictionary
 	if actual.is_empty() or actual!=result:return _bad("Результат не соответствует завершённому бою движка.")
 	return _settle(game,context,session)
 
-static func _reward(game,a:Dictionary,won:bool,nonce:String)->Dictionary:
+static func _reward(game,a:Dictionary,won:bool,nonce:String,reward_seed:int=-1)->Dictionary:
 	var level:int=int(a.get("level",1))
-	var rng=RandomNumberGenerator.new();rng.seed=hash(nonce+":"+_actor_id(a))
+	var rng=RandomNumberGenerator.new();rng.seed=hash(nonce+":"+_actor_id(a)) if reward_seed<0 else hash(str(reward_seed)+":"+_actor_id(a))
 	var reward:Dictionary=Economy.grant_rewards(a,(24+level*5) if won else (5+level),(18+level*3) if won else (4+level),{},rng)
 	if won and game.has_method("_new_activity_receipt"):
 		var bonus=Economy.grant_activity_crystals(a,_calendar(game),"arena",str(game._new_activity_receipt(a,"arena")))
@@ -535,16 +631,19 @@ static func _team_outcome(game,d:Dictionary,t:Dictionary,other:Dictionary,ctx:Di
 	while t["history"].size()>HISTORY_LIMIT:t["history"].pop_front()
 	t["last_match_at"]=_now(game);t["pending_match"]="";t["next_match_at"]=_now(game)+(3.0 if int(t["size"])==2 else 12.0)
 	if active and not forfeit and not t["session"].is_empty():t["session"]["played"]=true
+	if active and t.has("rsvp"):
+		for id in ids:
+			if _rsvp_covers(game,t,str(id),float(ctx["started_at"])):t["rsvp"].erase(id)
 	# A single loss never damages team confidence; repeated losses with a
 	# cooldown cause a specific tactical disagreement rather than random churn.
-	if not forfeit:
+	if active and not forfeit:
 		if won:t["cohesion"]=clampf(float(t["cohesion"])+.045,0,1);t["conflict"]=maxf(0,float(t["conflict"])-.04);t["loss_streak"]=0
 		else:
 			t["loss_streak"]=int(t["loss_streak"])+1
 			if int(t["loss_streak"])>=3 and _now(game)-float(t["last_conflict_at"])>=(60.0 if int(t["size"])==2 else 360.0):
 				t["last_conflict_at"]=_now(game);t["conflict"]=clampf(float(t["conflict"])+.14,0,1);t["cohesion"]=maxf(0,float(t["cohesion"])-.025)
 				_log(game,t,"После серии реальных поражений команда обсуждает тактику.")
-	else:
+	elif active:
 		if not won:t["loss_streak"]=int(t["loss_streak"])+1
 	for id in ids:
 		var career=_record(d,int(t["size"]),str(id));var member:Dictionary=t["member_stats"][id]
@@ -553,7 +652,7 @@ static func _team_outcome(game,d:Dictionary,t:Dictionary,other:Dictionary,ctx:Di
 			target["matches"]=int(target["matches"])+1;target[key]=int(target[key])+1
 			if active:target["attended"]=int(target["attended"])+1
 		if active:d["actor_next"][id]=_now(game)+(3.0 if int(t["size"])==2 else 12.0)
-		if not forfeit:
+		if active and not forfeit:
 			member["frustration"]=clampf(float(member["frustration"])+(.05 if not won and int(t["loss_streak"])>=3 else (-.06 if won else 0.0)),0,1)
 static func _record_shared_journey(game,ctx:Dictionary,result:Dictionary,won:bool)->void:
 	if bool(result.get("forfeit",false)):return
@@ -572,16 +671,37 @@ static func _record_shared_journey(game,ctx:Dictionary,result:Dictionary,won:boo
 		if new_journey_api:relation_module.record_party(game,actors,won if side==0 else not won,kind(int(ctx["size"])),receipt,starting_levels)
 		else:Relations.record_party(game,actors,won if side==0 else not won,kind(int(ctx["size"])),receipt)
 static func _settle(game,context:Dictionary,session:Dictionary)->Dictionary:
+	return _settle_result(game,context,Combat.battle_result(session))
+static func settle_scheduled(game,packet:Dictionary)->Dictionary:
+	# This entry is valid ONLY during the scheduler's exact canonical main
+	# settlement callback. Never reconstruct a session from client data.
+	var id=str(packet.get("job_id",""));var j=Scheduler.job(game,id)
+	if j.is_empty() or j["status"]!="settling" or j["context"]!=packet.get("context",{}) or j["digest"]!=Worker.digest(packet.get("result",{})) or j["reward_seed"]!=packet.get("reward_seed") or j["end_ms"]!=Scheduler.now_ms(game):return _bad("Нет подтверждённого завершения арены.")
+	var ctx:Dictionary=j["context"];var size:int=int(ctx.get("size",0))
+	if not size in MODES or str(j["kind"])!=kind(size) or j["real_ids"]!=ctx.get("left_ids",[])+ctx.get("right_ids",[]):return _bad("Состав резерва не совпадает с ареной.")
+	for aid in j["real_ids"]:
+		if int(j["costs"].get(aid,-1))!=(ENERGY if aid in ctx["charged_ids"] else 0):return _bad("Недопустимый резерв энергии арены.")
+	if j.has("passive_ids") and not bool(j.get("legacy",false)) and j["passive_ids"]!=(ctx["right_ids"] if bool(ctx["asynchronous"]) else []):return _bad("Неверный пассивный состав защиты.")
+	if bool(j.get("legacy",false)):
+		# Old manual journal charged energy and reserved its own nonce before
+		# migration. It uses exact existing initial_units and ordinary pending.
+		return _settle_result(game,ctx,packet["result"].duplicate(true),"",int(j["reward_seed"]))
+	return _settle_result(game,ctx,packet["result"].duplicate(true),id,int(j["reward_seed"]))
+static func _settle_result(game,context:Dictionary,result:Dictionary,job_id:String="",reward_seed:int=-1)->Dictionary:
 	var d=ensure_data(game);var nonce=str(context.get("nonce",""));var size=int(context.get("size",0))
-	if not size in MODES or nonce.is_empty() or d["pending"].get(nonce,{})!=context:return _bad("Матч уже учтён или отсутствует.")
-	var result=Combat.battle_result(session)
+	if not size in MODES or nonce.is_empty():return _bad("Матч уже учтён или отсутствует.")
+	var pending:Dictionary=d["pending"].get(nonce,{})
+	if job_id.is_empty():
+		if pending!=context:return _bad("Матч уже учтён или отсутствует.")
+	else:
+		if not bool(pending.get("scheduled",false)) or pending.get("job_id")!=job_id or pending.get("context")!=context:return _bad("Нет соответствующего канонического резерва арены.")
 	if not bool(result.get("ok",false)) or int(result.get("winner",-1)) not in [0,1]:return _bad("Бой движка ещё не завершён.")
 	var left=_team(d,size,str(context["left_team_id"]));var right=_team(d,size,str(context["right_team_id"]))
 	if left.is_empty() or right.is_empty() or left["pending_match"]!=nonce or right["pending_match"]!=nonce:return _bad("Блокировка команд нарушена.")
 	if int(left["revision"])!=int(context["left_revision"]) or int(right["revision"])!=int(context["right_revision"]):return _bad("Состав команды изменён.")
 	if [left["rating"],right["rating"]]!=context["rating_before"]:return _bad("Рейтинг изменён до завершения матча.")
 	if not _same_roster(left["members"],context["left_ids"]) or not _same_roster(right["members"],context["right_ids"]):return _bad("Состав матча не совпадает.")
-	if result["initial_units"]!=context["initial_units"] or _initial_ids(result["initial_units"],0)!=context["left_ids"] or _initial_ids(result["initial_units"],1)!=context["right_ids"]:return _bad("Исходные реальные бойцы не совпадают.")
+	if (job_id.is_empty() and result["initial_units"]!=context.get("initial_units",[])) or _initial_ids(result["initial_units"],0)!=context["left_ids"] or _initial_ids(result["initial_units"],1)!=context["right_ids"]:return _bad("Исходные реальные бойцы не совпадают.")
 	var both:Array=context["left_ids"]+context["right_ids"];var seen:Dictionary={}
 	if both.size()!=size*2 or result.get("contributions",{}).size()!=size*2:return _bad("Неполные показатели матча.")
 	for i in range(both.size()):
@@ -602,9 +722,10 @@ static func _settle(game,context:Dictionary,session:Dictionary)->Dictionary:
 	var rewards:Dictionary={}
 	for id in context["charged_ids"]:
 		var actor:Dictionary=game.get_actor(str(id))
-		rewards[id]=_reward(game,actor,(id in context["left_ids"])==won,nonce) if not forfeit else {"gold":0,"xp":0,"items":[]}
+		rewards[id]=_reward(game,actor,(id in context["left_ids"])==won,nonce,reward_seed) if not forfeit else {"gold":0,"xp":0,"items":[]}
 	_record_shared_journey(game,context,result,won)
 	result["kind"]=kind(size);result["title"]=context["title"];result["receipt"]=nonce
+	result["passive_ids"]=context["right_ids"].duplicate() if bool(context["asynchronous"]) else []
 	result["rating_delta"]=delta;result["opponent_rating_delta"]=-delta
 	result["rating_before"]=ar;result["rating_after"]=int(left["rating"])
 	result["team_arena"]={"size":size,"left_id":left["id"],"right_id":right["id"],"left_name":left["name"],"right_name":right["name"],"asynchronous":context["asynchronous"],
@@ -664,6 +785,126 @@ static func _calendar_rows(game,t:Dictionary,guild_rows:Array)->Array:
 		out.append(by_day[day])
 		if out.size()>=7:break
 	return out
+# RSVP is a voluntary promise to an actual contiguous approved window, not
+# a generated battle, forced login, reserve for every recurring week, or a
+# guaranteed result. The absolute calendar slot key survives save/reload.
+static func _window_key(t:Dictionary,start_slot:int,end_slot:int)->String:return "%s:window:%d:%d"%[t["id"],start_slot,end_slot]
+static func _rsvp_window_rows(game,t:Dictionary,actor_id:String,horizon:float)->Array:
+	var out:Array=[]
+	if not _full(t) or not _approved(t["schedule"],t["members"]) or not actor_id in t["members"]:return out
+	var calendar=_calendar(game);var now=_now(game);var current=floori(calendar/30.0)
+	var limit=ceili((calendar+clampf(horizon,0.0,1440.0))/30.0)
+	var slots:Array=t["schedule"]["slots"];var n:int=current-12
+	while n<=limit:
+		if not posmod(n,336) in slots:n+=1;continue
+		# Find entire contiguous actual approved interval, even if it started
+		# before now or wraps midnight/week. A proposal is at most six hours.
+		if posmod(n-1,336) in slots:n+=1;continue
+		var end_slot:int=n+1
+		while end_slot<n+12 and posmod(end_slot,336) in slots:end_slot+=1
+		var start_calendar:float=float(n*30);var end_calendar:float=float(end_slot*30)
+		if end_calendar>calendar and start_calendar<=calendar+clampf(horizon,0.0,1440.0):
+			var key=_window_key(t,n,end_slot);var selected:Dictionary=t.get("rsvp",{}).get(actor_id,{})
+			var already:bool=str(selected.get("window_key",""))==key
+			var row={"id":key,"window_key":key,"kind":kind(int(t["size"])),"team_id":t["id"],"size":t["size"],"title":"Совместное игровое окно · "+str(t["name"]),"time_min":now+maxf(0.0,start_calendar-calendar),"calendar_min":maxf(calendar,start_calendar),"window_start_min":now+start_calendar-calendar,"end_time_min":now+end_calendar-calendar,"end_calendar_min":end_calendar,"start_slot":n,"end_slot":end_slot,"energy_required":ENERGY,"state":"planned","optional":true,"reserved":already,"available":not _locked(t)}
+			out.append(row)
+		n=end_slot
+	return out
+static func attendance_windows(game,actor_id:String,horizon_minutes:float=180.0)->Array:
+	# Cheap read-only source for World actor decisions. Do not query all
+	# guild rosters or score the entire ladder just to inspect own events.
+	var data:Variant=game.get("team_arena_data")
+	if not data is Dictionary or data.is_empty():return []
+	var actor:Dictionary=game.get_actor(actor_id)
+	if not _canonical(game,actor):return []
+	var rows:Array=[]
+	for size in MODES:
+		var t=_team_of(data,size,actor_id)
+		if not t.is_empty():rows.append_array(_rsvp_window_rows(game,t,actor_id,horizon_minutes))
+	rows.sort_custom(func(a,b):
+		if float(a["time_min"])!=float(b["time_min"]):return float(a["time_min"])<float(b["time_min"])
+		return int(a["size"])<int(b["size"]))
+	return rows
+static func _rsvp_interval(game,entry:Dictionary)->Array:
+	return [_now(game)+float(int(entry["start_slot"])*30)-_calendar(game),_now(game)+float(int(entry["end_slot"])*30)-_calendar(game)]
+static func attendance_conflict(game,actor_id:String,start_min:float,end_min:float,except_team_id:String="")->bool:
+	var data:Variant=game.get("team_arena_data")
+	if not data is Dictionary or data.is_empty() or end_min<=start_min:return false
+	for size in MODES:
+		var t=_team_of(data,size,actor_id)
+		if t.is_empty() or str(t["id"])==except_team_id:continue
+		var entry:Dictionary=t.get("rsvp",{}).get(actor_id,{})
+		if entry.is_empty():continue
+		var span=_rsvp_interval(game,entry)
+		if float(span[1])<=_now(game):continue
+		if maxf(start_min,float(span[0]))<minf(end_min,float(span[1])):return true
+	return false
+static func set_attendance(game,actor:Dictionary,window_key:String,attend:bool,settling_job_id:String="")->Dictionary:
+	if settling_job_id.is_empty() and Locks.enabled(game):return Locks.request(game,actor,"team_attendance",{"window_key":window_key,"attend":attend})
+	if not _canonical(game,actor):return _bad("Герой не найден.")
+	var id=_actor_id(actor)
+	if not settling_job_id.is_empty():
+		var job=Scheduler.job(game,settling_job_id)
+		var context={"actor_id":id,"window_key":window_key,"attend":attend}
+		if job.get("status")!="settling" or job.get("kind")!="team_attendance" or job.get("real_ids")!=[id] or job.get("context")!=context:return _bad("Нет подтверждённого завершения отметки участия.")
+	elif not _online(game,actor):return _bad("Герой не в сети или занят; отметка добровольная.")
+	var d=ensure_data(game)
+	if not attend:
+		for size in MODES:
+			var t=_team_of(d,size,id)
+			if t.is_empty() or not t.has("rsvp"):continue
+			var old:Dictionary=t["rsvp"].get(id,{})
+			if old.get("window_key")==window_key:
+				_clear_rsvp_evidence(t,id)
+				t["rsvp"].erase(id);_log(game,t,"%s снял добровольную запись на матч без штрафа."%_nick(actor));return _ok({"message":"Запись снята без штрафа."})
+		return _bad("Активная запись не найдена.")
+	var chosen:Dictionary={}
+	for row in attendance_windows(game,id,1440.0):
+		if row["window_key"]==window_key:chosen=row;break
+	if chosen.is_empty() or not bool(chosen["available"]):return _bad("Это согласованное окно больше недоступно.")
+	var team=_team(d,int(chosen["size"]),str(chosen["team_id"]))
+	if chosen["reserved"]:return _ok({"message":"Участие уже записано.","window":chosen})
+	if attendance_conflict(game,id,float(chosen["window_start_min"]),float(chosen["end_time_min"]),str(team["id"])):return _bad("Пересекается с добровольной записью другой команды. Сначала снимите прежнюю запись.")
+	# Never double-reserve energy around an actual already-committed guild
+	# event. Optional available/cooldown rows are not obligations.
+	for row in _guild_calendar(game,actor):
+		if str(row.get("state",""))!="planned" or not bool(row.get("reserved",false)):continue
+		var at:float=float(row.get("time_min",-1e9))
+		if at>=float(chosen["window_start_min"])-15.0 and at<float(chosen["end_time_min"])+15.0:return _bad("Уже отмечено пересекающееся событие гильдии.")
+	# A single bounded genuine decision per actor/format, replacing an old plan
+	# explicitly, never manufacturing an NPC answer or online schedule.
+	if not team.has("rsvp"):team["rsvp"]={}
+	_clear_rsvp_evidence(team,id)
+	team["rsvp"][id]={"window_key":window_key,"start_slot":int(chosen["start_slot"]),"end_slot":int(chosen["end_slot"]),"reserved_at":_now(game)}
+	_log(game,team,"%s добровольно отметил участие в согласованном игровом окне."%_nick(actor))
+	chosen["reserved"]=true
+	return _ok({"message":"Добровольное участие записано.","window":chosen})
+static func reserved_energy(game,actor:Dictionary,except_team_id:String="")->int:
+	var data:Variant=game.get("team_arena_data")
+	if not data is Dictionary or data.is_empty() or not _canonical(game,actor):return 0
+	var id=_actor_id(actor);var held:int=0;var now=_now(game)
+	for size in MODES:
+		var t=_team_of(data,size,id)
+		if t.is_empty() or str(t["id"])==except_team_id:continue
+		var entry:Dictionary=t.get("rsvp",{}).get(id,{})
+		if entry.is_empty():continue
+		var span=_rsvp_interval(game,entry)
+		if float(span[1])>now and float(span[0])-now<=15.0:held+=ENERGY
+	return held
+static func _clear_rsvp_evidence(t:Dictionary,id:String)->void:
+	var session:Dictionary=t.get("session",{})
+	if session.has("possible_absences"):session["possible_absences"].erase(id)
+	if session.has("rsvp_evidence"):session["rsvp_evidence"].erase(id)
+static func _rsvp_covers(game,t:Dictionary,id:String,at:float) ->bool:
+	var entry:Dictionary=t.get("rsvp",{}).get(id,{})
+	if entry.is_empty():return false
+	var span=_rsvp_interval(game,entry)
+	return float(span[0])<=at and at<float(span[1])
+static func _prune_rsvp(game,t:Dictionary)->void:
+	if not t.has("rsvp"):return
+	for id in t["rsvp"].keys():
+		var entry:Dictionary=t["rsvp"][id];var span=_rsvp_interval(game,entry)
+		if not id in t["members"] or float(span[1])<=_now(game):t["rsvp"].erase(id)
 static func _member_row(game,d:Dictionary,size:int,t:Dictionary,a:Dictionary)->Dictionary:
 	var id=_actor_id(a);var reason=_ready_reason(game,d,a);var s:Dictionary=t.get("member_stats",{}).get(id,{})
 	return {"id":id,"nick":_nick(a),"class_id":str(a.get("class_id","")),"role":Party.role(a),"level":int(a.get("level",1)),"gear_score":Economy.gear_score(a),"power":Combat.power(a),
@@ -674,6 +915,10 @@ static func view(game,actor:Dictionary,size:int)->Dictionary:
 	var d=ensure_data(game);var t=_team_of(d,size,_actor_id(actor));var members:Array=[];var candidates:Array=[];var teams:Array=[]
 	var guild_rows=_guild_calendar(game,actor)
 	var reservations=_team_guild_reservations(game,t,_actor_id(actor),guild_rows)
+	var attendance=_rsvp_window_rows(game,t,_actor_id(actor),1440.0) if not t.is_empty() else []
+	for row in attendance:
+		row["available"]=bool(row["available"]) and _online(game,actor)
+		row["can_reserve"]=row["available"]
 	for a in _roster(game,t):members.append(_member_row(game,d,size,t,a))
 	if _leader(t,actor) and not _full(t) and not _locked(t):
 		var score_context=_score_context(game,t,{})
@@ -713,8 +958,8 @@ static func view(game,actor:Dictionary,size:int)->Dictionary:
 	if async_reason.is_empty() and not defenses:async_reason="Нет доступной утверждённой защиты."
 	var editable=not t.is_empty() and not _locked(t) and _online(game,actor)
 	var captain=editable and _leader(t,actor)
-	# Preview the same preference passed to Combat, not an independent guess
-	# about actual rows (which also depend on composition and stats).
+	# Preview the same real preference passed to Combat, not an independent
+	# guess about actual rows (which also depend on composition and stats).
 	var personal_formation=str(actor.get("combat_formation","auto"))
 	var effective_formation=personal_formation
 	var agreed_formation=not t.is_empty() and _approved(t["defense"],t["members"])
@@ -722,7 +967,7 @@ static func view(game,actor:Dictionary,size:int)->Dictionary:
 		for member in _lineup(game,t):
 			if _actor_id(member)==_actor_id(actor):effective_formation=str(member.get("combat_formation","auto"));break
 	return _ok({"size":size,"formation_preference":{"personal":personal_formation,"effective":effective_formation,"agreed":agreed_formation},"team":t.duplicate(true),"members":members,"candidates":candidates,"teams":teams,"rivals":teams.duplicate(true),"standings":standings,
-		"history":t.get("history",[]).duplicate(true),"schedule_suggestions":_suggestions(game,t.get("members",[]),reservations),"upcoming":_calendar_rows(game,t,reservations),"guild_upcoming":guild_rows,
+		"history":t.get("history",[]).duplicate(true),"attendance_windows":attendance,"schedule_suggestions":_suggestions(game,t.get("members",[]),reservations),"upcoming":_calendar_rows(game,t,reservations),"guild_upcoming":guild_rows,
 		"can_create":_free_reason(game,d,actor,size).is_empty(),"can_recruit":captain and not _full(t),"can_leave":editable,"can_disband":captain,"can_schedule":editable,
 		"can_approve_defense":editable and _full(t),"can_match":match_reason.is_empty(),"can_async":async_reason.is_empty(),"match_reason":match_reason,"async_reason":async_reason,
 		"cooldown_until":d["cooldowns"][_mode(size)].get(_actor_id(actor),0),"energy_cost":ENERGY})
@@ -760,8 +1005,28 @@ static func _sample(game,d:Dictionary,t:Dictionary,pool:Array,rng:RandomNumberGe
 		if float(score["score"])>high:best=a;high=float(score["score"])
 	return best
 static func _auto_propose(game,d:Dictionary,t:Dictionary)->void:
-	if not _full(t) or _locked(t):return
+	if not _full(t) or _locked(t) or Locks.occupied(game,Locks.team_key(str(t["id"]))):return
 	var captain:Dictionary=game.get_actor(str(t["captain_id"]))
+	if Locks.enabled(game):
+		var size:int=t["size"]
+		if _actor_id(captain)!="player" and _online(game,captain):
+			if t["schedule"].is_empty():
+				var suggested=_suggestions(game,t["members"],_team_guild_reservations(game,t))
+				if not suggested.is_empty():
+					schedule(game,captain,size,int(suggested[0]["start_hour"]),int(suggested[0]["end_hour"]));return
+			if t["defense"].is_empty():
+				approve_defense(game,captain,size,t["members"].duplicate(),[]);return
+		for id in t["members"]:
+			if str(id)=="player":continue
+			var a:Dictionary=game.get_actor(str(id))
+			if not _online(game,a):continue
+			var p:Dictionary=t["schedule"]
+			if not p.is_empty() and not id in p["approved_by"]:
+				schedule(game,a,size,int(p["start_hour"]),int(p["end_hour"]));return
+			p=t["defense"]
+			if not p.is_empty() and not id in p["approved_by"]:
+				approve_defense(game,a,size,p["member_ids"].duplicate(),p["formation"].duplicate());return
+		return
 	if _actor_id(captain)!="player" and _online(game,captain):
 		if t["schedule"].is_empty():
 			var suggested=_suggestions(game,t["members"],_team_guild_reservations(game,t))
@@ -780,14 +1045,16 @@ static func _auto_propose(game,d:Dictionary,t:Dictionary)->void:
 	_approve_npcs(game,t,t["schedule"]);_approve_npcs(game,t,t["defense"])
 static func _review_requests(game,d:Dictionary,t:Dictionary)->void:
 	var captain:Dictionary=game.get_actor(str(t["captain_id"]))
-	if _actor_id(captain)=="player" or not _online(game,captain) or _full(t) or _locked(t):return
+	if _actor_id(captain)=="player" or not _online(game,captain) or _full(t) or _locked(t) or Locks.occupied(game,Locks.team_key(str(t["id"]))):return
 	for i in range(t["applications"].size()-1,-1,-1):
 		var entry:Dictionary=t["applications"][i]
 		var a:Dictionary=game.get_actor(str(entry["actor_id"]))
 		if a.is_empty() or _now(game)-float(entry["time"])>2880 or not _team_of(d,int(t["size"]),str(entry["actor_id"])).is_empty():
 			t["applications"].remove_at(i);continue
 		if not _online(game,a):continue
-		if _recruit_reason(game,d,t,a).is_empty():_add(game,d,t,a);return
+		var accept=_recruit_reason(game,d,t,a).is_empty()
+		if Locks.enabled(game):decide_application(game,captain,int(t["size"]),_actor_id(a),accept);return
+		if accept:_add(game,d,t,a);return
 		t["applications"].remove_at(i)
 		_log(game,t,"Капитан отклонил заявку %s по текущим требованиям состава." % _nick(a))
 static func _average_trust(game,t:Dictionary,id:String)->float:
@@ -807,16 +1074,19 @@ static func _finish_window(game,d:Dictionary,t:Dictionary)->void:
 	var event:Dictionary=t.get("session",{})
 	if event.is_empty():return
 	if not bool(event.get("played",false)) and float(event.get("quorum_minutes",0))>=15.0:
-		t["missed_sessions"]=int(t["missed_sessions"])+1
-		var repeat=false
+		var repeat=false;var actual_miss=false
 		for id in event.get("possible_absences",{}):
 			if str(id)=="player" or event.get("seen",{}).has(id) or not id in t["members"]:continue
 			if int(event["possible_absences"][id])<3:continue
+			var actual:Dictionary=t.get("rsvp",{}).get(id,{})
+			if actual.is_empty() or event.get("rsvp_evidence",{}).get(id)!=actual.get("window_key"):continue
 			var member:Dictionary=t["member_stats"][id];var career=_record(d,int(t["size"]),str(id))
-			member["missed"]=int(member["missed"])+1;career["missed"]=int(career["missed"])+1
+			member["missed"]=int(member["missed"])+1;career["missed"]=int(career["missed"])+1;actual_miss=true
 			if int(member["missed"])>=3:
 				repeat=true;member["frustration"]=clampf(float(member["frustration"])+.07,0,1)
-		_log(game,t,"Не собрался состав на одном согласованном необязательном сеансе.")
+		if actual_miss:
+			t["missed_sessions"]=int(t["missed_sessions"])+1
+			_log(game,t,"Участник пропустил один добровольно отмеченный сеанс после сбора большинства.")
 		if repeat and _now(game)-float(t["last_conflict_at"])>=360.0:
 			t["conflict"]=clampf(float(t["conflict"])+.10,0,1);t["last_conflict_at"]=_now(game)
 			_log(game,t,"Повторяющиеся реальные пропуски вызвали обсуждение расписания.")
@@ -829,7 +1099,7 @@ static func _attendance(game,d:Dictionary,t:Dictionary)->void:
 	var e:Dictionary=t["session"]
 	if e.is_empty() or int(e.get("key",-1))!=key:
 		_finish_window(game,d,t)
-		t["session"]={"key":key,"quorum_minutes":0.0,"seen":{},"possible_absences":{},"played":false};e=t["session"]
+		t["session"]={"key":key,"quorum_minutes":0.0,"seen":{},"possible_absences":{},"rsvp_evidence":{},"played":false};e=t["session"]
 	if _locked(t):return
 	if "player" in t["members"] and not _online(game,game.player):return
 	var present:int=0
@@ -839,10 +1109,14 @@ static func _attendance(game,d:Dictionary,t:Dictionary)->void:
 	if present<int(t["size"])-1:return
 	e["quorum_minutes"]=float(e["quorum_minutes"])+TICK_MIN
 	for id in t["members"]:
-		if str(id)=="player" or e["seen"].has(id):continue
+		if str(id)=="player" or e["seen"].has(id) or not _rsvp_covers(game,t,str(id),_now(game)):continue
 		var a:Dictionary=game.get_actor(str(id))
 		if a.is_empty() or _busy(game,str(id)) or float(a.get("break_until",0))>_now(game):continue
 		if _availability(a)[posmod(floori(_calendar(game)/30.0),336)]>0:
+			if not e.has("rsvp_evidence"):e["rsvp_evidence"]={}
+			var actual_key:String=t["rsvp"][id]["window_key"]
+			if e["rsvp_evidence"].get(id)!=actual_key:
+				e["possible_absences"][id]=0;e["rsvp_evidence"][id]=actual_key
 			e["possible_absences"][id]=int(e["possible_absences"].get(id,0))+1
 
 # Reflect already-existing relationship facts, including guild loot conflicts.
@@ -890,19 +1164,23 @@ static func _relationship_willingness(game,t:Dictionary)->void:
 		# Preserve a high-water observation so several small real declines can
 		# accumulate into a later meaningful change.
 static func _rare_exit(game,d:Dictionary,t:Dictionary,rng:RandomNumberGenerator)->void:
-	if _locked(t) or t["members"].size()<2:return
+	if _locked(t) or t["members"].size()<2 or Locks.occupied(game,Locks.team_key(str(t["id"]))):return
 	if float(t["conflict"])<.65 or _day(game)==int(t["last_departure_day"]):return
 	t["last_departure_day"]=_day(game)
 	if _now(game)-float(t["last_departure_at"])<1440.0:return
 	for id in t["members"].duplicate():
 		if str(id)=="player":continue # human decides whether to leave
+		if Locks.enabled(game) and not _online(game,game.get_actor(str(id))):continue
 		var member:Dictionary=t["member_stats"][id]
 		if _now(game)-float(member["joined_at"])<4320.0:continue
 		var loot=_loot_evidence(game,t,str(id))
 		var loot_conflict:bool=int(loot["count"])>=3 and float(loot["grievance"])>=.60
 		var evidence=loot_conflict or int(member.get("trust_drops",0))>=2 or int(member.get("missed",0))>=3 or int(t["loss_streak"])>=5
 		if not evidence or float(member["frustration"])<.5 or (not loot_conflict and _average_trust(game,t,str(id))>=.35):continue
-		if rng.randf()<.12:_depart(game,d,t,str(id),false);return
+		if rng.randf()<.12:
+			if Locks.enabled(game):leave(game,game.get_actor(str(id)),int(t["size"]))
+			else:_depart(game,d,t,str(id),false)
+			return
 
 static func tick(game,_minutes:float)->void:
 	if game.player.is_empty():return
@@ -916,12 +1194,14 @@ static func tick(game,_minutes:float)->void:
 		for t in book.values():
 			if not bool(t["active"]):continue
 			active+=1
+			if Locks.occupied(game,Locks.team_key(str(t["id"]))):continue
 			_attendance(game,d,t)
+			_prune_rsvp(game,t)
 			_relationship_willingness(game,t)
 			_rare_exit(game,d,t,rng)
 			if not bool(t["active"]):continue
 			_review_requests(game,d,t)
-			if not _full(t) and not _locked(t) and str(t["captain_id"])!="player" and _online(game,game.get_actor(str(t["captain_id"]))):
+			if not _full(t) and not _locked(t) and not Locks.occupied(game,Locks.team_key(str(t["id"]))) and str(t["captain_id"])!="player" and _online(game,game.get_actor(str(t["captain_id"]))):
 				incomplete.append(t)
 			_auto_propose(game,d,t)
 		# Limit recruitment work and match rates. Teams persist across sessions;
@@ -932,7 +1212,10 @@ static func tick(game,_minutes:float)->void:
 				var team:Dictionary=incomplete[(cursor+i)%incomplete.size()]
 				var a=_sample(game,d,team,pool,rng,power_cache)
 				if not a.is_empty():
-					_add(game,d,team,a);pool.erase(a);_auto_propose(game,d,team)
+					if Locks.enabled(game):
+						var captain:Dictionary=game.get_actor(str(team["captain_id"]))
+						if recruit(game,captain,size,_actor_id(a)).get("ok",false):pool.erase(a)
+					else:_add(game,d,team,a);pool.erase(a);_auto_propose(game,d,team)
 			d["recruit_cursor"][_mode(size)]=cursor+3
 		# Create only from currently available, otherwise-uncommitted real NPCs.
 		# Preferring a recruitable partial team avoids endless empty captaincies.
@@ -947,6 +1230,8 @@ static func tick(game,_minutes:float)->void:
 				if recruit.is_empty():continue
 				var made=create(game,captain,size,("Дуэт " if size==2 else "Пачка ")+_nick(captain))
 				if not made["ok"]:continue
+				if bool(made.get("scheduled",false)):
+					pool.erase(captain);active+=1;continue
 				var team=_team(d,size,str(made["team_id"]));pool.erase(captain);pool.erase(recruit)
 				_add(game,d,team,recruit);active+=1
 				for j in range(2,size):
@@ -1024,12 +1309,66 @@ static func _validate_proposal(p:Variant,members:Array,defense:bool)->bool:
 			seen[n]=true;mask|=1<<(int(n)/48)
 		if mask!=int(p.get("days_mask",0)):return false
 	return true
-static func validate_loaded(value:Variant,actor_ids:Dictionary,manual:Dictionary)->bool:
+static func _pending_context_valid(d:Dictionary,ctx:Variant,nonce:String,locked:Dictionary,legacy:bool)->bool:
+	if not ctx is Dictionary or not ctx.get("size") is int or not ctx.get("nonce") is String or ctx["nonce"]!=nonce:return false
+	var size:int=int(ctx["size"]);var parts=nonce.split(":")
+	if not size in MODES or str(ctx.get("kind",""))!=kind(size) or parts.size()!=3 or parts[0]!="team_arena" or parts[1]!=str(size) or not parts[2].is_valid_int() or int(parts[2])<1 or int(parts[2])>int(d["match_seq"]):return false
+	var left=_team(d,size,str(ctx.get("left_team_id","")));var right=_team(d,size,str(ctx.get("right_team_id","")))
+	if left.is_empty() or right.is_empty() or left["id"]==right["id"] or locked.get(left["id"],"")!=nonce or locked.get(right["id"],"")!=nonce:return false
+	if not ctx.get("left_ids") is Array or not ctx.get("right_ids") is Array or not _same_roster(left["members"],ctx["left_ids"]) or not _same_roster(right["members"],ctx["right_ids"]):return false
+	if ctx["left_ids"].size()!=size or ctx["right_ids"].size()!=size or not ctx.get("actor_id") is String or not ctx["actor_id"] in ctx["left_ids"] or not ctx.get("asynchronous") is bool or not ctx.get("charged_ids") is Array:return false
+	for id in ctx["left_ids"]:
+		if id in ctx["right_ids"]:return false
+	var charged:Array=ctx["left_ids"].duplicate()
+	if not bool(ctx["asynchronous"]):charged.append_array(ctx["right_ids"])
+	if charged!=ctx["charged_ids"] or not ctx.get("left_revision") is int or not ctx.get("right_revision") is int or left["revision"]!=ctx["left_revision"] or right["revision"]!=ctx["right_revision"] or [left["rating"],right["rating"]]!=ctx.get("rating_before",[]):return false
+	if legacy:
+		if ctx["actor_id"]!="player" or not ctx.get("seed") is int or not ctx.get("initial_units") is Array or ctx["initial_units"].size()!=size*2:return false
+		for unit in ctx["initial_units"]:
+			if not unit is Dictionary or not unit.get("id") is String or not unit.get("side") is int:return false
+		if _initial_ids(ctx["initial_units"],0)!=ctx["left_ids"] or _initial_ids(ctx["initial_units"],1)!=ctx["right_ids"]:return false
+	return true
+static func _scheduler_matches_context(j:Variant,ctx:Dictionary,legacy:bool)->bool:
+	if not j is Dictionary or bool(j.get("legacy",false))!=legacy or j.get("kind")!=ctx["kind"] or j.get("context")!=ctx or j.get("real_ids")!=ctx["left_ids"]+ctx["right_ids"] or not j.get("costs") is Dictionary:return false
+	for id in j["real_ids"]:
+		if j["costs"].get(id)!=(ENERGY if id in ctx["charged_ids"] else 0):return false
+	if legacy and j.get("combat_seed")!=ctx["seed"]:return false
+	if j.has("passive_ids") and not legacy and j["passive_ids"]!=(ctx["right_ids"] if bool(ctx["asynchronous"]) else []):return false
+	return true
+# Old saves deliberately omit RSVP. New records must correspond to exact
+# approved contiguous calendar slots of the current immutable roster, never a
+# fabricated event or overlapping commitment in another format.
+static func _validate_rsvp(t:Dictionary,spans:Dictionary)->bool:
+	if not t.has("rsvp"):return true
+	var records:Variant=t["rsvp"]
+	if not records is Dictionary:return false
+	if records.is_empty():return true
+	if not _full(t) or not _approved(t["schedule"],t["members"]) or records.size()>t["members"].size():return false
+	var slots:Array=t["schedule"]["slots"]
+	for id in records:
+		if not id is String or not id in t["members"]:return false
+		var entry:Variant=records[id]
+		if not entry is Dictionary or not entry.get("window_key") is String or not entry.get("start_slot") is int or not entry.get("end_slot") is int or not _finite_number(entry.get("reserved_at")) or float(entry["reserved_at"])<0:return false
+		var start_slot:int=entry["start_slot"];var end_slot:int=entry["end_slot"]
+		if absi(start_slot)>1000000000000 or absi(end_slot)>1000000000000 or end_slot<=start_slot or end_slot-start_slot>12 or entry["window_key"]!=_window_key(t,start_slot,end_slot):return false
+		if posmod(start_slot-1,336) in slots or posmod(end_slot,336) in slots:return false
+		for n in range(start_slot,end_slot):
+			if not posmod(n,336) in slots:return false
+		if spans.has(id):
+			var prior:Array=spans[id]
+			if maxi(start_slot,int(prior[0]))<mini(end_slot,int(prior[1])):return false
+		spans[id]=[start_slot,end_slot]
+	return true
+static func validate_loaded(value:Variant,actor_ids:Dictionary,manual:Dictionary,activity_data:Dictionary={})->bool:
+	if not activity_data.get("jobs",{}) is Dictionary:return false
 	var manual_context:Dictionary=manual.get("context",{}) if manual.get("context",{}) is Dictionary else {}
 	var manual_kind=str(manual_context.get("kind",""))
 	var is_team_manual=manual_kind in [kind(2),kind(5)]
 	if not value is Dictionary:return false
-	if value.is_empty():return not is_team_manual
+	if value.is_empty():
+		for j in activity_data.get("jobs",{}).values():
+			if j.get("kind","") in [kind(2),kind(5)]:return false
+		return not is_team_manual
 	var d:Dictionary=value
 	if not d.get("version") is int or int(d["version"])!=VERSION:return false
 	for key in ["team_seq","match_seq","rng_seed","rng_state"]:
@@ -1040,7 +1379,7 @@ static func validate_loaded(value:Variant,actor_ids:Dictionary,manual:Dictionary
 	if not _finite_number(d.get("next_tick")) or float(d["next_tick"])<0:return false
 	for key in ["teams","membership","career","cooldowns","pairs","recruit_cursor"]:
 		if d[key].size()!=2 or not d[key].has("2") or not d[key].has("5"):return false
-	var team_ids:Dictionary={};var locked:Dictionary={}
+	var team_ids:Dictionary={};var locked:Dictionary={};var rsvp_spans:Dictionary={}
 	for size in MODES:
 		var key=_mode(size)
 		for field in ["teams","membership","career","cooldowns","pairs"]:
@@ -1080,7 +1419,12 @@ static func validate_loaded(value:Variant,actor_ids:Dictionary,manual:Dictionary
 						if not id in members or not window["seen"][id] is bool:return false
 					for id in window["possible_absences"]:
 						if not id in members or not window["possible_absences"][id] is int or int(window["possible_absences"][id])<0:return false
+					if window.has("rsvp_evidence"):
+						if not window["rsvp_evidence"] is Dictionary:return false
+						for id in window["rsvp_evidence"]:
+							if not id in members or not window["possible_absences"].has(id) or not window["rsvp_evidence"][id] is String:return false
 			elif not members.is_empty() or not team["member_stats"].is_empty() or not str(team.get("pending_match","")).is_empty():return false
+			if not _validate_rsvp(team,rsvp_spans):return false
 			var nonce=str(team.get("pending_match",""))
 			if not nonce.is_empty():locked[team_id]=nonce
 			var last_rating:int=1000 if int(team["matches"])<=HISTORY_LIMIT else -1
@@ -1125,22 +1469,36 @@ static func validate_loaded(value:Variant,actor_ids:Dictionary,manual:Dictionary
 			if not _finite_number(pair.get("time")) or not pair.get("day") is int or not pair.get("count") is int or int(pair["count"])<1 or int(pair["count"])>(4 if size==2 else 2):return false
 	for id in d["actor_next"]:
 		if not actor_ids.has(str(id)) or not _finite_number(d["actor_next"][id]):return false
-	if not is_team_manual:return d["pending"].is_empty() and locked.is_empty()
-	if not manual_context.get("size") is int or not manual_context.get("nonce") is String:return false
-	var nonce=str(manual_context["nonce"]);var size=int(manual_context["size"])
-	if nonce.is_empty() or not size in MODES or not nonce.begins_with("team_arena:%d:"%size) or not nonce.get_slice(":",2).is_valid_int() or int(nonce.get_slice(":",2))<=0 or int(nonce.get_slice(":",2))>int(d["match_seq"]) or kind(size)!=manual_kind or d["pending"].size()!=1 or locked.size()!=2 or d["pending"].get(nonce,{})!=manual_context:return false
-	var left=_team(d,size,str(manual_context.get("left_team_id","")));var right=_team(d,size,str(manual_context.get("right_team_id","")))
-	if left.is_empty() or right.is_empty() or left["id"]==right["id"] or locked.get(left["id"],"")!=nonce or locked.get(right["id"],"")!=nonce:return false
-	if not manual_context.get("left_ids") is Array or not manual_context.get("right_ids") is Array or not manual_context.get("initial_units") is Array:return false
-	if not _same_roster(left["members"],manual_context["left_ids"]) or not _same_roster(right["members"],manual_context["right_ids"]):return false
-	if manual_context.get("actor_id")!="player" or not "player" in manual_context["left_ids"] or not manual_context.get("asynchronous") is bool or not manual_context.get("charged_ids") is Array or not manual_context.get("seed") is int:return false
-	var charged_ids:Array=manual_context["left_ids"].duplicate()
-	if not bool(manual_context["asynchronous"]):charged_ids.append_array(manual_context["right_ids"])
-	if charged_ids!=manual_context["charged_ids"]:return false
-	if manual_context["initial_units"].size()!=size*2:return false
-	for unit in manual_context["initial_units"]:
-		if not unit is Dictionary or not unit.get("id") is String or not unit.get("side") is int:return false
-	if not manual_context.get("left_revision") is int or not manual_context.get("right_revision") is int or left["revision"]!=manual_context["left_revision"] or right["revision"]!=manual_context["right_revision"]:return false
-	if [left["rating"],right["rating"]]!=manual_context.get("rating_before",[]):return false
-	var session:Variant=manual.get("session",{})
-	return session is Dictionary and session.get("rng_seed")==manual_context["seed"] and session.get("left_size")==size and session.get("right_size")==size and session.get("initial_units",[])==manual_context["initial_units"] and _initial_ids(session["initial_units"],0)==manual_context["left_ids"] and _initial_ids(session["initial_units"],1)==manual_context["right_ids"]
+	# Each scheduled team battle owns two mode locks plus one canonical
+	# ActivityScheduler job, including concurrent offline defenses. Old v4
+	# immediate manual pending remains valid only against its exact journal
+	# (or against that exact journal adopted by a legacy scheduler job).
+	if locked.size()!=d["pending"].size()*2:return false
+	var scheduled_jobs:Dictionary=activity_data.get("jobs",{});var matched:Dictionary={};var legacy_manual_seen:bool=false
+	for nonce in d["pending"]:
+		var entry:Variant=d["pending"][nonce]
+		if not entry is Dictionary:return false
+		if bool(entry.get("scheduled",false)):
+			var ctx:Variant=entry.get("context");var jid:String=str(entry.get("job_id",""));var j:Variant=scheduled_jobs.get(jid)
+			if jid.is_empty() or matched.has(jid) or not _pending_context_valid(d,ctx,str(nonce),locked,false) or not _scheduler_matches_context(j,ctx,false):return false
+			matched[jid]=true
+		else:
+			if not _pending_context_valid(d,entry,str(nonce),locked,true):return false
+			var adopted:String=""
+			for jid in scheduled_jobs:
+				if _scheduler_matches_context(scheduled_jobs[jid],entry,true):
+					if not adopted.is_empty() or matched.has(jid):return false
+					adopted=str(jid)
+			if not adopted.is_empty():matched[adopted]=true;legacy_manual_seen=true
+			else:
+				if not is_team_manual or legacy_manual_seen or manual_context!=entry:return false
+				var session:Variant=manual.get("session",{})
+				if not session is Dictionary or session.get("rng_seed")!=entry["seed"] or session.get("left_size")!=entry["size"] or session.get("right_size")!=entry["size"] or session.get("initial_units",[])!=entry["initial_units"]:return false
+				legacy_manual_seen=true
+	for jid in scheduled_jobs:
+		var j:Variant=scheduled_jobs[jid]
+		if j is Dictionary and str(j.get("kind","")) in [kind(2),kind(5)] and not matched.has(jid):return false
+	if is_team_manual and not legacy_manual_seen:
+		var manual_job:String=str(manual.get("activity_job_id",""))
+		if manual_job.is_empty() or not matched.has(manual_job) or not bool(scheduled_jobs[manual_job].get("manual",false)):return false
+	return true

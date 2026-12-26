@@ -30,7 +30,7 @@ func _screen_hero() -> void:
 	if not str(p.get("active_title","")).is_empty():ui._text(hv,"Титул: "+str(p.get("active_title","")),17,ui.GOLD,true)
 	var controls=GridContainer.new();controls.columns=2;controls.add_theme_constant_override("h_separation",5);controls.add_theme_constant_override("v_separation",4);hv.add_child(controls)
 	ui._button(controls,"Инвентарь",func():ui._go("inventory"),0,34).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	ui._button(controls,"Лучшая экипировка",func():ui._action("quick_equip"),0,34).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	ui._timed_button("quick_equip",controls,"Лучшая экипировка",func():ui._action("quick_equip"),0,34).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	if ui.Economy!=null and ui.Economy.has_method("collection_catalog"):ui._button(controls,"Коллекции",func():ui._go("collection"),0,34,ui.TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	if ui._has_cosmetics():ui._button(controls,"Облик и ауры",func():ui._go("wardrobe"),0,34,ui.TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	ui._button(hv,"Статистика боёв",func():ui._show_actor_stats(str(p.get("id","player"))),0,34,ui.TEAL)
@@ -58,7 +58,7 @@ func _screen_hero() -> void:
 			if ui.Economy.has_method("gear_item_score"):ui._text(desc,"ГС "+ui._fmt(ui.Economy.gear_item_score(it)),14,ui.TEAL)
 			var tools=ui._v(row,2)
 			ui._upgrade_button(tools,it,true)
-			if ui.game.has_method("unequip"):ui._button(tools,"Снять",func():ui._action("unequip",[slot]),85,31)
+			if ui.game.has_method("unequip"):ui._timed_button("unequip",tools,"Снять",func():ui._action("unequip",[slot]),85,31)
 	ui._line(loadout)
 	ui._text(loadout,"Боевые характеристики",27,ui.GOLD)
 	var stat_grid=GridContainer.new();stat_grid.columns=3;stat_grid.add_theme_constant_override("h_separation",6);stat_grid.add_theme_constant_override("v_separation",5);loadout.add_child(stat_grid)
@@ -122,8 +122,18 @@ func _visual_tier_gallery(parent:Control,a:Dictionary)->Control:
 	var body=ui._v(box,7)
 	ui._text(body,"Семь обликов снаряжения · "+ui._class(a),24,ui.GOLD,true)
 	ui._text(body,"Текущий облик: %d/6 · %s. Меняется только от фактически надетых вещей и подтверждённых достижений; ниже — образцы, не экипировка." % [current,ui._visual_tier_name(current)],15,ui.MUTED,true)
+	var gallery_textures:Array=[]
+	var cell_width:int=100
+	for tier in range(7):
+		var tex:Texture2D=null
+		if ui._tier_art(a,tier)!=null:
+			var snapshot:Dictionary={"class_id":str(a.get("class_id","warrior")),"gear_visual_tier":tier}
+			tex=ui.Art.normalized_hero(snapshot,420,int(a.get("avatar",0)))
+			if tex!=null:cell_width=maxi(cell_width,ceili(float(tex.get_width())*150.0/420.0))
+		gallery_textures.append(tex)
 	var grid=GridContainer.new()
-	grid.columns=7
+	var available:float=maxf(ui.center_scroll.size.x,ui.get_viewport_rect().size.x-64.0)
+	grid.columns=7 if available>=7*(cell_width+22) else 4
 	grid.add_theme_constant_override("h_separation",6)
 	grid.add_theme_constant_override("v_separation",6)
 	body.add_child(grid)
@@ -136,9 +146,11 @@ func _visual_tier_gallery(parent:Control,a:Dictionary)->Control:
 		var content=ui._v(card,3)
 		var name_label=ui._text(content,"%d · %s" % [tier,ui._visual_tier_name(tier)],15,ui.GOLD if is_current else ui.IVORY,true)
 		name_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-		var tex=ui._tier_art(a,tier)
-		var preview=ui._texture(content,tex,100,150)
+		var tex:Texture2D=gallery_textures[tier]
+		var preview=ui._texture(content,tex,cell_width,ceili(float(tex.get_height())*150.0/420.0) if tex!=null else 150)
 		preview.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		preview.set_meta("visual_tier_preview",tier)
+		preview.set_meta("visual_nominal_height",150)
 		preview.tooltip_text=ui._visual_tier_name(tier)
 		if tex==null:
 			# An honest empty state: the slot is not promoted as a finished image.
@@ -160,7 +172,7 @@ func _screen_inventory() -> void:
 	filter.select(ui.inventory_filter+1)
 	filter.item_selected.connect(func(idx): ui.inventory_filter=idx-1;ui.inventory_page=0;ui.selected_item="";ui._render_center())
 	tools.add_child(filter)
-	ui._button(tools,"Лучшая экипировка",func():ui._action("quick_equip"),180,39)
+	ui._timed_button("quick_equip",tools,"Лучшая экипировка",func():ui._action("quick_equip"),180,39)
 	var search=LineEdit.new()
 	search.placeholder_text="Поиск предметов"
 	search.text=ui.inventory_query
@@ -169,7 +181,7 @@ func _screen_inventory() -> void:
 	search.text_submitted.connect(func(value):ui.inventory_query=value.strip_edges();ui.inventory_page=0;ui.selected_item="";ui._render_center())
 	tools.add_child(search)
 	ui._button(tools,"Найти",func():ui.inventory_query=search.text.strip_edges();ui.inventory_page=0;ui.selected_item="";ui._render_center(),84,39)
-	var bulk=ui._button(tools,"Продать редкость",func():_confirm_bulk_sale(ui.inventory_filter),146,39,ui.RED)
+	var bulk=ui._timed_button("sell_rarity",tools,"Продать редкость",func():_confirm_bulk_sale(ui.inventory_filter),146,39,ui.RED)
 	bulk.disabled=ui.inventory_filter<0
 	bulk.tooltip_text="Выберите редкость, чтобы продать только предметы этой редкости в сумке."
 	var loot: Array = p.get("inventory",[]).duplicate()
@@ -255,12 +267,12 @@ func _screen_inventory() -> void:
 	var title = ui._text(detail,str(found.get("name","Предмет")),21,ui._rarity_color(ui._rarity(found)),true)
 	var id = str(found.get("id",""))
 	var rejection=ui._equip_error(p,found)
-	var equip_button=ui._button(detail,"Надеть" if rejection.is_empty() else "Надеть нельзя",func():ui.selected_item="";ui._action("equip",[id]),0,43,ui.GREEN)
+	var equip_button=ui._timed_button("equip",detail,"Надеть" if rejection.is_empty() else "Надеть нельзя",func():ui.selected_item="";ui._action("equip",[id]),0,43,ui.GREEN)
 	equip_button.disabled=not rejection.is_empty()
 	if not rejection.is_empty():
 		equip_button.tooltip_text=rejection
 		ui._text(detail,rejection,16,ui.RED,true)
-	ui._button(detail,"Продать за %s" % ui._fmt(found.get("sell_price",0)),func():ui.selected_item="";ui._action("sell",[id]))
+	ui._timed_button("sell",detail,"Продать за %s" % ui._fmt(found.get("sell_price",0)),func():ui.selected_item="";ui._action("sell",[id]))
 	if ui.Economy != null:
 		ui._upgrade_button(detail,found,false)
 		if ui.Economy.has_method("upgrade_chance"):ui._text(detail,ui._upgrade_hint(found),15,ui.MUTED,true)
@@ -293,6 +305,7 @@ func _screen_inventory() -> void:
 
 func _confirm_bulk_sale(r:int)->void:
 	if r<0:return
+	if ui._timing_blocked("sell_rarity"):ui._show_notice("Герой занят другим действием.");return
 	var count=0
 	var total=0
 	for it in ui._actor().get("inventory",[]):
@@ -301,6 +314,7 @@ func _confirm_bulk_sale(r:int)->void:
 	var d=ConfirmationDialog.new()
 	d.title="Массовая продажа"
 	d.dialog_text="Продать %d предметов редкости «%s» за %s золота? Экипированные вещи не продаются." % [count,ui._rarity_name(r),ui._fmt(total)]
+	if ui._timing_enabled():d.dialog_text+="\nПродажа займёт %d игровых секунд; золото после завершения."%count
 	d.ok_button_text="Продать"
 	d.cancel_button_text="Отмена"
 	d.confirmed.connect(func():ui.selected_item="";ui._action("sell_rarity",[r]);d.queue_free())

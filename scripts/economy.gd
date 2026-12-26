@@ -191,17 +191,35 @@ static func _safe_add(value: int, delta: int, limit: int = MAX_BALANCE) -> int:
 	# Clamp operands before addition rather than detecting already-wrapped sums.
 	return mini(limit, clampi(value, 0, limit) + clampi(delta, 0, limit))
 
+# A canonical in-flight economic interaction owns its deducted input and
+# exact promised output headroom. Passive credits must not consume reserved
+# cap space; old saves and actors without a hold retain identical rules.
+static func _activity_reserved_capacity(p: Dictionary, key: String, pack_id: String = "") -> int:
+	var marker: Variant = p.get("activity_economy_hold",{})
+	if not marker is Dictionary: return 0
+	var reserve: Variant = marker.get("reserve",{})
+	var incoming: Variant = marker.get("incoming",{})
+	if not reserve is Dictionary or not incoming is Dictionary: return 0
+	if not pack_id.is_empty():
+		var a: Variant = reserve.get("keys",{})
+		var b: Variant = incoming.get("keys",{})
+		if not a is Dictionary or not b is Dictionary: return 0
+		return mini(MAX_KEYS,clampi(int(a.get(pack_id,0)),0,MAX_KEYS)+clampi(int(b.get(pack_id,0)),0,MAX_KEYS))
+	return mini(MAX_BALANCE,clampi(int(reserve.get(key,0)),0,MAX_BALANCE)+clampi(int(incoming.get(key,0)),0,MAX_BALANCE))
+
 static func _credit(p: Dictionary, key: String, delta: int) -> int:
 	var before: int = clampi(int(p.get(key, 0)), 0, MAX_BALANCE)
-	var after: int = _safe_add(before, delta)
-	p[key] = after
-	return after - before
+	var limit: int = MAX_BALANCE-_activity_reserved_capacity(p,key)
+	var added: int = mini(clampi(delta,0,MAX_BALANCE),maxi(0,limit-before))
+	p[key] = before+added
+	return added
 
 static func _credit_key(p: Dictionary, pack_id: String, delta: int) -> int:
 	var before: int = clampi(int(p["keys"].get(pack_id, 0)), 0, MAX_KEYS)
-	var after: int = _safe_add(before, delta, MAX_KEYS)
-	p["keys"][pack_id] = after
-	return after - before
+	var limit: int = MAX_KEYS-_activity_reserved_capacity(p,"keys",pack_id)
+	var added: int = mini(clampi(delta,0,MAX_KEYS),maxi(0,limit-before))
+	p["keys"][pack_id] = before+added
+	return added
 
 static func _assign_owned_id(p: Dictionary, item: Dictionary) -> void:
 	# Persist the serial with the actor. Resetting/reusing the RNG cannot create
@@ -386,10 +404,11 @@ static func _season_cosmetic_earned(actor: Dictionary, rank_limit: int, win_mini
 		var rank: int = int(result.get("rank",0))
 		if rank>0 and rank<=rank_limit and int(result.get("wins",0))>=win_minimum:
 			return true
-	# Backfill legitimate finalized results from saves made before cosmetics.
+	# Timed seasons explicitly record active wins; passive defense wins do not
+	# earn this cosmetic. Existing finalized legacy rows retain their proof.
 	for result in actor.get("season_history",[]):
 		var rank: int = int(result.get("rank",0))
-		if rank>0 and rank<=rank_limit and int(result.get("wins",0))>=win_minimum:
+		if rank>0 and rank<=rank_limit and int(result.get("active_arena_wins",result.get("wins",0)))>=win_minimum:
 			return true
 	return false
 
@@ -1424,6 +1443,34 @@ static func sell(p: Dictionary, item_id: String) -> Dictionary:
 	price = _credit(p, "gold", price)
 	return _success({"gold":price, "count":1, "items":[item]})
 
+static func sell_ids(p: Dictionary, item_ids: Array) -> Dictionary:
+	_ensure_actor(p)
+	if item_ids.is_empty(): return _success({"gold":0,"count":0,"items":[]})
+	var ids: Dictionary = {}
+	var sold_by_id: Dictionary = {}
+	var price: int = 0
+	var positions: Array[int] = []
+	for id in item_ids:
+		if not id is String or str(id).is_empty() or ids.has(id):return _failure("Повторяющийся предмет продажи.")
+		ids[id]=true
+	var inventory: Array = p["inventory"]
+	for i in inventory.size():
+		var item: Dictionary = inventory[i]
+		var id: String = str(item.get("id",""))
+		if not ids.has(id):continue
+		if sold_by_id.has(id):return _failure("Повторяющийся предмет продажи.")
+		var item_price: int = clampi(int(item.get("sell_price",0)),0,MAX_BALANCE)
+		if int(p["gold"])+price>MAX_BALANCE-item_price:return _failure("Достигнут лимит игрового кошелька.")
+		price+=item_price;sold_by_id[id]=item;positions.append(i)
+	if sold_by_id.size()!=ids.size():return _failure("Предмет продажи не принадлежит инвентарю.")
+	if int(p["gold"])+price>MAX_BALANCE-_activity_reserved_capacity(p,"gold"):return _failure("Достигнут лимит игрового кошелька.")
+	var sold: Array=[]
+	for id in item_ids:sold.append(sold_by_id[id])
+	positions.reverse()
+	for i in positions:inventory.remove_at(i)
+	price=_credit(p,"gold",price)
+	return _success({"gold":price,"count":sold.size(),"items":sold})
+
 static func sell_rarity(p: Dictionary, rarity: int) -> Dictionary:
 	_ensure_actor(p)
 	if rarity < 0 or rarity >= RARITY_NAMES.size():
@@ -1573,7 +1620,7 @@ static func credit_virtual_budget(p: Dictionary, period: int, allowance: int, ca
 	if period <= int(p.get("budget_period",-1)):
 		return _failure("Бюджет этого периода уже учтён.")
 	var current: int = int(p["budget"])
-	var room: int = maxi(0,cap-current)
+	var room: int = maxi(0,cap-current-_activity_reserved_capacity(p,"budget"))
 	var credited: int = mini(allowance,room)
 	if int(p["budget_income"]) > MAX_BALANCE-credited:
 		return _failure("Лимит истории виртуальных поступлений.")

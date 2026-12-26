@@ -1,0 +1,783 @@
+{
+  "schema": 1,
+  "archive_filename": "Rubezh-generated-heroes-2026-12-26.zip",
+  "archive_sha256": "f741fd200e881922f9778ab4c9b6d9cc492efff2b3958c0cb86efe1b63e6e998",
+  "status": "26 exact owner archive originals; 2 manually layered astral attack drafts approved as provisional beta candidate by project coordinator, pending final visual review of full matrix; no stable release claim",
+  "counts": {
+    "owner_originals": 26,
+    "manual_drafts": 2,
+    "rejected": 2,
+    "unique_asset_keys": 28,
+    "unique_sha256": 28
+  },
+  "assets": [
+    {
+      "asset_key": "hero_berserker_novice",
+      "class_id": "berserker",
+      "tier": 0,
+      "pose": "idle",
+      "status": "owner_source",
+      "source": {
+        "type": "owner_original",
+        "archive_index": 7,
+        "archive_member": "exec-67c49237-eeab-4950-83d2-2dc8c3a0b37c.png"
+      },
+      "sha256": "dbd7ffeb8f9eaad9fad5b22ab40d2f183d0db033043a3571f49a15c7c7d19918",
+      "size_bytes": 2176821,
+      "size_px": [
+        1024,
+        1536
+      ],
+      "mode": "RGBA"
+    },
+    {
+      "asset_key": "hero_berserker_mid",
+      "class_id": "berserker",
+      "tier": 1,
+      "pose": "idle",
+      "status": "owner_source",
+      "source": {
+        "type": "owner_original",
+        "archive_index": 9,
+        "archive_member": "exec-a4d52380-a172-47bb-8ff5-fc91757ad1db.png"
+      },
+      "sha256": "629ec94b302d982f2b758c4e7b0e37100a0ddb59d6b8a8758d2bec76b9c3636b",
+      "size_bytes": 2173679,
+      "size_px": [
+        1024,
+        1536
+      ],
+      "mode": "RGBA"
+    },
+    {
+      "asset_key": "hero_berserker",
+      "class_id": "berserker",
+      "tier": 2,
+      "pose": "idle",
+      "status": "owner_source",
+      "source": {
+        "type": "owner_original",
+        "archive_index": 3,
+        "archive_member": "exec-3e4489a8-f3dd-4baa-954a-b43a8d8934f4.png"
+      },
+      "sha256": "b2ed4240656f61fe88d016ba19f2cb65d1e83cabfc0f8b9200f78c1e9acd12aa",
+      "size_bytes": 2597166,
+      "size_px": [
+        1024,
+        1536
+      ],
+      "mode": "RGBA"
+    },
+    {
+      "asset_key": "hero_berserker_prestige_1",
+      "class_id": "berserker",
+      "tier": 3,
+      "pose": "idle",
+      "status": "owner_source",
+      "source": {
+        "type": "owner_original",
+        "archive_index": 12,
+        "archive_member": "exec-9dc172ee-ac57-4f96-b46b-a8fb72c0a262.png"
+      },
+      "sha256": "be29341ee1355d452dd53d43dfe9520835fb72f7fe0e3c617952e0712bb94a49",
+      "size_bytes": 2650354,
+      "size_px": [
+        1024,
+        1536
+      ],
+      "mode": "RGBA"
+    },
+    {
+      "asset_key": "hero_berserker_prestige_2",
+      "class_id": "berserker",
+      "tier": 4,
+      "pose": "idle",
+      "status": "owner_source",
+      "source": {
+        "type": "owner_original",
+        "archive_index": 14,
+        "archive_member": "exec-e5abe506-7ca4-47e2-80f9-94ffd24faf98.png"
+      },
+      "sha256": "7f8aae47ae1164f3082bde024582144888b1f3af52de510b771ca5f306322408",
+      "size_bytes": 2880981,
+      "size_px": [
+        1024,
+        1536
+      ],
+      "mode": "RGBA"
+    },
+    {
+      "asset_key": "hero_berserker_prestige_3",
+      "class_id": "berserker",
+      "tier": 5,
+      "pose": "idle",
+      "status": "owner_source",
+      "source": {
+        "type": "owner_original",
+        "archive_index": 15,
+        "archive_member": "exec-a54e6159-8e30-45d4-91d4-0f576ae22c56.png"
+      },
+      "sha256": "63ed5136b343a4a3807dbe5b354bd4a66add4567bc5b32e595965f661826fe3f",
+      "size_bytes": 2888892,
+      "size_px": [
+        1536,
+        1024
+      ],
+      "mode": "RGBA"
+    },
+    {
+      "asset_key": "hero_berserker_prestige_4",
+      "class_id": "berserker",
+      "tier": 6,
+      "pose": "idle",
+      "status": "owner_source",
+      "source": {
+        "type": "owner_original",
+        "archive_index": 21,
+        "archive_member": "exec-41c0cc27-d8ce-4f44-a495-a410dac068fa.png"
+      },
+      "sha256": "21b6b17c454205b2dff041564326835e477aa612cd08cb4b10ff0cc2f1932817",
+      "size_bytes": 2957219,
+      "size_px": [
+        1536,
+        1024
+      ],
+      "mode": "RGBA"
+    },
+    {
+      "asset_key": "hero_berserker_novice_attack",
+      "class_id": "berserker",
+      "tier": 0,
+      "pose": "attack",
+      "status": "owner_source",
+      "source": {
+        "type": "owner_original",
+        "archive_index": 11,
+        "archive_member": "exec-4b454809-134d-4fe1-93ca-69d35f87efc9.png"
+      },
+      "sha256": "5b2deb30b6c5ea11e4e0e0fa9d222d4ee860281fc121916c251b7c1cfe0025bf",
+      "size_bytes": 1157861,
+      "size_px": [
+        1754,
+        897
+      ],
+      "mode": "RGBA"
+    },
+    {
+      "asset_key": "hero_berserker_mid_attack",
+      "class_id": "berserker",
+      "tier": 1,
+      "pose": "attack",
+      "status": "owner_source",
+      "source": {
+        "type": "owner_original",
+        "archive_index": 16,
+        "archive_member": "exec-701ba0df-cdbe-4825-a2b7-bcd0cbe8146d.png"
+      },
+      "sha256": "d48cb7c38ce79982aaa0bd96de012947cd4128ea8e935443d579c0dbba30dba6",
+      "size_bytes": 1261863,
+      "size_px": [
+        1754,
+        897
+      ],
+      "mode": "RGBA"
+    },
+    {
+      "asset_key": "hero_berserker_attack",
+      "class_id": "berserker",
+      "tier": 2,
+      "pose": "attack",
+      "status": "owner_source",
+      "source": {
+        "type": "owner_original",
+        "archive_index": 6,
+        "archive_member": "exec-c56c1fba-d5a2-4486-b787-54643a293061.png"
+      },
+      "sha256": "b1a171855a9517ea3e0a4c315c277ac2216b61eaf0222c6f2cc213f12354fbde",
+      "size_bytes": 1721101,
+      "size_px": [
+        1752,
+        897
+      ],
+      "mode": "RGBA"
+    },
+    {
+      "asset_key": "hero_berserker_prestige_1_attack",
+      "class_id": "berserker",
+      "tier": 3,
+      "pose": "attack",
+      "status": "owner_source",
+      "source": {
+        "type": "owner_original",
+        "archive_index": 22,
+        "archive_member": "exec-78cdd908-36e4-4dbf-8a5b-4c6819349988.png"
+      },
+      "sha256": "1770b5553d0769d5fda74174494dbd85466b73369da4e928708b1f7fde788dd3",
+      "size_bytes": 1735393,
+      "size_px": [
+        1754,
+        897
+      ],
+      "mode": "RGBA"
+    },
+    {
+      "asset_key": "hero_berserker_prestige_2_attack",
+      "class_id": "berserker",
+      "tier": 4,
+      "pose": "attack",
+      "status": "owner_source",
+      "source": {
+        "type": "owner_original",
+        "archive_index": 26,
+        "archive_member": "exec-d14f5327-d62f-4b33-a68f-aa0aa04d17d7.png"
+      },
+      "sha256": "e3b8e3b1199648c6b15f2c298a570fae1c515c92627d29598a739d3048b5a263",
+      "size_bytes": 1980802,
+      "size_px": [
+        1754,
+        897
+      ],
+      "mode": "RGBA"
+    },
+    {
+      "asset_key": "hero_berserker_prestige_3_attack",
+      "class_id": "berserker",
+      "tier": 5,
+      "pose": "attack",
+      "status": "owner_source",
+      "source": {
+        "type": "owner_original",
+        "archive_index": 25,
+        "archive_member": "exec-e81bb02f-2c5f-4b21-a8a3-6c44da762f3b.png"
+      },
+      "sha256": "8e1f3eb02e2f45829ced798b7983f843bcb4d4791813ec26a4b79cb569c371ee",
+      "size_bytes": 2647874,
+      "size_px": [
+        1752,
+        897
+      ],
+      "mode": "RGBA"
+    },
+    {
+      "asset_key": "hero_berserker_prestige_4_attack",
+      "class_id": "berserker",
+      "tier": 6,
+      "pose": "attack",
+      "status": "manual_beta_candidate_coordinator_approved_full_review_pending",
+      "source": {
+        "type": "manual_derivative_of_owner_originals",
+        "path": "berserker-astral-attack-draft.png",
+        "legendary_attack_archive_index": 25,
+        "astral_idle_feather_archive_index": 21,
+        "method": "Hand-traced masks, original whole attack physique and weapon, matching astral feather layers, manual color glazing and fine constellation linework, no generator"
+      },
+      "sha256": "cc7c77a4dbdd6b4faa89b72d4027bc88db54f525f6cf70f20ec43e7a5daef11e",
+      "size_bytes": 1936406,
+      "size_px": [
+        1752,
+        897
+      ],
+      "mode": "RGBA"
+    },
+    {
+      "asset_key": "hero_archer_novice",
+      "class_id": "archer",
+      "tier": 0,
+      "pose": "idle",
+      "status": "owner_source",
+      "source": {
+        "type": "owner_original",
+        "archive_index": 8,
+        "archive_member": "exec-7481ed11-1d87-4c80-9e1c-f364203f3d1e.png"
+      },
+      "sha256": "dbaaed5a5e87705a4d043305c78fc0eb9f070a06bb7f20ecde6672d19977e8da",
+      "size_bytes": 2106998,
+      "size_px": [
+        1024,
+        1536
+      ],
+      "mode": "RGBA"
+    },
+    {
+      "asset_key": "hero_archer_mid",
+      "class_id": "archer",
+      "tier": 1,
+      "pose": "idle",
+      "status": "owner_source",
+      "source": {
+        "type": "owner_original",
+        "archive_index": 10,
+        "archive_member": "exec-2dca85f6-e1bd-4ec3-9635-be7c37cd47c2.png"
+      },
+      "sha256": "273ad9a8474b6e5e5ac23da9657a1f5886dc4cf7bdeb283a8a3aacff0b96a29b",
+      "size_bytes": 2273405,
+      "size_px": [
+        1024,
+        1536
+      ],
+      "mode": "RGBA"
+    },
+    {
+      "asset_key": "hero_archer",
+      "class_id": "archer",
+      "tier": 2,
+      "pose": "idle",
+      "status": "owner_source",
+      "source": {
+        "type": "owner_original",
+        "archive_index": 4,
+        "archive_member": "exec-be65ab5c-a0b3-4138-be41-efc3e881c94a.png"
+      },
+      "sha256": "d7edb49a76ef1368ecae4888414b5c100a5e7c01d677ca5899ce44ca5aa4a8fb",
+      "size_bytes": 2384379,
+      "size_px": [
+        1024,
+        1536
+      ],
+      "mode": "RGBA"
+    },
+    {
+      "asset_key": "hero_archer_prestige_1",
+      "class_id": "archer",
+      "tier": 3,
+      "pose": "idle",
+      "status": "owner_source",
+      "source": {
+        "type": "owner_original",
+        "archive_index": 17,
+        "archive_member": "exec-5843d0d1-b88e-4cd0-950c-29d886f96967.png"
+      },
+      "sha256": "1d068e957cf5a79edba4c24d582ae621d3511df13cdca28dd288a204df4aa8d8",
+      "size_bytes": 2331141,
+      "size_px": [
+        1024,
+        1536
+      ],
+      "mode": "RGBA"
+    },
+    {
+      "asset_key": "hero_archer_prestige_2",
+      "class_id": "archer",
+      "tier": 4,
+      "pose": "idle",
+      "status": "owner_source",
+      "source": {
+        "type": "owner_original",
+        "archive_index": 20,
+        "archive_member": "exec-a6cb0e3c-ce32-4c39-82f4-c0f1c8083044.png"
+      },
+      "sha256": "c93cc9f7831fba19570d2bc373f16221498ca468a5dcbbe76ed8db69e9cc17b7",
+      "size_bytes": 2443807,
+      "size_px": [
+        1024,
+        1536
+      ],
+      "mode": "RGBA"
+    },
+    {
+      "asset_key": "hero_archer_prestige_3",
+      "class_id": "archer",
+      "tier": 5,
+      "pose": "idle",
+      "status": "owner_source",
+      "source": {
+        "type": "owner_original",
+        "archive_index": 18,
+        "archive_member": "exec-d6af4a31-1b76-469c-9306-98151d856fb2.png"
+      },
+      "sha256": "9ddbb0f42bb320cbdaabb4f55529e1f858c20775005515c6cc3afdbc118cb0bb",
+      "size_bytes": 2715629,
+      "size_px": [
+        1536,
+        1024
+      ],
+      "mode": "RGBA"
+    },
+    {
+      "asset_key": "hero_archer_prestige_4",
+      "class_id": "archer",
+      "tier": 6,
+      "pose": "idle",
+      "status": "owner_source",
+      "source": {
+        "type": "owner_original",
+        "archive_index": 23,
+        "archive_member": "exec-e0927dc3-5100-4296-a5d1-672816972b8d.png"
+      },
+      "sha256": "094c83d6a65e2bfc751b065c579db05fee881c67f8df6964fd65631fd47729e9",
+      "size_bytes": 2865849,
+      "size_px": [
+        1536,
+        1024
+      ],
+      "mode": "RGBA"
+    },
+    {
+      "asset_key": "hero_archer_novice_attack",
+      "class_id": "archer",
+      "tier": 0,
+      "pose": "attack",
+      "status": "owner_source",
+      "source": {
+        "type": "owner_original",
+        "archive_index": 13,
+        "archive_member": "exec-e41a73cf-a635-4818-8134-14964844de50.png"
+      },
+      "sha256": "73d6b1446eb8337dcde60646bc0c88f8a7d7a16d594569dbc98634e0d5ff2d38",
+      "size_bytes": 1948586,
+      "size_px": [
+        1024,
+        1536
+      ],
+      "mode": "RGBA"
+    },
+    {
+      "asset_key": "hero_archer_mid_attack",
+      "class_id": "archer",
+      "tier": 1,
+      "pose": "attack",
+      "status": "owner_source",
+      "source": {
+        "type": "owner_original",
+        "archive_index": 19,
+        "archive_member": "exec-ab4dc2d2-55fd-4290-8648-63cb5b62f431.png"
+      },
+      "sha256": "f5c4ebf565f10930bdb6f1e870019b3a1f3a555ea7554bd22133165d1a1aef14",
+      "size_bytes": 2028476,
+      "size_px": [
+        1024,
+        1536
+      ],
+      "mode": "RGBA"
+    },
+    {
+      "asset_key": "hero_archer_attack",
+      "class_id": "archer",
+      "tier": 2,
+      "pose": "attack",
+      "status": "owner_source",
+      "source": {
+        "type": "owner_original",
+        "archive_index": 5,
+        "archive_member": "exec-0fba200f-5810-4a36-8796-5b68e119202c.png"
+      },
+      "sha256": "9d5089c511c158eaf82f1d401ab7071edc6789700b4c98b4c7f393b698cec34d",
+      "size_bytes": 2122034,
+      "size_px": [
+        1024,
+        1536
+      ],
+      "mode": "RGBA"
+    },
+    {
+      "asset_key": "hero_archer_prestige_1_attack",
+      "class_id": "archer",
+      "tier": 3,
+      "pose": "attack",
+      "status": "owner_source",
+      "source": {
+        "type": "owner_original",
+        "archive_index": 24,
+        "archive_member": "exec-c58c621f-a22e-4a78-934d-a67d1c421941.png"
+      },
+      "sha256": "6e5409946463e0e04831be611bfceec58657227a0eaa41445ee203fbb07eef83",
+      "size_bytes": 2147179,
+      "size_px": [
+        1024,
+        1536
+      ],
+      "mode": "RGBA"
+    },
+    {
+      "asset_key": "hero_archer_prestige_2_attack",
+      "class_id": "archer",
+      "tier": 4,
+      "pose": "attack",
+      "status": "owner_source",
+      "source": {
+        "type": "owner_original",
+        "archive_index": 28,
+        "archive_member": "exec-099eaa7d-c6d1-47f9-995a-15ac38084273.png"
+      },
+      "sha256": "450c10c1e6393f43923a3cdfe4a55e861c6a9e1e33a07474f34c8cb3b8c3c9ab",
+      "size_bytes": 2212804,
+      "size_px": [
+        1024,
+        1536
+      ],
+      "mode": "RGBA"
+    },
+    {
+      "asset_key": "hero_archer_prestige_3_attack",
+      "class_id": "archer",
+      "tier": 5,
+      "pose": "attack",
+      "status": "owner_source",
+      "source": {
+        "type": "owner_original",
+        "archive_index": 27,
+        "archive_member": "exec-45439268-7802-4d3f-b255-7d6299613ad0.png"
+      },
+      "sha256": "65165e057fc585857e2929eddb09488a2b8c1559f92abbd02cbd6e959cefd1a3",
+      "size_bytes": 2738460,
+      "size_px": [
+        1536,
+        1024
+      ],
+      "mode": "RGBA"
+    },
+    {
+      "asset_key": "hero_archer_prestige_4_attack",
+      "class_id": "archer",
+      "tier": 6,
+      "pose": "attack",
+      "status": "manual_beta_candidate_coordinator_approved_full_review_pending",
+      "source": {
+        "type": "manual_derivative_of_owner_originals",
+        "path": "archer-astral-attack-draft.png",
+        "legendary_attack_archive_index": 27,
+        "astral_idle_feather_archive_index": 23,
+        "method": "Hand-traced masks, original whole attack physique and weapon, matching astral feather layers, manual color glazing and fine constellation linework, no generator"
+      },
+      "sha256": "b4a80589c4f67b304998d0996f43ee79abe9f0334bbd573fff67fe6821afb4ed",
+      "size_bytes": 1618096,
+      "size_px": [
+        1536,
+        1024
+      ],
+      "mode": "RGBA"
+    }
+  ],
+  "rejected_alternate_faces": [
+    {
+      "archive_index": 1,
+      "archive_member": "exec-dc056e06-104f-4000-97b1-d274b8ce9d59.png",
+      "sha256": "9047d961034dfaf0e670480a01ca5ba004ffa8dac49f0f3d4a067a070d48597a",
+      "status": "rejected_alternate_face"
+    },
+    {
+      "archive_index": 2,
+      "archive_member": "exec-a6ae85ed-3ec8-4a67-b18f-4d8b54f7a164.png",
+      "sha256": "c91029784e64dcff4e29f351d97d9aab91e85f64ced12de6654f1cce4a11fa61",
+      "status": "rejected_alternate_face"
+    }
+  ],
+  "prior_legacy_prestige_candidates": [
+    {
+      "asset_key": "hero_warrior_prestige_1",
+      "class_id": "warrior",
+      "tier": 3,
+      "pose": "idle",
+      "status": "prior_project_manual_WIP_beta_candidate_final_owner_review_pending",
+      "source_commit": "01057d2e531c0e52479c457dcf0a24853d95d623",
+      "files": {
+        "hero_warrior_prestige_1.png": {
+          "sha256": "b6b97d96d22722c4937d58e01449080bcc9e88c6658dc4881e8861af4486dd05",
+          "size_bytes": 889484
+        },
+        "hero_warrior_prestige_1_weapon_mask.png": {
+          "sha256": "ad81a14b0ad3173d1890411a0acdb6be4d7705d069f5a9863453ecde3aa0944f",
+          "size_bytes": 16375
+        }
+      }
+    },
+    {
+      "asset_key": "hero_warrior_prestige_2",
+      "class_id": "warrior",
+      "tier": 4,
+      "pose": "idle",
+      "status": "prior_project_manual_WIP_beta_candidate_final_owner_review_pending",
+      "source_commit": "01057d2e531c0e52479c457dcf0a24853d95d623",
+      "files": {
+        "hero_warrior_prestige_2.png": {
+          "sha256": "2909fb30c6180168e48ea919130bc280697c8b819bcd1fc95e2f31c57908830e",
+          "size_bytes": 995176
+        },
+        "hero_warrior_prestige_2_weapon_mask.png": {
+          "sha256": "a2f66f41d1378333e0fa5ebcac379553f040e40a5b1b6cda5cb39738e0ec75e3",
+          "size_bytes": 16903
+        }
+      }
+    },
+    {
+      "asset_key": "hero_warrior_prestige_3",
+      "class_id": "warrior",
+      "tier": 5,
+      "pose": "idle",
+      "status": "prior_project_manual_WIP_beta_candidate_final_owner_review_pending",
+      "source_commit": "01057d2e531c0e52479c457dcf0a24853d95d623",
+      "files": {
+        "hero_warrior_prestige_3.png": {
+          "sha256": "66c3eb859aaa21a110fd0deb039544d7d420e67f665e7c381438540dfe2314f1",
+          "size_bytes": 1223370
+        },
+        "hero_warrior_prestige_3_weapon_mask.png": {
+          "sha256": "544177d30cdb72e0f20abb1f178b5e9fab4e7b3c35c6c854193177efc8924b67",
+          "size_bytes": 18217
+        }
+      }
+    },
+    {
+      "asset_key": "hero_warrior_prestige_4",
+      "class_id": "warrior",
+      "tier": 6,
+      "pose": "idle",
+      "status": "prior_project_manual_WIP_beta_candidate_final_owner_review_pending",
+      "source_commit": "01057d2e531c0e52479c457dcf0a24853d95d623",
+      "files": {
+        "hero_warrior_prestige_4.png": {
+          "sha256": "db9634e1737a913975bf916bac0c9561e885fb914379b6659ae39f35e2091550",
+          "size_bytes": 1299742
+        },
+        "hero_warrior_prestige_4_weapon_mask.png": {
+          "sha256": "75234602c6e7b45ff10d2f4c067c6e5f584175ff9223a37c3530f564444a344d",
+          "size_bytes": 19092
+        }
+      }
+    },
+    {
+      "asset_key": "hero_assassin_prestige_1",
+      "class_id": "assassin",
+      "tier": 3,
+      "pose": "idle",
+      "status": "prior_project_manual_WIP_beta_candidate_final_owner_review_pending",
+      "source_commit": "01057d2e531c0e52479c457dcf0a24853d95d623",
+      "files": {
+        "hero_assassin_prestige_1.png": {
+          "sha256": "345b30d78734210479fe5c7276ea1486a58890189f04df8acb973afb787360c4",
+          "size_bytes": 847407
+        },
+        "hero_assassin_prestige_1_weapon_mask.png": {
+          "sha256": "ba1d04f873f6a1876614ab67fc53405be82425bda20e1eac745c247d1d2015ec",
+          "size_bytes": 12705
+        }
+      }
+    },
+    {
+      "asset_key": "hero_assassin_prestige_2",
+      "class_id": "assassin",
+      "tier": 4,
+      "pose": "idle",
+      "status": "prior_project_manual_WIP_beta_candidate_final_owner_review_pending",
+      "source_commit": "01057d2e531c0e52479c457dcf0a24853d95d623",
+      "files": {
+        "hero_assassin_prestige_2.png": {
+          "sha256": "e61b6b27c544b656db07998a3fe50204b884226fdfa08a83fcbcdb82b76f5977",
+          "size_bytes": 862218
+        },
+        "hero_assassin_prestige_2_weapon_mask.png": {
+          "sha256": "1558a7134c2124d04d8641561fe43697fa93d19b887d5c604793a3b5862117f7",
+          "size_bytes": 13874
+        }
+      }
+    },
+    {
+      "asset_key": "hero_assassin_prestige_3",
+      "class_id": "assassin",
+      "tier": 5,
+      "pose": "idle",
+      "status": "prior_project_manual_WIP_beta_candidate_final_owner_review_pending",
+      "source_commit": "01057d2e531c0e52479c457dcf0a24853d95d623",
+      "files": {
+        "hero_assassin_prestige_3.png": {
+          "sha256": "8bef38c3f23f84c980ec27a0732a8f05ef5b733bc52e752db4bbde707c3202f1",
+          "size_bytes": 1166005
+        },
+        "hero_assassin_prestige_3_weapon_mask.png": {
+          "sha256": "a462320e64d8cdaf813040c866013d79cd986244256efd17ba868e919d73d68d",
+          "size_bytes": 15287
+        }
+      }
+    },
+    {
+      "asset_key": "hero_assassin_prestige_4",
+      "class_id": "assassin",
+      "tier": 6,
+      "pose": "idle",
+      "status": "prior_project_manual_WIP_beta_candidate_final_owner_review_pending",
+      "source_commit": "01057d2e531c0e52479c457dcf0a24853d95d623",
+      "files": {
+        "hero_assassin_prestige_4.png": {
+          "sha256": "36dfee80c36d0c69dac03a995d217a164622e7a6444c48018c816e8a5e7edf1b",
+          "size_bytes": 1287862
+        },
+        "hero_assassin_prestige_4_weapon_mask.png": {
+          "sha256": "637066384c97b1b6372f8ffafb16c5435caf6122e30f29c0603d79e26ba2b3c4",
+          "size_bytes": 16796
+        }
+      }
+    },
+    {
+      "asset_key": "hero_mage_prestige_1",
+      "class_id": "mage",
+      "tier": 3,
+      "pose": "idle",
+      "status": "prior_project_manual_WIP_beta_candidate_final_owner_review_pending",
+      "source_commit": "01057d2e531c0e52479c457dcf0a24853d95d623",
+      "files": {
+        "hero_mage_prestige_1.png": {
+          "sha256": "853453c93198650970b5fed5f0335b385a3dabb7014eb7cfc48bcec7d892dc23",
+          "size_bytes": 1088225
+        },
+        "hero_mage_prestige_1_weapon_mask.png": {
+          "sha256": "51450717a7f945a934325e08008c13a064bfb792e4a25ffbeacd4e546d8c5ff6",
+          "size_bytes": 24088
+        }
+      }
+    },
+    {
+      "asset_key": "hero_mage_prestige_2",
+      "class_id": "mage",
+      "tier": 4,
+      "pose": "idle",
+      "status": "prior_project_manual_WIP_beta_candidate_final_owner_review_pending",
+      "source_commit": "01057d2e531c0e52479c457dcf0a24853d95d623",
+      "files": {
+        "hero_mage_prestige_2.png": {
+          "sha256": "ce731dfb744ebd45ce52c292f3153057f03b5590d3d139db86571848957a3c0d",
+          "size_bytes": 1108784
+        },
+        "hero_mage_prestige_2_weapon_mask.png": {
+          "sha256": "5831c6d2d56d41db481c5362e9c50ac8d6b4048a59b6796651df4d4bef2886b0",
+          "size_bytes": 25191
+        }
+      }
+    },
+    {
+      "asset_key": "hero_mage_prestige_3",
+      "class_id": "mage",
+      "tier": 5,
+      "pose": "idle",
+      "status": "prior_project_manual_WIP_beta_candidate_final_owner_review_pending",
+      "source_commit": "01057d2e531c0e52479c457dcf0a24853d95d623",
+      "files": {
+        "hero_mage_prestige_3.png": {
+          "sha256": "7d351cc44178a25f3aa8bf3358bf006a7701e4cca2dbdf916bbf7c8c14961551",
+          "size_bytes": 1191144
+        },
+        "hero_mage_prestige_3_weapon_mask.png": {
+          "sha256": "434a74520de1efc50c2ae91edbfa4cac5c29d74620714f6036c430e4737177fb",
+          "size_bytes": 26478
+        }
+      }
+    },
+    {
+      "asset_key": "hero_mage_prestige_4",
+      "class_id": "mage",
+      "tier": 6,
+      "pose": "idle",
+      "status": "prior_project_manual_WIP_beta_candidate_final_owner_review_pending",
+      "source_commit": "01057d2e531c0e52479c457dcf0a24853d95d623",
+      "files": {
+        "hero_mage_prestige_4.png": {
+          "sha256": "1e6e754849ee19385e3b0981797c1f9eaf7b80d629350c307d6a9c03784697e1",
+          "size_bytes": 1351723
+        },
+        "hero_mage_prestige_4_weapon_mask.png": {
+          "sha256": "a686c382974ea940f4fb3de717acee3df1d21c824e3f07e4fdef4fa62f7ea2e6",
+          "size_bytes": 24310
+        }
+      }
+    }
+  ]
+}

@@ -16,11 +16,13 @@ func _data_hash(im:Image)->String:
 	return ctx.finish().hex_encode()
 
 func _silhouette(im:Image)->PackedByteArray:
+	var common:=Image.create_empty(304,200,false,Image.FORMAT_RGBA8)
+	common.blit_rect(im,Rect2i(Vector2i.ZERO,im.get_size()),(common.get_size()-im.get_size())/2)
 	var mask:=PackedByteArray()
-	mask.resize(im.get_width()*im.get_height())
-	for y in im.get_height():
-		for x in im.get_width():
-			mask[y*im.get_width()+x]=1 if im.get_pixel(x,y).a>=.35 else 0
+	mask.resize(common.get_width()*common.get_height())
+	for y in common.get_height():
+		for x in common.get_width():
+			mask[y*common.get_width()+x]=1 if common.get_pixel(x,y).a>=.35 else 0
 	return mask
 
 func _shape_difference(a:PackedByteArray,b:PackedByteArray)->float:
@@ -38,7 +40,7 @@ func _initialize()->void:
 		_require(false,"Missing required original raster "+path)
 	# We still inspect existing originals and build a review atlas; empty cells indicate
 	# missing assets, never a placeholder. Atlas is only exported on a passing run.
-	var canvas:=Image.create_empty(7*144,Art.HERO_CLASSES.size()*256,false,Image.FORMAT_RGBA8)
+	var canvas:=Image.create_empty(7*304,Art.HERO_CLASSES.size()*300,false,Image.FORMAT_RGBA8)
 	canvas.fill(Color("#171a27"))
 	var raw_hashes:Dictionary={}
 	for row in Art.HERO_CLASSES.size():
@@ -85,8 +87,8 @@ func _initialize()->void:
 			# Preserve the legacy novice/mid scaling. New assets have stricter visible-
 			# foot anchoring; a diffuse near-invisible alpha fringe cannot satisfy it.
 			var production_new:bool=cls in ["berserker","archer"] or tier>=3
-			var min_y:int=130 if production_new else 110
-			_require(bounds.has_area() and bounds.end.y>=min_y and bounds.end.y<144,key+" invalid battle bottom anchor: "+str(bounds))
+			var min_y:int=(130 if production_new else 110)+int(layout.get("canvas_padding",Vector2i.ZERO).y)
+			_require(bounds.has_area() and bounds.end.y>=min_y and bounds.end.y<=combat_img.get_height(),key+" invalid battle bottom anchor: "+str(bounds))
 			if production_new:
 				var visible_bottom:int=0
 				for y in range(combat_img.get_height()-1,0,-1):
@@ -95,8 +97,8 @@ func _initialize()->void:
 							visible_bottom=y
 							break
 					if visible_bottom>0:break
-				_require(visible_bottom>=130,key+" substantial visible pixels do not reach battle anchor: "+str(visible_bottom))
-			_require(bounds.position.x>=0 and bounds.end.x<=144 and bounds.position.y>=0,key+" invalid battle bounds")
+				_require(visible_bottom>=min_y,key+" substantial visible pixels do not reach battle anchor: "+str(visible_bottom))
+			_require(bounds.position.x>=0 and bounds.end.x<=combat_img.get_width() and bounds.position.y>=0,key+" invalid battle bounds")
 			var battle_hash:String=_data_hash(combat_img)
 			_require(not battle_hashes.has(battle_hash),key+" repeats same battle render")
 			battle_hashes[battle_hash]=key
@@ -113,8 +115,8 @@ func _initialize()->void:
 			portrait_hashes[portrait_hash]=key
 			var roster:Texture2D=Art.roster_portrait(snap,420,0)
 			_require(roster.get_size()==Vector2(420,420) and roster.get_image().get_used_rect().has_area(),key+" empty roster portrait")
-			canvas.blend_rect(combat_img,Rect2i(0,0,144,144),Vector2i(tier*144,row*256))
-			canvas.blit_rect(portrait.get_image(),Rect2i(0,0,96,96),Vector2i(tier*144+24,row*256+152))
+			canvas.blend_rect(combat_img,Rect2i(Vector2i.ZERO,combat_img.get_size()),Vector2i(tier*304+(304-combat_img.get_width())/2,row*300+(200-combat_img.get_height())/2))
+			canvas.blit_rect(portrait.get_image(),Rect2i(0,0,96,96),Vector2i(tier*304+104,row*300+204))
 			if not Art.has_pose(snap,"attack"):
 				_require(Art.sprite_pose(snap,"attack",144)==battle,key+" missing pose falls back incorrectly")
 	if not failures.is_empty():
@@ -134,5 +136,5 @@ func _initialize()->void:
 			var out:String=arg.trim_prefix("--atlas=")
 			_require(canvas.save_png(out)==OK,"Failed to save rendered QA atlas")
 			print("Art render review atlas: ",out)
-	print("PRESTIGE ART ASSET GATE PASS: ",Art.HERO_CLASSES.size()*Art.HERO_TIER_SUFFIXES.size()," original unique source rasters and masks, exact runtime appearance, 144px battle and 96px portrait distinctions, transparent 420px roster portraits")
+	print("PRESTIGE ART ASSET GATE PASS: ",Art.HERO_CLASSES.size()*Art.HERO_TIER_SUFFIXES.size()," authored unique source rasters and masks, exact runtime appearance, 144px battle and 96px portrait distinctions, transparent 420px roster portraits")
 	quit(0 if failures.is_empty() else 1)

@@ -1,6 +1,7 @@
 extends RefCounted
 
 # Manual mode consumes only the live Combat snapshot and permitted choices.
+const Timing=preload("res://scripts/ui_group_timing.gd")
 const GOLD=Color("e4c28a")
 const IVORY=Color("eee9df")
 const MUTED=Color("adb8bd")
@@ -25,12 +26,23 @@ var visual:Control
 var catchup_label:Label
 var tactical_visible=true
 var hint_visible=false
+var timer_label:Label
+var timer_bar:ProgressBar
+var speed_control:Button
+var auto_control:Button
+var forfeit_control:Button
+var timing_job_id=""
 
 func render(owner,snapshot:Dictionary)->void:
 	ui=owner
 	state=snapshot
 	if state.is_empty():return
 	var choice=state.get("choice",{})
+	var active:Dictionary=Timing.status(ui.game).get("active",{})
+	var timed=bool(active.get("manual",false))
+	timing_job_id=str(active.get("job_id","")) if timed else ""
+	var manual_wait=not timed or active.get("status","")=="manual_wait"
+	timer_label=null;timer_bar=null;speed_control=null;auto_control=null;forfeit_control=null
 	targets=choice.get("targets",[])
 	var valid:Array=[]
 	for t in targets:valid.append(int(t.get("index",-1)))
@@ -40,9 +52,14 @@ func render(owner,snapshot:Dictionary)->void:
 	var title=str(state.get("context",{}).get("title","Пошаговое сражение"))
 	ui._text(header,title,29,GOLD,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	ui._text(header,"ХОД %02d" % int(state.get("turn",state.get("rounds",state.get("events",[]).size()+1))),22,TEAL)
-	var available=bool(choice.get("waiting",state.get("waiting",false))) and not ui._catching_up() and not ui.manual_auto_play
+	var available=bool(choice.get("waiting",state.get("waiting",false))) and not ui._catching_up() and not ui.manual_auto_play and manual_wait
 	actions_available=available
-	var mode=ui._text(header,"АВТОХОДЫ" if ui.manual_auto_play else "РУЧНОЙ РЕЖИМ",16,GOLD)
+	if timed:
+		timer_label=ui._text(header,"",16,TEAL)
+		timer_label.set_meta("manual_timing_label",true)
+		timer_bar=ProgressBar.new();timer_bar.max_value=60.0;timer_bar.show_percentage=false;timer_bar.custom_minimum_size=Vector2(80,10)
+		timer_bar.set_meta("manual_timing_meter",true);header.add_child(timer_bar)
+	else:ui._text(header,"АВТОХОДЫ" if ui.manual_auto_play else "РУЧНОЙ РЕЖИМ",16,GOLD)
 	if mass:
 		for view in [true,false]:
 			var button=ui._button(header,"Поле боя" if view else "Тактика 3×10",func():mass_visual=view;ui._render_center(true),130,36,TEAL)
@@ -172,7 +189,7 @@ func render(owner,snapshot:Dictionary)->void:
 		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		var v=ui._v(card,3)
 		var b=ui._button(v,str(skill.get("name","Атака")),func():
-			if selected_target in skill_targets.get(id,[]):ui._action("manual_step",[selected_target,id],false)
+			if actions_available and selected_target in skill_targets.get(id,[]):ui._action("manual_step",[selected_target,id],false);refresh_timing()
 		,0,43,GREEN if id==str(choice.get("recommended_skill","")) else GOLD)
 		if ui.Art!=null and ui.Art.has_method("skill_icon"):
 			b.icon=ui.Art.skill_icon(str(acting.get("class_id","warrior")),id,36)
@@ -184,17 +201,61 @@ func render(owner,snapshot:Dictionary)->void:
 		action_buttons.append(b)
 		ui._text(v,str(skill.get("description","")),14,MUTED,true)
 	var commands=ui._h(body,6)
-	var toggle=CheckButton.new();toggle.text="Авто по ходам";toggle.button_pressed=ui.manual_auto_play;toggle.disabled=ui._catching_up();toggle.toggled.connect(ui._set_manual_auto);commands.add_child(toggle)
-	for speed in [1,2,4]:
-		var b=ui._button(commands,"×%d" % speed,func():ui._set_manual_speed(speed),49,34,TEAL)
-		b.toggle_mode=true;b.set_pressed_no_signal(ui.manual_auto_speed==speed)
-	var auto=ui._button(commands,"Завершить автобоем",func():ui._action("manual_auto",[],false),200,39,TEAL)
-	auto.disabled=ui._catching_up()
-	var quit=ui._button(commands,"Сдаться",_confirm_forfeit,106,39,RED)
-	quit.disabled=ui._catching_up()
-	ui._text(commands,"Решения NPC выполняются автоматически; результат боя не предрешён.",15,MUTED,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	if timed:
+		speed_control=ui._button(commands,"",func():ui._action("set_speed",[1 if int(ui.game.time_scale)==0 else 0],false);refresh_timing(),145,39,TEAL)
+		speed_control.set_meta("manual_world_speed",true)
+		speed_control.tooltip_text="Весь мир замедлен до ×1 на время ручного боя; после него прежний темп восстановится. Пауза останавливает все часы."
+	else:
+		var toggle=CheckButton.new();toggle.text="Авто по ходам";toggle.button_pressed=ui.manual_auto_play;toggle.disabled=ui._catching_up();toggle.toggled.connect(ui._set_manual_auto);commands.add_child(toggle)
+		for speed in [1,2,4]:
+			var b=ui._button(commands,"×%d" % speed,func():ui._set_manual_speed(speed),49,34,TEAL)
+			b.toggle_mode=true;b.set_pressed_no_signal(ui.manual_auto_speed==speed)
+	auto_control=ui._button(commands,"Завершить автобоем",func():ui._action("manual_auto",[],false);refresh_timing(),200,39,TEAL)
+	auto_control.disabled=ui._catching_up() or not manual_wait
+	forfeit_control=ui._button(commands,"Сдаться",_confirm_forfeit,106,39,RED)
+	forfeit_control.disabled=ui._catching_up() or not manual_wait
+	ui._text(commands,"60 игровых секунд на решение, далее автобой. Итог только в назначенный срок." if timed else "Решения NPC выполняются автоматически; результат боя не предрешён.",15,MUTED,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	refresh_timing()
 	var log:Array=state.get("events",[])
 	if not log.is_empty():ui._text(body,"Последнее действие: "+_event_text(log.back()),14,MUTED,true)
+
+func refresh_timing()->void:
+	if timing_job_id.is_empty() or ui==null or not is_instance_valid(timer_label):return
+	var status=Timing.status(ui.game)
+	var job:Dictionary=status.get("active",{})
+	var same=str(job.get("job_id",""))==timing_job_id
+	var waiting=same and job.get("status","")=="manual_wait" and int(job.get("remaining_ms",0))>0 and not status.get("pending_save",false) and str(status.get("clock_error","")).is_empty() and not ui._catching_up()
+	var paused=int(ui.game.time_scale)==0
+	if not str(status.get("clock_error","")).is_empty():
+		timer_label.text="Мир остановлен"
+	elif not same or status.get("pending_save",false):
+		timer_label.text="Ожидаем подтверждения итога"
+	else:
+		var remaining=Timing.duration(int(job.get("remaining_ms",0)))
+		match str(job.get("status","")):
+			"manual_wait":timer_label.text="Решение "+remaining
+			"manual_turn":timer_label.text="Следующий ход "+remaining
+			"timed":timer_label.text="Итог через "+remaining
+			_:timer_label.text="Бой рассчитывается"
+		if paused:timer_label.text+=" · пауза"
+	timer_label.tooltip_text=timer_label.text+" · только каноническое время."
+	timer_bar.visible=waiting
+	if waiting:timer_bar.value=float(job.get("remaining_ms",0))/1000.0
+	if is_instance_valid(speed_control):
+		speed_control.text="Продолжить ×1" if paused else "Ⅱ Пауза · ×1"
+		speed_control.disabled=ui._catching_up()
+	if is_instance_valid(auto_control):auto_control.disabled=not waiting
+	if is_instance_valid(forfeit_control):forfeit_control.disabled=not waiting
+	# When Game clears its mirror between turns, stale target/skill buttons
+	# must never imply that the next decision is available before its boundary.
+	if not waiting:
+		actions_available=false
+		for button in action_buttons:
+			if is_instance_valid(button):button.disabled=true
+		for widgets in target_widgets.values():
+			for button in widgets:
+				if is_instance_valid(button):button.disabled=true
+		if is_instance_valid(target_picker):target_picker.disabled=true
 
 func _ability_name(cls:String,id:String)->String:
 	if id=="basic":return "Обычная атака"
@@ -435,7 +496,7 @@ func _confirm_forfeit()->void:
 	dialog.dialog_text="Сражение будет завершено поражением, а потраченная энергия не вернётся. В войне или арене также изменится настоящий рейтинг."
 	dialog.ok_button_text="Сдаться"
 	dialog.cancel_button_text="Продолжить"
-	dialog.confirmed.connect(func():ui._action("manual_forfeit",[],false);dialog.queue_free())
+	dialog.confirmed.connect(func():ui._action("manual_forfeit",[],false);refresh_timing();dialog.queue_free())
 	dialog.canceled.connect(dialog.queue_free)
 	ui.add_child(dialog)
 	dialog.popup_centered(Vector2i(530,210))

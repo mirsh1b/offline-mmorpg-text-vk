@@ -86,7 +86,15 @@ func _verify_fixture(game:Node,folder:String,filename:String)->void:
 	check(game.manual_pending["context"]==journal["context"] and game.world_nonce==str(expected["world_nonce"]),"old manual context and world nonce exact")
 	var ids:=_identity(game)
 	var old_player_class:String=game.player["class_id"]
-	check(game.manual_auto().get("ok",false) and game.manual_pending.is_empty(),"existing pending manual battle completes after upgrade")
+	if game.has_method("activity_scheduler_enabled") and game.activity_scheduler_enabled():
+		var scheduler:Variant=load("res://scripts/activity_scheduler.gd")
+		var job_id:String=str(game.manual_pending.get("activity_job_id",""))
+		check(not job_id.is_empty() and scheduler.job(game,job_id).get("legacy",false),"old manual session adopted without another energy debit")
+		check(game.manual_auto().get("ok",false) and game.manual_pending.is_empty(),"existing pending manual choices resolved after upgrade")
+		var job:Dictionary=scheduler.job(game,job_id)
+		check(job.get("status")=="timed" and game.activity_busy("player"),"legacy battle remains reserved until true future completion")
+		if not job.is_empty():check(game.activity_process_due_until(int(job["end_ms"])).get("ok",false) and not game.activity_busy("player") and game.last_battle.get("canonical_job_id")==job_id,"existing pending battle settles exactly once at canonical end")
+	else:check(game.manual_auto().get("ok",false) and game.manual_pending.is_empty(),"existing pending manual battle completes after upgrade")
 	check(not game.manual_auto().get("ok",false),"no duplicate manual reward")
 	check(not FileAccess.file_exists(game.save_path+".manual"),"completed journal cleared")
 	check(game.save_game(),"new build saves old world without schema reset")

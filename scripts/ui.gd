@@ -14,6 +14,7 @@ const OBSIDIAN = Color("10161d")
 const SURFACE = Color("19232c")
 const BRONZE = Color("6b5b43")
 const Heraldry=preload("res://scripts/ui_heraldry.gd")
+const ActivityUI=preload("res://scripts/ui_activity.gd")
 const UI_PREFS_PATH = "user://rubezh_ui_layout.cfg"
 const RARITY = ["common", "uncommon", "rare", "epic", "legendary", "mythic"]
 const SLOT_KEYS = ["weapon", "helmet", "chest", "gloves", "boots", "ring", "amulet"]
@@ -44,6 +45,8 @@ var score_return="stats"
 var Chronicle
 var feed_filter="Важное"
 var manual_ui
+var activity_ui:RefCounted
+var last_activity_ui_key:String=""
 var manual_mode=false
 var manual_auto_play=false
 var manual_auto_speed=1
@@ -190,6 +193,8 @@ func _ready() -> void:
 	game.connect("battle_started", _on_battle)
 	game.connect("pack_opened", _on_pack)
 	game.connect("notice", _show_notice)
+	activity_ui=ActivityUI.new(self)
+	if game.has_signal("activity_completed"):game.connect("activity_completed",_on_activity_completed)
 	if game.has_signal("manual_updated"):
 		game.connect("manual_updated",_on_manual)
 		manual_ui=load("res://scripts/ui_manual.gd").new()
@@ -550,6 +555,27 @@ func _button(parent: Control, title: String, action: Callable, width_px: int = 0
 	parent.add_child(b)
 	return b
 
+## Timed action metadata is independent of the existing button skin and tab.
+## Initial requirements (level, funds, etc.) remain authoritative; a live busy
+## lock cannot accidentally re-enable an otherwise unavailable action.
+func _timed_button(method:String,parent:Control,title:String,action:Callable,width_px:int=0,height_px:int=42,color:Color=GOLD)->Button:
+	var b:=_button(parent,title,action,width_px,height_px,color)
+	b.set_meta("timed_action",method)
+	return b
+
+func _timing_enabled()->bool:return ActivityUI.enabled(game)
+func _timing_status()->Dictionary:return ActivityUI.current(game)
+func _timing_blocked(method:String,args:Array=[])->bool:return ActivityUI.blocked(game,method,args)
+func _timing_control_refresh(node:Node)->void:
+	if node is BaseButton and node.has_meta("timed_action"):
+		if not node.has_meta("timing_base_disabled"):
+			node.set_meta("timing_base_disabled",node.disabled)
+		if not node.has_meta("timing_base_tooltip"):node.set_meta("timing_base_tooltip",node.tooltip_text)
+		var blocked:=_timing_blocked(str(node.get_meta("timed_action")))
+		node.disabled=bool(node.get_meta("timing_base_disabled")) or blocked
+		node.tooltip_text=ActivityUI.reason(game) if blocked else str(node.get_meta("timing_base_tooltip"))
+	for child in node.get_children():_timing_control_refresh(child)
+
 func _spacer(parent: Control, width_px: int = 0, height_px: int = 0) -> Control:
 	var c = Control.new()
 	c.custom_minimum_size = Vector2(width_px,height_px)
@@ -636,6 +662,7 @@ func _item_icon(parent: Control, it: Dictionary, size_px: int) -> TextureRect:
 	return t
 
 func _manual_active()->bool:
+	if _timing_enabled() and ActivityUI.manual_locked(_timing_status()):return true
 	var pending=game.get("manual_pending")
 	return pending is Dictionary and not pending.is_empty()
 
@@ -647,7 +674,7 @@ func _set_manual_auto(on:bool)->void:
 	if current_tab=="manual":_render_center(true)
 
 func _set_manual_speed(speed:int)->void:
-	manual_auto_speed=clampi(speed,1,4)
+	manual_auto_speed=1 if _timing_enabled() else clampi(speed,1,4)
 	if manual_auto_play and is_instance_valid(manual_timer):manual_timer.start(1.0/float(manual_auto_speed))
 	if current_tab=="manual":_render_center(true)
 
@@ -685,7 +712,7 @@ func _formation_selector(parent:Control)->void:
 	var options=["auto","front","back"]
 	for item in ["По классу · авто","Авангард","Тыл"]:choice.add_item(item)
 	choice.select(maxi(0,options.find(str(_actor().get("combat_formation","auto")))))
-	choice.disabled=_manual_active() or _catching_up()
+	choice.disabled=_manual_active() or _catching_up() or _timing_blocked("set_combat_formation")
 	choice.item_selected.connect(func(index):_action("set_combat_formation",[options[index]],true))
 	row.add_child(choice)
 
@@ -697,26 +724,42 @@ func _battle_action(method:String,args:Array=[])->void:
 			if str(info.get("name",""))==method and info.get("args",[]).size()>=4:params.append(selected_difficulty);break
 	_action(method,params,false)
 
-func _action(method: String, args: Array = [], refresh: bool = true) -> void:
+func _action(method:String,args:Array=[],refresh:bool=true)->Variant:
+	# All timed mutations pass this single guard. Pending is an accepted
+	# reservation, not a result, and does not allow a second action.
+	if _timing_blocked(method,args):
+		var info:=ActivityUI.reason(game);_show_notice(info)
+		return {"ok":false,"error":info}
 	if _manual_active() and method not in ["manual_step","manual_auto","manual_forfeit","save_game","chat_send","set_speed"]:
-		_show_notice("Сначала завершите текущее пошаговое сражение.")
-		return
-	if _catching_up() and method not in ["save_game"]:
-		_show_notice("Мир восстанавливает события за время вашего отсутствия. Дождитесь окончания.")
-		return
+		var info="Сначала завершите текущее пошаговое сражение.";_show_notice(info);return {"ok":false,"error":info}
+	if _catching_up() and method not in ["save_game","activity_cancel_fast_forward"]:
+		var info="Мир восстанавливает события за время вашего отсутствия. Дождитесь окончания.";_show_notice(info);return {"ok":false,"error":info}
 	if not game.has_method(method):
-		_show_notice("Действие недоступно")
-		return
-	var result = game.callv(method,args)
+		_show_notice("Действие недоступно");return {"ok":false,"error":"Действие недоступно"}
+	var result=game.callv(method,args)
 	if result is Dictionary and not result.get("ok",true):
 		_show_notice(str(result.get("error","Действие невозможно")))
-	elif method=="chat_reply" and result is Dictionary and not str(result.get("reply","")).is_empty():
-		# Contextual replies are the actual WorldChat response, not UI-written dialogue.
+	elif result is Dictionary and result.get("pending",false):
+		var job:=ActivityUI.active_state(_timing_status())
+		if method=="activity_advance_until_wake":_show_notice("Мир продвигается до пробуждения. Можно остановить перемотку.")
+		elif not job.is_empty():_show_notice("Действие начато: "+ActivityUI.kind_name(str(job.get("kind","")))+" · "+ActivityUI.time_text(int(job.get("remaining_ms",0)))+" игрового времени. Результат после завершения.")
+		else:_show_notice("Действие принято. Результат после завершения и сохранения.")
+	elif method=="chat_reply" and result is Dictionary and not str(result.get("reply","" )).is_empty():
 		_show_notice(str(result.get("reply","")))
 	_refresh_live()
-	if method=="save_game" and result!=false:_show_notice("Мир сохранён.")
-	if refresh and current_tab != "battle" and not _actor().is_empty():
+	if method=="save_game" and result==true and not ActivityUI.flag(_timing_status().get("pending_save",false)):_show_notice("Мир сохранён.")
+	if refresh and current_tab not in ["battle","manual"] and not _actor().is_empty() and not ActivityUI.flag(_timing_status().get("pending_save",false)):
 		_render_center()
+	return result
+
+func _on_activity_completed(outcome:Dictionary)->void:
+	# Never infer completion merely because a lock disappeared. Game emits
+	# this envelope only after real settlement and durable save. No-save QA
+	# explicitly marks receipts non-durable; do not congratulate the player.
+	if not bool(outcome.get("durable",false)) or str(outcome.get("actor_id",""))!="player":return
+	if party_ui!=null and party_ui.has_method("on_activity_completed"):party_ui.on_activity_completed(outcome)
+	last_view_signature="";last_view_refresh=0;last_side_key=""
+	_refresh_live()
 
 func _show_notice(message: String) -> void:
 	if not is_instance_valid(banner): return
@@ -732,6 +775,8 @@ func _show_notice(message: String) -> void:
 		banner.add_theme_color_override("font_color",MUTED)
 
 func _go(tab: String, detail_parent:Dictionary={}) -> void:
+	if ActivityUI.flag(_timing_status().get("pending_save",false)):
+		_show_notice("Действие ожидает подтверждения записи. Можно повторить сохранение.");return
 	if _manual_active() and tab!="manual":
 		_show_notice("Завершите пошаговое сражение или доверьте его автобою.")
 		return
@@ -809,6 +854,21 @@ func _cosmetic_names(a:Dictionary)->String:
 		if item is Dictionary and not str(item.get("id","none")).ends_with("_none"):words.append(str(item.get("name","")))
 	return ", ".join(words)
 
+func _layout_normalized_hero_preview(hero:TextureRect)->void:
+	var stage:Control=hero.get_parent()
+	if not is_instance_valid(stage):return
+	var nominal:Vector2=hero.get_meta("hero_preview_nominal",Vector2(380,430))
+	var target_h:float=maxf(1,nominal.y-62.0)
+	var canvas:Vector2=hero.texture.get_size() if hero.texture!=null else Vector2(520,520)
+	# Art builds a 520px nominal world slot and may symmetrically pad both
+	# axes for wide feathers or a bow. Keep the same nominal 520px scale.
+	var display:Vector2=canvas*(target_h/520.0)
+	stage.custom_minimum_size=Vector2(maxf(nominal.x,ceilf(display.x)+16),maxf(nominal.y,ceilf(display.y)+62))
+	hero.set_anchors_preset(Control.PRESET_CENTER)
+	hero.offset_left=-display.x*.5;hero.offset_right=display.x*.5
+	hero.offset_top=-display.y*.5-23;hero.offset_bottom=display.y*.5-23
+	hero.set_meta("hero_body_nominal_display_height",target_h)
+
 func _hero_stage(parent:Control,a:Dictionary,w:int,h:int,creation:bool=false)->TextureRect:
 	var stage=Control.new()
 	stage.custom_minimum_size=Vector2(w,h)
@@ -856,13 +916,10 @@ void fragment(){
 	hero.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
 	hero.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	hero.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
-	hero.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	hero.offset_top=8
-	hero.offset_bottom=-54
-	hero.offset_left=8
-	hero.offset_right=-8
 	hero.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	hero.set_meta("hero_preview_nominal",Vector2(w,h))
 	stage.add_child(hero)
+	_layout_normalized_hero_preview(hero)
 	var missing_label=_missing_art_label(stage,.14,.75)
 	missing_label.visible=_hero_art_missing(a)
 	if creation:preview_missing=missing_label
@@ -1192,7 +1249,9 @@ func _change_avatar(delta: int) -> void:
 func _refresh_creation_preview()->void:
 	var actor={"class_id":selected_class,"avatar":selected_avatar,"equipment":{}}
 	if is_instance_valid(preview_title):preview_title.text=_class(actor)
-	if is_instance_valid(portrait_preview):portrait_preview.texture=_hero_texture(actor)
+	if is_instance_valid(portrait_preview):
+		portrait_preview.texture=_hero_texture(actor)
+		_layout_normalized_hero_preview(portrait_preview)
 	if is_instance_valid(preview_missing):preview_missing.visible=_hero_art_missing(actor)
 	if is_instance_valid(preview_material):preview_material.set_shader_parameter("accent",_class_color(selected_class))
 
@@ -1259,9 +1318,9 @@ func _build_shell() -> void:
 		header_labels[data[0]].text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 		header_labels[data[0]].custom_minimum_size.x={"clock":132,"hero":122,"energy":74,"power":120,"online":85}.get(str(data[0]),51)
 		if data[0]=="energy":
-			var rest=_button(header_row,"Отдых",func():_action("rest_player",[15]),57,30,GREEN)
+			var rest=_button(header_row,"Отдых",func():activity_ui.rest_menu(),57,30,GREEN)
 			rest.add_theme_font_size_override("font_size",13)
-			rest.tooltip_text="Отдых на 15 игровых минут: +до 30 энергии. Мир продолжает симуляцию, без боевых наград герою."
+			rest.tooltip_text="Короткий отдых 5–15 мин. или сон 6–8 игровых часов." if _timing_enabled() else "Отдых на 15 игровых минут: +до 30 энергии. Мир продолжает симуляцию, без боевых наград герою."
 			header_labels["rest_button"]=rest
 	var speed=_v(head,1)
 	_text(speed,"СКОРОСТЬ МИРА",12,MUTED)
@@ -1280,6 +1339,7 @@ func _build_shell() -> void:
 		toggle.tooltip_text="Выбирать способность и цель каждого хода героя. NPC действуют автоматически."
 		toggle.toggled.connect(func(on):manual_mode=on)
 		speed_h.add_child(toggle)
+		header_labels["manual_toggle"]=toggle
 	var tab_panel=_panel(shell,OBSIDIAN,Color("373c40"),1)
 	tab_panel.add_theme_stylebox_override("panel",_flat_box(Color("101923"),Color("39444a"),2,1,true))
 	shell_nav=tab_panel
@@ -1304,6 +1364,7 @@ func _build_shell() -> void:
 	offline_market_button.hide()
 	offline_close = _button(offline_row,"Свернуть",func():offline_dismissed=true;offline_panel.hide(),103,34)
 	offline_panel.hide()
+	if activity_ui!=null:activity_ui.build(shell)
 	var body = _h(shell,7)
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var left_panel=_panel(body,Color("17222b"),Color("3a4247"),8)
@@ -1385,6 +1446,12 @@ func _escape(s: String) -> String:
 func _refresh_live() -> void:
 	var p = _actor()
 	if p.is_empty() or not is_instance_valid(left) or not is_instance_valid(right_feed): return
+	if activity_ui!=null:activity_ui.refresh()
+	var timing:=_timing_status()
+	if _timing_enabled() and is_instance_valid(center):_timing_control_refresh(center)
+	if ActivityUI.flag(timing.get("pending_save",false)):
+		if current_tab=="manual" and manual_ui!=null and manual_ui.has_method("refresh_timing"):manual_ui.refresh_timing()
+		return # Keep the last confirmed presentation until Game confirms persistence.
 	var xp_need=maxi(1,int(Economy.xp_needed(int(p.get("level",1)))) if Economy!=null else 100)
 	var xp_pct=clampi(roundi(100.0*float(p.get("xp",0))/float(xp_need)),0,100)
 	var vals = {"hero":str(p.get("nick","Герой")),"hero_caption":"УР. %d · XP %d%%" % [p.get("level",1),xp_pct], "gold":"%s" % _fmt(p.get("gold",0)),"crystals":_fmt(p.get("crystals",0)),"vip":"VIP %s" % p.get("vip",0),"power":_fmt(_stat_power(p)),"energy":"%d/100" % _energy(p),"online":"%d / %d" % [game.online_count(),game.npcs.size()+1],"clock":_time_string(_display_time())}
@@ -1398,13 +1465,16 @@ func _refresh_live() -> void:
 	if header_labels.has("energy"):
 		header_labels["energy"].add_theme_color_override("font_color",GREEN if _energy(p)>=50 else (GOLD if _energy(p)>=20 else RED))
 		header_labels["energy"].tooltip_text="Восстановление 2 энергии за игровую минуту"
-	if header_labels.has("rest_button"):header_labels["rest_button"].disabled=_energy(p)>=100 or _catching_up()
+	if header_labels.has("rest_button"):header_labels["rest_button"].disabled=_catching_up() or (_timing_blocked("rest_player") if _timing_enabled() else _energy(p)>=100)
 	if header_labels.has("hero"):header_labels["hero"].tooltip_text="%s · %s · ур. %d · XP %s / %s" % [p.get("nick","Герой"),_class(p),p.get("level",1),_fmt(p.get("xp",0)),_fmt(xp_need)]
 	if header_labels.has("hero_caption"):header_labels["hero_caption"].tooltip_text=header_labels["hero"].tooltip_text
 	for speed in [0,1,5,20]:
 		var key = "speed_%d" % speed
-		if header_labels.has(key): header_labels[key].set_pressed_no_signal(int(game.time_scale)==speed)
-	var side_key = str([p.get("level",1),p.get("xp",0),p.get("equipment",{}),p.get("vip",0),p.get("rating",0),p.get("donated",0),p.get("cosmetic_equipped",{}),_energy(p),_catching_up(),_visual_tier(p)])
+		if header_labels.has(key):
+			header_labels[key].set_pressed_no_signal(int(game.time_scale)==speed)
+			header_labels[key].disabled=_catching_up() or _timing_blocked("set_speed",[speed])
+	if header_labels.has("manual_toggle"):header_labels.manual_toggle.disabled=_manual_active() or _catching_up()
+	var side_key = str([p.get("level",1),p.get("xp",0),p.get("equipment",{}),p.get("vip",0),p.get("rating",0),p.get("donated",0),p.get("cosmetic_equipped",{}),_energy(p),_catching_up(),_visual_tier(p),_activity_render_signature()])
 	if side_key != last_side_key:
 		last_side_key = side_key
 		if is_instance_valid(header_portrait):header_portrait.texture=_portrait_texture(p,34)
@@ -1437,7 +1507,9 @@ func _refresh_live() -> void:
 			stat.tooltip_text="Рейтинг Elo %d · VIP %d" % [a.get("rating",0),a.get("vip",0)]
 	if chat_ui!=null:chat_ui.refresh()
 	_refresh_offline()
-	if current_tab=="manual" and manual_ui!=null:manual_ui.refresh_catchup()
+	if current_tab=="manual" and manual_ui!=null:
+		manual_ui.refresh_catchup()
+		if manual_ui.has_method("refresh_timing"):manual_ui.refresh_timing()
 	if current_tab=="manual" and manual_catchup_before!=_catching_up():
 		manual_catchup_before=_catching_up()
 		_render_center()
@@ -1531,7 +1603,11 @@ func _render_left(p: Dictionary) -> void:
 	var energy = _energy(p)
 	var state = _h(left,5)
 	_text(state,"Энергия %d / 100" % energy,15,GREEN if energy>=50 else (GOLD if energy>=20 else RED)).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	_text(state,"Усталость %d%%" % (100-energy),14,MUTED)
+	var fatigue_text="Усталость %d%%" % (100-energy)
+	if _timing_enabled() and game.has_method("activity_physiology_view"):
+		var phys:Dictionary=game.activity_physiology_view("player")
+		if phys.get("ok",false):fatigue_text="Нагрузка %d%%"%clampi(roundi(float(phys.get("fatigue_percent",0))),0,100)
+	_text(state,fatigue_text,14,MUTED)
 	var stamina = ProgressBar.new()
 	stamina.max_value=100
 	stamina.value=energy
@@ -1539,10 +1615,10 @@ func _render_left(p: Dictionary) -> void:
 	stamina.show_percentage=false
 	stamina.add_theme_stylebox_override("fill",_style(Color("477a54") if energy>=20 else Color("865048"),Color("95bf80") if energy>=20 else RED,1,0))
 	left.add_child(stamina)
-	var rest = _button(left,"Отдохнуть 15 мин. (+до 30 эн.)",func():_action("rest_player",[15]),0,34,GREEN)
+	var rest = _button(left,"Отдых и сон" if _timing_enabled() else "Отдохнуть 15 мин. (+до 30 эн.)",func():activity_ui.rest_menu(),0,34,GREEN)
 	rest.add_theme_font_size_override("font_size",15)
-	rest.disabled=energy>=100 or _catching_up() or not game.has_method("rest_player")
-	rest.tooltip_text="Герой отдыхает; мир и все 1000 NPC проходят 15 игровых минут. Наград за отдых нет. Энергия также восстанавливается 2/мин."
+	rest.disabled=(_timing_blocked("rest_player") if _timing_enabled() else energy>=100) or _catching_up() or not game.has_method("rest_player")
+	rest.tooltip_text="Усталость бодрствования отдельно от боевой энергии. Выберите длительность реального игрового отдыха." if _timing_enabled() else "Герой отдыхает; мир и все 1000 NPC проходят 15 игровых минут. Наград за отдых нет. Энергия также восстанавливается 2/мин."
 	_line(left)
 	_text(left,"СНАРЯЖЕНИЕ",19,GOLD)
 	var gear=GridContainer.new()
@@ -1586,7 +1662,12 @@ func _stat_value(k: String, v) -> String:
 
 
 # Content screens ---------------------------------------------------------
-func _view_signature() -> String:
+func _activity_render_signature()->String:
+	if not _timing_enabled():return ""
+	var s:=_timing_status();var a:=ActivityUI.active_state(s);var d:Dictionary=s.get("defense",{})
+	return str([a.get("job_id",""),a.get("status",""),d.get("job_id",""),s.get("pending_save",false),s.get("fast_forward",false)])
+
+func _base_view_signature() -> String:
 	var p = _actor()
 	match current_tab:
 		"hero": return str([p.get("equipment",{}),p.get("gold",0),p.get("level",1),p.get("rating",0),p.get("vip",0),_visual_tier(p),hash(p.get("cosmetic_equipped",{}))])
@@ -1610,13 +1691,24 @@ func _view_signature() -> String:
 				var members=module.members(game,str(guild.get("id","")))
 				var live=members.map(func(a):return [a.get("id",""),a.get("guild_rank",""),a.get("online",false),_energy(a),a.get("level",1)])
 				return str([guild.get("level",1),guild.get("xp",0),guild.get("treasury",0),guild.get("rating",1000),guild.get("recruit_target",0),hash(guild.get("log",[])),live,int(game.time_min) if guild_ui.section in ["raid","war","calendar"] else -1])
+		"party":
+			if party_ui!=null and party_ui.has_method("signature"):return str(party_ui.signature())
+			return str([p.get("party_id",""),hash(game.parties)])
 		"profile":
 			var a = _find_actor(selected_profile)
 			return str([a.get("level",0), a.get("equipment",{}),a.get("cosmetic_equipped",{}), a.get("activity",""), a.get("rating",0),a.get("donated",0),a.get("memory",[]),a.get("metrics",{}),a.get("gold",0),a.get("crystals",0),a.get("online",false),_energy(a),_energy(p),_visual_tier(a)])
 	return ""
 
+func _view_signature()->String:
+	var base:=_base_view_signature()
+	if _timing_enabled() and current_tab not in ["manual","battle"]:
+		var group_signature=""
+		if current_tab=="guilds" and guild_ui!=null and guild_ui.has_method("timing_signature"):group_signature=str(guild_ui.timing_signature())
+		return base+_activity_render_signature()+group_signature
+	return base
+
 func _refresh_current_tab() -> void:
-	if not is_instance_valid(center) or is_instance_valid(modal): return
+	if not is_instance_valid(center) or is_instance_valid(modal) or ActivityUI.flag(_timing_status().get("pending_save",false)): return
 	# Avoid replacing live input while the player is editing a search/form or
 	# choosing a dropdown. Data refresh resumes as soon as the control closes.
 	var focused_control=get_viewport().gui_get_focus_owner()
@@ -1629,6 +1721,7 @@ func _refresh_current_tab() -> void:
 
 func _render_center(preserve_scroll: bool = false) -> void:
 	if not is_instance_valid(center): return
+	if ActivityUI.flag(_timing_status().get("pending_save",false)) and center.get_child_count()>0:return
 	center.add_theme_constant_override("separation",6)
 	var combat_scene=current_tab in ["battle","manual"]
 	for panel in [shell_top,shell_nav]:
@@ -1680,6 +1773,8 @@ func _render_center(preserve_scroll: bool = false) -> void:
 		"battle": _screen_battle()
 		"manual":
 			if manual_ui!=null:manual_ui.render(self,manual_snapshot)
+	if _timing_enabled():_timing_control_refresh(center)
+	if activity_ui!=null:activity_ui.refresh()
 	if previous_scroll>0 and is_instance_valid(center_scroll): center_scroll.set_deferred("scroll_vertical",previous_scroll)
 
 func _scene_banner(scene: String, title: String, sub: String, height_px: int = 170) -> Control:
@@ -1878,7 +1973,7 @@ func _upgrade_button(parent:Control,it:Dictionary,compact:bool=false)->Button:
 	var chance=_upgrade_chance(it);var cap=rank>=_upgrade_rank_cap()
 	var title="Макс. +%d"%rank if cap else ("+%d · %s"%[rank+1,_fmt(cost)] if compact else "Улучшить до +%d · %s зол."%[rank+1,_fmt(cost)])
 	if not cap and Economy!=null and Economy.has_method("upgrade_chance"):title+=" · "+str(snappedf(chance*100.0,.1))+"%"
-	var button=_button(parent,title,func():_action("upgrade",[str(it.get("id",""))]),122 if compact else 0,34 if compact else 42,GOLD if chance>=1.0 else Color("e4b780"))
+	var button=_timed_button("upgrade",parent,title,func():_action("upgrade",[str(it.get("id",""))]),122 if compact else 0,34 if compact else 42,GOLD if chance>=1.0 else Color("e4b780"))
 	button.disabled=cap or cost<=0 or int(_actor().get("gold",0))<cost or _catching_up() or _manual_active()
 	button.tooltip_text=_upgrade_hint(it);button.set_meta("upgrade_item_id",str(it.get("id","")))
 	return button
@@ -1980,7 +2075,7 @@ func _screen_dungeon() -> void:
 		if not str(stage.get("unique_item","")).is_empty():
 			_text(col,"Именной трофей (1% среди редких+): "+str(stage.get("unique_item","")),14,Color("efc45d"),true)
 		if party_ui!=null and game.has_method("party_create"):_button(row,"Группа",func():party_ui.goal_id=selected_dungeon;party_ui.goal_stage=stage_num;party_ui.goal_mode=selected_difficulty;_go("party"),100,39,TEAL)
-		var b = _button(row,"Фармить · 12 эн." if stage_num<=cleared else "В бой · 12 эн.",func():_battle_action("player_dungeon",[selected_dungeon,stage_num]),150,43,GREEN if unlocked else MUTED)
+		var b = _timed_button("player_dungeon",row,"Фармить · 12 эн." if stage_num<=cleared else "В бой · 12 эн.",func():_battle_action("player_dungeon",[selected_dungeon,stage_num]),150,43,GREEN if unlocked else MUTED)
 		b.disabled = not unlocked or _energy(p)<12 or _catching_up()
 		if not unlocked: b.tooltip_text = str(Combat.mode_restriction(p,selected_difficulty)) if not unlocked_mode else "Пройдите предыдущие этапы и достигните %s уровня" % stage.get("min_level",1)
 		elif _energy(p)<12: b.tooltip_text="Недостаточно энергии. Отдохните или дождитесь восстановления."
@@ -2001,7 +2096,7 @@ func _screen_tower() -> void:
 	_text(v,"Этаж %d · %s" % [floor_next,enemy.get("nick",enemy.get("name","Страж башни"))],23,GOLD)
 	_text(v,"Мощь противника %s · ваша мощь %s" % [_fmt(_stat_power(enemy)),_fmt(_stat_power(p))],17,MUTED)
 	_text(v,"Победа открывает следующую ступень и приносит награды.",17,IVORY,true)
-	var challenge = _button(row,"Испытать силу · 15 эн.",func():_battle_action("player_tower",[floor_next]),210,52,GREEN)
+	var challenge = _timed_button("player_tower",row,"Испытать силу · 15 эн.",func():_battle_action("player_tower",[floor_next]),210,52,GREEN)
 	challenge.disabled=_energy(p)<15 or _catching_up()
 	if Economy!=null and Economy.has_method("tower_milestone_catalog"):
 		_line(center)
@@ -2023,7 +2118,7 @@ func _screen_tower() -> void:
 			for id in reward.get("keys",{}):words.append("%s ключей: %d" % [{"normal":"Обычных","elite":"Элитных","legendary":"Легендарных","mythic":"Мифических"}.get(str(id),str(id)),reward.get("keys",{})[id]])
 			if not str(reward.get("title","")).is_empty():words.append("Титул «"+str(reward.get("title",""))+"»")
 			_text(milestone_v,", ".join(words),15,IVORY,true)
-			if game.has_method("claim_tower_milestone") and milestone.get("can_claim",false):_button(milestone_row,"Получить",func():_action("claim_tower_milestone",[floor]),112,37,GREEN)
+			if game.has_method("claim_tower_milestone") and milestone.get("can_claim",false):_timed_button("claim_tower_milestone",milestone_row,"Получить",func():_action("claim_tower_milestone",[floor]),112,37,GREEN)
 
 func _screen_arena() -> void:
 	if arena_ui!=null:arena_ui.render(self)
@@ -2053,7 +2148,7 @@ func _screen_arena_solo()->void:
 		var card=_v(grid,3)
 		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		_roster_card(card,a,"VIP %d" % a.get("vip",0),str(a.get("nick","Воин")),"Ур. %d · %s" % [a.get("level",1),_class(a)],"Elo %d" % a.get("rating",1000),func():_profile(id),false,260)
-		var challenge=_button(card,"Вызвать · 10 энергии",func():_battle_action("player_arena",[id]),0,39,GREEN)
+		var challenge=_timed_button("player_arena",card,"Вызвать · 10 энергии",func():_battle_action("player_arena",[id]),0,39,GREEN)
 		challenge.disabled=_energy(p)<10 or _catching_up()
 
 	_line(center)
@@ -2105,8 +2200,8 @@ func _refresh_boss() -> void:
 	var level_ok = int(p.get("level",1))>=3
 	boss_timer.text = ("Босс активен · осталось %d мин." if active else "Следующее пробуждение через %d мин.") % int(status.get("remaining",0))
 	boss_timer.add_theme_color_override("font_color",GREEN if active else MUTED)
-	boss_challenge.disabled = not active or attempted or not level_ok or _energy(p)<20 or _catching_up()
-	boss_challenge.text = "Охота уже завершена в этом цикле" if attempted else ("Требуется 3 уровень" if not level_ok else (("Вызов · 20 энергии" if _energy(p)>=20 else "Недостаточно энергии") if active else "Мировой босс спит"))
+	boss_challenge.disabled = not active or attempted or not level_ok or _energy(p)<20 or _catching_up() or _timing_blocked("player_boss")
+	boss_challenge.text = "Вызов ожидает завершения" if str(ActivityUI.active_state(_timing_status()).get("kind",""))=="boss" else ("Охота уже завершена в этом цикле" if attempted else ("Требуется 3 уровень" if not level_ok else (("Вызов · 20 энергии" if _energy(p)>=20 else "Недостаточно энергии") if active else "Мировой босс спит")))
 
 func _profile_context(id:String)->Dictionary:
 	if current_tab!="profile" or selected_profile!=id:return {}
@@ -2210,7 +2305,7 @@ func _history(parent: Control, a: Dictionary, revenge: bool = false, limit: int 
 		else: _text(row,"PvE",15,MUTED)
 		var id = str(event.get("opponent_id",""))
 		if revenge and not id.is_empty() and not _find_actor(id).is_empty():
-			var rematch=_button(row,"Реванш",func():_battle_action("player_arena",[id]),90,30)
+			var rematch=_timed_button("player_arena",row,"Реванш",func():_battle_action("player_arena",[id]),90,30)
 			rematch.disabled=_energy(_actor())<10 or _catching_up()
 			rematch.tooltip_text="10 энергии за бой на арене"
 
@@ -2268,7 +2363,7 @@ func _screen_collection()->void:
 		_text(row,str(achievement.get("name","Коллекция")),21,GOLD,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		var claimed=bool(achievement.get("claimed",false))
 		var can=bool(achievement.get("can_claim",false))
-		var claim=_button(row,"Получено" if claimed else "Получить награду",func():_action("claim_collection",[str(achievement.get("id",""))]),162,38,GREEN)
+		var claim=_timed_button("claim_collection",row,"Получено" if claimed else "Получить награду",func():_action("claim_collection",[str(achievement.get("id",""))]),162,38,GREEN)
 		claim.disabled=claimed or not can or not game.has_method("claim_collection")
 		_text(v,str(achievement.get("description","")),16,MUTED,true)
 		var progress=ProgressBar.new();progress.max_value=maxi(1,int(achievement.get("total",1)));progress.value=achievement.get("progress",0);progress.show_percentage=false;progress.custom_minimum_size.y=13;v.add_child(progress)
@@ -2314,7 +2409,7 @@ func _screen_wardrobe()->void:
 		for title in titles:choose_title.add_item("Без титула" if str(title).is_empty() else str(title))
 		choose_title.select(maxi(0,titles.find(str(p.get("active_title","")))))
 		showcase.add_child(choose_title)
-		_button(showcase,"Выбрать титул",func():_action("select_title",[str(titles[choose_title.selected])]),0,39,TEAL)
+		_timed_button("select_title",showcase,"Выбрать титул",func():_action("select_title",[str(titles[choose_title.selected])]),0,39,TEAL)
 	_text(showcase,"Эти эффекты видят другие игроки в профиле и бою. Выбор облика не даёт боевого преимущества.",15,MUTED,true)
 	var controls=_v(body,7)
 	controls.size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -2337,7 +2432,7 @@ func _screen_wardrobe()->void:
 		_text(v,str(item.get("description","")),15,IVORY,true)
 		_text(v,str(item.get("requirement","")),14,GREEN if unlocked else MUTED,true)
 		if int(item.get("prestige",0))>0:_text(v,"Престиж: %d" % item.get("prestige",0),15,GOLD)
-		var select=_button(v,"Надето" if equipped else ("Надеть" if unlocked else "Не получено"),func():_action("equip_cosmetic",[str(item.get("slot","")),str(item.get("id",""))]),0,38,TEAL)
+		var select=_timed_button("equip_cosmetic",v,"Надето" if equipped else ("Надеть" if unlocked else "Не получено"),func():_action("equip_cosmetic",[str(item.get("slot","")),str(item.get("id",""))]),0,38,TEAL)
 		select.disabled=not unlocked or equipped
 
 # Economy and pack openings ------------------------------------------------
@@ -2384,20 +2479,20 @@ func _screen_packs() -> void:
 		if id!="free":
 			var buyrow = _h(commands,4)
 			var unit = "зол." if currency=="gold" else "кр."
-			var buy = _button(buyrow,"Ключ · %s %s" % [_fmt(price),unit],func():_action("buy_pack",[id,1]),0,34)
+			var buy = _timed_button("buy_pack",buyrow,"Ключ · %s %s" % [_fmt(price),unit],func():_action("buy_pack",[id,1]),0,34)
 			buy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			buy.add_theme_font_size_override("font_size",15)
 			buy.disabled = int(p.get(currency,0))<price
-			var buy10 = _button(buyrow,"×10",func():_action("buy_pack",[id,10]),60,34)
+			var buy10 = _timed_button("buy_pack",buyrow,"×10",func():_action("buy_pack",[id,10]),60,34)
 			buy10.disabled = int(p.get(currency,0))<price*10
 			buy10.tooltip_text = "Купить 10 ключей за %s %s" % [_fmt(price*10),unit]
 			var maximum=mini(1000,int(p.get(currency,0))/maxi(1,price))
-			var buyall=_button(buyrow,"Все",func():_action("buy_pack",[id,-1]),56,34)
+			var buyall=_timed_button("buy_pack",buyrow,"Все",func():_action("buy_pack",[id,-1]),56,34)
 			buyall.disabled=maximum<=0
 			buyall.tooltip_text="Купить до %d ключей за %s %s (ограничено наличной валютой и лимитом ключей)" % [maximum,_fmt(maximum*price),unit]
 		var openrow = _h(commands,3)
 		for item in [[1,"×1"],[10,"×10"],[-1,"Все"]]:
-			var btn = _button(openrow,item[1],func():_action("open_pack",[id,item[0]]),0,35,GREEN)
+			var btn = _timed_button("open_pack",openrow,item[1],func():_action("open_pack",[id,item[0]]),0,35,GREEN)
 			btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			btn.disabled = count<(item[0] if item[0]>0 else 1)
 			btn.tooltip_text = "Открыть сундук" if item[0]==1 else "Открыть %d доступных ключей" % (count if item[0]==-1 else item[0])
@@ -2431,10 +2526,10 @@ func _screen_shop() -> void:
 		_text(col,"%s кристаллов" % _fmt(offer.get("crystals",0)),19,Color("cba9f1"))
 		if float(offer.get("bonus_percent",0))>0:_text(col,"+%.1f%% к базовому курсу" % float(offer.get("bonus_percent",0)),14,GREEN)
 		var price = int(offer.get("price",0))
-		var purchase = _button(row,"%s ₽" % _fmt(price),func():_action("buy_crystals",[str(offer.get("id",""))]),110,46)
+		var purchase = _timed_button("buy_crystals",row,"%s ₽" % _fmt(price),func():_action("buy_crystals",[str(offer.get("id",""))]),110,46)
 		purchase.disabled = int(p.get("budget",0))>=0 and int(p.get("budget",0))<price
 		purchase.tooltip_text = "Списание только виртуального бюджета; увеличивает реальный в игре счётчик доната и VIP"
-		var ten=_button(row,"×10",func():_action("buy_crystals",[str(offer.get("id","")),10]),56,46)
+		var ten=_timed_button("buy_crystals",row,"×10",func():_action("buy_crystals",[str(offer.get("id","")),10]),56,46)
 		ten.disabled=int(p.get("budget",0))>=0 and int(p.get("budget",0))<price*10
 		ten.tooltip_text="10 наборов: %s виртуальных ₽ · %s кристаллов" % [_fmt(price*10),_fmt(int(offer.get("crystals",0))*10)]
 	if int(p.get("budget",0))==0:
@@ -2465,7 +2560,7 @@ func _screen_shop() -> void:
 		var col = _v(row,2)
 		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_text(col,label,16,IVORY,true)
-		var b = _button(col,"%s зол." % _fmt(product.get("price",0)),func():_action("buy_gear",[slot]),0,34)
+		var b = _timed_button("buy_gear",col,"%s зол." % _fmt(product.get("price",0)),func():_action("buy_gear",[slot]),0,34)
 		b.disabled = p.get("gold",0)<product.get("price",0)
 		b.tooltip_text = "70% необычный, 27% редкий, 3% эпический предмет"
 
@@ -2490,7 +2585,7 @@ func _screen_vip() -> void:
 		v.add_child(prog)
 		_text(v,"До VIP %d: %s виртуальных ₽" % [vip+1,_fmt(maxi(0,next-int(p.get("donated",0))))],17,MUTED)
 	var vip_actions=_h(v,7)
-	var daily=_button(vip_actions,"Получить ежедневный подарок · %s зол. + %s кр." % [_fmt(benefit.get("daily_gold",0)),_fmt(benefit.get("daily_crystals",0))],func():_action("claim_daily"),0,39,GREEN)
+	var daily=_timed_button("claim_daily",vip_actions,"Получить ежедневный подарок · %s зол. + %s кр." % [_fmt(benefit.get("daily_gold",0)),_fmt(benefit.get("daily_crystals",0))],func():_action("claim_daily"),0,39,GREEN)
 	daily.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	daily.disabled=not Economy.daily_available(p,_calendar())
 	if daily.disabled:daily.text="Ежедневный подарок уже получен"
@@ -2614,7 +2709,7 @@ func _screen_battle() -> void:
 	var sc = load("res://scripts/battle_view.gd") if ResourceLoader.exists("res://scripts/battle_view.gd") else null
 	if battle_result.get("manual_completed",false) or battle_result.get("ui_replay_complete",false):
 		_scene_banner("arena","Сражение завершено","Результат боя уже применён в мире.",250)
-		rep.disabled=false
+		rep.disabled=_timing_blocked("repeat_battle")
 		skip.disabled=true
 		_render_battle_result()
 	elif sc!=null:
@@ -2626,14 +2721,14 @@ func _screen_battle() -> void:
 		var instance=active_battle
 		active_battle.finished.connect(func():
 			if not is_instance_valid(instance) or instance!=active_battle or current_tab!="battle": return
-			rep.disabled=false
+			rep.disabled=_timing_blocked("repeat_battle")
 			skip.disabled=true
 			_render_battle_result()
 		)
 		active_battle.play(battle_result)
 	else:
 		_scene_banner("arena","Сражение завершено","Результат рассчитан единым боевым движком.",280)
-		rep.disabled=false
+		rep.disabled=_timing_blocked("repeat_battle")
 		skip.disabled=true
 		_render_battle_result()
 

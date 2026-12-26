@@ -2,6 +2,7 @@ extends RefCounted
 
 # Unified world calendar. Planned rows are sourced only from authoritative
 # Guild/TeamArena APIs and the existing world cycle, never invented NPC dates.
+const Timing=preload("res://scripts/ui_group_timing.gd")
 const GOLD=Color("e4c28a")
 const IVORY=Color("eee9df")
 const MUTED=Color("adb8bd")
@@ -20,12 +21,13 @@ func render(owner)->void:
 	ui._scene_banner("city","Календарь Рубежа","Игровое время, подтверждённые совместные окна и фактическая доступность событий мира.",94)
 	var toolbar=ui._h(ui.center,8)
 	ui._text(toolbar,ui._time_string(ui._display_time()),22,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	for pair in [["all","Все"],["guild","Гильдия"],["arena","Арена"],["world","Мир"]]:
+	for pair in [["all","Все"],["guild","Гильдия"],["arena","Арена"],["world","Мир"],["personal","Герой"]]:
 		var button=ui._button(toolbar,pair[1],func():filter=pair[0];page=0;ui._render_center(),104,33,TEAL)
 		ui._nav_skin(button);button.toggle_mode=true;button.set_pressed_no_signal(filter==pair[0])
 	var period=OptionButton.new();period.add_item("6 игровых часов");period.add_item("24 игровых часа");period.select(0 if horizon==360 else 1);period.custom_minimum_size.x=170;toolbar.add_child(period)
 	period.item_selected.connect(func(idx):horizon=360 if idx==0 else 1440;page=0;ui._render_center())
 	ui._button(toolbar,"Обновить",ui._render_center,114,33,TEAL)
+	Timing.mount(ui,ui.center)
 	var all=_collect()
 	var rows=all.filter(func(row):return filter=="all" or filter==str(row.get("group","")))
 	var count=rows.size();var limit=12 if not ui.chat_expanded else 9
@@ -37,21 +39,22 @@ func render(owner)->void:
 	if rows.is_empty():_cell(_row(table,0),"В этом периоде нет доступных или подтверждённых событий.",0,17,MUTED,true)
 	for i in range(page*limit,mini(count,(page+1)*limit)):
 		var event=rows[i];var r=_row(table,i);r.set_meta("calendar_event",str(event.get("id","")))
-		_cell(r,ui._time_string(float(event.get("calendar_min",ui._calendar()))),166,16,IVORY)
+		_cell(r,ui._time_string(float(event.get("calendar_min",ui._calendar()))) if event.get("deadline_known",true) else "—",166,16,IVORY)
 		var description=ui._v(r,1);description.custom_minimum_size.x=310;description.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		ui._text(description,str(event.get("title","Событие")),17,GOLD,true)
 		var kind=str(event.get("group",""));var note=str(event.get("detail",""))
 		var detail=ui._text(description,note if not note.is_empty() else str({"guild":"Гильдия","arena":"Командная арена","world":"Мир"}.get(kind,"")),14,MUTED,true);detail.tooltip_text=detail.text
 		var state=str(event.get("state",""))
-		_cell(r,str({"planned":"Запланировано","available":"Доступно не раньше","active":"Активно","world_cycle":"Цикл мира","season_end":"Конец сезона"}.get(state,"—")),210,15,GREEN if state in ["planned","active"] else TEAL)
+		_cell(r,str({"planned":"Запланировано","available":"Доступно не раньше","active":"Активно","world_cycle":"Цикл мира","season_end":"Конец сезона","due":"Выполняется","decision":"До решения","turn":"До хода","save":"Ожидает сохранения"}.get(state,"—")),210,15,GREEN if state in ["planned","active"] else TEAL)
 		var ready=("%d/%d"%[event.get("ready",0),event.get("required",0)]) if event.has("required") else "—"
 		_cell(r,ready,125,16,TEAL)
 		_cell(r,"Пересечение окон" if bool(event.get("conflict",false)) else "—",205,15,RED if event.get("conflict",false) else MUTED)
 		var reserve=bool(event.get("reserved",false))
-		if kind=="guild" and event.get("can_reserve",false) and ui.game.has_method("guild_set_attendance"):
-			var id=str(event.get("id",""))
-			var button=ui._button(r,"Снять участие" if reserve else "Участвовать",func():ui._action("guild_set_attendance",[id,not reserve]),155,32,TEAL if reserve else GREEN)
-			button.disabled=ui._catching_up() or ui._manual_active();button.tooltip_text="Добровольная отметка участия; событие состоится при действительной готовности состава."
+		var attendance_method="team_arena_set_attendance" if kind=="arena" and event.has("window_key") else ("guild_set_attendance" if kind=="guild" else "")
+		if not attendance_method.is_empty() and event.get("can_reserve",false) and ui.game.has_method(attendance_method):
+			var id=str(event.get("window_key",event.get("id","")))
+			var button=ui._button(r,"Снять участие" if reserve else "Участвовать",func():ui._action(attendance_method,[id,not reserve]),155,32,TEAL if reserve else GREEN)
+			button.disabled=ui._catching_up() or ui._manual_active() or Timing.busy(ui.game);button.tooltip_text="Добровольная отметка вступит в силу после завершения операции; событие состоится при действительной готовности состава."
 		else:_cell(r,"Отмечено" if reserve else ("Добровольно" if event.get("optional",false) else "—"),155,15,MUTED)
 		ui._button(r,"Открыть",func():_open(event),110,32,TEAL)
 	var footer=ui._h(ui.center,8)
@@ -81,8 +84,11 @@ func _cell(parent:Control,text:String,width:int,size:int,color:Color,expand:bool
 
 func _collect()->Array:
 	var out:Array=[];var actor=ui._actor();var game=ui.game;var now=float(ui._calendar())
+	var related:Array=[]
 	var Guild=load("res://scripts/guilds.gd")
 	if Guild!=null and Guild.has_method("upcoming_activities"):
+		var guild=Guild.guild_of(game,actor)
+		if not guild.is_empty():related.append([guild,"","guild"])
 		for actual in Guild.upcoming_activities(game,actor,horizon):
 			if not actual is Dictionary:continue
 			var row=actual.duplicate(true);row["group"]="guild";out.append(row)
@@ -90,19 +96,56 @@ func _collect()->Array:
 		for size in [2,5]:
 			var state=game.team_arena_state(size)
 			if not state is Dictionary or not state.get("ok",false):continue
-			for actual in state.get("upcoming",[]):
+			var own_team:Dictionary=state.get("team",{})
+			if not own_team.is_empty():related.append([own_team,"team_arena_2v2" if size==2 else "team_arena_5v5","arena"])
+			for actual in state.get("attendance_windows",state.get("upcoming",[])):
 				if not actual is Dictionary or float(actual.get("calendar_min",now))>now+horizon:continue
 				var row=actual.duplicate(true)
-				row["id"]="arena_%d_%s_%d"%[size,row.get("team_id",""),int(row.get("calendar_min",now))]
+				if not row.has("id"):row["id"]="arena_%d_%s_%d"%[size,row.get("team_id",""),int(row.get("calendar_min",now))]
 				row["group"]="arena";row["size"]=size;row["ready"]=state.get("members",[]).filter(func(m):return bool(m.get("ready",false))).size();row["required"]=size
 				row["detail"]="Согласованное игровое окно · %d×%d"%[size,size]
-				var schedule=state.get("team",{}).get("schedule",{})
 				var start=float(row.get("calendar_min",now))
-				var slots=schedule.get("slots",[])
-				var slot=floori(start/30.0);var end_slot=slot
-				while slots is Array and posmod(end_slot,336) in slots and end_slot<slot+12:end_slot+=1
-				row["end_min"]=maxf(start,float(end_slot*30))
+				if row.has("end_calendar_min"):
+					row["end_min"]=float(row["end_calendar_min"])
+					row["detail"]+=" · до "+ui._time_string(float(row["end_min"]))
+				else:
+					# Legacy rows have only confirmed half-hour slots.
+					var slots=state.get("team",{}).get("schedule",{}).get("slots",[])
+					var slot=floori(start/30.0);var end_slot=slot
+					while slots is Array and posmod(end_slot,336) in slots and end_slot<slot+12:end_slot+=1
+					row["end_min"]=maxf(start,float(end_slot*30))
 				out.append(row)
+	# Exact personal reservation deadlines, not forecasts of wins/loot.
+	var timing=Timing.status(game)
+	if timing.get("ok",false):
+		var seen={}
+		for lane in ["active","defense"]:
+			var job:Dictionary=timing.get(lane,{})
+			if job.is_empty():continue
+			var phase=str(job.get("status",""));var remaining=int(job.get("remaining_ms",0))
+			var known=phase not in ["reserved","computing"]
+			var end=now+float(remaining)/60000.0
+			if not known or end<=now+horizon:
+				seen[str(job.get("job_id",""))]=true
+				var label=Timing.job_name(str(job.get("kind","")))+(" · защита" if lane=="defense" else "")
+				var note=Timing.job_caption(job,int(game.time_scale)==0)
+				out.append({"id":str(job.get("job_id",""))+":"+lane,"group":"personal","kind":str(job.get("kind","")),"title":label,"calendar_min":end if known else now,"state":"decision" if phase=="manual_wait" else ("turn" if phase=="manual_turn" else "due"),"detail":note,"deadline_known":known,"end_min":end,"optional":false})
+		var Party=load("res://scripts/parties.gd")
+		if Party!=null:
+			var own_party=Party.party_of(game,actor)
+			if not own_party.is_empty():related.append([own_party,"","personal"])
+		for entry in related:
+			var job=Timing.group_job(game,entry[0],entry[1])
+			var id=str(job.get("job_id",""))
+			if id.is_empty() or seen.has(id):continue
+			seen[id]=true
+			var phase=str(job.get("status",""));var known=phase not in ["reserved","computing"]
+			var end=now+float(job.get("remaining_ms",0))/60000.0
+			if known and end>now+horizon:continue
+			var kind=str(job.get("kind",""))
+			out.append({"id":id+":group","group":entry[2],"kind":kind,"size":2 if entry[1]=="team_arena_2v2" else 5,"title":Timing.job_name(kind)+" · группа","calendar_min":end if known else now,"state":"decision" if phase=="manual_wait" else ("turn" if phase=="manual_turn" else "due"),"detail":Timing.job_caption(job,int(game.time_scale)==0),"deadline_known":known,"end_min":end,"optional":false})
+		if timing.get("pending_save",false):
+			out.append({"id":"pending_save","group":"personal","kind":"save","title":"Подтверждение результата","calendar_min":now,"state":"save","detail":"Операция ожидает записи; время завершения не обещано.","deadline_known":false})
 	# Existing encounter schedule: derive exact intervals from Game's constants
 	# and current phase. No arbitrary reminders or promises of future rewards.
 	var boss=game.boss_status();var constants=game.get_script().get_script_constant_map()
@@ -132,7 +175,12 @@ func _collect()->Array:
 			if str(b.get("state",""))!="planned":continue
 			var start_a=float(a.get("calendar_min",now));var start_b=float(b.get("calendar_min",now))
 			var end_a=float(a.get("end_min",start_a));var end_b=float(b.get("end_min",start_b))
-			if maxf(start_a,start_b)<=minf(end_a,end_b):a["conflict"]=true;b["conflict"]=true
+			var intersects=maxf(start_a,start_b)<minf(end_a,end_b)
+			# Guild plans can be exact instants rather than known-duration
+			# intervals. An instant inside a half-open team interval conflicts.
+			if start_a==end_a:intersects=(start_a>=start_b and start_a<end_b) or start_a==start_b
+			elif start_b==end_b:intersects=start_b>=start_a and start_b<end_a
+			if intersects:a["conflict"]=true;b["conflict"]=true
 	out.sort_custom(func(a,b):return float(a.get("calendar_min",0))<float(b.get("calendar_min",0)))
 	return out
 
@@ -144,3 +192,10 @@ func _open(event:Dictionary)->void:
 		"arena":
 			ui.arena_ui.mode=int(event.get("size",2));ui.arena_ui.sections[ui.arena_ui.mode]="calendar";ui._go("arena")
 		"world":ui._go("seasons" if event.get("kind","")=="season" else "boss")
+		"personal":
+			var kind=str(event.get("kind",""))
+			if kind.begins_with("guild_"):ui._go("guilds")
+			elif kind.begins_with("party_"):ui._go("party")
+			elif kind.begins_with("team_") or kind=="arena":ui._go("arena")
+			elif kind in ["dungeon","tower","boss"]:ui._go(kind)
+			else:ui._go("city")

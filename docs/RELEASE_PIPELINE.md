@@ -141,3 +141,8 @@ Dense UI smoke уже проверяет 1920×1080 и 2560×1440; отсутс�
 и сообщить о недостающем праве; не обходить это ограничение. На исходном
 checkpoint публичный `latest/download/update.json` отсутствовал (HTTP 404),
 а список Actions workflows был пуст. Это не подтверждённый канал обновлений.
+
+
+## Gate пользовательской беты
+
+Прежняя техническая идея неполного visual beta заменена владельцем на пользовательский кандидат только после готовых фактических изображений и production canonical timing. `prepare_release.py` теперь требует `ACTIVITY_TIMING_READY := true`, strict 35 idle +14 attack PNG/масок и реальные Godot asset tests для обоих каналов, не только stable. Сохраняет исторические 26 core tests с точным `--legacy-immediate-qa` только в source/editor headless (никакого обхода в экспортированной игре) и отдельно actual default canonical mode/worker/physiology/offline/receipt/UI suites, полный natural 24h + aged offline parity, настоящие старые 3/4-class save fixtures. Версия beta остаётся 0.2.0-beta.1 / launcher1.0.0-beta.1 до первой фактической публичной публикации. Реальная native QA и проверка публичного endpoint необходимы перед заявлением auto-update; прежний 404 не считается работающим каналом.

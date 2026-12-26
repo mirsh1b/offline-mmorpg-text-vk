@@ -168,7 +168,7 @@ func _build_ui()->void:
 		beta_badge=_panel(header,Color("#392624"),Color("#bd835c"),8,4,1)
 		beta_badge.size_flags_vertical=Control.SIZE_SHRINK_CENTER
 		var beta_label=_text(beta_badge,"BETA  ·  ГРАФИКА В РАБОТЕ",15,LauncherStyle.GOLD_LIGHT,true)
-		beta_label.tooltip_text="Публичная тестовая версия; часть графики и анимаций ещё не готова. Бета использует отдельную установку и сохранения."
+		beta_label.tooltip_text="Публичная тестовая версия; возможны ошибки и визуальные доработки. Бета использует отдельную установку и сохранения."
 		beta_label.mouse_filter=Control.MOUSE_FILTER_PASS
 	network_badge=_panel(header,Color("#17242b"),Color("#3a5158"),8,4,1)
 	network_badge.size_flags_vertical=Control.SIZE_SHRINK_CENTER

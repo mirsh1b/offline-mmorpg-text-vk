@@ -12,7 +12,7 @@ func run_host()->void:
 	if not host_speed(0):stop();return
 	if not mark("fault_host_ready",{"code":state()["invite_code"],"world":state()["world"]}) or not await await_mark("fault_guest_connected"):stop();return
 	var guest_id:String=str(read_mark("fault_guest_connected").get("actor_id",""))
-	if not check(guest_id!="player" and game.coop_controls_actor(guest_id),"actual distinct guest control before fault"):stop();return
+	if not check(guest_id!="player" and game.coop_controls_actor(guest_id) and not game.activity_busy(guest_id) and not state().get("pending_save",false),"actual distinct idle guest control before fault"):stop();return
 	game._drain_autosave(false)
 	var good_path:String=game.save_path
 	var good_absolute:String=game._save_absolute()
@@ -77,7 +77,15 @@ func run_guest()->void:
 	if not await press("join_form") or not fill("join_address","127.0.0.1") or not fill("port",str(port)) or not fill("code",code) or not await press("join_start"):stop();return
 	if not await wait_for(func():return state().get("mode")=="guest" and state().get("world_ready",false) and not state().get("actor",{}).is_empty(),"actual guest authenticated before fault"):stop();return
 	var guest_id:String=str(state()["actor_id"])
+	if not await wait_for(func():
+		var b:=control(ui,"coop_control","dungeon") as Button
+		return is_instance_valid(b) and not b.disabled and not state().get("activity",{}).get("busy",true) and not state().get("pending_save",true),"actual guest dungeon control ready and idle before host invalidates save path",15000):stop();return
 	if not mark("fault_guest_connected",{"actor_id":guest_id}) or not await await_mark("fault_reserve_go"):stop();return
+	if not await wait_for(func():
+		var b:=control(ui,"coop_control","dungeon") as Button
+		return is_instance_valid(b) and not b.disabled,"same actual authorized dungeon control before first pointer",10000):
+		var s:=state();print("FAULT_PREFLIGHT mode=",s.get("mode")," activity=",s.get("activity")," pending_save=",s.get("pending_save")," pending_command=",s.get("pending_command"))
+		stop();return
 	if not await press("dungeon"):stop();return
 	if not await wait_for(func():
 		var a:Dictionary=state().get("last_ack",{})

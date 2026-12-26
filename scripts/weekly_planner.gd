@@ -11,7 +11,7 @@ const DAYS=7
 const RSVP_HORIZON=1440.0
 
 static func _row(id:String,kind:String,title:String,start:float,finish:float,state:String,detail:String="")->Dictionary:
-	return {"id":id,"kind":kind,"title":title,"start":start,"end":finish,"state":state,"detail":detail,"reserved":false,"action":{},"conflicts":[],"blocks_active":false,"personal":true}
+	return {"id":id,"kind":kind,"title":title,"start":start,"end":finish,"state":state,"detail":detail,"reserved":false,"action":{},"conflicts":[],"blocks_active":false,"personal":true,"conflict_relevant":true}
 
 static func _in_horizon(r:Dictionary,now:float,stop:float)->bool:
 	var lo:float=r["start"];var hi:float=r["end"]
@@ -89,8 +89,9 @@ static func _guild_rows(game,origin:float,now:float,stop:float,allowed:bool)->Ar
 	if finish<start:return out
 	var r:=_row(str(plan["id"]),"guild_"+str(plan["kind"]),Guild._plan_title(plan),start,finish,"guild_plan","Назначено реальное окно сбора гильдии; бой только при готовности. Окончание сбора — не время окончания боя.")
 	r["guild_id"]=guild["id"]
-	r["reserved"]="player" in plan.get("reserved_ids",[]) or str(plan.get("manager_id",""))=="player"
-	if str(plan.get("manager_id",""))=="player":r["detail"]="Вы организатор сохранённого окна сбора. Фактический состав ещё должен быть готов."
+	r["organizer"]=str(plan.get("manager_id",""))=="player"
+	r["reserved"]="player" in plan.get("reserved_ids",[])
+	if r["organizer"]:r["detail"]="Вы организатор сохранённого окна сбора. Фактический состав ещё должен быть готов."
 	if not _in_horizon(r,now,stop):return []
 	# Use the actual current Guild action source, not a projected cooldown.
 	if start<=now+RSVP_HORIZON:
@@ -142,7 +143,7 @@ static func _job(r:Dictionary,origin:float,personal:bool,passive:bool)->Dictiona
 	elif not personal:caption+=" Групповое действие без подтверждённого участия героя."
 	var row:=_row(str(r["job_id"]),k,_job_title(k)+(" · защита" if passive else ""),start,finish if known else -1.0,"active" if known else ("decision" if manual_due else "calculating"),caption)
 	row["due"]=finish if known or manual_due else -1.0
-	row["personal"]=personal;row["blocks_active"]=personal and not passive and known
+	row["personal"]=personal;row["conflict_relevant"]=personal and not passive;row["blocks_active"]=personal and not passive and known
 	return row
 
 static func _pending(game,status:Dictionary,origin:float,now:float,stop:float)->Dictionary:
@@ -200,7 +201,7 @@ static func _conflicts(rows:Array)->void:
 		var a:Dictionary=rows[i]
 		for j in range(i+1,rows.size()):
 			var b:Dictionary=rows[j]
-			if not _overlap(a,b):continue
+			if not _overlap(a,b) or not a["conflict_relevant"] or not b["conflict_relevant"]:continue
 			# Work/rest are facts only if an actual stored shift or known
 			# canonical active reserve. Pending group or passive defense
 			# never becomes the player's invented time block.

@@ -66,8 +66,19 @@ func run_host()->void:
 	for spec in [["equip","b_equip_reserved","b_equip_done"],["unequip","b_unequip_reserved","b_unequip_done"],["equip","b_requip_reserved","b_requip_done"]]:
 		var kind:String=spec[0];var reserved:String=spec[1];var done:String=spec[2]
 		if not await await_mark(reserved):stop();return
-		var m2:=read_mark(reserved);var action_id:String=str(m2.get("job_id",""));var job:Dictionary=S.job(game,action_id);var args:Dictionary=job.get("context",{}).get("args",{})
-		if not v5_pending(m2,kind,id) or not check((args.get("item_id")==item_id if kind=="equip" else args.get("slot")=="weapon"),"actual exact UI own-item/slot command in immutable canonical job"):stop();return
+		var m2:=read_mark(reserved);var action_id:String=str(m2.get("job_id",""));var job:Dictionary=S.job(game,action_id);var ctx:Dictionary=job.get("context",{});var args:Dictionary=ctx.get("args",{})
+		# TimedEconomy normalizes one requested item_id to the immutable
+		# item_ids list, and unequip keeps slot plus the exact held ref.
+		# Check the actual physical item and frozen fingerprint as well.
+		var held:Dictionary={}
+		if kind=="equip":
+			for candidate in actor.get("inventory",[]):
+				if candidate.get("id")==item_id:held=candidate;break
+		else:held=actor.get("equipment",{}).get("weapon",{})
+		var refs:Array=ctx.get("items",[]).filter(func(ref):return ref.get("id")==item_id)
+		var normalized:bool=(args=={"item_ids":[item_id]} if kind=="equip" else args=={"slot":"weapon"})
+		var old_slot_id:String=str(actor.get("equipment",{}).get("weapon",{}).get("id",""))
+		if not v5_pending(m2,kind,id) or not check(normalized and held.get("id")==item_id and held.get("owner_id")==id and refs.size()==1 and refs[0].get("where")==("inventory" if kind=="equip" else "equipment:weapon") and refs[0].get("digest")==W.digest(held) and ctx.get("slots",{}).get("weapon")==old_slot_id,"actual exact normalized own-item/slot, physical-owner fingerprint and slot guard in immutable canonical job"):stop();return
 		if not host_speed(20) or not await host_confirm(action_id,id,kind,done):stop();return
 		disk=host_disk();actor=saved_actor(disk,id)
 		if not check(physical_count(actor,item_id)==1 and (actor.get("equipment",{}).get("weapon",{}).get("id")==item_id if kind=="equip" else has_item(actor,item_id)) and int(actor.get("gold",-1))==int(before["gold"])-price and wallet_view(game.player)==host_before,"actual "+kind+" moves one same physical item only, no duplicate or extra gold debit"):stop();return

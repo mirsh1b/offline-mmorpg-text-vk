@@ -7,6 +7,7 @@ const Combat=preload("res://scripts/combat.gd")
 const View=preload("res://scripts/battle_view.gd")
 const Painterly=preload("res://scripts/ability_painterly_fx.gd")
 const Grounded=preload("res://scripts/grounded_actor_visual.gd")
+const Presentation=preload("res://scripts/ability_event_presentation.gd")
 var checks:=0
 var failures:=0
 func _initialize()->void:_run.call_deferred()
@@ -37,6 +38,11 @@ func _run()->void:
 	check(first>=0,"actual Archer attack event from shared Combat")
 	var view:=View.new();root.add_child(view);await process_frame;view.play(duel)
 	if first>=0:
+		var pre:Dictionary=Presentation.initial_rows(duel)
+		for k in range(first):Presentation.observe(pre,duel.events[k])
+		var ev:Dictionary=duel.events[first]
+		var actual:Dictionary=Presentation.describe(ev,pre[int(ev.actor)],pre[int(ev.target)])
+		check(actual.get("direct",false) and str(actual.get("style","")) in Painterly.ARCHER,"actual current named Archer direct dispatch (not generic legacy fallback)")
 		if is_instance_valid(view.event_tween):view.event_tween.kill()
 		view.index=first;view._step()
 		var sp:Sprite2D=view.group_sprites[0][0];var size:int=int(sp.get_meta("pose_size",290))

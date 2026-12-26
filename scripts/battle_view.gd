@@ -922,22 +922,11 @@ func _bow_projectile(actor:int,target:int,crit:bool)->void:
 	var data:Dictionary=result.get("a",{}) if actor==0 else result.get("b",{})
 	var size:int=int(sprite.get_meta("pose_size",290)) if is_instance_valid(sprite) else 290
 	var from:=BowVFX.origin(stage,sprite,data,size,Vector2(305,245) if actor==0 else Vector2(655,245))
-	var prelaunch:String=str(sprite.get_meta("visual_pose","idle")) if is_instance_valid(sprite) else "unknown"
-	var anchor_alpha:float=0.0
-	if prelaunch=="attack" and not bool(data.get("is_enemy",false)):
-		var anchor:Dictionary=Painterly.weapon_anchor(stage,sprite,data,size,"attack","bow",from)
-		if float(anchor.alpha)>=.44:from=anchor.point;anchor_alpha=float(anchor.alpha)
 	var to:=Vector2(655,265) if target==1 else Vector2(305,265)
 	var arrow:=BowVFX.make(from,to,crit)
-	arrow.set_meta("solo_arrow_event",index-1);arrow.set_meta("solo_arrow_from",from);arrow.set_meta("solo_arrow_to",to)
-	arrow.set_meta("solo_arrow_prelaunch_pose",prelaunch);arrow.set_meta("solo_arrow_origin_alpha",anchor_alpha)
 	stage.add_child(arrow);_impact_nodes.append(arrow)
 	var t:=_track(create_tween().set_speed_scale(speed_multiplier))
 	t.tween_property(arrow,"position",to,.24);t.tween_callback(arrow.queue_free)
-	# Ordinary/legacy solo replay also should not display a baked nocked
-	# shaft during actual flight. Its existing event/timing/target path is
-	# unchanged; no group or manual route comes through this helper.
-	if prelaunch=="attack":arrow.set_meta("solo_arrow_released",_release_solo_archer_pose(actor,index-1))
 
 func _projectile(actor: int,target: int,crit: bool) -> void:
 	var orb:=Sprite2D.new()

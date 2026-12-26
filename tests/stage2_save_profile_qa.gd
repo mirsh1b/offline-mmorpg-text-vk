@@ -1,9 +1,9 @@
 extends SceneTree
-## QA-only exact8bb save profiling, predeclared actual 06 synthetic final
+## QA-only exact8bb save profiling, predeclared NEW actual 06 synthetic final
 ## copy with receipt activity_job:12 (+1 NPC-only) and ordinary #13. No
 ## production source change, no battle reroll, no original file mutation.
-const SOURCE_SHA="31f4ea03cf1630a1261694f6c64ab97ba9eeebc0e4cc11ff3dbf782b6a9eca3a"
-const SOURCE_BYTES=4998181
+const SOURCE_SHA="4bc538034b818e39d67f3a383002f629a8e125682e2bb970b787ef840195c899"
+const SOURCE_BYTES=4998180
 const Experience=preload("res://scripts/tactics_experience.gd")
 const TRIALS=3
 var game:Node

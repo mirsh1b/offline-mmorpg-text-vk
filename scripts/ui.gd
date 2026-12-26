@@ -85,6 +85,9 @@ var ranking_query = ""
 const RANK_PAGE_SIZE = 16
 var last_view_signature = ""
 var last_view_refresh = 0
+# Weekly-only pointer lifetime. A real release or focus loss always clears it.
+var weekly_pointer_down:=false
+var weekly_refresh_pending:=false
 var selected_item = ""
 var selected_dungeon = 0
 var selected_difficulty="normal"
@@ -205,6 +208,7 @@ func _ready() -> void:
 	if game.has_signal("manual_updated"):
 		game.connect("manual_updated",_on_manual)
 		manual_ui=load("res://scripts/ui_manual.gd").new()
+	get_window().focus_exited.connect(_weekly_pointer_release)
 	_refresh_scene()
 	if manual_ui!=null and _manual_active():call_deferred("_restore_manual")
 	refresh_timer = Timer.new()
@@ -1719,11 +1723,28 @@ func _view_signature()->String:
 		return base+_activity_render_signature()+group_signature
 	return base
 
-func _refresh_current_tab() -> void:
+func _weekly_view_active()->bool:
+	return current_tab=="calendar" and calendar_ui!=null and int(calendar_ui.horizon)==10080
+
+func _input(event:InputEvent)->void:
+	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			weekly_pointer_down=_weekly_view_active()
+		else:_weekly_pointer_release()
+
+func _weekly_pointer_release()->void:
+	weekly_pointer_down=false
+	if weekly_refresh_pending:
+		weekly_refresh_pending=false
+		# Input runs before GUI dispatch. Resume after the release callback,
+		# not while the original Button still needs its release event.
+		_weekly_pointer_resume.call_deferred()
+
+func _weekly_pointer_resume()->void:
+	if _weekly_view_active():_refresh_current_tab(true)
+
+func _refresh_current_tab(force_after_pointer:bool=false) -> void:
 	if not is_instance_valid(center) or is_instance_valid(modal) or ActivityUI.flag(_timing_status().get("pending_save",false)): return
-	# A weekly RSVP press must keep its Control until release, even if a real
-	# clock/roster event arrives mid-click. The callback then revalidates it.
-	if current_tab=="calendar" and calendar_ui!=null and int(calendar_ui.horizon)==10080 and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):return
 	# Avoid replacing live input while the player is editing a search/form or
 	# choosing a dropdown. Data refresh resumes as soon as the control closes.
 	var focused_control=get_viewport().gui_get_focus_owner()
@@ -1731,7 +1752,12 @@ func _refresh_current_tab() -> void:
 	if focused_control is OptionButton and focused_control.get_popup().visible:return
 	var signature = _view_signature()
 	if signature.is_empty() or signature==last_view_signature: return
-	if Time.get_ticks_msec()-last_view_refresh<1400: return
+	# A changed authoritative state must not destroy the live weekly Button
+	# between down and up. Its legal action is revalidated by _submit on up.
+	if _weekly_view_active() and weekly_pointer_down:
+		weekly_refresh_pending=true
+		return
+	if not force_after_pointer and Time.get_ticks_msec()-last_view_refresh<1400:return
 	_render_center(true)
 
 func _render_center(preserve_scroll: bool = false) -> void:

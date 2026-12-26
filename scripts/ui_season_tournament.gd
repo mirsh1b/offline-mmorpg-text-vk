@@ -68,8 +68,8 @@ func _window(row:Dictionary,now:int)->String:
 	match str(row["status"]):
 		"settled":return "Завершён "+_date(int(row["ended_ms"]))
 		"running":return "Начат "+_date(int(row["started_ms"]))+(" · конец "+_date(int(row["ended_ms"])) if int(row["ended_ms"])>=0 else " · время окончания вычисляется")
-		"void":return "Окно закрыто без боя"
-		_:return ("Сбор открыт до "+_date(int(row["close_ms"]))) if now>=int(row["open_ms"]) else ("Начало окна "+_date(int(row["open_ms"]))+" · до "+_date(int(row["close_ms"])))
+		"void":return "Нет двух участников предыдущего раунда" if "" in row["guild_ids"] else "Окно закрыто без боя"
+		_:return ("Окно истекло · ожидает обработки" if now>=int(row["close_ms"]) else "Сбор открыт до "+_date(int(row["close_ms"]))) if now>=int(row["open_ms"]) else ("Начало окна "+_date(int(row["open_ms"]))+" · до "+_date(int(row["close_ms"])))
 
 func _status(row:Dictionary)->String:
 	match str(row["status"]):
@@ -91,8 +91,8 @@ func _match(parent:Control,row:Dictionary,kind:String,now:int,size:int)->void:
 	var p2:=_short(str(row["names"][1]),right,16,GREEN if row["winner"]==row["guild_ids"][1] and not row["winner"].is_empty() else IVORY)
 	p2.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	if row["status"]=="waiting":
-		ui._text(left,"Согласие %d · готовы %d/%d"%[row["consent"][0],row["ready"][0],size] if now>=int(row["open_ms"]) else "Согласие %d"%row["consent"][0],13,MUTED,true)
-		ui._text(right,"Согласие %d · готовы %d/%d"%[row["consent"][1],row["ready"][1],size] if now>=int(row["open_ms"]) else "Согласие %d"%row["consent"][1],13,MUTED,true)
+		ui._text(left,("Согласие %d · готовы %d/%d"%[row["consent"][0],row["ready"][0],size]+(" · нет главы/офицера" if not row["manager_ready"][0] else "")) if now>=int(row["open_ms"]) else "Согласие %d"%row["consent"][0],13,MUTED,true)
+		ui._text(right,("Согласие %d · готовы %d/%d"%[row["consent"][1],row["ready"][1],size]+(" · нет главы/офицера" if not row["manager_ready"][1] else "")) if now>=int(row["open_ms"]) else "Согласие %d"%row["consent"][1],13,MUTED,true)
 	var details=ui._h(column,7)
 	var info=ui._v(details,1);info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var accent:Color=GREEN if not str(row["winner"]).is_empty() else (RED if row["status"]=="void" else TEAL)
@@ -133,7 +133,7 @@ func _standings(parent:Control,data:Dictionary,key:String)->void:
 		var accent:Color=GOLD if e["id"]==data["own_id"] else EDGE
 		var cell=ui._panel(body,Color("26353c") if e["id"]==data["own_id"] else (Color("1d2b35") if i%2==0 else Color("1a2831")),accent,3)
 		var row=ui._h(cell,8)
-		_short(str(e["name"])+(" · ваша" if e["id"]==data["own_id"] else ""),row,15,IVORY).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		_short(str(e["name"])+((" · ваша" if data["current"] else " · ваша нынешняя") if e["id"]==data["own_id"] else ""),row,15,IVORY).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		for value in [str(e["seed"]) if int(e["seed"])>0 else "—",str(e["seed_rating"]),str(e["played"]),"%d / %d"%[e["wins"],e["losses"]]]:
 			var l:=_short(value,row,15,GOLD if e["id"]==data["own_id"] else IVORY);l.custom_minimum_size.x=96;l.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 
@@ -167,7 +167,7 @@ func render(kind:String)->void:
 	var next:Dictionary=data.get("next",{})
 	if not next.is_empty():
 		var n=ui._panel(ui.center,Color("1e353c"),TEAL.darkened(.4),8);var v=ui._v(n,3)
-		ui._text(v,"Ближайший матч вашей гильдии" if next["own"] else "Ближайший матч турнира",18,TEAL)
+		ui._text(v,"Ближайший матч вашей гильдии" if next["own"] and data["current"] else "Ближайший матч турнира",18,TEAL)
 		ui._text(v,"%s  ·  %s"%next["names"],18,IVORY,true)
 		ui._text(v,_window(next,int(data["now_ms"])),15,MUTED,true)
 	var rounds:Array=data["rounds"]

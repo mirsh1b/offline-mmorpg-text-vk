@@ -290,3 +290,19 @@ static func valid_ledger(rows:Variant,aid:String,activity:Dictionary,clock_ms:in
 		if not valid_market_event(e,aid,activity,clock_ms) or seen.has(e["id"]) or int(e["at_ms"])<at:return false
 		seen[e["id"]]=true;at=e["at_ms"]
 	return true
+static func _event_side_view(side:Dictionary)->Dictionary:
+	# Internal ledger keeps physical identities for custody. The guest sees
+	# its own wallet change and public listing/history facts, not an
+	# unrelated bidder's physical item ID or original-owner encoding.
+	var lots:Array=[];var terminal:Array=[]
+	for lot in side.get("lots",{}).values():
+		lots.append(_pick(lot,["id","status","seller_id","bidder_id","highest_bid"]))
+	for row in side.get("terminal",{}).values():
+		var shown:Dictionary=_pick(row,HISTORY_FIELDS);shown.erase("item_id");terminal.append(shown)
+	return {"gold":int(side.get("gold",0)),"pending_gold":int(side.get("pending_gold",0)),"lots":lots,"held_item_count":side.get("held",{}).size(),"terminal":terminal}
+static func event_views(rows:Array,actor_id:String)->Array:
+	var out:Array=[]
+	for e in rows:
+		if not e is Dictionary or e.get("actor_id")!=actor_id:continue
+		out.append({"id":e.get("id",""),"actor_id":actor_id,"source":e.get("source",""),"at_ms":e.get("at_ms",0),"canonical":e.get("canonical",{}).duplicate(true),"digest":e.get("digest",""),"before":_event_side_view(e.get("before",{})),"after":_event_side_view(e.get("after",{}))})
+	return out

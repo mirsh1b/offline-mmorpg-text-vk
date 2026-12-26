@@ -615,7 +615,7 @@ func _rpc_view_request(session:String,epoch:String,section:String)->void:
 	if section=="economy":view=confirmed.get("economy",{}).duplicate(true)
 	else:
 		view=CoopEconomy.market_view(_g(),_guest_actor_id,confirmed);revision=_market_revision+_view_revision
-		view["events"]=_confirmed_market_events.get(_guest_actor_id,[]).duplicate(true)
+		view["events"]=CoopEconomy.event_views(_confirmed_market_events.get(_guest_actor_id,[]),_guest_actor_id)
 	if view.get("actor_id")!=_guest_actor_id:return
 	_rpc_view.rpc_id(sender,_session_id,_epoch,section,revision,view)
 

@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "game": {
+    "version": "0.2.0-beta.1",
+    "url": "https://github.com/mirsh1b/offline-mmorpg-text-vk/releases/download/beta-v0.2.0-beta.1-launcher-v1.0.0-beta.1/Rubezh.exe",
+    "sha256": "698cd50388bb0a5a6a98f30d27da0fe565027dd51341e65c74be2d78e9a63c84",
+    "size_bytes": 177410808
+  },
+  "launcher": {
+    "version": "1.0.0-beta.1",
+    "url": "https://github.com/mirsh1b/offline-mmorpg-text-vk/releases/download/beta-v0.2.0-beta.1-launcher-v1.0.0-beta.1/RubezhLauncher.exe",
+    "sha256": "9c14c017b47ba137fbe5d5ee3756db711f5292120fee263ab1dc9f330f0c1b82",
+    "size_bytes": 106633424
+  },
+  "changelog": [
+    {
+      "title": "Рубеж 0.2.0 — бета нового игрового цикла",
+      "body": "Пять классов, семь визуальных ступеней, переработанный компактный интерфейс, единое игровое время действий и сохранение незавершённых результатов. Отдельный Windows launcher и бета-канал с изолированным сохранением. Это тестовая версия: ждём обратную связь, возможны дальнейшие визуальные и балансные корректировки. Стабильный канал не изменяется.",
+      "date": "2026-12-26"
+    }
+  ]
+}

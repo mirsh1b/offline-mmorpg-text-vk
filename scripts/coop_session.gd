@@ -71,7 +71,7 @@ func _private_ipv4(address:String)->bool:
 func _authority()->bool:return mode=="host" and _peer!=null and multiplayer.is_server()
 func _game_ready()->bool:
 	var game:Node=_g()
-	return is_instance_valid(game) and not game.player.is_empty() and not game.offline_catchup_active and game.activity_scheduler_enabled()
+	return is_instance_valid(game) and not game.player.is_empty() and not game.offline_catchup_active and game.activity_scheduler_enabled() and (mode!="host" or game.save_enabled)
 func _bind_real_world()->bool:
 	if not _game_ready():return false
 	var nonce:String=str(_g().world_nonce)
@@ -370,6 +370,7 @@ func host_saved(generation:int,snapshot:Dictionary)->void:
 		_message="Не удалось подтвердить сохранённую квитанцию гостя."
 		_g()._activity_clock_error="Нарушена связь квитанции гостя и сохранённого мира."
 
+func local_world_actions_allowed()->bool:return mode in ["solo","host"]
 func world_replacement_allowed()->bool:
 	# A live client cannot load an unrelated local Game. Host keeps its
 	# world until all attached/pending guest custody is resolved.

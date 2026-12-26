@@ -329,6 +329,8 @@ func rest_player(minutes: int = 15) -> Dictionary:
 	return {"ok": true, "minutes": duration, "restored": restored, "energy": energy_of()}
 
 func set_speed(mult: int) -> void:
+	var coop:Node=get_node_or_null("/root/CoopSession")
+	if coop!=null and coop.has_method("local_world_actions_allowed") and not coop.local_world_actions_allowed():return
 	if mult in SPEEDS and not offline_catchup_active:
 		if mult!=0 and not _activity_clock_error.is_empty():
 			notice.emit("Мир приостановлен. Требуется восстановить сохранение.");return
@@ -354,6 +356,8 @@ func make_actor(nick: String, class_id: String, avatar: int, mode: String, id: S
 	return actor
 
 func create_character(nick: String, avatar: int, class_id: String, server: String, mode: String = "f2p", requested_seed: int = 0) -> Dictionary:
+	var coop:Node=get_node_or_null("/root/CoopSession")
+	if coop!=null and coop.has_method("local_world_actions_allowed") and not coop.local_world_actions_allowed():return _reject("Сначала выберите локальный мир. Гость использует мир хоста.")
 	if not player.is_empty():
 		return _reject("Сервер уже создан.")
 	if save_enabled and FileAccess.file_exists(save_path):
@@ -2282,7 +2286,7 @@ func _coop_save_proof(snapshot:Dictionary)->Dictionary:
 	var coop:Node=get_node_or_null("/root/CoopSession")
 	if coop==null or str(coop.mode)!="host":return {}
 	# Read exact bytes represented by this capture, not a later live ring.
-	return {"world_nonce":snapshot.get("world_nonce",""),"receipts":snapshot.get("activity_data",{}).get("receipts",[])}
+	return {"world_nonce":snapshot.get("world_nonce",""),"receipts":snapshot.get("activity_data",{}).get("receipts",[]).duplicate(true)}
 
 func _commit_save_blob(temp_absolute: String, destination_absolute: String, generation: int, clear_journal: bool = false, verified_hash: String = "", report_snapshot: Dictionary = {}, coop_snapshot:Dictionary={}) -> bool:
 	# Old background snapshots can never overwrite a newer synchronous save.
@@ -2326,13 +2330,14 @@ func save_game(timestamp_override: float = -1.0) -> bool:
 	var destination := _save_absolute()
 	var temp := destination + ".sync_%s_%d.tmp" % [_save_lease.token,generation]
 	var captured := _capture_save_state(timestamp_override)
+	var coop_proof:Dictionary=_coop_save_proof(captured)
 	var result := SaveWorker.write_blob(captured, temp)
 	if not bool(result.get("ok", false)):
 		push_warning(str(result.get("error", "Не удалось сохранить игру.")))
 		if FileAccess.file_exists(temp):DirAccess.remove_absolute(temp)
 		return false
 	_autosave_queued = false
-	return _commit_save_blob(temp, destination, generation, manual_pending.is_empty(), str(result.get("sha256","")), captured["battle_reports"],_coop_save_proof(captured))
+	return _commit_save_blob(temp, destination, generation, manual_pending.is_empty(), str(result.get("sha256","")), captured["battle_reports"],coop_proof)
 
 func request_save() -> bool:
 	# Coalesced, non-critical autosave: one immutable snapshot per worker;

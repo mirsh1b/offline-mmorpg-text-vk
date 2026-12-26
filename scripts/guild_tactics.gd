@@ -156,10 +156,11 @@ static func member_departed(g:Dictionary,id:String,now:float)->void:
 			state.erase(key);removed=true
 	if removed:_change(g,state,"revoked",id,now)
 
-static func valid_state(g:Dictionary)->bool:
+static func valid_state(g:Dictionary,actors_by_id:Dictionary={})->bool:
 	var v:Variant=g.get("tactics_appointment",{})
 	if not v is Dictionary:return false
 	if v.is_empty():return true
+	if not g.get("members") is Array:return false
 	if not v.get("revision") is int or int(v["revision"])<1 or not v.get("last") is Dictionary:return false
 	var last:Dictionary=v["last"]
 	if not last.get("kind") in ["offered","accepted","declined","resigned","revoked"] or not last.get("npc_id") is String or not (last.get("time") is int or last.get("time") is float) or not is_finite(float(last["time"])):return false
@@ -171,4 +172,7 @@ static func valid_state(g:Dictionary)->bool:
 		for field in (["joined_at","time","accepted_at"] if key=="active" else ["joined_at","time"]):
 			if not (r.get(field) is int or r.get(field) is float) or not is_finite(float(r[field])):return false
 		if key=="active" and float(r["accepted_at"])<float(r["time"]):return false
+		if not actors_by_id.is_empty():
+			var npc:Dictionary=actors_by_id.get(r["npc_id"],{});var leader:Dictionary=actors_by_id.get(r["leader_id"],{})
+			if npc.get("guild_id")!=g.get("id") or npc.get("guild_joined_at")!=r["joined_at"] or leader.get("guild_id")!=g.get("id") or leader.get("guild_rank")!="leader":return false
 	return true

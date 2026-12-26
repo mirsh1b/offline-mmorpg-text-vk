@@ -1084,6 +1084,13 @@ func _render_result(result, title:String)->void:
 	var v=ui._v(card,4)
 	ui._text(v,title+" · "+("ПОБЕДА" if result.get("won",false) else "ПОРАЖЕНИЕ"),22,GREEN if result.get("won",false) else RED)
 	ui._text(v,str(result.get("summary",result.get("title",""))),16,IVORY,true)
+	var command:Dictionary=result.get("tactic_command",{})
+	if not command.is_empty():
+		var issuer:Dictionary=ui._find_actor(str(command["issuer_id"]))
+		var reasons:Dictionary={"earned":"заслуженный опыт","forfeit":"сдача боя","inactive_issuer":"мало активного участия","weak_or_passive":"недостаточное противостояние или участие","no_effective_distinct_choice":"нет отдельных значимых решений","cap":"достигнут предел","repeat":"повтор цели","no_credit":"опыт не начислен"}
+		var role:String="Ручные решения" if command["source"]=="human" else "Командир "+str(issuer.get("nick",command["issuer_id"]))
+		ui._text(v,"%s · выполнено %d решений · +%d XP · %s"%[role,command["executed_count"],command["xp"],reasons.get(command["reason"],command["reason"])],15,TEAL,true)
+		if command["ended_by"] in ["auto","timeout"]:ui._text(v,"Дальше обычный авторасчёт; команды после него не засчитываются.",14,MUTED,true)
 	var tactic:Dictionary=result.get("tactics_receipt",{})
 	if not tactic.is_empty():
 		ui._text(v,"Тактика: +%d XP · %d выполненных отличных от обычного автобоя решений · квитанция %s"%[tactic["xp"],tactic["awards"].size(),tactic["id"]],15,TEAL,true)

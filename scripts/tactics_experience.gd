@@ -79,6 +79,7 @@ static func valid(plan:Variant,left:Array,right:Array)->bool:
 		if plan["issuer_id"]=="player" or int(plan["revision"])<1 or plan["consents"].size()!=ids.size() or plan["consents"].get(plan["issuer_id"])!=true:return false
 		for id in ids:
 			if not plan["consents"].get(id) is bool:return false
+		if plan["consents"].values().count(true)<2:return false
 		if auth.size()!=4 or not auth.get("source") in ["player_confirmation","npc_leader"] or (auth["source"]=="player_confirmation")!=(auth["authorized_by"]=="player") or not auth.get("appointment") is Dictionary:return false
 		var appointment:Dictionary=auth["appointment"]
 		if appointment.get("npc_id")!=plan["issuer_id"] or appointment.get("leader_id")!=auth["authorized_by"] or appointment.get("revision")!=plan["revision"]:return false
@@ -152,6 +153,37 @@ static func qualified(plan:Dictionary,result:Dictionary)->Dictionary:
 		awards.append({"round":e["round"],"fighter":e["fighter"],"target":e["target"],"skill":e["skill"],"xp":points})
 	return {"xp":xp,"awards":awards} if xp>0 else {}
 
+# Read-only diagnostic of the exact accepted result. This explicitly
+# separates actual issuer provenance from qualification for experience.
+static func diagnostics(plan:Dictionary,result:Dictionary)->Dictionary:
+	var rows:Dictionary=result.get("contributions",{})
+	var events:Array=result.get("tactic_events",[]) if result.get("tactic_events",[]) is Array else []
+	var issuer:Dictionary=rows.get(plan.get("issuer_id",""),{})
+	var d:Dictionary={"executed_count":events.size(),"matching_count":0,"single_option_count":0,"ineffective_count":0,"duplicate_count":0,"eligible_count":0,"issuer_actions":int(issuer.get("actions",0)),"contributors":0,"opposition_damage":0,"opposition_min":maxi(1,ceili(0.08*float(result.get("a_max_hp",0)))),"ended_by":str(result.get("tactic_ended_by","")),"qualification":"no_plan"}
+	if plan.is_empty():return d
+	if not valid_evidence(plan,events):d["qualification"]="invalid_evidence";return d
+	for id in plan["right_ids"]:d["opposition_damage"]+=int(rows.get(id,{}).get("damage",0))
+	for id in plan["left_ids"]:
+		var r:Dictionary=rows.get(id,{})
+		if int(r.get("actions",0))>0 and (int(r.get("damage",0))+int(r.get("healing",0))>0 or int(r.get("cc_applied",0))>0):d["contributors"]+=1
+	var distinct:Dictionary={}
+	for e in events:
+		if int(e["options"])<2:d["single_option_count"]+=1;continue
+		if e["skill"]==e["ordinary_skill"] and e["target"]==e["ordinary_target"]:d["matching_count"]+=1;continue
+		var r:Dictionary=rows.get(e["fighter"],{})
+		var score:int=int(e["damage"])+int(e["healing"])
+		if int(r.get("actions",0))<1 or (score<maxi(1,ceili(float(e["target_max_hp"])*0.01)) and int(e["control"])==0):
+			d["ineffective_count"]+=1;continue
+		var key:String=digest([e["fighter"],e["target"],e["skill"]])
+		if distinct.has(key):d["duplicate_count"]+=1;continue
+		distinct[key]=true;d["eligible_count"]+=1
+	if bool(result.get("forfeit",false)):d["qualification"]="forfeit"
+	elif int(d["issuer_actions"])<2 or int(issuer.get("damage",0))+int(issuer.get("healing",0))+int(issuer.get("cc_applied",0))<=0:d["qualification"]="inactive_issuer"
+	elif int(d["contributors"])<2 or int(d["opposition_damage"])<int(d["opposition_min"]):d["qualification"]="weak_or_passive"
+	elif int(d["eligible_count"])==0:d["qualification"]="no_effective_distinct_choice"
+	else:d["qualification"]="qualified"
+	return d
+
 # Pure arithmetic helper; does not award XP or mutate input rows.
 static func trim_awards(rows:Array,limit:int)->Array:
 	var awards:Array=[];var remaining:int=maxi(0,limit)
@@ -188,13 +220,13 @@ static func valid_state(actor:Dictionary)->bool:
 	if v.is_empty():return true
 	if not v.get("xp") is int or not v.get("battles") is int or not v.get("receipts") is Array:return false
 	var xp:int=v["xp"];var battles:int=v["battles"];var records:Array=v["receipts"]
-	if xp<1 or xp>MAX_XP or battles<1 or records.size()!=mini(battles,RECEIPT_LIMIT):return false
+	if xp<1 or xp>MAX_XP or battles<1 or battles>xp or records.size()!=mini(battles,RECEIPT_LIMIT):return false
 	var seen:Dictionary={};var total:int=0;var last:float=-INF
 	for r in records:
 		if not r is Dictionary or not r.get("id") is String or str(r["id"]).is_empty() or seen.has(r["id"]):return false
 		if r.get("issuer_id")!=actor.get("id") or not r.get("source") in ["npc","human"] or ((r["source"]=="human")!=(actor.get("id")=="player")):return false
 		if not r.get("seal") is String or str(r["seal"]).length()!=64 or not r.get("result_digest") is String or str(r["result_digest"]).length()!=64 or not r.get("target_key") is String:return false
-		if not (r.get("time") is float or r.get("time") is int) or not is_finite(float(r["time"])) or float(r["time"])<last:return false
+		if not (r.get("time") is float or r.get("time") is int) or not is_finite(float(r["time"])) or float(r["time"])<0.0 or float(r["time"])<last:return false
 		if not r.get("xp") is int or int(r["xp"])<1 or int(r["xp"])>BATTLE_CAP or not r.get("awards") is Array:return false
 		var sum:int=0;var rounds:Dictionary={}
 		for e in r["awards"]:
@@ -202,18 +234,21 @@ static func valid_state(actor:Dictionary)->bool:
 			rounds[e["round"]]=true;sum+=int(e["xp"])
 		if sum!=int(r["xp"]):return false
 		last=float(r["time"]);seen[r["id"]]=true;total+=sum
-	return total<=xp and (battles>RECEIPT_LIMIT or total==xp)
+	var evicted:int=battles-records.size();var historical:int=xp-total
+	return historical>=evicted and historical<=evicted*BATTLE_CAP
 
 static func valid_receipt_links(actors:Array,activity:Variant)->bool:
 	if not activity is Dictionary:return false
 	var ring:Variant=activity.get("receipts",[])
 	if not ring is Array:return false
-	var by_id:Dictionary={}
+	var by_id:Dictionary={};var by_actor:Dictionary={};var seen:Dictionary={}
+	for a in actors:
+		var id:String=str(a.get("id",""))
+		if not id.is_empty():by_actor[id]=a
 	for r in ring:
 		if not r is Dictionary or not r.get("id") is String or not r.get("end_ms") is int:return false
 		by_id[r["id"]]=r
 	var oldest:int=int(ring[0]["end_ms"]) if not ring.is_empty() else 0
-	var seen:Dictionary={}
 	for a in actors:
 		for r in a.get("tactics_experience",{}).get("receipts",[]):
 			if seen.has(r["id"]):return false
@@ -223,6 +258,19 @@ static func valid_receipt_links(actors:Array,activity:Variant)->bool:
 			if existing.is_empty():
 				if ring.size()<1024 or stamp>oldest:return false
 			else:
-				if existing.get("digest")!=r["result_digest"] or existing["end_ms"]!=stamp or not str(r["target_key"]).begins_with(str(existing.get("kind",""))+":"):return false
-				if existing.get("tactics")!={"issuer_id":r["issuer_id"],"seal":r["seal"],"source":r["source"],"xp":r["xp"]}:return false
+				if existing.get("digest")!=r["result_digest"] or existing["end_ms"]!=stamp:return false
+				var t:Variant=existing.get("tactics")
+				if not t is Dictionary or t.get("issuer_id")!=r["issuer_id"] or t.get("seal")!=r["seal"] or t.get("source")!=r["source"] or t.get("xp")!=r["xp"] or t.get("target_key")!=r["target_key"] or t.get("reason")!="earned":return false
+	# Reverse link: a recent credited canonical receipt cannot disappear from
+	# the issuer's portfolio. Only an explicitly pruned old actor row may be
+	# absent from their shorter ring.
+	for r in ring:
+		if not r.has("tactics"):continue
+		var t:Variant=r["tactics"]
+		if not t is Dictionary or not by_actor.has(t.get("issuer_id","")) or not t.get("xp") is int:return false
+		if int(t["xp"])==0:continue
+		if seen.has(r["id"]):continue
+		var holder:Dictionary=by_actor[t["issuer_id"]].get("tactics_experience",{})
+		var recent:Array=holder.get("receipts",[])
+		if int(holder.get("battles",0))<=RECEIPT_LIMIT or recent.size()!=RECEIPT_LIMIT or int(r["end_ms"])>=roundi(float(recent[0]["time"])*60000.0):return false
 	return true

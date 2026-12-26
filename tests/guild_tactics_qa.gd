@@ -35,6 +35,8 @@ func _run()->void:
 	check(Tactics.trim_awards(arithmetic_fixture,1)==[{"round":1,"xp":1}] and arithmetic_fixture[0]["xp"]==3,"cap trimming exact without modifying fixture or assigning experience")
 	var altered:Dictionary=plan.duplicate(true);altered["consents"]["npc_mate"]=true
 	check(not Tactics.valid(altered,left,right),"consent mutation rejected")
+	var one_consent:Dictionary=Tactics.seal(context,left,right,true,"npc_cmd","npc",1,{"player":false,"npc_cmd":true,"npc_mate":false},Combat.tactical_profile(left[1]),auth)
+	check(not Tactics.valid(one_consent,left,right),"immutable plan requires at least two consents")
 	var fake_profile:Dictionary=Combat.tactical_profile(left[1]);fake_profile["skill"]=1.0-float(fake_profile["skill"])
 	var fake_plan:Dictionary=Tactics.seal(context,left,right,false,"npc_cmd","npc",1,{"player":true,"npc_cmd":true,"npc_mate":false},fake_profile,auth)
 	check(not Tactics.valid(fake_plan,left,right),"self-sealing arbitrary commander skill rejected")
@@ -59,6 +61,8 @@ func _run()->void:
 		var result:Dictionary=Combat.battle_auto(session,"timeout")
 		check(result.get("tactic_ended_by")=="timeout" and result["tactic_events"].size()==n,"timeout is not attributed as human or NPC")
 		check(Tactics.qualified(manual_plan,result).is_empty(),"matching auto no XP")
+		var diagnostics:Dictionary=Tactics.diagnostics(manual_plan,result)
+		check(diagnostics["executed_count"]==n and diagnostics["eligible_count"]==0 and diagnostics["ended_by"]=="timeout","actual zero-XP diagnostic retains human/timeout provenance")
 	check(Tactics.threshold(1)==0 and Tactics.threshold(2)==20 and Tactics.threshold(3)==57,"moderate progression curve")
 	var g:Node=GameScript.new();g.save_enabled=false;g.activity_worker_count=1;g.rng.seed=1234
 	g.clock_origin_min=1080.0;g.time_min=100.0
@@ -90,6 +94,16 @@ func _run()->void:
 		if job.get("ok",false):
 			var id:String=job["job_id"];var frozen:Dictionary=Scheduler.job(g,id).duplicate(true)
 			check(frozen["context"].get("tactic_plan")==preview["plan"],"exact booked plan")
+			var actors_by_id:Dictionary={};var actor_ids:Dictionary={}
+			for a in [g.player]+g.npcs:actors_by_id[a["id"]]=a;actor_ids[a["id"]]=true
+			check(Roles.valid_state(guild,actors_by_id),"actual appointment membership validates")
+			var stale:Dictionary=guild.duplicate(true);stale["tactics_appointment"]["active"]["joined_at"]+=1.0
+			check(not Roles.valid_state(stale,actors_by_id),"wrong actual member tenure rejected")
+			stale=guild.duplicate(true);stale["tactics_appointment"].erase("active")
+			var guild_map:Dictionary={};guild_map[guild["id"]]=guild
+			check(Guild._valid_combat_context(guild_map,frozen["context"],actor_ids,frozen,false),"actual loaded booked authority")
+			guild_map[guild["id"]]=stale
+			check(not Guild._valid_combat_context(guild_map,frozen["context"],actor_ids,frozen,false),"same appointment revision without active snapshot rejected")
 			check(Guild.tactics_revoke(g,g.player).get("ok",false) and Scheduler.job(g,id)==frozen,"revoke only future, booked plan immutable")
 			var resolved:Dictionary=Scheduler.resolve_batch(g,[id],1)
 			check(resolved.get("ok",false),"actual detached combat worker "+str(resolved.get("error","")))
@@ -104,6 +118,27 @@ func _run()->void:
 				check(Tactics.valid_state(npc) and Roles.valid_state(guild),"persistable tactics state")
 				check(Tactics.view(npc)["xp"]>0 and Tactics.view(npc)["xp"]<=18,"positive actual canonical NPC XP")
 				check(Tactics.valid_receipt_links([g.player]+g.npcs,g.activity_data),"portfolio links canonical receipt")
+				var summary:Dictionary=finished.get("outcome",{}).get("tactic_command",{})
+				check(summary.get("issuer_id")==npc["id"] and summary.get("result_digest")==booked["digest"] and summary.get("executed_count")==booked["result"]["tactic_events"].size(),"actual durable issuer summary")
+				var corrupted_actors:Array=[g.player.duplicate(true)]
+				for a in g.npcs:corrupted_actors.append(a.duplicate(true))
+				for a in corrupted_actors:
+					if a["id"]==npc["id"]:a.erase("tactics_experience")
+				check(not Tactics.valid_receipt_links(corrupted_actors,g.activity_data),"positive canonical receipt cannot lose portfolio holder")
+				for a in corrupted_actors:
+					if a["id"]==npc["id"]:a["tactics_experience"]=npc["tactics_experience"].duplicate(true);a["tactics_experience"]["receipts"][0]["target_key"]="guild_raid:999"
+				check(not Tactics.valid_receipt_links(corrupted_actors,g.activity_data),"same-kind wrong target receipt rejected")
+				var inflated:Dictionary=npc.duplicate(true);inflated["tactics_experience"]["battles"]+=1
+				check(not Tactics.valid_state(inflated),"impossible historical XP/battle arithmetic rejected")
+				# Intentionally malformed serialization (not an awarded fixture):
+				# 81 battles cannot produce 20k XP even with an evicted row.
+				var fake_rows:Array=[]
+				for i in 80:
+					var row:Dictionary=npc["tactics_experience"]["receipts"][0].duplicate(true)
+					row["id"]="bad-fixture:%d"%i;row["time"]=float(i)
+					fake_rows.append(row)
+				inflated["tactics_experience"]={"battles":81,"xp":20000,"receipts":fake_rows}
+				check(not Tactics.valid_state(inflated),"evicted receipt arithmetic bounds historical XP")
 				var corrupt:Dictionary=npc.duplicate(true);corrupt["tactics_experience"]["receipts"][0]["result_digest"]="x".repeat(64)
 				check(not Tactics.valid_receipt_links([corrupt],g.activity_data),"corrupt recent receipt rejected")
 				var saved:Dictionary=bytes_to_var(var_to_bytes(npc))
@@ -178,6 +213,31 @@ func _run()->void:
 			g.time_min=Scheduler.to_minutes(int(j["end_ms"]))
 			check(Scheduler.complete(g,id,func(packet):return Guild.settle_scheduled(g,packet)).get("ok",false),"NPC-led canonical settlement")
 			print("NPC-led commander XP=",Tactics.view(second)["xp"])
+	# Real canonical timeout — no explicit orders, no XP, yet durable
+	# issuer/auto reason summary must remain attached to the scheduler receipt.
+	g.time_min+=200.0
+	for a in [g.player]+g.npcs:
+		a["online"]=true;a["energy"]=100.0;a["energy_time"]=g.time_min
+	guild["next_war_at"]=g.time_min;rival["next_war_at"]=g.time_min
+	var timeout_job:Dictionary=Guild.start_scheduled(g,g.player,"guild_war",{"target_guild_id":rival["id"],"member_ids":members},true)
+	check(timeout_job.get("ok",false),"book real timeout fixture")
+	if timeout_job.get("ok",false):
+		var id:String=timeout_job["job_id"];var xp_before:int=Tactics.view(g.player)["xp"]
+		check(Scheduler.resolve_batch(g,[id],1).get("ok",false),"timeout compute")
+		var j:Dictionary=Scheduler.job(g,id)
+		if j.get("status")=="manual_turn":
+			g.time_min=Scheduler.to_minutes(int(j["due_ms"]))
+			check(Scheduler.activate_manual_turn(g,id).get("ok",false),"true timeout boundary")
+			j=Scheduler.job(g,id);g.time_min=Scheduler.to_minutes(int(j["deadline_ms"]))
+			check(Scheduler.manual_auto(g,id,true).get("ok",false),"actual 60-second timeout auto continuation")
+		j=Scheduler.job(g,id)
+		if j.get("status")=="timed":
+			g.time_min=Scheduler.to_minutes(int(j["end_ms"]))
+			var complete:Dictionary=Scheduler.complete(g,id,func(packet):return Guild.settle_scheduled(g,packet))
+			check(complete.get("ok",false) and Tactics.view(g.player)["xp"]==xp_before,"timeout earns no human XP")
+			var ring:Dictionary=g.activity_data["receipts"].back()
+			check(ring.get("id")==id and ring.get("tactics",{}).get("xp")==0 and ring.get("tactics",{}).get("executed_count")==0 and ring.get("tactics",{}).get("ended_by")=="timeout","canonical zero-XP timeout summary custody")
+			check(Tactics.valid_receipt_links([g.player]+g.npcs,g.activity_data),"zero-XP summary doesn't invent portfolio holder")
 	g.free()
 	print("GUILD TACTICS QA checks=",checks," failures=",failures)
 	quit(failures)

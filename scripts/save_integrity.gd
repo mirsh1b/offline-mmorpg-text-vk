@@ -54,8 +54,10 @@ static func validate(data:Dictionary)->String:
 		error=_actor(npc,seen)
 		if not error.is_empty():return error
 	if not TacticExperience.valid_receipt_links([hero]+npcs,data.get("activity_data",{})):return "Квитанции опыта тактики не соответствуют завершённым боям."
+	var actors_by_id:Dictionary={}
+	for a in [hero]+npcs:actors_by_id[a.get("id","")]=a
 	for guild:Dictionary in data.get("guilds",[]):
-		if not GuildTactics.valid_state(guild):return "Повреждено назначение командира (%s)."%guild.get("id","")
+		if not GuildTactics.valid_state(guild,actors_by_id):return "Повреждено назначение командира (%s)."%guild.get("id","")
 		error=_inventory(guild.get("bank",[]),str(guild.get("id",""))+"/bank",seen)
 		if not error.is_empty():return error
 	var auction:Variant=data.get("auction_state",{})

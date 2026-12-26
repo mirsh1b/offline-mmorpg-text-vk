@@ -1885,12 +1885,28 @@ static func settle_scheduled(game,packet:Dictionary)->Dictionary:
 		var issuer:Dictionary=_actor(game,str(plan["issuer_id"]))
 		if not issuer.is_empty():
 			var target_key:String=kind+":"+str(ctx.get("raid_id",ctx.get("enemy_guild_id","")))
+			var diagnostic:Dictionary=TacticExperience.diagnostics(plan,original)
 			var receipt:Dictionary=TacticExperience.award(issuer,plan,original,id,target_key,float(game.time_min))
+			var reason:String=str(diagnostic["qualification"])
+			if not receipt.is_empty():reason="earned"
+			elif reason=="qualified":
+				if int(TacticExperience.view(issuer)["xp"])>=TacticExperience.MAX_XP:reason="cap"
+				else:
+					reason="no_credit"
+					for prior in issuer.get("tactics_experience",{}).get("receipts",[]):
+						if prior.get("target_key")==target_key and float(game.time_min)-float(prior.get("time",0.0))<TacticExperience.REPEAT_MINUTES:
+							reason="repeat";break
+			var summary:Dictionary={"issuer_id":plan["issuer_id"],"source":plan["mode"],"seal":plan["seal"],"result_digest":j["digest"],"receipt_id":id,"xp":int(receipt.get("xp",0)),"target_key":target_key,"reason":reason,"executed_count":int(diagnostic["executed_count"]),"ended_by":diagnostic["ended_by"],"diagnostic":diagnostic}
+			var g:Dictionary=get_guild(game,str(ctx["guild_id"]))
+			var record_key:String="last_raid" if kind=="guild_raid" else ("last_mass_war" if kind=="guild_mass_war" else "last_war")
+			var record:Dictionary=g.get(record_key,{})
+			# Actual zero-XP commands remain visible and auditable; no claim of
+			# experience solely from the appointment or matching ordinary AI.
+			settled["tactic_command"]=summary
+			record["tactic_command"]=summary.duplicate(true)
 			if not receipt.is_empty():
 				settled["tactics_receipt"]=receipt
-				var g:Dictionary=get_guild(game,str(ctx["guild_id"]))
-				var record_key:String="last_raid" if kind=="guild_raid" else ("last_mass_war" if kind=="guild_mass_war" else "last_war")
-				g.get(record_key,{})["tactics_receipt"]=receipt.duplicate(true)
+				record["tactics_receipt"]=receipt.duplicate(true)
 	return settled
 
 # Strictly typed, immutable noncombat quotes. Actor and affected guild locks
@@ -2138,7 +2154,10 @@ static func _valid_combat_context(by_id:Dictionary,ctx:Variant,actor_ids:Diction
 		var state:Dictionary=guild.get("tactics_appointment",{})
 		if int(state.get("revision",0))<int(plan["revision"]):return false
 		var active:Dictionary=state.get("active",{})
+		if int(state.get("revision",0))==int(plan["revision"]) and active!=plan["authorization"]["appointment"]:return false
 		if active.get("revision")==plan["revision"] and active!=plan["authorization"]["appointment"]:return false
+		var last:Dictionary=state.get("last",{})
+		if last.get("kind") in ["revoked","resigned"] and last.get("npc_id") in [plan["issuer_id"],ctx["actor_id"]] and float(last.get("time",0.0))<float(ctx.get("started_at",0.0)) and int(state.get("revision",0))>int(plan["revision"]):return false
 	return true
 
 static func _valid_action_job(by_id:Dictionary,job:Dictionary,actor_ids:Dictionary,actors_by_id:Dictionary)->bool:

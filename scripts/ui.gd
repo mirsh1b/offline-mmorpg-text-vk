@@ -1681,7 +1681,9 @@ func _base_view_signature() -> String:
 		"inventory": return str([hash(p.get("inventory",[])),hash(p.get("equipment",{})),p.get("gold",0),p.get("level",1),_visual_tier(p)])
 		"dungeon": return str([p.get("progress",{}),p.get("level",1),_energy(p)])
 		"tower": return str([p.get("tower",0),p.get("level",1),_stat_power(p),_energy(p)])
-		"calendar":return str(int(Time.get_ticks_msec()/5000.0))
+		"calendar":
+			if calendar_ui!=null and calendar_ui.has_method("weekly_signature"):return calendar_ui.weekly_signature()
+			return str(int(Time.get_ticks_msec()/5000.0))
 		"seasons":return str([int(game.time_min),game.season_state.get("index",-1),p.get("guild_id",""),p.get("guild_rank",""),p.get("season",{}).get("rating",1000),game.activity_data.get("last_completed_ms",-1)])
 		"arena":
 			if arena_ui!=null and arena_ui.mode in [2,5] and game.has_method("team_arena_state"):return arena_ui.signature()
@@ -1719,6 +1721,9 @@ func _view_signature()->String:
 
 func _refresh_current_tab() -> void:
 	if not is_instance_valid(center) or is_instance_valid(modal) or ActivityUI.flag(_timing_status().get("pending_save",false)): return
+	# A weekly RSVP press must keep its Control until release, even if a real
+	# clock/roster event arrives mid-click. The callback then revalidates it.
+	if current_tab=="calendar" and calendar_ui!=null and int(calendar_ui.horizon)==10080 and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):return
 	# Avoid replacing live input while the player is editing a search/form or
 	# choosing a dropdown. Data refresh resumes as soon as the control closes.
 	var focused_control=get_viewport().gui_get_focus_owner()

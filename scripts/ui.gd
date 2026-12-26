@@ -2659,6 +2659,7 @@ func _render_battle_result() -> void:
 				var row = _h(v,6)
 				_item_icon(row,it,31)
 				var l = _text(row,str(it.get("name","Предмет")),17,_rarity_color(_rarity(it)),true)
+				l.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 				l.tooltip_text=_item_details(it)
 	if battle_result.has("summary"):_text(v,str(battle_result.get("summary","")),17,IVORY,true)
 	if _has_scoreboard(battle_result):

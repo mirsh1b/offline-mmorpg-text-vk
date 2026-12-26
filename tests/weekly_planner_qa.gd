@@ -47,6 +47,12 @@ func find_meta(node:Node,key:String,value:Variant)->Button:
 		var found:=find_meta(child,key,value)
 		if found!=null:return found
 	return null
+func find_control(node:Node,key:String,value:Variant)->Control:
+	if node is Control and node.is_visible_in_tree() and node.has_meta(key) and node.get_meta(key)==value:return node
+	for child in node.get_children():
+		var found:=find_control(child,key,value)
+		if found!=null:return found
+	return null
 func find_action(node:Node,method:String)->Button:
 	if node is Button and node.is_visible_in_tree() and node.has_meta("weekly_action") and node.get_meta("weekly_action").get("method")==method:return node
 	for child in node.get_children():
@@ -78,7 +84,7 @@ func capture(name:String)->void:
 	if capture_dir.is_empty() or DisplayServer.get_name()=="headless":return
 	await RenderingServer.frame_post_draw
 	var img:=root.get_texture().get_image()
-	check(img!=null and not img.is_empty() and img.save_png(capture_dir.path_join(name+".png"))==OK,"actual native screenshot "+name)
+	check(img!=null and not img.is_empty() and img.get_size()==root.size and img.save_png(capture_dir.path_join(name+".png"))==OK,"actual native screenshot exact physical extent "+name)
 func _run()->void:
 	Engine.max_fps=120
 	for arg in OS.get_cmdline_user_args():
@@ -169,7 +175,25 @@ func _run()->void:
 		if not await click(find_meta(ui.center,"weekly_day",6),"future day "+str(size)):quit(1);return
 		check(find_action(ui.center,"team_arena_set_attendance")==null,"future day no concrete RSVP button")
 		if not await click(find_meta(ui.center,"weekly_day",0),"today "+str(size)):quit(1);return
-		check(find_action(ui.center,"team_arena_set_attendance")!=null,"today actual exact RSVP control")
+		var actual_action:=find_action(ui.center,"team_arena_set_attendance")
+		check(actual_action!=null,"today actual exact RSVP control")
+		var clip:Rect2=ui.center_scroll.get_global_rect()
+		var heading:=find_control(ui.center,"weekly_day_heading",true)
+		var last_day:=find_meta(ui.center,"weekly_day",6)
+		check(is_instance_valid(heading) and is_instance_valid(last_day),"actual compact day heading")
+		if is_instance_valid(heading) and is_instance_valid(last_day):
+			var hr:Rect2=heading.get_global_rect()
+			var nr:Rect2=last_day.get_global_rect()
+			check(hr.size.y<=44.0 and hr.position.y>=nr.end.y-0.1 and hr.position.y-nr.end.y<=18.0 and clip.encloses(hr),"day heading directly follows tabs without vertical blank",hr)
+			var today:Dictionary=game.weekly_planner()["days"][0]
+			for i in today["ids"].size():
+				var actual:=find_control(ui.center,"weekly_row",today["ids"][i])
+				check(is_instance_valid(actual),"actual agenda row "+str(i))
+				if is_instance_valid(actual):
+					var rr:Rect2=actual.get_global_rect()
+					check(rr.size.y>=30.0 and rr.size.y<=160.0 and clip.encloses(rr),"actual compact agenda row fully visible without scroll",rr)
+					if i==0:check(rr.position.y>=hr.end.y-0.1 and rr.position.y-hr.end.y<=18.0,"first agenda row directly beneath header",rr)
+			check(is_instance_valid(actual_action) and clip.encloses(actual_action.get_global_rect()),"real RSVP control visible in first-screen list")
 		check(digest()==snapshot,"navigation and read model never change actual Game state")
 		print("WEEKLY_GEOMETRY window=",root.size," logical=",ui.size," clip=",ui.center_scroll.get_global_rect())
 		await capture("weekly-"+str(size.x))

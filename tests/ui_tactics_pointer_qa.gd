@@ -78,6 +78,8 @@ func press(b:BaseButton,title:String)->bool:
 	if not check(is_instance_valid(hovered) and (hovered==b or b.is_ancestor_of(hovered)),"actual pointer hover exact target before down "+title,pointer_snapshot(hovered)):return false
 	var receipt:Array=[0,0,0]
 	var target_id:int=b.get_instance_id()
+	var hold_test:bool=requested==Vector2i(2560,1440) and title=="open real candidates"
+	var held_refresh:int=-1
 	b.pressed.connect(func():receipt[0]+=1,CONNECT_ONE_SHOT)
 	b.button_down.connect(func():receipt[1]+=1,CONNECT_ONE_SHOT)
 	b.button_up.connect(func():receipt[2]+=1,CONNECT_ONE_SHOT)
@@ -85,7 +87,28 @@ func press(b:BaseButton,title:String)->bool:
 		var event:=InputEventMouseButton.new();event.button_index=MOUSE_BUTTON_LEFT;event.pressed=down;event.position=pos;event.global_position=pos
 		viewport.push_input(event,true);await frames(1)
 		print("POINTER EVENT ",label," ",title," down=",down," target#",target_id," current=",pointer_snapshot(b)," hovered=",pointer_snapshot(viewport.gui_get_hovered_control())," receipt=",receipt," refresh=",ui.last_view_refresh)
+		if down and hold_test:
+			# Actual down reaches the current production button. Keep it
+			# held through >5s while unrelated canonical guild state changes.
+			held_refresh=ui.last_view_refresh
+			var start:int=Time.get_ticks_msec()
+			var before_sig:String=ui._view_signature()
+			var guild:Dictionary=Guild.guild_of(game,game.player)
+			var before_gold:int=int(guild["treasury"])
+			var donor:Dictionary={}
+			for member in Guild.members(game,str(guild["id"])):
+				if member["id"]!="player" and int(member.get("gold",0))>0:donor=member;break
+			check(ui.guild_pointer_down and receipt==[0,1,0],"actual down held before live state change",receipt)
+			if check(not donor.is_empty(),"real NPC contributor available during held pointer"):
+				check(action(Guild.contribute(game,donor,1)),"actual canonical NPC guild contribution while pointer held")
+				check(int(guild["treasury"])==before_gold+1 and ui._view_signature()!=before_sig,"actual authoritative guild state changed during held pointer",[before_gold,guild["treasury"]])
+			await create_timer(5.3).timeout
+			check(Time.get_ticks_msec()-start>=5000,"real mouse held through former 5s refresh bucket",Time.get_ticks_msec()-start)
+			check(ui.guild_pointer_down and ui.guild_refresh_pending,"actual live refresh deferred while held")
+			check(is_instance_valid(b) and b.is_inside_tree() and b.get_instance_id()==target_id and ui.last_view_refresh==held_refresh and receipt==[0,1,0],"same actual held target survives changed state, no premature click",receipt)
 	await frames(2)
+	if hold_test:
+		check(not ui.guild_pointer_down and not ui.guild_refresh_pending and ui.last_view_refresh>held_refresh and ui.last_view_signature==ui._view_signature(),"actual deferred guild state flushes after release",[held_refresh,ui.last_view_refresh])
 	if receipt[0]==1:clicks+=1
 	return check(receipt[0]==1 and receipt[1]==1 and receipt[2]==1,"one real pointer dispatch "+title,[receipt,pos])
 func key_input(code:int)->void:
@@ -169,6 +192,15 @@ func scenario(gid:String,ids:Array,commander:String)->void:
 		var guarded:BaseButton=meta(card,"tactics_role_offer")
 		check(is_instance_valid(guarded) and guarded.disabled,"role action UI disabled on actual reported clock error")
 		game._activity_clock_error="";ui._render_center();await frames();card=meta(ui.center,"tactics_role_card")
+	if requested==Vector2i(2560,1440):
+		var prior_button:BaseButton=meta(card,"tactics_role_offer")
+		var paused_sig:String=ui._view_signature();var paused_min:float=game.time_min
+		var paused_refresh:int=ui.last_view_refresh
+		await create_timer(5.3).timeout
+		var current_card:Control=meta(ui.center,"tactics_role_card")
+		var current_button:Control=meta(current_card,"tactics_role_offer")
+		if not check(game.time_min==paused_min and ui._view_signature()==paused_sig and ui.last_view_refresh==paused_refresh and is_instance_valid(prior_button) and prior_button==current_button,"paused unchanged guild preserves exact live button beyond former wall bucket"):return
+		card=current_card
 	await capture("01_role_empty")
 	if not await press(meta(card,"tactics_role_offer"),"open real candidates"):return
 	var dialog:Control=meta(ui,"tactics_candidate_dialog")

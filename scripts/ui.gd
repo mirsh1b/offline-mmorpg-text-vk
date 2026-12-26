@@ -1682,6 +1682,7 @@ func _base_view_signature() -> String:
 		"dungeon": return str([p.get("progress",{}),p.get("level",1),_energy(p)])
 		"tower": return str([p.get("tower",0),p.get("level",1),_stat_power(p),_energy(p)])
 		"calendar":return str(int(Time.get_ticks_msec()/5000.0))
+		"seasons":return str([int(game.time_min),game.season_state.get("index",-1),p.get("guild_id",""),p.get("guild_rank",""),p.get("season",{}).get("rating",1000),game.activity_data.get("last_completed_ms",-1)])
 		"arena":
 			if arena_ui!=null and arena_ui.mode in [2,5] and game.has_method("team_arena_state"):return arena_ui.signature()
 			return str([p.get("rating",0),p.get("wins",0),p.get("losses",0),_energy(p)])

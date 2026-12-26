@@ -177,6 +177,7 @@ func _run() -> void:
 	var guild_before: Array = game.guilds.duplicate(true)
 	var auction_before: Dictionary = game.auction_state.duplicate(true)
 	var season_before: Dictionary = game.season_state.duplicate(true)
+	var ranked_before: Dictionary = game.team_arena_data.duplicate(true)
 	var rng_before: int = game.rng.state
 	var time_before: float = game.time_min
 	check(game.save_game(), "atomic save")
@@ -186,6 +187,11 @@ func _run() -> void:
 	check(game.player == save_before and game.npcs == npc_before, "save identity and progression exactly preserved")
 	check(game.rng.state == rng_before and game.time_min == time_before, "RNG and time restored")
 	check(game.guilds == guild_before and game.auction_state == auction_before and game.season_state == season_before, "guilds, auction and season stores restored")
+	check(game.team_arena_data == ranked_before, "ranked team roster, receipts, ratings and RNG restored")
+	# These deep copies are only required for the equality assertions above.
+	# Release stale 1000-actor graphs before the next atomic deserialization;
+	# do not weaken the exact save comparison or any offline check.
+	save_before.clear();npc_before.clear();guild_before.clear();auction_before.clear();season_before.clear();ranked_before.clear()
 	# Deliberately age only this isolated test save; real offline x1 catch-up.
 	var offline_player: Dictionary = game.player.duplicate(true)
 	var offline_npcs: Array = game.npcs.duplicate(true)
@@ -198,6 +204,7 @@ func _run() -> void:
 	check(game.time_min >= off_start + 30.0 and game.time_min < off_start + 32.0, "offline real minutes at x1, no x20 multiplier")
 	check(game.npcs != offline_npcs and game.npcs.size() == 1000, "offline NPCs actually acted")
 	check(game.player == offline_player, "offline does not grant player new items, XP, gold or arena rating")
+	offline_player.clear();offline_npcs.clear()
 	check(bool(game.offline_summary.get("done", false)) and int(game.offline_summary.get("simulated_minutes", 0)) >= 30, "offline summary is completed")
 	print("OFFLINE ", JSON.stringify(game.offline_summary))
 	# Test cap metadata without replaying another twelve hours in this suite.

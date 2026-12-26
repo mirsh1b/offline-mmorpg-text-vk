@@ -1,6 +1,6 @@
 # Equipment enhancement weapon glow (approved next visual feature)
 
-**Status: contract only; actual implementation follows the current art/UI/launcher beta priorities.** No new combat stat or vanity upgrade tier is introduced. Glow is a visual consequence of the actual equipped weapon's existing `upgrade` level, not a way to increase it.
+**Status: runtime weapon-mask shader and cached hero texture implemented and headless QA passed; exact new artwork and real Windows shader visual QA remain gates.** No new combat stat or vanity upgrade tier is introduced. Glow is a visual consequence of the actual equipped weapon's existing `upgrade` level, not a way to increase it.
 
 ## Single source and shared data
 
@@ -10,11 +10,11 @@ New Combat summary/unit rows should copy the derived `weapon_upgrade` (and no ne
 
 | Actual +N | Visual effect |
 |---|---|
-| +0 | None; no residual emissive layer/particles. |
-| +1–3 | Restrained pale cyan edge, gently increasing intensity. |
-| +4–6 | Clear saturated blue blade edge/core, mild pulse. |
-| +7–8 | Deeper blue-violet / violet luminous edge; still readable metal. |
-| +9–10 | Strong crimson/red-gold highlight and occasional sparks; detail of the underlying weapon stays visible. |
+| +0–3 | None; no residual emissive layer/particles. |
+| +4 | First meaningful silver/pale cyan edge, restrained emission. |
+| +5–8 | Gradually stronger and more saturated blue, deep blue at +8. |
+| +9 | Rare restrained crimson transition. |
+| +10 | Vivid red highlight with softened local halo; the underlying blade remains legible. |
 
 ## Artist and renderer interface
 
@@ -26,6 +26,10 @@ Render restrained masked additive edge/halo with optional pulse/tween and small 
 
 ## Test and release acceptance
 
-1. Test actual `Economy.generate_item` + ownership/equip + `upgrade` path for 0,1,3,4,6,7,8,9,10, same actor without weapon and upgraded weapon only in bag. A bogus live `weapon_upgrade` override must have no effect. Verify all boundaries and +N text. Save/load a human and multiple actual NPCs with differing upgrades; exact item stats/IDs/weapon upgrade remain unchanged. No schema reset; v4 old snapshots without visual metadata show no glow.
+1. Test actual `Economy.generate_item` + ownership/equip + `upgrade` path for every rank +0…+10, same actor without weapon and upgraded weapon only in bag. A bogus live `weapon_upgrade` override must have no effect. Verify all boundaries and +N text. Save/load a human and multiple actual NPCs with differing upgrades; exact item stats/IDs/weapon upgrade remain unchanged. No schema reset; v4 old snapshots without visual metadata show no glow.
 2. Test mask alignment per exact artwork/tier/pose, alpha has no body coverage, +0 produces no layer, increased bins differ. Verify base combat stats/GS/power are identical before and after rendering; the existing real upgrade action still changes stats once. Cache keys include exact asset, pose, skin, render size and actual upgrade.
 3. Actual rendered game frames: hero/profile, arena NPC/hero, duel, team, 30×30 at representative +0/+3/+6/+8/+10. Visually inspect single weapon silhouette and no glowing face/body, no detached overlay, clean movement, readable mass battle. Existing art/replay/legacy/core tests + performance smoke before release. Missing masks or visually wrong artwork remain a final visual blocker, not solved by a placeholder.
+
+## Verified checkpoint
+
+`tests/weapon_glow_qa.gd`: 112/112 with a genuine paid upgrade sequence and explicitly labeled fixture resources; player +10 and NPC +7 saved/loaded with exact item IDs/stats. +0/+3 texture is identical for the same outfit; +4…+10 changes only actual mask and narrow halo, not original Art cache, GS/power or stats. Real duel and 60-actor mass replay; 2.3–2.6× stronger actual emission after feedback, intermediate gradation refined; verified +7 and +10 entirely pixel-identical at all three display sizes to approved proof, widened exact blade halo, higher-rank sparse masked GPU sparks and pulse; mass pulse/sparks off and shader uses half angular samples, 275 ms headless layout/skip measured. Real Godot hero-texture atlas can be reproduced with `-- --atlas=/absolute/qa-output.png` (left-to-right +0,+3,+4,+5,+6,+7,+8,+9,+10; rows 420, 144, 96 px); it is not a Windows window screenshot. Live GPU rendering still needs native QA. No change to enhancement cost or success probability by the visual code.

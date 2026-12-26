@@ -416,7 +416,7 @@ static func _cosmetic_earned(actor: Dictionary, definition: Dictionary) -> bool:
 static func record_raid_achievement(actor: Dictionary, raid_id: int, receipt_id: String = "") -> bool:
 	# Called only by the actual won raid's combat-participant settlement.
 	# A stable completion receipt is mandatory; replay cannot inflate wins.
-	if raid_id<0 or raid_id>3 or receipt_id.is_empty():
+	if raid_id<0 or raid_id>6 or receipt_id.is_empty():
 		return false
 	_ensure_cosmetics(actor)
 	var receipts: Dictionary = actor["cosmetic_achievements"]["raid_receipts"]

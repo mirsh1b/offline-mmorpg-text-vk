@@ -72,6 +72,12 @@ func _initialize()->void:
 			_require(not raw_hashes.has(raw_hash),key+" duplicates "+str(raw_hashes.get(raw_hash,"")))
 			raw_hashes[raw_hash]=key
 			_require(Art.full_hero(snap,0)==tex,key+" full hero does not select exact original")
+			var layout:Dictionary=Art.hero_render_layout(snap,144,0)
+			_require(not layout.is_empty(),key+" missing exact body-height metadata")
+			if not layout.is_empty():
+				_require(not layout.clips,key+" body-height layout clips full wing/weapon extent")
+				_require(absf(float(layout.feet_y)-float(layout.baseline))<=.55,key+" feet baseline differs")
+				_require(absf(float(layout.feet_y)-float(layout.head_y)-144.0*Art.HERO_BODY_HEIGHT_RATIO)<=.1,key+" body height is not equalized")
 			var battle:Texture2D=Art.base_sprite(snap,144,0)
 			var combat_img:Image=battle.get_image()
 			var bounds:Rect2i=combat_img.get_used_rect()

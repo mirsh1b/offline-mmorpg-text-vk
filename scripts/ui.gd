@@ -13,6 +13,7 @@ const RED = Color("ea9b8a")
 const OBSIDIAN = Color("10161d")
 const SURFACE = Color("19232c")
 const BRONZE = Color("6b5b43")
+const Heraldry=preload("res://scripts/ui_heraldry.gd")
 const UI_PREFS_PATH = "user://rubezh_ui_layout.cfg"
 const RARITY = ["common", "uncommon", "rare", "epic", "legendary", "mythic"]
 const SLOT_KEYS = ["weapon", "helmet", "chest", "gloves", "boots", "ring", "amulet"]
@@ -27,6 +28,8 @@ const MODE_NAMES = {"f2p":"F2P — без доната", "small":"Малый д�
 const TAB_DATA = [["city","Город"],["hero","Герой"],["inventory","Инвентарь"],["dungeon","Подземелья"],["tower","Башня"],["arena","Арена"],["boss","Мировой босс"],["packs","Сундуки"],["shop","Магазин"],["vip","VIP"],["ranking","Рейтинг"],["guilds","Гильдии"],["auction","Аукцион"],["seasons","Сезоны"],["party","Группа"],["chat","Чат"]]
 var Art
 var guild_ui
+var arena_ui
+var calendar_ui
 var auction_ui
 var party_ui
 var chat_ui
@@ -55,6 +58,7 @@ var selected_class = "warrior"
 var selected_avatar = 0
 var selected_mode = "f2p"
 var selected_profile = ""
+var profile_return="ranking"
 var profile_section="overview"
 var history_actor_id=""
 var history_filter="all"
@@ -143,6 +147,8 @@ func _ready() -> void:
 	if ResourceLoader.exists("res://scripts/guilds.gd") and ResourceLoader.exists("res://scripts/ui_guild.gd"):guild_ui=load("res://scripts/ui_guild.gd").new()
 	if ResourceLoader.exists("res://scripts/auction.gd") and ResourceLoader.exists("res://scripts/ui_auction.gd"):auction_ui=load("res://scripts/ui_auction.gd").new()
 	if ResourceLoader.exists("res://scripts/parties.gd"):party_ui=load("res://scripts/ui_party.gd").new()
+	arena_ui=load("res://scripts/ui_arena_team.gd").new()
+	calendar_ui=load("res://scripts/ui_calendar.gd").new()
 	chat_ui=load("res://scripts/ui_chat.gd").new()
 	Chronicle=load("res://scripts/ui_chronicle.gd")
 	chronicle_ui=Chronicle.new()
@@ -409,20 +415,22 @@ func _metal_frame(bg:Color,edge:Color,pad:int,compact:bool=false)->StyleBox:
 	return st
 
 func _button_skin(b:Button, accent:Color=GOLD, primary:bool=false) -> void:
-	var fill=Color("202b34")
-	var edge=Color("414c55")
+	var fill=Color("252a2d")
+	var edge=Color("665942") if accent==GOLD else Color("4a565d")
 	if accent==GREEN:
-		fill=Color("24382f");edge=Color("516b50")
+		fill=Color("22372f");edge=Color("64785a")
 	elif accent==RED:
 		fill=Color("392a2d");edge=Color("74494b")
 	elif accent==TEAL:
-		fill=Color("21343b");edge=Color("48626a")
+		fill=Color("20323c");edge=Color("536f75")
 	if primary:
 		fill=Color("6f5030");edge=Color("c49b62")
 		b.add_theme_color_override("font_color",IVORY)
 	var hover=fill.lightened(.11)
-	b.add_theme_stylebox_override("normal",_flat_box(fill,edge,9,3))
-	b.add_theme_stylebox_override("hover",_flat_box(hover,GOLD if primary else edge.lightened(.22),9,3))
+	var normal=_flat_box(fill,edge,9,3);normal.set_corner_radius_all(3);normal.shadow_color=Color(0,0,0,.24);normal.shadow_size=1;normal.shadow_offset=Vector2(0,1)
+	var hovered=_flat_box(hover,GOLD if primary else edge.lightened(.22),9,3);hovered.shadow_color=Color(0,0,0,.4);hovered.shadow_size=2;hovered.shadow_offset=Vector2(0,1)
+	b.add_theme_stylebox_override("normal",normal)
+	b.add_theme_stylebox_override("hover",hovered)
 	b.add_theme_stylebox_override("pressed",_flat_box(fill.lightened(.08),GOLD,9,3,true))
 	b.add_theme_stylebox_override("disabled",_flat_box(Color("18222b"),Color("303a42"),8,3))
 	b.add_theme_stylebox_override("focus",_flat_box(Color(0,0,0,0),GOLD,0,0))
@@ -432,9 +440,13 @@ func _button_skin(b:Button, accent:Color=GOLD, primary:bool=false) -> void:
 	b.add_theme_constant_override("outline_size",0)
 
 func _nav_skin(b:Button) -> void:
-	b.add_theme_stylebox_override("normal",_flat_box(Color("161e27"),Color("2c3941"),5,2,true))
-	b.add_theme_stylebox_override("hover",_flat_box(Color("273642"),Color("758b8e"),5,2,true))
-	b.add_theme_stylebox_override("pressed",_flat_box(Color("29343b"),GOLD,5,2,true))
+	var idle=_flat_box(Color("151f29"),Color("36434a"),5,2,true);idle.border_width_bottom=1
+	var hover=_flat_box(Color("273642"),Color("81918a"),5,2,true)
+	var active=_flat_box(Color("34352e"),Color("bc975f"),5,2,true);active.border_width_bottom=2;active.border_width_top=1;active.corner_radius_top_left=5;active.corner_radius_top_right=5
+	active.shadow_size=2;active.shadow_color=Color(0,0,0,.34);active.shadow_offset=Vector2(0,1)
+	b.add_theme_stylebox_override("normal",idle)
+	b.add_theme_stylebox_override("hover",hover)
+	b.add_theme_stylebox_override("pressed",active)
 	b.add_theme_stylebox_override("focus",_flat_box(Color(0,0,0,0),GOLD,0,0))
 	b.add_theme_color_override("font_color",MUTED)
 	b.add_theme_color_override("font_hover_color",IVORY)
@@ -674,6 +686,9 @@ func _action(method: String, args: Array = [], refresh: bool = true) -> void:
 	var result = game.callv(method,args)
 	if result is Dictionary and not result.get("ok",true):
 		_show_notice(str(result.get("error","Действие невозможно")))
+	elif method=="chat_reply" and result is Dictionary and not str(result.get("reply","")).is_empty():
+		# Contextual replies are the actual WorldChat response, not UI-written dialogue.
+		_show_notice(str(result.get("reply","")))
 	_refresh_live()
 	if method=="save_game" and result!=false:_show_notice("Мир сохранён.")
 	if refresh and current_tab != "battle" and not _actor().is_empty():
@@ -745,6 +760,10 @@ func _missing_art_label(parent:Control,top:float,bottom:float)->Label:
 
 func _hero_texture(a:Dictionary)->Texture2D:
 	if Art==null or _hero_art_missing(a):return null
+	if ResourceLoader.exists("res://scripts/weapon_glow.gd"):
+		var glow=load("res://scripts/weapon_glow.gd")
+		if glow!=null and glow.has_method("hero"):return glow.hero(a,520,int(a.get("avatar",0)))
+	if Art.has_method("normalized_hero"):return Art.normalized_hero(a,520,int(a.get("avatar",0)))
 	if Art.has_method("full_hero"):return Art.full_hero(a,int(a.get("avatar",0)))
 	return Art.sprite(a,520,int(a.get("avatar",0)))
 
@@ -780,7 +799,11 @@ void fragment(){
  float ring=exp(-pow((length((uv-vec2(.5,.82))*vec2(1.2,5.0))-.26)*52.0,2.0));
  float ring2=exp(-pow((length((uv-vec2(.5,.82))*vec2(1.2,5.0))-.34)*43.0,2.0));
  float beam=pow(max(0.,cos((uv.x-.5)*10.)),16.)*smoothstep(.15,.83,uv.y)*.04;
- float light=ring*(.10+.018*sin(TIME*1.1))+ring2*.075+beam;
+ float halo=length((uv-vec2(.5,.42))*vec2(1.,.98));
+ float etched=(exp(-pow((halo-.32)*150.,2.))+exp(-pow((halo-.36)*140.,2.)))*.026;
+ float angle=atan(uv.y-.42,uv.x-.5);
+ float runes=pow(abs(cos(angle*16.)),8.)*exp(-pow((halo-.34)*120.,2.))*.038;
+ float light=ring*(.10+.018*sin(TIME*1.1))+ring2*.075+beam+etched+runes;
  vec3 bg=vec3(.025,.037,.051)+vec3(.035,.045,.052)*g;
  vec3 tint=mix(vec3(.48,.39,.27),accent.rgb,.52);
  COLOR=vec4(bg+tint*(g*.12+light),1.0);
@@ -1170,7 +1193,7 @@ func _build_shell() -> void:
 	var top=_panel(shell,OBSIDIAN,Color("4b493c"),5)
 	top.add_theme_stylebox_override("panel",_flat_box(Color("151d26"),Color("665746"),10,5,true))
 	shell_top=top
-	var head=_h(top,13)
+	var head=_h(top,10)
 	var brand=_v(head,0)
 	brand.custom_minimum_size.x=152
 	var logo=_text(brand,"РУБЕЖ",28,GOLD)
@@ -1186,12 +1209,17 @@ func _build_shell() -> void:
 			_texture(header_row,Art.icon("gold" if data[0]=="gold" else "crystal","legendary" if data[0]=="gold" else "rare",48) if Art!=null else null,24,24)
 		elif data[0]=="hero":
 			header_portrait=_portrait(header_row,_actor(),34)
+		elif data[0]=="clock":
+			var calendar_button=_button(header_row,"",func():_go("calendar"),30,34,TEAL)
+			calendar_button.icon=Heraldry.symbol("clock");calendar_button.expand_icon=true;calendar_button.tooltip_text="Открыть общий игровой календарь"
+		else:
+			_texture(header_row,Heraldry.symbol(str(data[0])),22,22)
 		var col=_v(header_row,0)
 		col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		var caption=_text(col,data[1],13,MUTED)
+		var caption=_text(col,data[1],12,Color("aebcc1"))
 		if data[0]=="hero":header_labels["hero_caption"]=caption
 		if data[0]=="power" and _has_gear_score():header_labels["power_caption"]=caption
-		header_labels[data[0]]=_text(col,"",17,IVORY if data[0] in ["hero","clock","online"] else GOLD)
+		header_labels[data[0]]=_text(col,"",18,IVORY if data[0] in ["hero","clock"] else (TEAL if data[0]=="online" else GOLD))
 		header_labels[data[0]].text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 		header_labels[data[0]].custom_minimum_size.x={"clock":132,"hero":122,"energy":74,"power":120,"online":85}.get(str(data[0]),51)
 		if data[0]=="energy":
@@ -1529,19 +1557,23 @@ func _view_signature() -> String:
 		"inventory": return str([hash(p.get("inventory",[])),hash(p.get("equipment",{})),p.get("gold",0),p.get("level",1),_visual_tier(p)])
 		"dungeon": return str([p.get("progress",{}),p.get("level",1),_energy(p)])
 		"tower": return str([p.get("tower",0),p.get("level",1),_stat_power(p),_energy(p)])
-		"arena": return str([p.get("rating",0),p.get("wins",0),p.get("losses",0),_energy(p)])
+		"calendar":return str(int(Time.get_ticks_msec()/5000.0))
+		"arena":
+			if arena_ui!=null and arena_ui.mode in [2,5] and game.has_method("team_arena_state"):return arena_ui.signature()
+			return str([p.get("rating",0),p.get("wins",0),p.get("losses",0),_energy(p)])
 		"packs": return str([p.get("gold",0),p.get("crystals",0),p.get("keys",{}),p.get("pity",{}),p.get("last_free_chest",-1),p.get("free_chests_used",0),int(_calendar()/1440)])
 		"shop": return str([p.get("gold",0),p.get("budget",0),p.get("donated",0),p.get("vip",0),p.get("level",1)])
 		"vip": return str([p.get("vip",0),p.get("donated",0),p.get("last_daily",0),int(_calendar()/1440)])
 		"collection": return str([hash(p.get("collections",{})),hash(p.get("inventory",[])),hash(p.get("equipment",{})),p.get("titles",[]),p.get("active_title","")])
 		"wardrobe": return str([p.get("cosmetic_equipped",{}),p.get("cosmetic_unlocks",{}),p.get("vip",0),p.get("tower",0),p.get("progress",{}),p.get("titles",[]),p.get("cosmetic_achievements",{}),_visual_tier(p)])
 		"guilds":
-			if guild_ui!=null and not str(p.get("guild_id","")).is_empty() and guild_ui.section in ["members","raid","war","log"]:
+			if guild_ui!=null and not guild_ui.public_guild_id.is_empty():return guild_ui.public_signature()
+			if guild_ui!=null and not guild_ui.browse_mode and not str(p.get("guild_id","")).is_empty() and guild_ui.section in ["members","raid","war","log","career","calendar"]:
 				var module=load("res://scripts/guilds.gd")
 				var guild=module.guild_of(game,p)
 				var members=module.members(game,str(guild.get("id","")))
 				var live=members.map(func(a):return [a.get("id",""),a.get("guild_rank",""),a.get("online",false),_energy(a),a.get("level",1)])
-				return str([guild.get("level",1),guild.get("xp",0),guild.get("treasury",0),guild.get("rating",1000),guild.get("recruit_target",0),hash(guild.get("log",[])),live,int(game.time_min) if guild_ui.section in ["raid","war"] else -1])
+				return str([guild.get("level",1),guild.get("xp",0),guild.get("treasury",0),guild.get("rating",1000),guild.get("recruit_target",0),hash(guild.get("log",[])),live,int(game.time_min) if guild_ui.section in ["raid","war","calendar"] else -1])
 		"profile":
 			var a = _find_actor(selected_profile)
 			return str([a.get("level",0), a.get("equipment",{}),a.get("cosmetic_equipped",{}), a.get("activity",""), a.get("rating",0),a.get("donated",0),a.get("memory",[]),a.get("metrics",{}),a.get("gold",0),a.get("crystals",0),a.get("online",false),_energy(a),_energy(p),_visual_tier(a)])
@@ -1584,6 +1616,7 @@ func _render_center(preserve_scroll: bool = false) -> void:
 		"dungeon": _screen_dungeon()
 		"tower": _screen_tower()
 		"arena": _screen_arena()
+		"calendar":calendar_ui.render(self)
 		"boss": _screen_boss()
 		"packs": _screen_packs()
 		"shop": _screen_shop()
@@ -1660,6 +1693,19 @@ func _activity_tile(parent: Control, scene: String, title: String, subtitle: Str
 	plate.add_child(b)
 	_background(b,scene)
 	_gradient_scrim(b,true)
+	# Foreground iconography distinguishes the treasury and market even when
+	# their environment backdrop is the same capital district.
+	if Art!=null:
+		var feature:Texture2D=null
+		match scene:
+			"packs":feature=Art.chest("legendary",false,150)
+			"shop":feature=Art.icon("gold","legendary",132)
+			"boss":
+				if Combat!=null:feature=Art.sprite(Combat.world_boss(int(game.boss_status().get("level",5))),230,0)
+		if feature!=null:
+			var ornament=TextureRect.new();ornament.texture=feature;ornament.expand_mode=TextureRect.EXPAND_IGNORE_SIZE;ornament.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			ornament.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE);ornament.offset_left=-132;ornament.offset_right=-12;ornament.offset_top=3;ornament.offset_bottom=-5;ornament.mouse_filter=Control.MOUSE_FILTER_IGNORE
+			b.add_child(ornament)
 	var tint=ColorRect.new()
 	tint.color=Color(0,0,0,0)
 	tint.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -1674,7 +1720,8 @@ func _activity_tile(parent: Control, scene: String, title: String, subtitle: Str
 	b.add_child(wrap)
 	var v=_v(wrap,1)
 	v.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	var label=_text(v,title,23,GOLD)
+	var label=_text(v,title,25,GOLD)
+	if title_font!=null:label.add_theme_font_override("font",title_font)
 	label.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	var sub=_text(v,subtitle,14,IVORY,true)
 	sub.mouse_filter=Control.MOUSE_FILTER_IGNORE
@@ -1686,15 +1733,16 @@ func _screen_city() -> void:
 	_scene_banner("city","Столица мира","%s · город авантюристов и забытых клятв" % game.server_name,148)
 	var p=_actor()
 	var title=_h(center,8)
-	_text(title,"Сегодня в Рубеже",25,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	_text(title,"Сегодня в Рубеже",27,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	city_online=_text(title,"%d жителей онлайн"%game.online_count(),17,GREEN)
+	_button(title,"Календарь",func():_go("calendar"),126,33,TEAL)
 	var tasks=_h(center,8)
 	city_daily=_city_metric(tasks,"Подарок дня","", "vip","Посмотреть",Art.icon("gold","legendary",48) if Art!=null else null)
 	city_chest=_city_metric(tasks,"Бесплатные сундуки","", "packs","Открыть",Art.icon("pack","rare",48) if Art!=null else null)
 	city_boss=_city_metric(tasks,"Мировой босс","", "boss","Событие",Art.icon("amulet","epic",48) if Art!=null else null)
 	city_crystals=_city_metric(tasks,"Кристаллы за победы","", "dungeon","Сражаться",Art.icon("crystal","rare",48) if Art!=null else null)
 	var city_heading=_h(center,9)
-	_text(city_heading,"Пути героя",25,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	_text(city_heading,"Пути героя",27,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	if auction_ui!=null:_button(city_heading,"Аукцион",func():_go("auction"),113,33)
 	if party_ui!=null and game.has_method("party_create"):_button(city_heading,"Найти отряд",func():_go("party"),128,33)
 	if guild_ui!=null:_button(city_heading,"Найти гильдию" if str(p.get("guild_id","")).is_empty() else "Моя гильдия",func():_go("guilds"),153,33)
@@ -1703,7 +1751,7 @@ func _screen_city() -> void:
 		_activity_tile(grid,data[0],data[1],data[2])
 	_line(center)
 	var donor_title=_h(center,10)
-	_text(donor_title,"Властители сервера",23,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	_text(donor_title,"Властители сервера",27,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	_button(donor_title,"Рейтинг доната",func():ranking_by="donated";ranking_page=0;ranking_query="";_go("ranking"),166,32)
 	city_donors=_h(center,7)
 	city_note=_text(center,"",15,MUTED,true)
@@ -1764,6 +1812,36 @@ func _equip_error(actor:Dictionary,item:Dictionary)->String:
 	if int(item.get("level",1))>int(actor.get("level",1)):return "Требуется уровень %d." % int(item.get("level",1))
 	return ""
 
+func _upgrade_rank_cap()->int:
+	if Economy==null:return 10
+	var constants=Economy.get_script_constant_map()
+	return int(constants.get("MAX_UPGRADE",10))
+
+func _upgrade_chance(it:Dictionary)->float:
+	if Economy!=null and Economy.has_method("upgrade_chance"):return clampf(float(Economy.upgrade_chance(it)),0.0,1.0)
+	return 1.0 if int(it.get("upgrade",0))<_upgrade_rank_cap() else 0.0
+
+func _upgrade_hint(it:Dictionary)->String:
+	var rank=int(it.get("upgrade",0))
+	if rank>=_upgrade_rank_cap():return "Максимальное улучшение +%d"%rank
+	var chance=_upgrade_chance(it)
+	var price=int(Economy.upgrade_cost(it)) if Economy!=null else 0
+	var text="+%d · %s зол."%[rank+1,_fmt(price)]
+	if Economy!=null and Economy.has_method("upgrade_chance"):
+		text+=" · шанс "+str(snappedf(chance*100.0,.1))+"%"
+		if chance<1.0:text+=". Неудача расходует золото; предмет и прежняя заточка сохраняются."
+	return text
+
+func _upgrade_button(parent:Control,it:Dictionary,compact:bool=false)->Button:
+	var rank=int(it.get("upgrade",0));var cost=int(Economy.upgrade_cost(it)) if Economy!=null else 0
+	var chance=_upgrade_chance(it);var cap=rank>=_upgrade_rank_cap()
+	var title="Макс. +%d"%rank if cap else ("+%d · %s"%[rank+1,_fmt(cost)] if compact else "Улучшить до +%d · %s зол."%[rank+1,_fmt(cost)])
+	if not cap and Economy!=null and Economy.has_method("upgrade_chance"):title+=" · "+str(snappedf(chance*100.0,.1))+"%"
+	var button=_button(parent,title,func():_action("upgrade",[str(it.get("id",""))]),122 if compact else 0,34 if compact else 42,GOLD if chance>=1.0 else Color("e4b780"))
+	button.disabled=cap or cost<=0 or int(_actor().get("gold",0))<cost or _catching_up() or _manual_active()
+	button.tooltip_text=_upgrade_hint(it);button.set_meta("upgrade_item_id",str(it.get("id","")))
+	return button
+
 func _item_details(it: Dictionary) -> String:
 	if it.is_empty(): return "Пустой слот"
 	var lines: PackedStringArray = []
@@ -1772,6 +1850,7 @@ func _item_details(it: Dictionary) -> String:
 		lines.append("Двуручный меч · класс Берсерк")
 	if Economy!=null and Economy.has_method("gear_item_score"):lines.append("ГС предмета: "+_fmt(Economy.gear_item_score(it)))
 	if int(it.get("upgrade",0))>0: lines.append("Улучшение +%d" % it.get("upgrade",0))
+	if Economy!=null and Economy.has_method("upgrade_chance"):lines.append(_upgrade_hint(it))
 	if not str(it.get("set_id","")).is_empty():lines.append("КОМПЛЕКТ: "+str(it.get("set_name",it.get("set_id",""))))
 	if not it.get("main_stats",{}).is_empty():
 		lines.append("Основные характеристики")
@@ -1793,7 +1872,7 @@ func _screen_hero() -> void:
 	var p=_actor()
 	_heading(center,"Герой","%s · %s · уровень %d" % [p.get("nick",""),_class(p),p.get("level",1)])
 	var main=_h(center,16)
-	var hero_card=_panel(main,Color("122d3c"),Color("4caec3"),10)
+	var hero_card=_panel(main,Color("1c2931"),Color("806747"),10)
 	hero_card.custom_minimum_size.x=430
 	var hv=_v(hero_card,4)
 	_hero_stage(hv,p,410,402)
@@ -1816,7 +1895,7 @@ func _screen_hero() -> void:
 	_button(hv,"Статистика боёв",func():_show_actor_stats(str(p.get("id","player"))),0,34,TEAL)
 	var loadout=_v(main,10)
 	loadout.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	_text(loadout,"Экипировка и улучшения",25,GOLD)
+	_text(loadout,"Экипировка и улучшения",27,GOLD)
 	var grid=GridContainer.new()
 	grid.columns=3
 	grid.add_theme_constant_override("h_separation",7)
@@ -1824,7 +1903,7 @@ func _screen_hero() -> void:
 	loadout.add_child(grid)
 	for slot in SLOT_KEYS:
 		var it=p.get("equipment",{}).get(slot,{})
-		var card=_panel(grid,Color("172e3b"),_rarity_color(_rarity(it)),7)
+		var card=_panel(grid,Color("202b34").lerp(_rarity_color(_rarity(it)),.045),_rarity_color(_rarity(it)),7)
 		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		var row=_h(card,6)
 		_item_icon(row,it if not it.is_empty() else {"slot":slot},57)
@@ -1837,27 +1916,26 @@ func _screen_hero() -> void:
 			_text(desc,"Ур. %d · +%d" % [it.get("level",1),it.get("upgrade",0)],14,MUTED)
 			if Economy.has_method("gear_item_score"):_text(desc,"ГС "+_fmt(Economy.gear_item_score(it)),14,TEAL)
 			var tools=_v(row,2)
-			var cost=int(Economy.upgrade_cost(it)) if Economy!=null else 0
-			var upgrade=_button(tools,"+1 · %s" % _fmt(cost),func():_action("upgrade",[str(it.get("id",""))]),85,34)
-			upgrade.disabled=p.get("gold",0)<cost
-			upgrade.tooltip_text="Цена улучшения: %s золота" % _fmt(cost)
+			_upgrade_button(tools,it,true)
 			if game.has_method("unequip"):_button(tools,"Снять",func():_action("unequip",[slot]),85,31)
 	_line(loadout)
-	_text(loadout,"Боевые характеристики",23,GOLD)
+	_text(loadout,"Боевые характеристики",27,GOLD)
 	var stat_grid=GridContainer.new();stat_grid.columns=3;stat_grid.add_theme_constant_override("h_separation",6);stat_grid.add_theme_constant_override("v_separation",5);loadout.add_child(stat_grid)
 	var stats=Combat.stats(p) if Combat!=null else {}
 	for key in ["hp","atk","matk","def","speed","crit","crit_dmg","dodge","lifesteal"]:
-		var card=_panel(stat_grid,Color("142c39"),Color("376e80"),4);card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		var card=_panel(stat_grid,Color("1b2931"),Color("495f65"),4);card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		var row=_h(card,7)
 		_text(row,_stat_name(key),15,MUTED).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		_text(row,_stat_value(key,stats.get(key,0)),17,IVORY)
+		_text(row,_stat_value(key,stats.get(key,0)),18,TEAL if key in ["hp","def","speed"] else GOLD)
 	_line(loadout)
-	_text(loadout,"Способности класса",23,GOLD)
+	_text(loadout,"Способности класса",27,GOLD)
 	var skills=GridContainer.new();skills.columns=2;skills.add_theme_constant_override("h_separation",7);skills.add_theme_constant_override("v_separation",5);loadout.add_child(skills)
 	if Combat!=null:
 		for sk in Combat.skills(str(p.get("class_id","warrior"))):
-			var sc=_panel(skills,Color("193241"),Color("3a8094"),6);sc.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-			var sv=_v(sc,3)
+			var sc=_panel(skills,Color("1d2b34"),Color("64716b"),7);sc.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			var skill_row=_h(sc,8)
+			if Art!=null and Art.has_method("skill_icon"):_texture(skill_row,Art.skill_icon(str(p.get("class_id","warrior")),str(sk.get("id","")),56),48,48)
+			var sv=_v(skill_row,3);sv.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			_text(sv,str(sk.get("name","Способность")),19,GOLD)
 			var kind=str(sk.get("type",""))
 			_text(sv,{"basic":"Базовая атака","active":"Активная","passive":"Пассивная"}.get(kind,kind),13,TEAL)
@@ -2025,9 +2103,8 @@ func _screen_inventory() -> void:
 		_text(detail,rejection,16,RED,true)
 	_button(detail,"Продать за %s" % _fmt(found.get("sell_price",0)),func():selected_item="";_action("sell",[id]))
 	if Economy != null:
-		var cost = Economy.upgrade_cost(found)
-		var up = _button(detail,"Улучшить · %s зол." % _fmt(cost),func():_action("upgrade",[id]))
-		up.disabled = _actor().get("gold",0)<cost
+		_upgrade_button(detail,found,false)
+		if Economy.has_method("upgrade_chance"):_text(detail,_upgrade_hint(found),15,MUTED,true)
 
 	_text(detail,_item_details(found),16,IVORY,true)
 	if Economy != null and rejection.is_empty():
@@ -2171,8 +2248,11 @@ func _screen_tower() -> void:
 			if game.has_method("claim_tower_milestone") and milestone.get("can_claim",false):_button(milestone_row,"Получить",func():_action("claim_tower_milestone",[floor]),112,37,GREEN)
 
 func _screen_arena() -> void:
+	if arena_ui!=null:arena_ui.render(self)
+	else:_screen_arena_solo()
+
+func _screen_arena_solo()->void:
 	var p = _actor()
-	_scene_banner("arena","Арена","Здесь сражаются настоящие постоянные жители сервера. Каждый бой меняет Elo.",161)
 	var bar = _h(center,8)
 	for data in [["Ваш рейтинг",str(p.get("rating",1000))],["Лига",game.league(int(p.get("rating",1000)))],["Победы",str(p.get("wins",0))],["Поражения",str(p.get("losses",0))]]:
 		var card = _panel(bar,Color("231f2b"),Color("776346"),7)
@@ -2275,6 +2355,7 @@ func _show_scoreboard(record:Dictionary)->void:
 	_go("scoreboard")
 
 func _profile(id: String) -> void:
+	if current_tab not in ["profile","battle","manual"]:profile_return=current_tab
 	if id==str(_actor().get("id","")):
 		_go("hero")
 		return
@@ -2317,7 +2398,9 @@ func _history(parent: Control, a: Dictionary, revenge: bool = false, limit: int 
 func _screen_profile() -> void:
 	var a=_find_actor(selected_profile)
 	var head=_h(center,8)
-	_button(head,"‹ Рейтинг",func():_go("ranking"),111,35)
+	var origin=profile_return if profile_return!="profile" else "ranking"
+	var origin_label=str({"ranking":"Рейтинг","guilds":"Гильдии","arena":"Арена","city":"Город","party":"Группа","chat":"Чат","auction":"Аукцион","stats":"Статистика","history":"История"}.get(origin,"Назад"))
+	_button(head,"‹ "+origin_label,func():_go(origin),135,35)
 	if a.is_empty():
 		_text(head,"Игрок не найден.",23,RED);return
 	_text(head,"Профиль · "+str(a.get("nick","?")),27,_nick_color(a),true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -2362,7 +2445,10 @@ func _profile_overview(a:Dictionary)->void:
 		if not party.is_empty():_text(info,"Группа: %s · %d/%d" % [party.get("name","Отряд"),party.get("members",[]).size(),party.get("target_size",3)],16,TEAL,true)
 	if guild_ui!=null and not str(a.get("guild_id","")).is_empty():
 		var module=load("res://scripts/guilds.gd");var guild=module.guild_of(game,a)
-		if not guild.is_empty():_text(info,"Гильдия: %s · %s" % [guild.get("name",""),module.rank_name(str(a.get("guild_rank","member")))],16,GOLD,true)
+		if not guild.is_empty():
+			var guild_line=_h(info,6)
+			_text(guild_line,"Гильдия · "+module.rank_name(str(a.get("guild_rank","member"))),16,TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			_button(guild_line,str(guild.get("name","Гильдия")),func():_go("guilds");guild_ui._open_public(str(guild.get("id",""))),0,31,GOLD)
 	_text(info,"Баланс: %s зол. · %s кр. · башня %d" % [_fmt(a.get("gold",0)),_fmt(a.get("crystals",0)),a.get("tower",0)],16,IVORY,true)
 	_text(info,"Победы / поражения арены: %d / %d · Миф. экипировано %d/7" % [a.get("wins",0),a.get("losses",0),_mythic_equipped(a)],16,IVORY,true)
 	_line(info)
@@ -2432,6 +2518,13 @@ func _profile_career(a:Dictionary)->void:
 	var goals:Array=a.get("goals",[])
 	for g in goals.slice(0,4):_text(cv,"Цель: "+str(g),15,MUTED,true)
 	if a.has("goal") and goals.is_empty():_text(cv,"Цель: "+str(a.get("goal","")),15,MUTED,true)
+	var Guild=load("res://scripts/guilds.gd")
+	if Guild!=null:
+		var guild=Guild.guild_of(game,a)
+		if not guild.is_empty():
+			var line=_h(cv,6)
+			_text(line,"Братство · "+Guild.rank_name(str(a.get("guild_rank","member"))),16,TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			_button(line,str(guild.get("name","Гильдия")),func():_go("guilds");guild_ui._open_public(str(guild.get("id",""))),0,31,GOLD)
 	var season=a.get("season",{})
 	if not season.is_empty():
 		_heading(center,"Сезоны игрока")
@@ -2469,6 +2562,37 @@ func _profile_identity(a:Dictionary)->void:
 		_line(cv)
 		_text(cv,"Отношения с вами: %s · доверие %s · соперничество %s · общих боёв %s" % [relation.get("kind","Знакомство"),str(snappedf(float(relation.get("trust",0)),.01)),str(snappedf(float(relation.get("rivalry",0)),.01)),relation.get("matches",0)],16,TEAL,true)
 		_text(cv,"Разговоров %d · общие победы %d · помощь вам %d / от вас %d" % [relation.get("conversations",0),relation.get("shared_wins",0),relation.get("help_given",0),relation.get("help_received",0)],15,MUTED,true)
+	var relations=load("res://scripts/world_relations.gd")
+	if relations!=null and relations.has_method("journey"):
+		var journey=relations.journey(_actor(),a)
+		if int(journey.get("shared_receipts",0))>0:
+			_line(cv)
+			_text(cv,"Общий путь",21,GOLD)
+			var levels=journey.get("first_levels",[])
+			if levels is Array and levels.size()==2:_text(cv,"Первый совместный бой: вы ур. %d · %s ур. %d"%[levels[0],a.get("nick","Соратник"),levels[1]],16,IVORY,true)
+			_text(cv,"Совместных завершённых боёв: %d"%journey.get("shared_receipts",0),16,TEAL,true)
+			var milestones=journey.get("milestones",[])
+			if milestones is Array and not milestones.is_empty():
+				var tags=_h(cv,5)
+				_text(tags,"Общие вехи",15,MUTED)
+				for level in milestones:
+					var tag=_panel(tags,Color("26343a"),Color("776448"),4)
+					_text(tag,"Ур. %d"%level,15,GOLD)
+	if relations!=null and relations.has_method("loot_grievance"):
+		var grievance=float(relations.guild_grievance(a,_actor()) if relations.has_method("guild_grievance") else relations.loot_grievance(a,_actor()))
+		var yours=float(relations.guild_grievance(_actor(),a) if relations.has_method("guild_grievance") else relations.loot_grievance(_actor(),a))
+		if maxf(grievance,yours)>0.0:
+			_line(cv)
+			_text(cv,"Нерешённый спор в братстве",20,GOLD)
+			if grievance>0:_text(cv,"Недовольство собеседника: %d%%"%roundi(grievance*100),16,RED,true)
+			if yours>0:_text(cv,"Ваше недовольство: %d%%"%roundi(yours*100),16,RED,true)
+			if game.has_method("chat_replies"):
+				var chat_channel="Гильдия" if not str(_actor().get("guild_id","")).is_empty() and str(_actor().get("guild_id",""))==str(a.get("guild_id","")) else "Мир"
+				var replies=game.chat_replies(chat_channel,str(a.get("id","")),{})
+				for option in replies:
+					if str(option.get("id","")) !="loot_reconcile":continue
+					var reply=_button(cv,str(option.get("label","Обсудить спор")),func():_action("chat_reply",[str(option.get("id","")),str(option.get("target_id","")),str(option.get("channel",chat_channel)),option.get("context",{})]),0,35,TEAL)
+					reply.disabled=not bool(option.get("enabled",false)) or _catching_up()
 	_heading(center,"Последние события")
 	var memory:Array=a.get("memory",[])
 	if memory.is_empty():_text(center,"В хронике этого игрока ещё нет событий.",16,MUTED)
@@ -2492,8 +2616,8 @@ func _screen_history()->void:
 		var event=source[idx]
 		if not event is Dictionary:continue
 		var kind=str(event.get("kind","arena" if event.has("rating_delta") or event.has("opponent_id") else "pve"))
-		if history_filter=="arena" and kind!="arena":continue
-		if history_filter=="pve" and (kind=="arena" or kind.begins_with("guild")):continue
+		if history_filter=="arena" and kind!="arena" and not kind.begins_with("team_arena_"):continue
+		if history_filter=="pve" and (kind=="arena" or kind.begins_with("team_arena_") or kind.begins_with("guild")):continue
 		if history_filter=="guild" and not kind.begins_with("guild"):continue
 		logs.append(event)
 	var pages=maxi(1,ceili(float(logs.size())/HISTORY_PAGE_SIZE));history_page=clampi(history_page,0,pages-1)
@@ -2527,6 +2651,7 @@ func _screen_rank() -> void:
 	if _has_gear_score():rank_tabs.insert(3,["gear_score","ГС"])
 	for pair in rank_tabs:
 		var b = _button(tabs,pair[1],func():ranking_by=pair[0];ranking_page=0;_render_center(),0,44)
+		_nav_skin(b)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.toggle_mode = true
 		b.set_pressed_no_signal(ranking_by==pair[0])
@@ -2588,18 +2713,30 @@ func _rank_table(board:Array,matching:Array,player_id:String)->void:
 	for index in matching.slice(ranking_page*RANK_PAGE_SIZE,mini(matching.size(),(ranking_page+1)*RANK_PAGE_SIZE)):
 		var a=board[index];var id=str(a.get("id",""));var own=id==player_id
 		var card=PanelContainer.new();card.custom_minimum_size.y=37
-		card.add_theme_stylebox_override("panel",_flat_box(Color("373a32") if own else (Color("1d2931") if index%2==0 else Color("18232c")),GOLD if own else Color("39454a"),6,2,true))
+		var award=GOLD if index==0 else (Color("c2d2db") if index==1 else (Color("caa17b") if index==2 else Color("39454a")))
+		var tone=Color("373a32") if own else (Color("1d2931") if index%2==0 else Color("18232c"))
+		if index<3:tone=tone.lerp(award,.08)
+		var style=_flat_box(tone,GOLD if own else award,6,2,true);style.border_width_bottom=1;style.border_width_left=3 if index<3 or own else 0
+		card.add_theme_stylebox_override("panel",style)
 		table.add_child(card);card.set_meta("rank_actor_id",id)
 		var row=_h(card,8)
-		_rank_cell(row,str(index+1),48,15,GOLD,true)
+		if index<3:_rank_chip(row,str(index+1),48,award)
+		else:_rank_cell(row,str(index+1),48,15,GOLD,true)
 		var who=_h(row,6);who.custom_minimum_size.x=255;who.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		_portrait(who,a,30)
 		_rank_cell(who,str(a.get("nick","?"))+(" · вы" if own else ""),205,16,_nick_color(a),false,true)
 		_rank_cell(row,_class(a),120,15,_class_color(str(a.get("class_id","warrior"))),true)
 		for pair in [["level",str(a.get("level",1)),60],["rating",str(a.get("rating",1000)),108],["season_rating",str(a.get("season",{}).get("rating",1000)),108],["gear_score",_fmt(_gear_score(a)),108],["power",_fmt(_stat_power(a)),112],["wins",_fmt(a.get("wins",0)),95],["vip",str(a.get("vip",0)),64],["donated",_fmt(a.get("donated",0)),126]]:
-			_rank_cell(row,pair[1],pair[2],16,GOLD if ranking_by==pair[0] else IVORY,true)
+			if ranking_by==pair[0]:_rank_chip(row,pair[1],pair[2],GOLD)
+			else:_rank_cell(row,pair[1],pair[2],16,IVORY,true)
 		_button(row,"Профиль",func():_profile(id),92,29,TEAL)
 	if matching.is_empty():_text(table,"По этому нику никого не найдено.",17,MUTED,true)
+
+func _rank_chip(parent:Control,value:String,width:int,accent:Color)->void:
+	var plate=PanelContainer.new();plate.custom_minimum_size=Vector2(width,25);plate.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+	plate.add_theme_stylebox_override("panel",_flat_box(Color("18222b").lerp(accent,.08),accent.darkened(.55),3,0))
+	parent.add_child(plate)
+	var label=_text(plate,value,15,accent);label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;label.vertical_alignment=VERTICAL_ALIGNMENT_CENTER;label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 
 func _rank_cell(parent:Control,value:String,width:int,sz:int,color:Color,centered:bool=false,expand:bool=false)->Label:
 	var label=_text(parent,value,sz,color);label.custom_minimum_size.x=width

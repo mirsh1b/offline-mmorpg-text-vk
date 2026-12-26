@@ -1,0 +1,146 @@
+extends RefCounted
+
+# Unified world calendar. Planned rows are sourced only from authoritative
+# Guild/TeamArena APIs and the existing world cycle, never invented NPC dates.
+const GOLD=Color("e4c28a")
+const IVORY=Color("eee9df")
+const MUTED=Color("adb8bd")
+const GREEN=Color("9cd09b")
+const RED=Color("ea9b8a")
+const TEAL=Color("7dc5c8")
+const PANEL=Color("1b2630")
+const EDGE=Color("4b514c")
+var ui
+var filter="all"
+var horizon=360
+var page=0
+
+func render(owner)->void:
+	ui=owner
+	ui._scene_banner("city","Календарь Рубежа","Игровое время, подтверждённые совместные окна и фактическая доступность событий мира.",94)
+	var toolbar=ui._h(ui.center,8)
+	ui._text(toolbar,ui._time_string(ui._display_time()),22,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	for pair in [["all","Все"],["guild","Гильдия"],["arena","Арена"],["world","Мир"]]:
+		var button=ui._button(toolbar,pair[1],func():filter=pair[0];page=0;ui._render_center(),104,33,TEAL)
+		ui._nav_skin(button);button.toggle_mode=true;button.set_pressed_no_signal(filter==pair[0])
+	var period=OptionButton.new();period.add_item("6 игровых часов");period.add_item("24 игровых часа");period.select(0 if horizon==360 else 1);period.custom_minimum_size.x=170;toolbar.add_child(period)
+	period.item_selected.connect(func(idx):horizon=360 if idx==0 else 1440;page=0;ui._render_center())
+	ui._button(toolbar,"Обновить",ui._render_center,114,33,TEAL)
+	var all=_collect()
+	var rows=all.filter(func(row):return filter=="all" or filter==str(row.get("group","")))
+	var count=rows.size();var limit=12 if not ui.chat_expanded else 9
+	var pages=maxi(1,ceili(float(count)/float(limit)));page=clampi(page,0,pages-1)
+	var table=ui._v(ui._panel(ui.center,PANEL,EDGE,0),0)
+	var header=_row(table,0,true)
+	for pair in [["ИГРОВОЕ ВРЕМЯ",166],["СОБЫТИЕ",310],["СТАТУС",210],["ГОТОВЫ СЕЙЧАС",125],["ПЕРЕСЕЧЕНИЯ",205],["УЧАСТИЕ",155],["ПОДРОБНОСТИ",110]]:
+		_cell(header,pair[0],pair[1],13,MUTED,pair[0]=="СОБЫТИЕ")
+	if rows.is_empty():_cell(_row(table,0),"В этом периоде нет доступных или подтверждённых событий.",0,17,MUTED,true)
+	for i in range(page*limit,mini(count,(page+1)*limit)):
+		var event=rows[i];var r=_row(table,i);r.set_meta("calendar_event",str(event.get("id","")))
+		_cell(r,ui._time_string(float(event.get("calendar_min",ui._calendar()))),166,16,IVORY)
+		var description=ui._v(r,1);description.custom_minimum_size.x=310;description.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		ui._text(description,str(event.get("title","Событие")),17,GOLD,true)
+		var kind=str(event.get("group",""));var note=str(event.get("detail",""))
+		var detail=ui._text(description,note if not note.is_empty() else str({"guild":"Гильдия","arena":"Командная арена","world":"Мир"}.get(kind,"")),14,MUTED,true);detail.tooltip_text=detail.text
+		var state=str(event.get("state",""))
+		_cell(r,str({"planned":"Запланировано","available":"Доступно не раньше","active":"Активно","world_cycle":"Цикл мира","season_end":"Конец сезона"}.get(state,"—")),210,15,GREEN if state in ["planned","active"] else TEAL)
+		var ready=("%d/%d"%[event.get("ready",0),event.get("required",0)]) if event.has("required") else "—"
+		_cell(r,ready,125,16,TEAL)
+		_cell(r,"Пересечение окон" if bool(event.get("conflict",false)) else "—",205,15,RED if event.get("conflict",false) else MUTED)
+		var reserve=bool(event.get("reserved",false))
+		if kind=="guild" and event.get("can_reserve",false) and ui.game.has_method("guild_set_attendance"):
+			var id=str(event.get("id",""))
+			var button=ui._button(r,"Снять участие" if reserve else "Участвовать",func():ui._action("guild_set_attendance",[id,not reserve]),155,32,TEAL if reserve else GREEN)
+			button.disabled=ui._catching_up() or ui._manual_active();button.tooltip_text="Добровольная отметка участия; событие состоится при действительной готовности состава."
+		else:_cell(r,"Отмечено" if reserve else ("Добровольно" if event.get("optional",false) else "—"),155,15,MUTED)
+		ui._button(r,"Открыть",func():_open(event),110,32,TEAL)
+	var footer=ui._h(ui.center,8)
+	ui._button(footer,"‹ Назад",func():page-=1;ui._render_center(),105,30,TEAL).disabled=page<=0
+	_cell(footer,"%d–%d из %d · страница %d/%d"%[page*limit+1 if count>0 else 0,mini(count,(page+1)*limit),count,page+1,pages],0,15,MUTED,true)
+	ui._button(footer,"Далее ›",func():page+=1;ui._render_center(),105,30,TEAL).disabled=page>=pages-1
+	var recent=ui._h(ui.center,8);ui._text(recent,"Последние события мира",22,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	ui._button(recent,"Полная хроника",func():ui._go("chronicle"),158,32,TEAL)
+	var shown=0
+	for i in range(ui.game.events.size()-1,-1,-1):
+		var e=ui.game.events[i]
+		if str(e.get("category","")) not in ["Сервер","Босс","Сезоны","Сезон"]:continue
+		var line=ui._h(ui.center,7);_cell(line,ui._short_time(float(e.get("time",0))),100,15,MUTED);ui._text(line,str(e.get("text","")),16,IVORY,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		shown+=1
+		if shown>=3:break
+	if shown==0:ui._text(ui.center,"Записей пока нет.",15,MUTED)
+
+func _row(parent:Control,i:int,header:bool=false)->HBoxContainer:
+	var p=PanelContainer.new();var box=ui._flat_box(Color("29343a") if header else (Color("202b34") if i%2==0 else Color("18232c")),Color("3b4647"),7,3,true);box.border_width_bottom=1
+	p.add_theme_stylebox_override("panel",box);p.custom_minimum_size.y=30 if header else 47;parent.add_child(p)
+	return ui._h(p,8)
+
+func _cell(parent:Control,text:String,width:int,size:int,color:Color,expand:bool=false)->Label:
+	var label=ui._text(parent,text,size,color);label.custom_minimum_size.x=width;label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;label.tooltip_text=text;label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;label.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+	if expand:label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	return label
+
+func _collect()->Array:
+	var out:Array=[];var actor=ui._actor();var game=ui.game;var now=float(ui._calendar())
+	var Guild=load("res://scripts/guilds.gd")
+	if Guild!=null and Guild.has_method("upcoming_activities"):
+		for actual in Guild.upcoming_activities(game,actor,horizon):
+			if not actual is Dictionary:continue
+			var row=actual.duplicate(true);row["group"]="guild";out.append(row)
+	if game.has_method("team_arena_state"):
+		for size in [2,5]:
+			var state=game.team_arena_state(size)
+			if not state is Dictionary or not state.get("ok",false):continue
+			for actual in state.get("upcoming",[]):
+				if not actual is Dictionary or float(actual.get("calendar_min",now))>now+horizon:continue
+				var row=actual.duplicate(true)
+				row["id"]="arena_%d_%s_%d"%[size,row.get("team_id",""),int(row.get("calendar_min",now))]
+				row["group"]="arena";row["size"]=size;row["ready"]=state.get("members",[]).filter(func(m):return bool(m.get("ready",false))).size();row["required"]=size
+				row["detail"]="Согласованное игровое окно · %d×%d"%[size,size]
+				var schedule=state.get("team",{}).get("schedule",{})
+				var start=float(row.get("calendar_min",now))
+				var slots=schedule.get("slots",[])
+				var slot=floori(start/30.0);var end_slot=slot
+				while slots is Array and posmod(end_slot,336) in slots and end_slot<slot+12:end_slot+=1
+				row["end_min"]=maxf(start,float(end_slot*30))
+				out.append(row)
+	# Existing encounter schedule: derive exact intervals from Game's constants
+	# and current phase. No arbitrary reminders or promises of future rewards.
+	var boss=game.boss_status();var constants=game.get_script().get_script_constant_map()
+	var interval=int(constants.get("BOSS_INTERVAL",0));var open=int(constants.get("BOSS_OPEN",0))
+	var remaining=float(boss.get("remaining",0));var active=bool(boss.get("active",false))
+	var eligible=int(actor.get("level",1))>=3 and ui._energy(actor)>=20 and int(actor.get("boss_cycle_attempted",-1))!=int(boss.get("cycle",-1))
+	if active:
+		out.append({"id":"world_boss_active","group":"world","kind":"boss","title":"Древний дракон · охота","calendar_min":now,"state":"active","optional":true,"detail":"До конца %d мин. · %s"%[int(remaining),"доступен вам" if eligible else "проверьте уровень, энергию и попытку"],"end_min":now+remaining})
+	var next=now+remaining+(interval-open if active and interval>open else 0)
+	if active and (interval<=0 or open<=0):next=now+horizon+1
+	var n=0
+	while next<=now+horizon and n<20:
+		out.append({"id":"world_boss_%d"%int(next),"group":"world","kind":"boss","title":"Пробуждение Древнего дракона","calendar_min":next,"state":"world_cycle","optional":true,"detail":"Окно охоты %d игровых мин."%open if open>0 else "Следующее пробуждение","end_min":next+open})
+		if interval<=0:break
+		next+=interval;n+=1
+	var season=game.get("season_state")
+	if season is Dictionary and not season.is_empty():
+		var until=float(season.get("end",0))-float(game.time_min)
+		if until>=0 and until<=horizon:out.append({"id":"season_end","group":"world","kind":"season","title":"Завершение сезона %d"%(int(season.get("index",0))+1),"calendar_min":now+until,"state":"season_end","detail":"Фактическая граница текущего сезона"})
+	# Compare only confirmed optional team/guild windows; availability/repeating
+	# world encounters aren't obligations or conflicts in themselves.
+	for i in range(out.size()):
+		var a=out[i]
+		if str(a.get("state",""))!="planned":continue
+		for j in range(i+1,out.size()):
+			var b=out[j]
+			if str(b.get("state",""))!="planned":continue
+			var start_a=float(a.get("calendar_min",now));var start_b=float(b.get("calendar_min",now))
+			var end_a=float(a.get("end_min",start_a));var end_b=float(b.get("end_min",start_b))
+			if maxf(start_a,start_b)<=minf(end_a,end_b):a["conflict"]=true;b["conflict"]=true
+	out.sort_custom(func(a,b):return float(a.get("calendar_min",0))<float(b.get("calendar_min",0)))
+	return out
+
+func _open(event:Dictionary)->void:
+	match str(event.get("group","")):
+		"guild":
+			if ui.guild_ui!=null:ui.guild_ui.public_guild_id="";ui.guild_ui.browse_mode=false;ui.guild_ui.section="calendar"
+			ui._go("guilds")
+		"arena":
+			ui.arena_ui.mode=int(event.get("size",2));ui.arena_ui.sections[ui.arena_ui.mode]="calendar";ui._go("arena")
+		"world":ui._go("seasons" if event.get("kind","")=="season" else "boss")

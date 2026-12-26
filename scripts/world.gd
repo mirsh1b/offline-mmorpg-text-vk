@@ -547,7 +547,12 @@ static func _process_actor(game, a: Dictionary) -> void:
 	var equipped_for_combat = int(a.get("vip", 0)) >= 3
 	var combat_due = equipped_for_combat and now - float(a.get("last_combat", -10000)) > (6.0 if rich else 24.0)
 	var energy = int(game.energy_of(a))
-	var test_build = energy >= 10 and combat_due and rng.randf() < ((0.95 if style == "Конкурентный" else 0.74) if rich else 0.45)
+	var reserve:int=0
+	if not str(a.get("guild_id","" )).is_empty() and game.has_method("_guild_script"):
+		var reservation_module:Variant=game._guild_script()
+		if reservation_module!=null:reserve=int(reservation_module.reserved_energy(game,a))
+	var solo_energy:int=maxi(0,energy-reserve)
+	var test_build = solo_energy >= 10 and combat_due and rng.randf() < ((0.95 if style == "Конкурентный" else 0.74) if rich else 0.45)
 	var acted = false
 	var paid=int(a.get("donated",0))>0
 	var lv=int(a.get("level",1))
@@ -556,7 +561,7 @@ static func _process_actor(game, a: Dictionary) -> void:
 	# A real spender still needs levels to unlock better item tiers. Strategic
 	# donors give more priority to PvE; impulsive collectors can still waste
 	# early resources by choice. No combat or reward outcome is adjusted.
-	var progress_due=paid and energy>=12 and (pve_gap>lerpf(58.0,24.0,pve_preference) or (lv<5 and pve_gap>14.0))
+	var progress_due=paid and solo_energy>=12 and (pve_gap>lerpf(58.0,24.0,pve_preference) or (lv<5 and pve_gap>14.0))
 	var progress_chance=pve_preference*(1.15 if style=="Планирующий" else (0.65 if style=="Импульсивный" else 0.95))
 	if progress_due and rng.randf()<clampf(progress_chance,0.0,0.9):
 		acted=_farm(game,a)
@@ -576,7 +581,8 @@ static func _process_actor(game, a: Dictionary) -> void:
 				WorldChat.say(game,a,trade_text,0.65,"Торговля",{"kind":"trade"})
 	if not acted and not test_build:
 		acted = _try_maintenance(game, a)
-	if not acted and not game.guilds.is_empty() and rng.randf() < (0.07 + 0.20 * float(profile["sociability"])) * (1.65 if focus=="Гильдия" else 1.0):
+	var guild_priority:float=(1.65 if focus=="Гильдия" else 1.0)*(1.35 if lv>=30 else 1.0)
+	if not acted and not game.guilds.is_empty() and rng.randf() < (0.07 + 0.20 * float(profile["sociability"])) * guild_priority:
 		# Guild activities use the same persistent actors; actual requests,
 		# contributions, and promotions are validated by the guild module.
 		var guild_module: Variant = game._guild_script()
@@ -591,7 +597,7 @@ static func _process_actor(game, a: Dictionary) -> void:
 						var leader:Dictionary=game.get_actor(str(g.get("leader_id","")))
 						if not leader.is_empty():Relations.interaction(game,a,leader,"guild_join",0.035,0.0)
 						break
-	if not acted and energy >= 10 and _want_arena(game, a):
+	if not acted and solo_energy >= 10 and _want_arena(game, a):
 		var target = _choose_target(game, a)
 		if not target.is_empty():
 			a["activity"] = "Арена против %s" % target["nick"]
@@ -600,19 +606,19 @@ static func _process_actor(game, a: Dictionary) -> void:
 			if acted:
 				a["last_attack"] = now
 				a["last_combat"] = now
-	if not acted and energy>=15 and rng.randf()<0.09+0.12*float(profile["sociability"]):
+	if not acted and solo_energy>=15 and rng.randf()<0.09+0.12*float(profile["sociability"]):
 		var party_module:Variant=null
 		if game.has_method("_party_script"):party_module=game._party_script()
 		elif ResourceLoader.exists("res://scripts/parties.gd"):party_module=load("res://scripts/parties.gd")
 		if party_module!=null:acted=bool(party_module.actor_action(game,a))
-	if not acted and energy >= 15:
+	if not acted and solo_energy >= (20 if reserve>0 else 15):
 		acted = _try_special_pve(game, a)
-	if not acted and energy >= 12:
+	if not acted and solo_energy >= 12:
 		acted = _farm(game, a)
 		if acted:
 			a["last_combat"] = now
 	if not acted:
-		a["activity"] = "Отдыхает" if energy < 12 else "Планирует развитие"
+		a["activity"] = "Готовится к гильдейскому окну" if reserve>0 and solo_energy<12 else ("Отдыхает" if energy<12 else "Планирует развитие")
 	_refresh_goals(a)
 	WorldChat.idle(game,a)
 	var interval = lerpf(18.0, 3.6, float(profile["activity"])) * rng.randf_range(0.72, 1.45)
@@ -1198,6 +1204,7 @@ static func _want_arena(game, a: Dictionary) -> bool:
 	chance *= 1.45 if _focus(a)=="Арена" else (0.65 if _focus(a)=="Подземелья" else 1.0)
 	if _dungeons_complete(a):
 		chance += 0.10 * aggression
+		if int(a.get("level",1))>=30:chance+=0.12+0.10*aggression
 	if str(a["archetype"]) == "Кит" and int(a["vip"]) >= 5:
 		chance += 0.32
 	if game.time_min - float(a.get("last_loss", -10000.0)) < 15.0:
@@ -1401,8 +1408,8 @@ static func apply_arena_result(game, a: Dictionary, b: Dictionary, result: Dicti
 	_bond(game,a,b,"Арена",a_won)
 	_bond(game,b,a,"Арена",not a_won)
 	var season_delta=Seasons.apply_match(game,a,b,a_won)
-	var reward_a = _arena_record(game, a, b, a_won, before_a, delta, bool(result.get("forfeit",false)))
-	var reward_b = _arena_record(game, b, a, not a_won, before_b, -delta,false,not bool(result.get("forfeit",false)))
+	var reward_a = _arena_record(game,a,b,a_won,before_a,delta,bool(result.get("forfeit",false)),not bool(result.get("forfeit",false)),pre_power_a,pre_power_b,before_b)
+	var reward_b = _arena_record(game,b,a,not a_won,before_b,-delta,false,not bool(result.get("forfeit",false)),pre_power_b,pre_power_a,before_a)
 	result["season_rating_delta"]=season_delta
 	# The leader event is based on the actual standings after the match.
 	var winner: Dictionary = a if a_won else b
@@ -1438,7 +1445,16 @@ static func apply_arena_result(game, a: Dictionary, b: Dictionary, result: Dicti
 		game.record_battle_stats(result,"arena","arena:%s:%d"%[a["id"],int(a.get("wins",0))+int(a.get("losses",0))])
 	return result
 
-static func _arena_record(game, actor: Dictionary, opponent: Dictionary, won: bool, old_rating: int, delta: int, forfeited:bool=false, activity_reward:bool=true) -> Dictionary:
+static func _competitive_arena_loot(actor:Dictionary,opponent:Dictionary,now:float,own_power:float,foe_power:float,won:bool,real_match:bool)->Dictionary:
+	var lv:int=int(actor.get("level",1));var other_lv:int=int(opponent.get("level",1))
+	if not won or not real_match or lv<30 or own_power<=0.0 or foe_power/own_power<0.65 or other_lv<lv-12:return {}
+	for h in actor.get("history",[]):
+		if str(h.get("kind",""))=="arena" and str(h.get("opponent_id",""))==str(opponent.get("id","")) and now-float(h.get("time_min",h.get("time",-10000)))<60.0:return {}
+	var tier:int=mini(lv,other_lv+3)
+	var weights:Array=[12,36,43,8,0.98,0.02] if tier<60 else ([3,23,54,18,1.95,0.05] if tier<85 else [0,14,54,27,4.9,0.1])
+	return {"chance":0.26 if tier<60 else 0.32,"tier":tier,"weights":weights,"source":"Арена · заслуженный трофей","set_family":wanted_set_family(actor) if tier>=75 else "","set_chance":0.06 if tier>=75 else 0.0}
+
+static func _arena_record(game, actor: Dictionary, opponent: Dictionary, won: bool, old_rating: int, delta: int, forfeited:bool=false, activity_reward:bool=true,own_power:float=0.0,foe_power:float=0.0,opponent_rating:int=1000) -> Dictionary:
 	var key = "wins" if won else "losses"
 	actor[key] = int(actor.get(key, 0)) + 1
 	actor["last_arena"] = game.time_min
@@ -1450,14 +1466,16 @@ static func _arena_record(game, actor: Dictionary, opponent: Dictionary, won: bo
 	if not actor.has("history"):
 		actor["history"] = []
 	var history: Array = actor["history"]
-	history.append({"time":game.time_min,"time_min":game.time_min,"kind":"arena","result":"Сдача" if forfeited else ("Победа" if won else "Поражение"),"opponent_id":str(opponent.get("id", "")),"opponent":str(opponent["nick"]),"opponent_nick":str(opponent["nick"]),"won":won,"winner":won,"rating_before":old_rating,"rating_after":int(actor["rating"]),"delta":delta,"rating_delta":delta})
+	var loot:Dictionary=_competitive_arena_loot(actor,opponent,float(game.time_min),own_power,foe_power,won,activity_reward and not forfeited)
+	history.append({"time":game.time_min,"time_min":game.time_min,"kind":"arena","result":"Сдача" if forfeited else ("Победа" if won else "Поражение"),"opponent_id":str(opponent.get("id", "")),"opponent":str(opponent["nick"]),"opponent_nick":str(opponent["nick"]),"won":won,"winner":won,"rating_before":old_rating,"rating_after":int(actor["rating"]),"delta":delta,"rating_delta":delta,"own_power_before":own_power,"opponent_power_before":foe_power,"opponent_rating_before":opponent_rating,"competitive_loot":not loot.is_empty()})
 	while history.size() > HISTORY_LIMIT:
 		history.pop_front()
 	# Reward both active participants by identical rules, allowing PvP-oriented F2P to progress.
 	var lv = int(actor.get("level", 1))
 	var gold = (24 + lv * 5) if won else (5 + lv)
 	var xp = (18 + lv * 3) if won else (4 + lv)
-	var reward: Dictionary = {"gold":0,"xp":0,"items":[]} if forfeited else Economy.grant_rewards(actor, gold, xp, {}, game.rng)
+	if not loot.is_empty():gold+=lv*2;xp+=lv
+	var reward: Dictionary = {"gold":0,"xp":0,"items":[]} if forfeited else Economy.grant_rewards(actor,gold,xp,loot,game.rng)
 	_metric(actor, "gold_earned", int(reward.get("gold", 0)))
 	_metric(actor, "xp_earned", int(reward.get("xp", 0)))
 	if won and not forfeited and activity_reward:
@@ -1467,7 +1485,10 @@ static func _arena_record(game, actor: Dictionary, opponent: Dictionary, won: bo
 			var bonus=int(earned.get("crystals",0))
 			reward["crystals"]=int(reward.get("crystals",0))+bonus
 			reward["activity_crystals"]=bonus
-	game.notify_reward(actor, reward)
+	game.notify_reward(actor,reward)
+	if not reward.get("items",[]).is_empty():
+		_record_loot(game,actor,reward["items"],false)
+		if str(actor["id"])!="player":_maybe_equip(game,actor)
 	var new_league = _league_index(int(actor["rating"]))
 	var best_league = int(actor.get("best_league", 0))
 	if new_league > best_league and not forfeited:

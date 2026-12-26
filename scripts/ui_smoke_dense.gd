@@ -3,7 +3,7 @@ extends SceneTree
 # data directory; optional captures require a live renderer and are never
 # manufactured from a headless viewport.
 const Guild=preload("res://scripts/guilds.gd")
-const VISITS=["city","hero","inventory","dungeon","tower","arena","boss","packs","shop","vip","ranking","guilds","auction","seasons","party","chat","chronicle","collection","wardrobe","profile","history","stats"]
+const VISITS=["city","calendar","hero","inventory","dungeon","tower","arena","boss","packs","shop","vip","ranking","guilds","auction","seasons","party","chat","chronicle","collection","wardrobe","profile","history","stats"]
 var ui
 var game
 var failures:int=0
@@ -85,6 +85,19 @@ func capture(label:String)->void:
 		check(image.save_png(path)==OK,"save raw live frame")
 		print("DENSE_RAW_FRAME ",path," size=",image.get_size())
 
+func check_heralds()->void:
+	var art=load("res://scripts/ui_heraldry.gd")
+	var hashes:Dictionary={}
+	for g in game.guilds:
+		var id=str(g.get("id",""));var tx=art.crest(id)
+		check(tx!=null and not tx.get_image().is_empty(),"real crest raster for "+id)
+		if tx!=null:
+			hashes[hash(tx.get_image().get_data())]=true
+			check(art.crest(id)==tx,"stable cached crest "+id)
+	check(hashes.size()>=mini(8,game.guilds.size()),"actual diverse guild heraldry")
+	for icon in ["vip","power","energy","online","clock"]:
+		check(art.symbol(icon)!=null,"header icon "+icon)
+
 func check_catalog()->void:
 	ui._go("guilds")
 	await layout("guild_directory")
@@ -123,6 +136,39 @@ func check_catalog()->void:
 		for i in range(1,ordered.size()):
 			check(int(Guild.get_guild(game,str(ordered[i-1].get_meta("guild_directory_row"))).get("level",1))>=int(Guild.get_guild(game,str(ordered[i].get_meta("guild_directory_row"))).get("level",1)),"actual guild level order")
 		sort=find_option(ui.center,"По рейтингу");sort.select(0);sort.item_selected.emit(0);await frames()
+	# Public guild browsing validates actual member identities/gear and privacy.
+	var profile_buttons=nodes_with_meta(ui.center,"guild_profile_id")
+	check(not profile_buttons.is_empty(),"every directory row links to public profile")
+	if not profile_buttons.is_empty():
+		var button=profile_buttons.front();var public_id=str(button.get_meta("guild_profile_id"))
+		var actual=Guild.members(game,public_id)
+		button.pressed.emit();await layout("guild_public_roster")
+		check(ui.guild_ui.public_guild_id==public_id,"public profile opens selected real guild")
+		var public_rows=nodes_with_meta(ui.center,"guild_public_member_row")
+		check(public_rows.size()==mini(actual.size(),16),"public roster exposes actual members")
+		check(public_rows.all(func(r):return actual.any(func(a):return str(a.get("id",""))==str(r.get_meta("guild_public_member_row")))),"no invented roster entries")
+		for private_action in ["Казна и трофеи","Набор и заявки","Выйти","Исключить","Ранг"]:
+			check(find_button(ui.center,private_action)==null,"no private action on public profile: "+private_action)
+		var search_member=find_input(ui.center,"Ник, класс, звание, роль")
+		if search_member!=null and not actual.is_empty():
+			var selected_actor=actual.back()
+			search_member.text=str(selected_actor.get("nick",""));search_member.text_submitted.emit(search_member.text);await frames()
+			check(nodes_with_meta(ui.center,"guild_public_member_row").any(func(r):return str(r.get_meta("guild_public_member_row"))==str(selected_actor.get("id",""))),"member search finds exact real actor")
+			var equipment=nodes_with_meta(ui.center,"guild_public_actor_id")
+			if not equipment.is_empty():
+				var actor_id=str(equipment.front().get_meta("guild_public_actor_id"));equipment.front().pressed.emit();await frames()
+				check(ui.current_tab=="profile" and ui.selected_profile==actor_id and ui.profile_section=="gear","public member opens actual equipped hero")
+				ui._go("guilds");await frames()
+		var history=find_button(ui.center,"Войны, рейды и достижения")
+		check(history!=null,"public history section available")
+		if history!=null:
+			history.pressed.emit();await layout("guild_public_history")
+			for event in nodes_with_meta(ui.center,"guild_public_event"):
+				check(str(event.get_meta("guild_public_event")) in ["Рейд","Война гильдий","Война 30×30","Уровень"],"public history category whitelist")
+		var back=find_button(ui.center,"‹ Реестр")
+		check(back!=null,"return to catalog")
+		if back!=null:back.pressed.emit();await frames()
+		ui.guild_ui.browse_mode=false
 	# User preference lives in its UI-only file, not the player save.
 	if not ui.chat_expanded:ui.chat_toggle.pressed.emit();await frames()
 	check(ui.chat_expanded and ui.chat_detail.visible,"chat opens")
@@ -191,6 +237,103 @@ func check_members()->void:
 		before=int(game.player.get("gold",0));var treasury=int(own.get("treasury",0))
 		deposit.pressed.emit();await frames()
 		check(int(game.player.get("gold",0))<before and int(own.get("treasury",0))>treasury,"actual deposit via control")
+	var guild_module=load("res://scripts/guilds.gd")
+	if guild_module.has_method("treasury_snapshot"):
+		var audit=guild_module.treasury_snapshot(game,str(own["id"]),game.player)
+		check(int(audit.get("balance",-1))==int(own.get("treasury",0)),"real treasury balance matches ledger snapshot")
+		var outsider=game.npcs.filter(func(a):return str(a.get("guild_id",""))!=str(own["id"])).front()
+		check(guild_module.treasury_snapshot(game,str(own["id"]),outsider).is_empty(),"outsider cannot access treasury ledger")
+		var button=find_button(ui.center,"Журнал операций")
+		check(button!=null,"real treasury audit toggle")
+		if button!=null:
+			button.pressed.emit();await layout("guild_treasury_audit")
+			check(nodes_with_meta(ui.center,"guild_treasury_transaction").size()==mini(audit.get("ledger",[]).size(),15),"real ledger transaction rows")
+			ui.guild_ui.treasury_view="bank";ui._render_center();await frames()
+	for subsection in ["career","calendar"]:
+		if guild_module.has_method("career_snapshot" if subsection=="career" else "upcoming_activities"):
+			ui.guild_ui.section=subsection;ui._render_center();await layout("guild_"+subsection)
+
+func check_global_calendar()->void:
+	ui._go("calendar");await layout("world_calendar")
+	var rows=ui.calendar_ui._collect()
+	check(rows.any(func(r):return str(r.get("kind",""))=="boss"),"calendar contains actual world boss")
+	var boss=game.boss_status()
+	var bosses=rows.filter(func(r):return str(r.get("kind",""))=="boss")
+	if not bosses.is_empty():
+		var first=bosses.front()
+		check(absf(float(first.get("calendar_min",0))-float(game.calendar_minutes())-(0.0 if boss.get("active",false) else float(boss.get("remaining",0))))<1.01,"boss calendar timestamp matches authoritative phase")
+	for f in ["guild","arena","world","all"]:
+		ui.calendar_ui.filter=f;ui.calendar_ui.page=0;ui._render_center();await layout("world_calendar_"+f)
+	ui.calendar_ui.filter="all"
+func check_team_arena()->void:
+	if not game.has_method("team_arena_state"):
+		print("DENSE_TEAM_ARENA_SKIP: base API not yet integrated")
+		return
+	ui._go("arena")
+	for mode in [2,5]:
+		ui.arena_ui.mode=mode;ui.arena_ui.sections[mode]="team";ui._render_center();await layout("arena_%d_create"%mode)
+		var state=game.team_arena_state(mode)
+		check(bool(state.get("ok",false)),"real %d arena state"%mode)
+		if not state.get("ok",false):continue
+		if state.get("team",{}).is_empty() and state.get("can_create",false):
+			var name=find_input(ui.center,"Название постоянной команды");var create=find_button(ui.center,"Создать")
+			check(name!=null and create!=null and not create.disabled,"real team creation control")
+			if name!=null and create!=null:
+				var expected_name="QA Рубеж %d×%d"%[mode,mode]
+				name.text=expected_name;create.pressed.emit();await frames()
+				state=game.team_arena_state(mode)
+				check(state.get("team",{}).get("name","")==expected_name,"team persisted after actual create")
+		if state.get("team",{}).is_empty():continue
+		for i in range(mode-1):
+			var previous=game.team_arena_state(mode)
+			var eligible=previous.get("candidates",[]).filter(func(c):return bool(c.get("eligible",false)))
+			if eligible.is_empty():break
+			var id=str(eligible.front().get("id",""))
+			var rows=nodes_with_meta(ui.center,"arena_team_candidate").filter(func(row):return str(row.get_meta("arena_team_candidate"))==id)
+			check(not rows.is_empty(),"real eligible candidate displayed")
+			if rows.is_empty():break
+			var invite=find_button(rows.front(),"Пригласить")
+			check(invite!=null and not invite.disabled,"approved recruit enabled")
+			if invite==null or invite.disabled:break
+			invite.pressed.emit();await frames()
+			state=game.team_arena_state(mode)
+			check(state.get("team",{}).get("members",[]).size()==previous.get("team",{}).get("members",[]).size()+1,"actual roster changed after recruit")
+		state=game.team_arena_state(mode)
+		await layout("arena_%d_roster"%mode)
+		check(nodes_with_meta(ui.center,"arena_team_member").size()==state.get("members",[]).size(),"team roster visible and real")
+		ui.arena_ui.sections[mode]="calendar";ui._render_center();await layout("arena_%d_calendar"%mode)
+		var suggestions=state.get("schedule_suggestions",[])
+		var approve=find_button(ui.center,"Согласовать")
+		if not suggestions.is_empty() and approve!=null:
+			var first=suggestions.front()
+			var pick=find_button(ui.center,"%02d:00–%02d:00"%[first.get("start_hour",0),first.get("end_hour",0)])
+			if pick!=null:
+				pick.pressed.emit();await frames()
+				if not approve.disabled:
+					approve.pressed.emit();await frames()
+					state=game.team_arena_state(mode)
+					check(int(state.get("team",{}).get("schedule",{}).get("start_hour",-1))==int(first.get("start_hour",-2)),"real schedule proposal saved")
+		var defend=find_button(ui.center,"Предложить / подтвердить состав")
+		if state.get("can_approve_defense",false) and defend!=null and not defend.disabled:
+			defend.pressed.emit();await frames()
+			state=game.team_arena_state(mode)
+			check(state.get("team",{}).get("defense",{}).get("member_ids",[]).size()==mode,"real defense proposal persisted")
+		for section in ["ladder","history"]:
+			ui.arena_ui.sections[mode]=section;ui._render_center();await layout("arena_%d_%s"%[mode,section])
+		for resolution in [Vector2i(1920,1080),Vector2i(2560,1440)]:
+			root.size=resolution;capture_size="%dx%d"%[resolution.x,resolution.y]
+			for section in ["team","ladder","calendar","history"]:
+				ui.arena_ui.sections[mode]=section;ui._render_center();await layout("arena_%d_%s"%[mode,section])
+		ui.arena_ui.sections[mode]="team";ui._render_center();await frames()
+		state=game.team_arena_state(mode)
+		var match_button=find_button(ui.center,"Матч · %d эн."%state.get("energy_cost",0))
+		check(match_button!=null and match_button.disabled==not bool(state.get("can_match",false)),"match control reflects authoritative readiness")
+		if match_button!=null and not match_button.disabled:
+			var prev=state.get("history",[]).size();match_button.pressed.emit();await frames()
+			state=game.team_arena_state(mode)
+			check(state.get("history",[]).size()==prev+1,"real rated match recorded")
+			ui._go("arena");await frames()
+	ui.arena_ui.mode=1;ui._render_center()
 
 func run()->void:
 	for arg in OS.get_cmdline_user_args():
@@ -207,6 +350,7 @@ func run()->void:
 	await frames()
 	check(game.guilds.size()>=16,"actual registry populated")
 	ui.chat_expanded=false;ui._sync_compact_chat()
+	check_heralds()
 	await check_catalog()
 	await check_rank()
 	for resolution in [Vector2i(1920,1080),Vector2i(2560,1440)]:
@@ -224,6 +368,8 @@ func run()->void:
 	# Exercise actions once on the same real world. Subsections checked at 1440,
 	# then additional 1080 layout without replaying transactions.
 	await check_members()
+	await check_team_arena()
+	await check_global_calendar()
 	root.size=Vector2i(1920,1080);capture_size="1920x1080";ui._go("guilds")
 	for section in ["members","recruit","raid","war","treasury","log"]:
 		ui.guild_ui.section=section;ui._render_center();await layout("guild_"+section)

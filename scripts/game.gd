@@ -6,6 +6,7 @@ const Economy = preload("res://scripts/economy.gd")
 const World = preload("res://scripts/world.gd")
 const Guild = preload("res://scripts/guilds.gd")
 const SaveWorker = preload("res://scripts/save_worker.gd")
+const TeamArena = preload("res://scripts/team_arena.gd")
 
 signal changed
 signal battle_started(result: Dictionary)
@@ -42,6 +43,7 @@ var world_nonce := ""
 var season_state: Dictionary = {}
 var season_days := 7
 var auction_state: Dictionary = {}
+var team_arena_data: Dictionary = {}
 var _auction_module: Variant = null
 var save_load_error := ""
 var rng := RandomNumberGenerator.new()
@@ -198,6 +200,37 @@ func _visual_qa(mode: String) -> void:
 		ui.call("_go", "dungeon")
 		var berserker_result := player_dungeon(0, 1, mode == "berserker_manual")
 		print("QA_BERSERKER actual battle=", berserker_result.get("ok", false), " class=", player.get("class_id"), " error=", berserker_result.get("error", ""))
+	elif mode in ["guild_public", "guild_public_history"]:
+		ui.call("_go", "guilds")
+		var largest: Dictionary = {}
+		for g in guilds:
+			if g.get("members", []).size() > largest.get("members", []).size(): largest = g
+		var guild_ui: Variant = ui.get("guild_ui")
+		if guild_ui == null or largest.is_empty(): return
+		guild_ui.call("_open_public", str(largest["id"]))
+		if mode == "guild_public_history": guild_ui.public_section = "history"; ui.call("_render_center")
+		print("QA_GUILD_PUBLIC actual roster=", largest.get("members", []).size())
+	elif mode.begins_with("weapon_glow_"):
+		var n := clampi(int(mode.get_slice("_", mode.get_slice_count("_")-1)), 0, Economy.MAX_UPGRADE)
+		# QA-only explicit resource fixture; only the real paid enhancement path
+		# sets item rank. No renderer override or arbitrary metadata.
+		player["gold"] = 1000000000
+		var item_id := str(player.get("equipment", {}).get("weapon", {}).get("id", ""))
+		for _attempt in 500:
+			if int(player["equipment"]["weapon"].get("upgrade", 0)) >= n: break
+			var attempt := upgrade(item_id)
+			if not bool(attempt.get("ok", false)): break
+		if int(player.get("equipment", {}).get("weapon", {}).get("upgrade", 0)) != n:
+			push_warning("QA: actual weapon rank not reached")
+			return
+		print("QA_WEAPON_GLOW fixture actual equipped +", n)
+		if mode.contains("battle"):
+			ui.call("_go", "dungeon")
+			player["energy"] = float(ENERGY_MAX);player["energy_time"] = time_min
+			var outcome := player_dungeon(0, 1)
+			if not bool(outcome.get("ok", false)): return
+			await get_tree().create_timer(.12).timeout
+		else: ui.call("_go", "hero")
 	elif mode.begins_with("guilds_"):
 		var requested := mode.trim_prefix("guilds_")
 		var section := "war" if requested == "mass" else "members" if requested == "member" else requested
@@ -561,6 +594,7 @@ func _advance_world(minutes: float, allow_farm: bool) -> void:
 	var auction: Variant = _auction_script()
 	if auction != null:
 		auction.tick(self, minutes)
+	TeamArena.tick(self, minutes)
 	_boss_clock()
 	if allow_farm and farm_enabled and manual_pending.is_empty() and time_min >= _next_farm:
 		_run_farm()
@@ -687,6 +721,7 @@ func create_character(nick: String, avatar: int, class_id: String, server: Strin
 	_ensure_season()
 	auction_state.clear()
 	_ensure_auction()
+	team_arena_data = TeamArena.new_state(int(rng.seed))
 	save_load_error = ""
 	add_event("Сервер", "Сервер «%s» открыт! В мир вступили %s и %d виртуальных игроков." % [server_name, clean_nick, npcs.size()])
 	add_chat("Система", "Добро пожаловать в Рубеж! Все игроки начинают с первого уровня.", "Система", {"context": "welcome"})
@@ -1214,6 +1249,57 @@ func player_arena(npc_id: String, manual: bool = false) -> Dictionary:
 	result["title"] = "Арена · %s" % opponent.get("nick", "")
 	return _show_battle(result, {"kind": "arena", "npc_id": npc_id})
 
+# Ranked team arena has its own persistent ladder, rosters and receipts. Both
+# auto and manual paths use the same validated Combat session/settlement.
+func team_arena_state(size: int) -> Dictionary:
+	if player.is_empty(): return {"ok": false, "error": "Сначала создайте героя."}
+	return TeamArena.view(self, player, size)
+
+func _team_arena_action(method: String, args: Array, success: String = "") -> Dictionary:
+	if offline_catchup_active or player.is_empty() or not manual_pending.is_empty():
+		return _reject("Действие недоступно во время загрузки или ручного боя.")
+	var module: Variant = TeamArena
+	var full_args: Array = [self, player]
+	full_args.append_array(args)
+	return _finish_economy(module.callv(method, full_args), success)
+
+func team_arena_create(size: int, name: String) -> Dictionary:
+	return _team_arena_action("create", [size, name], "Рейтинговая команда создана.")
+
+func team_arena_recruit(size: int, actor_id: String) -> Dictionary:
+	return _team_arena_action("recruit", [size, actor_id], "Приглашение обработано.")
+
+func team_arena_apply(size: int, target_team_id: String) -> Dictionary:
+	return _team_arena_action("apply", [size, target_team_id], "Заявка на вступление отправлена.")
+
+func team_arena_decide_application(size: int, actor_id: String, accept: bool) -> Dictionary:
+	return _team_arena_action("decide_application", [size, actor_id, accept], "Решение принято.")
+
+func team_arena_leave(size: int) -> Dictionary:
+	return _team_arena_action("leave", [size], "Вы покинули команду.")
+
+func team_arena_disband(size: int) -> Dictionary:
+	return _team_arena_action("disband", [size], "Команда распущена.")
+
+func team_arena_schedule(size: int, start_hour: int, end_hour: int) -> Dictionary:
+	return _team_arena_action("schedule", [size, start_hour, end_hour], "Предложение времени записано.")
+
+func team_arena_approve_defense(size: int, member_ids: Array, formation: Array = []) -> Dictionary:
+	return _team_arena_action("approve_defense", [size, member_ids, formation], "Предложение состава защиты записано.")
+
+func team_arena_match(size: int, target_team_id: String = "", manual: bool = false, asynchronous: bool = false) -> Dictionary:
+	var guard := _guard_battle()
+	if not guard["ok"]: return guard
+	var kind := TeamArena.kind(size)
+	if kind.is_empty(): return _reject("Доступны только арены 2×2 и 5×5.")
+	if manual:
+		return _start_group_manual(TeamArena.begin_manual(self, player, size, target_team_id, asynchronous), kind)
+	var result := TeamArena.run_match(self, player, size, target_team_id, asynchronous)
+	if not bool(result.get("ok", false)):
+		return _reject(str(result.get("error", "Матч недоступен.")))
+	farm_enabled = false
+	return _show_battle(result, {"kind": kind, "size": size, "target_team_id": str(result.get("team_arena", {}).get("right_id", "")), "asynchronous": asynchronous})
+
 func _set_manual_pending(ctx: Dictionary, session: Dictionary) -> void:
 	manual_sequence += 1
 	manual_pending = {
@@ -1334,6 +1420,11 @@ func _finish_manual(result: Dictionary) -> Dictionary:
 			result["kind"] = "arena"
 			result["title"] = ctx["title"]
 			action["npc_id"] = str(ctx["npc_id"])
+		"team_arena_2v2", "team_arena_5v5":
+			result = TeamArena.finish_manual(self, ctx, result)
+			action["size"] = int(ctx.get("size", 0))
+			action["target_team_id"] = str(ctx.get("right_team_id", ""))
+			action["asynchronous"] = bool(ctx.get("asynchronous", false))
 		"party_dungeon":
 			var module: Variant = _party_script()
 			if module == null:
@@ -1371,6 +1462,8 @@ func repeat_battle() -> Dictionary:
 			return player_arena(str(last_action.get("npc_id", "")))
 		"boss":
 			return player_boss()
+		"team_arena_2v2", "team_arena_5v5":
+			return team_arena_match(int(last_action.get("size", 0)), str(last_action.get("target_team_id", "")), false, bool(last_action.get("asynchronous", false)))
 		"guild_raid":
 			return guild_raid(int(last_action.get("raid_id", 0)), last_action.get("member_ids", []))
 		"guild_war":
@@ -1626,6 +1719,12 @@ func guild_allocate_loot(item_id: String, target_id: String) -> Dictionary:
 func guild_set_recruit_policy(target: int, strategy: String, open_guild: Variant = null, min_level: int = -1) -> Dictionary:
 	return _guild_action("set_recruit_policy", [target, strategy, open_guild, min_level], "Политика набора обновлена.")
 
+func guild_set_attendance(plan_id: String, attend: bool) -> Dictionary:
+	return _guild_action("set_attendance", [plan_id, attend], "Участие в календаре обновлено.")
+
+func guild_set_loot_policy(policy: String) -> Dictionary:
+	return _guild_action("set_loot_policy", [policy], "Правила распределения трофеев обновлены.")
+
 func _start_group_manual(prepared: Dictionary, kind: String) -> Dictionary:
 	if not bool(prepared.get("ok", false)):
 		return _reject(str(prepared.get("error", "Групповой бой недоступен.")))
@@ -1808,7 +1907,7 @@ func _capture_save_state(timestamp_override: float = -1.0) -> Dictionary:
 		"server_name": server_name, "player": player, "npcs": npcs, "guilds": guilds, "parties": parties,
 		"manual_pending": manual_pending, "manual_sequence": manual_sequence, "world_nonce": world_nonce,
 		"season_state": season_state, "season_days": season_days,
-		"auction_state": auction_state,
+		"auction_state": auction_state, "team_arena_data": team_arena_data,
 		"time_min": time_min, "time_scale": time_scale, "clock_origin_min": clock_origin_min,
 		"carry": _carry, "saved_at_unix": Time.get_unix_time_from_system() if timestamp_override < 0.0 else timestamp_override,
 		"events": events, "chat": chat, "rare_drops": rare_drops,
@@ -2063,6 +2162,9 @@ func load_game(apply_offline: bool = true, async_catchup: bool = false) -> bool:
 		for member_id in party_context.get("left_ids", []):
 			if not member_id in party_record["members"]:
 				return false
+	if not TeamArena.validate_loaded(data.get("team_arena_data", {}), seen_ids, pending):
+		push_warning("Сохранение содержит неверный состав или незавершённый матч командной арены.")
+		return false
 	if not is_finite(float(data.get("time_min", 0.0))) or float(data.get("time_min", 0.0)) < 0.0:
 		return false
 	player = loaded_player
@@ -2076,6 +2178,7 @@ func load_game(apply_offline: bool = true, async_catchup: bool = false) -> bool:
 	season_state = data.get("season_state", {})
 	season_days = int(data.get("season_days", 7))
 	auction_state = data.get("auction_state", {})
+	team_arena_data = data.get("team_arena_data", {})
 	server_name = str(data.get("server_name", "Рубеж"))
 	time_min = float(data.get("time_min", 0.0))
 	clock_origin_min = float(data.get("clock_origin_min", 0.0))
@@ -2231,6 +2334,7 @@ func reset_game(confirmation: String = "") -> void:
 	_clear_manual_journal()
 	season_state.clear()
 	auction_state.clear()
+	team_arena_data.clear()
 	save_load_error = ""
 	events.clear()
 	chat.clear()

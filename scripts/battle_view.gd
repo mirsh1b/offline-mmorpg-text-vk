@@ -7,6 +7,7 @@ const TeamView=preload("res://scripts/team_battle_view.gd")
 var team_view: Control
 const Art = preload("res://scripts/art.gd")
 const CosmeticRigScript=preload("res://scripts/cosmetic_rig.gd")
+const WeaponGlow=preload("res://scripts/weapon_glow.gd")
 const W: float = 960.0
 const H: float = 476.0
 const GOLD = Color("#dcb773")
@@ -303,6 +304,7 @@ func play(battle_result: Dictionary) -> void:
 			sp.set_meta("pose_size",max_size*2)
 			if g>=stage.alive[j]:sp.modulate.a=.15
 			container.add_child(sp)
+			WeaponGlow.attach(sp,actor,max_size*2,int(actor.get("avatar",0)),"idle",true)
 			var rig=CosmeticRigScript.new()
 			rig.position=Vector2(sp.position.x,0)
 			container.add_child(rig)
@@ -366,6 +368,7 @@ func _berserker_pose(actor: int, pose: String) -> bool:
 		if not is_instance_valid(sp):continue
 		var size:int=int(sp.get_meta("pose_size",290))
 		sp.texture=Art.base_sprite(data,size,skin) if pose=="idle" else Art.sprite_pose(data,pose,size,skin)
+		WeaponGlow.attach(sp,data,size,skin,pose,true)
 	# The static cosmetic weapon overlay must not resemble a second blade
 	# during a swing. Wings/aura and the actor's earned outfit are unaffected.
 	for child in fighters[actor].get_children():

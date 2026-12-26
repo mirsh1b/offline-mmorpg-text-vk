@@ -3,6 +3,7 @@ extends RefCounted
 ## A single engine resolves player/NPC fights. Detailed event capture never uses RNG.
 
 const Economy = preload("res://scripts/economy.gd")
+const WeaponUpgradeVisual = preload("res://scripts/weapon_upgrade_visual.gd")
 const STAT_KEYS = ["hp", "atk", "matk", "def", "speed", "crit", "crit_dmg", "dodge", "lifesteal"]
 const MAX_ACTIONS: int = 72
 const BERSERKER_RAGE_MAX: int = 3
@@ -394,6 +395,7 @@ static func _summary(actor: Dictionary, st: Dictionary, include_visuals: bool=tr
 		"traits":actor.get("traits",[]).duplicate(),"difficulty":str(actor.get("difficulty","normal")),
 		"combat_formation":str(actor.get("combat_formation","auto")) if str(actor.get("combat_formation","auto")) in ["auto","front","back"] else "auto",
 		"cosmetic_visuals":Economy.cosmetic_visuals(actor) if include_visuals else {},
+		"weapon_upgrade":WeaponUpgradeVisual.level(actor),
 		"gear_score":Economy.gear_score(actor),"power":_power_from_stats(actor,st),"gear_visual_tier":Economy.gear_visual_tier(actor),
 		"stats": st.duplicate(true),
 	}
@@ -474,7 +476,7 @@ static func _unit_row(fighter: Dictionary, index: int, include_stats: bool = fal
 		"class_id":summary["class_id"],"level":summary["level"],"avatar":summary["avatar"],"art_variant":summary["art_variant"],
 		"boss":summary["boss"],"is_enemy":summary["is_enemy"],"group_size":summary["group_size"],
 		"traits":summary.get("traits",[]),"difficulty":summary.get("difficulty","normal"),
-		"cosmetic_visuals":summary.get("cosmetic_visuals",{}),"gear_score":int(summary.get("gear_score",0)),"power":int(summary.get("power",0)),"gear_visual_tier":int(summary.get("gear_visual_tier",0)),
+		"cosmetic_visuals":summary.get("cosmetic_visuals",{}),"weapon_upgrade":int(summary.get("weapon_upgrade",0)),"gear_score":int(summary.get("gear_score",0)),"power":int(summary.get("power",0)),"gear_visual_tier":int(summary.get("gear_visual_tier",0)),
 		"hp":int(fighter["hp"]),"max_hp":int(fighter["max_hp"]),"shield":int(fighter["shield"]),
 		"effects":_effects(fighter),"alive":int(fighter["hp"])>0,"alive_count":_alive_count(fighter),
 	}

@@ -93,6 +93,7 @@ static func _score(game,leader:Dictionary,a:Dictionary,roster:Array=[])->Diction
 	var activity:float=float(profile.get("activity",0.5))
 	var actual_matches:int=int(a.get("wins",0))+int(a.get("losses",0))
 	var rep:float=float(a.get("wins",0))/actual_matches if actual_matches>=5 else 0.5
+	var grievance:float=maxf(Relations.guild_grievance(a,leader),Relations.guild_grievance(leader,a))
 	var ranks:float=absf(float(a.get("rating",1000))-float(leader.get("rating",1000)))/800.0
 	var same_guild:bool=not str(a.get("guild_id","")).is_empty() and str(a.get("guild_id",""))==str(leader.get("guild_id",""))
 	var has_role:bool=role(leader)==role(a)
@@ -102,6 +103,7 @@ static func _score(game,leader:Dictionary,a:Dictionary,roster:Array=[])->Diction
 	var score:float=0.55 + trust*0.75 + social*0.22+activity*0.06+rep*0.10+risk*0.06 - gap*gap_weight-ranks*lerpf(0.10,0.02,trust)
 	score+=0.12 if same_guild else 0.0
 	score+=0.11 if not has_role else 0.0
+	score-=grievance*0.24
 	return {"actor":a,"score":score,"friendship":trust,"power_ratio":ratio,"role":role(a),"acceptance":clampf(score-0.18,0.06,0.92)}
 static func lfg_candidates(game,actor:Dictionary,difficulty:String="normal",dungeon_id:int=0,stage:int=1,count:int=10)->Array:
 	var rows:Array=[]
@@ -338,7 +340,7 @@ static func finish_manual(game,context:Dictionary,result:Dictionary)->Dictionary
 					_metric(a,"mythic_drops")
 					if item["slot"]=="weapon":_metric(a,"mythic_weapon_drops")
 			if id!="player":Economy.quick_equip(a)
-	Relations.record_party(game,participants,won,"Пати",str(context["nonce"]))
+	Relations.record_party(game,participants,won,"Пати",str(context["nonce"]),Relations.initial_levels(result))
 	var text:String="«%s»: %s — %s. Участников %d." % [p["name"],context["title"],"победа" if won else "поражение",participants.size()]
 	p["last_result"]={"time":float(game.time_min),"won":won,"participants":context["left_ids"],"difficulty":context["difficulty"],"dungeon_id":context["dungeon_id"],"stage":context["stage"],"summary":text,"contributions":result.get("contributions",{}),"scoreboard":result.get("scoreboard",[]),"mvp":result.get("mvp",{})}
 	_log(game,p,"Подземелье",text,true)

@@ -6,6 +6,8 @@ static var _missing_assets:Dictionary={}
 static var _warned_missing_heroes:Dictionary={}
 const HERO_CLASSES:Array[String]=["warrior","assassin","mage","berserker"]
 const HERO_TIER_SUFFIXES:Array[String]=["_novice","_mid","","_prestige_1","_prestige_2","_prestige_3","_prestige_4"]
+const HERO_BODY_HEIGHT_RATIO:float=.88
+const BodyAnchors=preload("res://scripts/art_body_anchors.gd")
 static var _dynamic_cache_order:Array[String]=[]
 const DYNAMIC_CACHE_LIMIT:int=384
 static var _theme: Theme
@@ -475,7 +477,7 @@ static func sprite(class_id: Variant, size: int=144, skin: int=0) -> Texture2D:
 		return _cache[k]
 	var generated:Texture2D=_generated_unit(key,skin,"idle",tier)
 	if generated!=null:
-		var texture:Texture2D=_fit_generated(generated,size,skin)
+		var texture:Texture2D=_fit_generated(generated,size,skin,_hero_source_name(key,tier,skin,"idle"))
 		_put_dynamic(k,texture)
 		return texture
 	var i: Image
@@ -524,7 +526,7 @@ static func portrait(class_id: Variant, size: int=96, skin: int=0) -> Texture2D:
 			return tx
 	var hero_tex:Texture2D=_generated_unit(key,skin,"idle",tier)
 	if hero_tex!=null:
-		var tx:Texture2D=_portrait_generated(hero_tex,size,key,skin)
+		var tx:Texture2D=_portrait_generated(hero_tex,size,key,skin,_hero_source_name(key,tier,skin,"idle"))
 		_put_dynamic(k,tx)
 		return tx
 	if key in HERO_CLASSES:
@@ -2331,6 +2333,64 @@ static func _asset_for_pose(prefix:String,skin:int,pose:String)->Texture2D:
 			if tex!=null:return tex
 	return null
 
+## Return the actual chosen hero asset name, including authored variants/poses.
+static func _hero_source_name(key:String,tier:int,skin:int,pose:String)->String:
+	if key not in HERO_CLASSES:return ""
+	var prefix:String=hero_asset_key(key,tier)
+	var candidates:PackedStringArray=[prefix+"_%d_"%posmod(skin,4)+pose,prefix+"_"+pose]
+	if pose=="idle":
+		candidates.append(prefix+"_%d"%posmod(skin,4))
+		candidates.append(prefix)
+	for name in candidates:
+		if _asset(name)!=null:return name
+	return ""
+
+## Source anchor geometry contract. Empty means the body source is not authored
+## yet; a shipping art slot must pass the strict body normalization test.
+static func hero_body_anchor(actor:Variant,skin:int=0,pose:String="idle")->Dictionary:
+	var cls:String=_class_key(actor)
+	var tier:int=_appearance_tier(actor)
+	var name:String=_hero_source_name(cls,tier,skin,pose)
+	if name.is_empty() and pose!="idle":name=_hero_source_name(cls,tier,skin,"idle")
+	var tex:Texture2D=_asset(name) if not name.is_empty() else null
+	return _anchor_for_source(name,tex.get_size()) if tex!=null else {}
+
+static func _anchor_for_source(name:String,source_size:Vector2)->Dictionary:
+	var data=BodyAnchors.DATA.get(name,[])
+	if data.size()!=10 or int(data[0])!=int(source_size.x) or int(data[1])!=int(source_size.y):return {}
+	return {"source_size":Vector2i(data[0],data[1]),"body_x":float(data[2]),"head_top":float(data[3]),"feet":float(data[4]),"head_x":float(data[5]),
+		"crop":Rect2i(int(data[6]),int(data[7]),int(data[8]-data[6]),int(data[9]-data[7]))}
+
+## Shared exact placement for the real body sprite and its weapon-only mask.
+## Scale depends on body height alone, never the full wing/weapon extent.
+## Content is centered about body X as far as the viewport permits, feet are
+## on a common baseline, the full authored content rectangle remains in view.
+static func _hero_layout(name:String,source_size:Vector2,size:int)->Dictionary:
+	var a:Dictionary=_anchor_for_source(name,source_size)
+	if a.is_empty():return {}
+	var crop:Rect2i=a.crop
+	var body_h:float=float(size)*HERO_BODY_HEIGHT_RATIO
+	var k:float=body_h/maxf(1.0,float(a.feet)-float(a.head_top))
+	var wh:=Vector2i(maxi(1,roundi(crop.size.x*k)),maxi(1,roundi(crop.size.y*k)))
+	var baseline:int=size-maxi(2,roundi(float(size)*.025))
+	var px:int=roundi(float(size)*.5-(float(a.body_x)-crop.position.x)*k)
+	if wh.x<=size:px=clampi(px,0,size-wh.x)
+	var py:int=roundi(baseline-(float(a.feet)-crop.position.y)*k)
+	# We never lower the scale to make oversized wings fit. Strict QA rejects
+	# any source that would clip real content instead of pretending it passed.
+	return {"crop":crop,"wh":wh,"position":Vector2i(px,py),"scale":k,"baseline":baseline,"body_h":body_h,
+		"head_y":py+(float(a.head_top)-crop.position.y)*k,"feet_y":py+(float(a.feet)-crop.position.y)*k,
+		"clips":px<0 or py<0 or px+wh.x>size or py+wh.y>size}
+
+static func hero_render_layout(actor:Variant,size:int=144,skin:int=0,pose:String="idle")->Dictionary:
+	var key:String=_class_key(actor)
+	var tier:int=_appearance_tier(actor)
+	var name:String=_hero_source_name(key,tier,skin,pose)
+	if name.is_empty() and pose!="idle":name=_hero_source_name(key,tier,skin,"idle")
+	if name.is_empty():return {}
+	var source:Texture2D=_asset(name)
+	return _hero_layout(name,source.get_size(),size) if source!=null else {}
+
 static func _generated_unit(key:String,skin:int,pose:String,tier:int=2)->Texture2D:
 	if key in HERO_CLASSES:
 		# Never borrow an attack pose (or idle texture) from another outfit.
@@ -2356,35 +2416,53 @@ static func _recolor_avatar(img:Image,skin:int)->void:
 			if c.a>.025 and c.s>.26 and c.h>.38 and c.h<.85:
 				img.set_pixel(x,y,Color.from_hsv(fposmod(c.h+hue_add,1.0),c.s,c.v,c.a))
 
-static func _fit_generated(tex:Texture2D,size:int,skin:int)->Texture2D:
+static func _fit_generated(tex:Texture2D,size:int,skin:int,source_name:String="")->Texture2D:
 	var image:Image=tex.get_image()
 	if image==null or image.is_empty():return tex
 	if image.is_compressed():image.decompress()
 	image.convert(Image.FORMAT_RGBA8)
-	var r:Rect2i=image.get_used_rect()
-	if r.has_area():
-		image=image.get_region(r)
-	var k:float=minf(float(size)*.96/image.get_width(),float(size)*.97/image.get_height())
-	var wh:=Vector2i(maxi(1,roundi(image.get_width()*k)),maxi(1,roundi(image.get_height()*k)))
+	var layout:Dictionary=_hero_layout(source_name,image.get_size(),size) if not source_name.is_empty() else {}
+	var wh:Vector2i
+	var pos:Vector2i
+	if not layout.is_empty():
+		image=image.get_region(layout.crop)
+		wh=layout.wh
+		pos=layout.position
+	else:
+		var r:Rect2i=image.get_used_rect()
+		if r.has_area():image=image.get_region(r)
+		var k:float=minf(float(size)*.96/image.get_width(),float(size)*.97/image.get_height())
+		wh=Vector2i(maxi(1,roundi(image.get_width()*k)),maxi(1,roundi(image.get_height()*k)))
+		pos=Vector2i((size-wh.x)/2,size-wh.y-2)
 	image.resize(wh.x,wh.y,Image.INTERPOLATE_LANCZOS)
 	_recolor_avatar(image,skin)
 	var dest:Image=_img(size,size)
-	dest.blend_rect(image,Rect2i(Vector2i.ZERO,wh),Vector2i((size-wh.x)/2,size-wh.y-2))
+	dest.blend_rect(image,Rect2i(Vector2i.ZERO,wh),pos)
 	return ImageTexture.create_from_image(dest)
 
-static func _portrait_generated(tex:Texture2D,size:int,key:String,skin:int)->Texture2D:
+static func _hero_portrait_rect(source:Image,name:String)->Rect2i:
+	var a:Dictionary=_anchor_for_source(name,source.get_size())
+	if a.is_empty():return Rect2i()
+	var h:float=float(a.feet)-float(a.head_top)
+	var size:int=mini(mini(source.get_width(),source.get_height()),maxi(1,roundi(h*.47)))
+	var x:int=clampi(roundi(float(a.head_x)-size*.48),0,source.get_width()-size)
+	var y:int=clampi(roundi(float(a.head_top)-h*.025),0,source.get_height()-size)
+	return Rect2i(x,y,size,size)
+
+static func _portrait_generated(tex:Texture2D,size:int,key:String,skin:int,source_name:String="")->Texture2D:
 	var source:Image=tex.get_image()
-	if source==null or source.is_empty():return _fit_generated(tex,size,skin)
+	if source==null or source.is_empty():return _fit_generated(tex,size,skin,source_name)
 	if source.is_compressed():source.decompress()
 	source.convert(Image.FORMAT_RGBA8)
-	var r:Rect2i=source.get_used_rect()
-	if r.has_area():source=source.get_region(r)
-	var h:int=source.get_height()
-	var w:int=source.get_width()
-	# Upper-body crop. The source contract centers the character's torso/head.
-	var crop_size:int=mini(w,maxi(1,roundi(h*.47)))
-	var center:float=_portrait_center(key)
-	var crop:=Rect2i(clampi(roundi(w*center-crop_size*.5),0,w-crop_size),0,crop_size,mini(h,crop_size))
+	var crop:Rect2i=_hero_portrait_rect(source,source_name)
+	if not crop.has_area():
+		var r:Rect2i=source.get_used_rect()
+		if r.has_area():source=source.get_region(r)
+		var h:int=source.get_height()
+		var w:int=source.get_width()
+		var crop_size:int=mini(w,maxi(1,roundi(h*.47)))
+		var center:float=_portrait_center(key)
+		crop=Rect2i(clampi(roundi(w*center-crop_size*.5),0,w-crop_size),0,crop_size,mini(h,crop_size))
 	var image:Image=source.get_region(crop)
 	image.resize(size,size,Image.INTERPOLATE_LANCZOS)
 	_recolor_avatar(image,skin)
@@ -2445,15 +2523,24 @@ static func weapon_mask(actor:Variant,size:int=144,skin:int=0,pose:String="idle"
 	if alpha.is_compressed():alpha.decompress()
 	im.convert(Image.FORMAT_RGBA8)
 	alpha.convert(Image.FORMAT_RGBA8)
-	var r:Rect2i=im.get_used_rect()
-	if r.has_area():
-		im=im.get_region(r)
-		alpha=alpha.get_region(r)
-	var k:float=minf(float(size)*.96/im.get_width(),float(size)*.97/im.get_height())
-	var wh:=Vector2i(maxi(1,roundi(im.get_width()*k)),maxi(1,roundi(im.get_height()*k)))
+	var layout:Dictionary=_hero_layout(_hero_source_name(key,tier,skin,visual_pose),im.get_size(),size)
+	var wh:Vector2i
+	var pos:Vector2i
+	if not layout.is_empty():
+		alpha=alpha.get_region(layout.crop)
+		wh=layout.wh
+		pos=layout.position
+	else:
+		var r:Rect2i=im.get_used_rect()
+		if r.has_area():
+			im=im.get_region(r)
+			alpha=alpha.get_region(r)
+		var k:float=minf(float(size)*.96/im.get_width(),float(size)*.97/im.get_height())
+		wh=Vector2i(maxi(1,roundi(im.get_width()*k)),maxi(1,roundi(im.get_height()*k)))
+		pos=Vector2i((size-wh.x)/2,size-wh.y-2)
 	alpha.resize(wh.x,wh.y,Image.INTERPOLATE_LANCZOS)
 	var dest:Image=_img(size,size)
-	dest.blend_rect(alpha,Rect2i(Vector2i.ZERO,wh),Vector2i((size-wh.x)/2,size-wh.y-2))
+	dest.blend_rect(alpha,Rect2i(Vector2i.ZERO,wh),pos)
 	var rendered:=ImageTexture.create_from_image(dest)
 	_put_dynamic(cache_key,rendered)
 	return rendered
@@ -2465,7 +2552,7 @@ static func sprite_pose(class_id:Variant,pose:String,size:int=144,skin:int=0)->T
 	if _cache.has(k):return _cache[k]
 	var t:Texture2D=_generated_unit(key,skin,pose,tier)
 	if t==null:return sprite(_base_actor(class_id),size,skin)
-	var fitted:Texture2D=_fit_generated(t,size,skin)
+	var fitted:Texture2D=_fit_generated(t,size,skin,_hero_source_name(key,tier,skin,pose))
 	_put_dynamic(k,fitted)
 	return fitted
 
@@ -2478,6 +2565,11 @@ static func full_hero(class_id:Variant,skin:int=0)->Texture2D:
 	var t:Texture2D=_generated_unit(key,skin,"idle",_appearance_tier(class_id))
 	if t!=null and posmod(skin,4)==0:return t
 	return sprite(class_id,520,skin)
+
+## Use for actual full-body display rather than raw source file dimensions.
+## The source-selecting full_hero remains available for exact resource tests.
+static func normalized_hero(actor:Variant,size:int=520,skin:int=0)->Texture2D:
+	return sprite(actor,size,skin)
 
 static func _portrait_center(key:String)->float:
 	# Character art convention: a central torso with the face looking right.
@@ -2494,15 +2586,18 @@ static func roster_portrait(actor:Variant,size:int=420,skin:int=0)->Texture2D:
 	if source==null or source.is_empty():return portrait(actor,size,skin)
 	if source.is_compressed():source.decompress()
 	source.convert(Image.FORMAT_RGBA8)
-	var used:Rect2i=source.get_used_rect()
-	if used.has_area():source=source.get_region(used)
-	var h:int=source.get_height()
-	var w:int=source.get_width()
-	var region_h:int=mini(h,maxi(1,roundi(h*.47)))
-	var region_w:int=mini(w,region_h)
-	var center:float=_portrait_center(key)
-	var left:int=clampi(roundi(w*center-region_w*.5),0,w-region_w)
-	var crop:Image=source.get_region(Rect2i(left,0,region_w,region_h))
+	var region:Rect2i=_hero_portrait_rect(source,_hero_source_name(key,tier,skin,"idle"))
+	if not region.has_area():
+		var used:Rect2i=source.get_used_rect()
+		if used.has_area():source=source.get_region(used)
+		var h:int=source.get_height()
+		var w:int=source.get_width()
+		var region_h:int=mini(h,maxi(1,roundi(h*.47)))
+		var region_w:int=mini(w,region_h)
+		var center:float=_portrait_center(key)
+		var left:int=clampi(roundi(w*center-region_w*.5),0,w-region_w)
+		region=Rect2i(left,0,region_w,region_h)
+	var crop:Image=source.get_region(region)
 	var sc:float=minf(float(size)/crop.get_width(),float(size)/crop.get_height())
 	crop.resize(maxi(1,roundi(crop.get_width()*sc)),maxi(1,roundi(crop.get_height()*sc)),Image.INTERPOLATE_LANCZOS)
 	_recolor_avatar(crop,skin)

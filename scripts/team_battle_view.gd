@@ -5,6 +5,7 @@ signal finished
 signal target_selected(index:int)
 const Art=preload("res://scripts/art.gd")
 const CosmeticRigScript=preload("res://scripts/cosmetic_rig.gd")
+const WeaponGlow=preload("res://scripts/weapon_glow.gd")
 const W:float=960.0
 const H:float=476.0
 const ALLY=Color("#78d8cd")
@@ -338,6 +339,7 @@ func _layout(initial:Array)->void:
 		sprite.set_meta("base_y",sprite.position.y)
 		sprite.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
 		body.add_child(sprite)
+		WeaponGlow.attach(sprite,row,roundi(sp_size*2),int(row.get("avatar",0)),"idle",not mass_mode)
 		var rig=CosmeticRigScript.new()
 		rig.name="EquippedCosmetics"
 		body.add_child(rig)
@@ -505,6 +507,7 @@ func _berserker_pose(id:int,pose:String)->bool:
 	if pose!="idle" and not Art.has_pose(row,pose,skin):return false
 	var size:int=roundi(float(sizes[id])*2)
 	sprite.texture=Art.base_sprite(row,size,skin) if pose=="idle" else Art.sprite_pose(row,pose,size,skin)
+	WeaponGlow.attach(sprite,row,size,skin,pose,not mass_mode)
 	var rig:Node=bodies[id].get_node_or_null("EquippedCosmetics")
 	if is_instance_valid(rig):
 		var weapon:Variant=rig.get("weapon")
@@ -542,6 +545,7 @@ func _step()->void:
 		if berserker:_berserker_pose(active_index,"attack")
 		elif Art.has_pose(rows[active_index],pose,int(rows[active_index].get("avatar",0))):
 			sprite.texture=Art.sprite_pose(rows[active_index],pose,roundi(float(sizes[active_index])*2),int(rows[active_index].get("avatar",0)))
+			WeaponGlow.attach(sprite,rows[active_index],roundi(float(sizes[active_index])*2),int(rows[active_index].get("avatar",0)),pose,true)
 	if kind in ["attack","miss"] and active_index!=target_index and not caster:
 		_t.tween_property(actor,"position",start-move*9.0,.07)
 		_t.parallel().tween_property(actor,"scale",Vector2(.94,1.02),.07)
@@ -569,7 +573,9 @@ func _step()->void:
 		if g!=_generation or not running:return
 		if is_instance_valid(sprite) and rows.has(active_index):
 			if berserker:_berserker_pose(active_index,"idle")
-			else:sprite.texture=Art.base_sprite(rows[active_index],roundi(float(sizes[active_index])*2),int(rows[active_index].get("avatar",0)))
+			else:
+				sprite.texture=Art.base_sprite(rows[active_index],roundi(float(sizes[active_index])*2),int(rows[active_index].get("avatar",0)))
+				WeaponGlow.attach(sprite,rows[active_index],roundi(float(sizes[active_index])*2),int(rows[active_index].get("avatar",0)),"idle",true)
 		_step()
 	)
 

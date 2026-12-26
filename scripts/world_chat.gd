@@ -213,6 +213,8 @@ static func replies(game,channel:String="Мир",target_id:String="",entry:Dicti
 	options.append(_option("greet","Привет, %s!"%nick,target,channel,actual,cooldown))
 	options.append(_option("build","Какой билд собираешь?",target,channel,actual,cooldown))
 	options.append(_option("season","Какая цель на сезон?",target,channel,actual,cooldown))
+	if maxf(Relations.guild_grievance(game.player,target),Relations.guild_grievance(target,game.player))>0.0:
+		options.append(_option("loot_reconcile","Обсудить спор о трофеях или казне",target,channel,actual,cooldown))
 	if Relations.friendship(game.player,target)>=0.45 and ResourceLoader.exists("res://scripts/parties.gd"):
 		options.append(_option("party_help","Попросить друга помочь в пати",target,channel,actual,cooldown))
 	var arena=_last_arena(target)
@@ -285,6 +287,10 @@ static func reply(game,reply_id:String,target_id:String="",channel:String="Ми�
 			rivalry=0.055 if aggressive else 0.015
 			trust=0.005 if aggressive else 0.025
 		"loot":response="Спасибо! Теперь сравню находку с текущей экипировкой.";trust=0.045
+		"loot_reconcile":
+			var discussion:Dictionary=Relations.reconcile_loot(game,game.player,a)
+			if not discussion["ok"]:return {"ok":false,"error":discussion["message"]}
+			response=str(discussion["message"]);trust=0.0
 		"achievement":
 			var kind=_context_kind(selected.get("context",{}))
 			match kind:

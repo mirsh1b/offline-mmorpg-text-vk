@@ -5,6 +5,7 @@ const Combat = preload("res://scripts/combat.gd")
 const Economy = preload("res://scripts/economy.gd")
 const Seasons = preload("res://scripts/world_seasons.gd")
 const Relations = preload("res://scripts/world_relations.gd")
+const Career = preload("res://scripts/guild_career.gd")
 const CREATE_COST: int = 200
 const FOUNDING_TREASURY: int = 150
 const MAX_GUILD_LEVEL: int = 20
@@ -27,6 +28,12 @@ const RAIDS = [
 	"boss_name":"Кованный Титан","boss_class":"warrior","boss_level":20,"boss_hp_scale":9.0,"boss_attack_scale":1.65,"boss_traits":["tenacity","fury","thorns"],"art_variant":"fire_boss","gold":380,"xp":340,"treasury":550,"guild_xp":475,"loot_tier":20,"loot_count":3,"set_chance":0.12,"set_family":"raid","loot_weights":[0,10,58,27,4.9,0.1]},
 	{"id":3,"name":"Трон Азартеса","description":"Высший рейд к древнему дракону. Требует развитой гильдии и сильных бойцов.","min_level":23,"min_guild_level":6,"min_members":4,"max_members":5,"energy":20,"cooldown":140.0,
 	"boss_name":"Азартес, Владыка Трона","boss_class":"mage","boss_level":28,"boss_hp_scale":9.8,"boss_attack_scale":1.68,"boss_traits":["tenacity","phase","fury","precision"],"art_variant":"dragon_boss","gold":700,"xp":580,"treasury":1000,"guild_xp":750,"loot_tier":28,"loot_count":3,"set_chance":0.15,"set_family":"raid","loot_weights":[0,5,45,39,10.5,0.5]},
+	{"id":4,"name":"Чертоги Железной Клятвы","description":"Фиксированный элитный рейд: щиты и ярость требуют подготовленной группы; трофеи уровня 50.","min_level":40,"min_guild_level":8,"min_members":4,"max_members":5,"energy":20,"cooldown":160.0,
+	"boss_name":"Каменный регент","boss_class":"warrior","boss_level":50,"boss_hp_scale":10.0,"boss_attack_scale":1.68,"boss_traits":["bulwark","tenacity","thorns"],"art_variant":"fire_boss","gold":1250,"xp":1800,"treasury":1600,"guild_xp":1050,"loot_tier":50,"loot_count":4,"set_chance":0.18,"set_family":"raid","loot_weights":[0,5,43,41,10.5,0.5]},
+	{"id":5,"name":"Звёздный Некрополь","description":"Высокоуровневый рейд: мощное иссушение и барьеры; награда за реальную победу.","min_level":65,"min_guild_level":12,"min_members":4,"max_members":5,"energy":20,"cooldown":190.0,
+	"boss_name":"Лич без звёзд","boss_class":"mage","boss_level":75,"boss_hp_scale":10.6,"boss_attack_scale":1.76,"boss_traits":["withering","phase","precision"],"art_variant":"lich","gold":2200,"xp":2900,"treasury":2400,"guild_xp":1500,"loot_tier":75,"loot_count":4,"set_chance":0.22,"set_family":"raid","loot_weights":[0,3,38,44,14.4,0.6]},
+	{"id":6,"name":"Последняя Завеса","description":"Вершина поздних рейдов: фиксированный босс, полноценная командная проверка и трофеи уровня 95.","min_level":85,"min_guild_level":16,"min_members":5,"max_members":5,"energy":20,"cooldown":230.0,
+	"boss_name":"Азартес, Изгнанный Трон","boss_class":"mage","boss_level":95,"boss_hp_scale":11.6,"boss_attack_scale":1.85,"boss_traits":["phase","fury","tenacity","precision"],"art_variant":"dragon_boss","gold":3500,"xp":4200,"treasury":3200,"guild_xp":2200,"loot_tier":95,"loot_count":5,"set_chance":0.25,"set_family":"raid","loot_weights":[0,1,33,48,17.2,0.8]},
 ]
 
 static func _bad(error: String) -> Dictionary:
@@ -39,6 +46,34 @@ static func _ok(data: Dictionary = {}) -> Dictionary:
 
 static func rank_name(rank: String) -> String:
 	return str(RANK_NAMES.get(rank,"Без гильдии"))
+
+static func rank_rights(rank:String)->Dictionary:
+	var leader:bool=rank=="leader";var officer:bool=rank=="officer"
+	return {"can_recruit":leader or officer,"can_schedule":leader or officer,"can_treasury":leader,"can_allocate_loot":leader,"can_change_policy":leader,"can_set_rank":leader,"can_kick":leader or officer,"kick_scope":"Все кроме главы" if leader else ("Новички и участники" if officer else "Нет"),"veteran_priority":rank=="veteran","can_participate":rank in RANKS}
+
+static func leadership_style(leader:Dictionary)->String:
+	if str(leader.get("id",""))=="player":return "player_choice"
+	var p:Dictionary=leader.get("profile",{});var identity:Dictionary=leader.get("identity",{})
+	var generosity:float=float(p.get("sociability",0.5))*0.55+(1.0-float(p.get("risk",0.5)))*0.20+(1.0-float(identity.get("frugality",0.5)))*0.25
+	return "generous" if generosity>=0.62 else ("selfish" if generosity<0.39 else "balanced")
+
+static func _treasury_entry(game,guild:Dictionary,kind:String,actor_id:String,target_id:String,amount:int,before:int,receipt:String="")->String:
+	var seq:int=int(guild.get("treasury_seq",0))+1
+	guild["treasury_seq"]=seq
+	var id:String=receipt if not receipt.is_empty() else "%s:treasury:%d"%[guild["id"],seq]
+	var ledger:Array=guild.get("treasury_ledger",[])
+	ledger.append({"seq":seq,"receipt":id,"time":float(game.time_min),"kind":kind,"actor_id":actor_id,"target_id":target_id,"amount":amount,"before":before,"after":int(guild.get("treasury",0))})
+	while ledger.size()>100:ledger.pop_front()
+	guild["treasury_ledger"]=ledger
+	return id
+
+static func treasury_snapshot(game,guild_id:String,viewer:Dictionary={})->Dictionary:
+	var guild:Dictionary=get_guild(game,guild_id)
+	var member:Dictionary=game.player if viewer.is_empty() else viewer
+	if guild.is_empty() or member.is_empty() or guild_of(game,member)!=guild:return {}
+	var leader:Dictionary=_actor(game,str(guild["leader_id"]))
+	var policy:String=str(guild.get("loot_policy","need_contribution"))
+	return {"balance":int(guild.get("treasury",0)),"ledger":guild.get("treasury_ledger",[]).duplicate(true),"style":leadership_style(leader),"loot_policy":policy,"loot_policy_name":loot_policy_name(policy),"reserve_target":300,"reserve_rule":"Сберегать резерв 300; глава вправе расходовать казну, решения видны участникам."}
 
 static func xp_needed(level: int) -> int:
 	var n: int = maxi(0,level-1)
@@ -172,7 +207,7 @@ static func _new_guild(game, founder: Dictionary, name: String, open_guild: bool
 	_contrib(founder,FOUNDING_TREASURY)
 	founder["guild_gold_contrib"]=FOUNDING_TREASURY
 	var policy: String=_strategy(founder,game.rng)
-	return {
+	var initial:Dictionary={
 		"id":id,"name":name,"leader_id":str(founder["id"]),"members":[str(founder["id"])],
 		"level":1,"xp":0,"treasury":FOUNDING_TREASURY,"rating":1000,"wins":0,"losses":0,
 		"mass_rating":1000,"mass_wins":0,"mass_losses":0,"mass_war_count":0,"next_mass_war_at":float(game.time_min)+120.0,"last_mass_war":{},
@@ -181,7 +216,10 @@ static func _new_guild(game, founder: Dictionary, name: String, open_guild: bool
 		"created_min":float(game.time_min),"policy_update_at":float(game.time_min)+90.0,"investment_total":0,"next_raid_at":float(game.time_min)+10.0,
 		"next_war_at":float(game.time_min)+25.0,"last_raid":{},"last_war":{},
 		"raid_count":0,"raid_wins":0,"war_count":0,"pending_raid":"","pending_war":"","next_action":float(game.time_min)+game.rng.randf_range(3.0,12.0),
+		"loot_policy":"leader_share" if leadership_style(founder)=="selfish" else ("need" if leadership_style(founder)=="generous" else "need_contribution"),
 	}
+	_treasury_entry(game,initial,"founding",str(founder["id"]),"",FOUNDING_TREASURY,0)
+	return initial
 
 static func _unique_name(game, extra: Array = []) -> String:
 	var occupied: Dictionary = {}
@@ -285,15 +323,21 @@ static func apply(game, actor: Dictionary, guild_id: String) -> Dictionary:
 	_log(game,guild,"Набор","%s подал заявку в «%s»." % [_nick(actor),guild["name"]])
 	return _ok({"joined":false,"pending":true,"message":"Заявка отправлена."})
 
+static func _can_receive_offer(game,target:Dictionary,guild:Dictionary)->bool:
+	if target.is_empty() or guild.is_empty() or not _room(guild) or int(target.get("level",1))<int(guild.get("min_level",1)):return false
+	var current:Dictionary=guild_of(game,target)
+	if current.is_empty():return true
+	if current==guild or _is_leader(current,target):return false
+	if not str(current.get("pending_war","")).is_empty() or not str(current.get("pending_raid","")).is_empty():return false
+	return not game.has_method("actor_in_manual_battle") or not game.actor_in_manual_battle(str(target["id"]))
+
 static func invite(game, actor: Dictionary, target_id: String) -> Dictionary:
 	var guild: Dictionary=guild_of(game,actor)
 	var target: Dictionary=_actor(game,target_id)
 	if not _can_manage(guild,actor):
 		return _bad("Приглашать могут глава и офицеры.")
-	if target.is_empty() or not guild_of(game,target).is_empty() or target_id==str(actor["id"]):
-		return _bad("Этот герой недоступен для набора.")
-	if not _room(guild) or int(target.get("level",1))<int(guild.get("min_level",1)):
-		return _bad("Условия набора не выполнены.")
+	if target_id==str(actor["id"]) or not _can_receive_offer(game,target,guild):
+		return _bad("Этот герой недоступен для набора или перехода.")
 	if _find_request(guild["invitations"],target_id)>=0:
 		return _bad("Приглашение уже отправлено.")
 	guild["invitations"].append({"actor_id":target_id,"by":str(actor["id"]),"time":float(game.time_min)})
@@ -306,6 +350,13 @@ static func accept_invite(game, actor: Dictionary, guild_id: String) -> Dictiona
 	var guild: Dictionary=get_guild(game,guild_id)
 	if guild.is_empty() or _find_request(guild["invitations"],str(actor.get("id","")))<0:
 		return _bad("Активное приглашение не найдено.")
+	if not _can_receive_offer(game,actor,guild):return _bad("Условия приглашения больше не выполнены.")
+	var current:Dictionary=guild_of(game,actor)
+	if not current.is_empty():
+		# An explicit acceptance authorizes a transfer; validate the destination
+		# first. No bank, treasury, XP, gear or old guild points move with it.
+		var left:Dictionary=leave(game,actor)
+		if not left["ok"]:return left
 	return _join(game,actor,guild)
 
 static func decide_application(game, actor: Dictionary, applicant_id: String, accept: bool) -> Dictionary:
@@ -394,8 +445,10 @@ static func contribute(game, actor: Dictionary, gold: int) -> Dictionary:
 		return _bad("Нет такой суммы или гильдии.")
 	if int(guild["treasury"])>Economy.MAX_BALANCE-gold:
 		return _bad("Казна переполнена.")
+	var before:int=int(guild["treasury"])
 	actor["gold"]-=gold
 	guild["treasury"]+=gold
+	_treasury_entry(game,guild,"deposit",str(actor["id"]),"",gold,before)
 	# A treasury deposit is reversible, so it never mints guild XP.
 	_contrib(actor,gold)
 	actor["guild_gold_contrib"] = mini(Economy.MAX_BALANCE,int(actor.get("guild_gold_contrib",0))+gold)
@@ -412,7 +465,9 @@ static func invest(game,actor: Dictionary,amount: int)->Dictionary:
 		return _bad("Достигнут максимальный уровень гильдии.")
 	# Unlike a deposit, development consumes gold permanently. It cannot be
 	# withdrawn or cycled to create XP twice.
+	var before:int=int(guild["treasury"])
 	guild["treasury"]-=amount
+	_treasury_entry(game,guild,"investment",str(actor["id"]),"",amount,before)
 	guild["investment_total"]=mini(Economy.MAX_BALANCE,int(guild.get("investment_total",0))+amount)
 	var earned: int=maxi(1,floori(float(amount)/8.0))
 	_guild_xp(game,guild,earned)
@@ -426,16 +481,90 @@ static func grant_treasury(game, actor: Dictionary, target_id: String, gold: int
 		return _bad("Казной распоряжается глава.")
 	if target.is_empty() or guild_of(game,target)!=guild or gold<=0 or int(guild["treasury"])<gold or int(target.get("gold",0))>Economy.MAX_BALANCE-gold:
 		return _bad("Некорректная выдача золота.")
+	var before:int=int(guild["treasury"])
+	var own_deposit:int=int(target.get("guild_gold_contrib",0))
 	guild["treasury"]-=gold
 	target["gold"]+=gold
-	var reversed: int=mini(gold,int(target.get("guild_gold_contrib",0)))
+	var self_withdraw:bool=str(actor["id"])==str(target["id"])
+	var receipt:String=_treasury_entry(game,guild,"withdrawal" if self_withdraw else "grant",str(actor["id"]),target_id,gold,before)
+	if self_withdraw and gold-own_deposit>=100 and (gold>=roundi(float(before)*0.28) or int(guild["treasury"])<300):
+		var roster:Array=members(game,str(guild["id"]))
+		var ctx:Dictionary=Career.context(game,guild,roster)
+		var productive:Array=[]
+		for member in roster:
+			if str(member["id"])==str(actor["id"]):continue
+			var career_data:Dictionary=Career.profile(game,member,guild,roster,ctx)
+			if int(career_data["service"])>=40 and int(career_data["guild_battles"])>=1 and int(career_data["components"]["gear"])<85:
+				productive.append({"actor":member,"merit":float(career_data["merit"])+minf(20.0,float(career_data["service"])/10.0)})
+		productive.sort_custom(func(a,b):return float(a["merit"])>float(b["merit"]))
+		for i in mini(2,productive.size()):Relations.record_treasury_abuse(game,guild,actor,productive[i]["actor"],receipt,gold-own_deposit,before)
+	var reversed:int=mini(gold,own_deposit)
 	target["guild_gold_contrib"]=int(target.get("guild_gold_contrib",0))-reversed
 	target["guild_contrib"]=maxi(0,int(target.get("guild_contrib",0))-reversed)
+	Relations.record_loot_compensation(game,guild,actor,target,gold)
 	_log(game,guild,"Казна","%s выдал %s %d золота из казны." % [_nick(actor),_nick(target),gold])
 	return _ok({"gold":gold,"message":"Золото выдано."})
 
 static func _bank_owner(guild: Dictionary) -> Dictionary:
 	return {"id":guild["id"],"inventory":guild["bank"],"item_seq":int(guild.get("item_seq",0)),"reward_receipts":guild.get("reward_receipts",{})}
+
+static func loot_policy_name(policy:String)->String:
+	return str({"need_contribution":"Потребность, вклад и заслуженный ранг","need":"Приоритет потребности","contribution":"Приоритет вклада","leader_share":"Потребность и вклад + доля главы"}.get(policy,"Потребность и вклад"))
+
+static func set_loot_policy(game,actor:Dictionary,policy:String)->Dictionary:
+	var guild:Dictionary=guild_of(game,actor)
+	if not _is_leader(guild,actor) or not policy in ["need_contribution","need","contribution","leader_share"]:return _bad("Политику трофеев задаёт глава.")
+	if not str(guild.get("pending_raid","" )).is_empty() or not str(guild.get("pending_war","" )).is_empty():return _bad("Правило нельзя менять посреди группового боя.")
+	guild["loot_policy"]=policy
+	_log(game,guild,"Трофеи","Объявлено правило трофеев: %s."%loot_policy_name(policy))
+	return _ok({"message":"Правило трофеев обновлено."})
+
+static func loot_candidates(game,guild_id:String,item_id:String)->Array:
+	var guild:Dictionary=get_guild(game,guild_id)
+	if guild.is_empty():return []
+	var item:Dictionary={}
+	for candidate in guild.get("bank",[]):
+		if str(candidate.get("id",""))==item_id:item=candidate;break
+	if item.is_empty():return []
+	var c:Dictionary=item.get("guild_contributors",{})
+	var total:float=0.0
+	for value in c.values():total+=Career.combat_value(value)
+	# A raid captures the policy at earning time. Changing policy later cannot
+	# make an old allocation retrospectively fair or unfair.
+	var policy:String=str(item.get("guild_loot_policy",guild.get("loot_policy","need_contribution")))
+	var rows:Array=[]
+	for id in c:
+		var a:Dictionary=_actor(game,str(id))
+		if a.is_empty():continue
+		var member:bool=guild_of(game,a)==guild
+		var eligible:bool=member and Economy.can_equip_item(a,item) and Career.combat_value(c[id])>0.0
+		var busy:bool=game.has_method("actor_in_manual_battle") and game.actor_in_manual_battle(str(id))
+		var absent:bool=str(id)=="player" and (game.offline_catchup_active or game.player_resting)
+		var available:bool=eligible and not busy and not absent
+		var value:float=0.0;var need:float=0.0
+		var share:float=Career.combat_value(c[id])/maxf(1.0,total)
+		var service:int=maxi(0,int(a.get("guild_contrib",0))-int(a.get("guild_gold_contrib",0)))
+		if eligible:
+			var cls:String=str(a.get("class_id","warrior"))
+			var current:Dictionary=a.get("equipment",{}).get(str(item.get("slot","")),{})
+			var gain:float=float(Economy.compare_items(a,item).get("score_delta",0.0))
+			need=clampf(gain/maxf(1.0,Economy.item_score(current,cls)),-0.5,2.0)
+			match policy:
+				"need":value=maxf(0.0,need)*2.0+share*0.35
+				"contribution":value=share*2.4+maxf(0.0,need)*0.35
+				"leader_share":value=maxf(0.0,need)*1.35+share*1.75+minf(0.18,float(service)/1000.0)+(0.25 if str(id)==str(guild["leader_id"]) else 0.0)
+				_:value=maxf(0.0,need)*1.35+share*1.75+minf(0.18,float(service)/1000.0)+(0.07 if _rank(a)=="veteran" and need>0.0 else 0.0)
+		var reason:String=""
+		if not member:reason="Вне гильдии"
+		elif not Economy.can_equip_item(a,item):reason=Economy.equip_rejection(a,item)
+		elif Career.combat_value(c[id])<=0.0:reason="Нет подтверждённого вклада в этот бой"
+		elif busy or absent:reason="Участник сейчас недоступен"
+		rows.append({"actor_id":str(id),"nick":_nick(a),"eligible":eligible,"available":available,"need":need,"contribution":share,"service":service,"score":value,"policy":policy,"reason":reason})
+	rows.sort_custom(func(x,y):
+		if bool(x["available"])!=bool(y["available"]):return bool(x["available"])
+		if not is_equal_approx(float(x["score"]),float(y["score"])):return float(x["score"])>float(y["score"])
+		return str(x["actor_id"])<str(y["actor_id"]))
+	return rows
 
 static func allocate_loot(game, actor: Dictionary, item_id: String, target_id: String) -> Dictionary:
 	var guild: Dictionary=guild_of(game,actor)
@@ -444,12 +573,14 @@ static func allocate_loot(game, actor: Dictionary, item_id: String, target_id: S
 		return _bad("Трофеи распределяет глава.")
 	if target.is_empty() or guild_of(game,target)!=guild:
 		return _bad("Получатель не состоит в гильдии.")
+	var considered:Array=loot_candidates(game,str(guild["id"]),item_id)
 	var owner: Dictionary=_bank_owner(guild)
 	var moved: Dictionary=Economy.transfer_owned_item(owner,target,item_id)
 	if not bool(moved.get("ok",false)):
 		return moved
 	guild["bank"]=owner["inventory"]
 	var item: Dictionary=moved["item"]
+	Relations.record_loot_decision(game,guild,actor,target,item,considered)
 	_log(game,guild,"Трофеи","%s передал %s предмет «%s»." % [_nick(actor),_nick(target),item.get("name","Предмет")],int(item.get("rarity",0))>=4)
 	game.notify_reward(target,{"items":[item]})
 	if target_id!="player":
@@ -519,7 +650,9 @@ static func _team(game, guild: Dictionary, initiator: Dictionary, preferred: Arr
 	for a in members(game,str(guild["id"])):
 		if ids.has(str(a["id"])) or not _available(game,a,min_level,energy,allow_human):
 			continue
-		var score: float=float(Combat.power(a))*(1.0+0.03*float(4-maxi(0,RANKS.find(_rank(a)))))
+		var evidence_data:Dictionary=Career.evidence(a,float(game.time_min))
+		var proven:float=0.16*float(evidence_data["skill"])+0.20*float(evidence_data["team"])+0.14*float(evidence_data["reliability"])
+		var score:float=float(Combat.power(a))*(1.0+0.03*float(4-maxi(0,RANKS.find(_rank(a))))+proven)
 		candidates.append({"actor":a,"score":score})
 	# Prefer complementary real classes at comparable power. A heavy melee
 	# fighter fills an offensive role distinct from the tank; no forced quotas.
@@ -575,6 +708,7 @@ static func _raid_reward_bank(game, guild: Dictionary, cfg: Dictionary, contribu
 		var item: Dictionary=Economy.generate_item(int(cfg["loot_tier"]),cfg["loot_weights"],game.rng,"Рейд · "+str(cfg["name"]),"","",str(cfg.get("set_family","raid")),float(cfg.get("set_chance",0.0)))
 		item["guild_raid_id"]=int(cfg["id"])
 		item["guild_source"]=str(guild["id"])
+		item["guild_loot_policy"]=str(guild.get("loot_policy","need_contribution"))
 		item["guild_contributors"]=_summary_contributions(contribution)
 		var receipt: String="%s:raid:%d:%d" % [guild["id"],guild["raid_count"],i]
 		var assignment: Dictionary=Economy.assign_reward_item(owner,item,receipt)
@@ -585,7 +719,7 @@ static func _raid_reward_bank(game, guild: Dictionary, cfg: Dictionary, contribu
 	guild["reward_receipts"]=owner.get("reward_receipts",{})
 	return generated
 
-static func _prepare_raid(game, actor: Dictionary, raid_id: int, member_ids: Array) -> Dictionary:
+static func _prepare_raid(game, actor: Dictionary, raid_id: int, member_ids: Array,attend_human:bool=false) -> Dictionary:
 	var guild: Dictionary=guild_of(game,actor)
 	if not _can_manage(guild,actor):
 		return _bad("Рейд назначают глава или офицер.")
@@ -598,7 +732,7 @@ static func _prepare_raid(game, actor: Dictionary, raid_id: int, member_ids: Arr
 		return _bad("Требуется %d уровень гильдии." % cfg["min_guild_level"])
 	if float(game.time_min)<float(guild["next_raid_at"]):
 		return _bad("Рейдовый отряд отдыхает ещё %d мин." % ceili(float(guild["next_raid_at"])-float(game.time_min)))
-	var human: bool=str(actor["id"])=="player"
+	var human: bool=str(actor["id"])=="player" or attend_human
 	var team: Array=_team(game,guild,actor,member_ids,int(cfg["min_members"]),int(cfg["max_members"]),int(cfg["min_level"]),int(cfg["energy"]),human)
 	if team.is_empty():
 		return _bad("Нужны %d–%d онлайн-бойцов от %d уровня с энергией %d." % [cfg["min_members"],cfg["max_members"],cfg["min_level"],cfg["energy"]])
@@ -615,10 +749,10 @@ static func _prepare_raid(game, actor: Dictionary, raid_id: int, member_ids: Arr
 	var context: Dictionary={"kind":"guild_raid","nonce":nonce,"guild_id":guild["id"],"actor_id":actor["id"],"raid_id":raid_id,"title":"Рейд · "+str(cfg["name"]),"participants":_ids(team),"reserved_energy":int(cfg["energy"]),"left_ids":_ids(team),"right_ids":[str(boss["id"])],"started_at":float(game.time_min)}
 	return _ok({"context":context,"left":team,"right":[boss]})
 
-static func raid(game,actor: Dictionary,raid_id: int,member_ids: Array=[])->Dictionary:
-	var prepared: Dictionary=_prepare_raid(game,actor,raid_id,member_ids)
+static func raid(game,actor: Dictionary,raid_id: int,member_ids: Array=[],attend_human:bool=false)->Dictionary:
+	var prepared: Dictionary=_prepare_raid(game,actor,raid_id,member_ids,attend_human)
 	if not bool(prepared["ok"]):return prepared
-	var human: bool=str(actor["id"])=="player"
+	var human: bool=str(actor["id"])=="player" or attend_human
 	var result: Dictionary=Combat.raid_fight(prepared["left"],prepared["right"][0],game.rng,human)
 	return finish_manual(game,prepared["context"],result)
 
@@ -645,13 +779,15 @@ static func _finish_raid(game,context: Dictionary,result: Dictionary)->Dictionar
 	var c: Dictionary=result["contributions"]
 	var rewards: Dictionary={}
 	var fought: Array=[]
+	var total_utility:float=0.0
+	for member in team:total_utility+=Career.combat_value(c.get(str(member["id"]),{}))
 	for a in team:
 		var id: String=str(a["id"])
 		if not c.has(id):continue
 		fought.append(id)
-		var actual_damage: int=int(c[id]["damage"])
-		var points: int=maxi(0,roundi(float(actual_damage)/maxf(1.0,float(result["boss_max_hp"]))*120.0))
-		_contrib(a,points+(25 if won else 0))
+		var utility:float=Career.combat_value(c[id])
+		var points:int=maxi(0,roundi(utility/maxf(1.0,total_utility)*120.0))
+		if utility>0.0 and not bool(result.get("forfeit",false)):_contrib(a,points+(20 if won else 0))
 		if a.has("metrics"):
 			var metrics: Dictionary=a["metrics"]
 			metrics["raid_attempts"]=int(metrics.get("raid_attempts",0))+1
@@ -669,7 +805,9 @@ static func _finish_raid(game,context: Dictionary,result: Dictionary)->Dictionar
 	var generated: Array=[]
 	if won:
 		guild["raid_wins"]+=1
-		_credit_treasury(guild,int(cfg["treasury"]))
+		var before_treasury:int=int(guild["treasury"])
+		var credited:int=_credit_treasury(guild,int(cfg["treasury"]))
+		if credited>0:_treasury_entry(game,guild,"raid_reward","","",credited,before_treasury,str(context["nonce"]))
 		_guild_xp(game,guild,int(cfg["guild_xp"]))
 		generated=_raid_reward_bank(game,guild,cfg,c)
 	var text: String="«%s»: рейд «%s» — %s. Босс %d/%d HP; бойцов %d, трофеев %d." % [guild["name"],cfg["name"],"победа" if won else "поражение",result["boss_hp"],result["boss_max_hp"],fought.size(),generated.size()]
@@ -677,7 +815,7 @@ static func _finish_raid(game,context: Dictionary,result: Dictionary)->Dictionar
 	guild["last_raid"]=record
 	record["scoreboard"]=result.get("scoreboard",[])
 	record["mvp"]=result.get("mvp",{})
-	Relations.record_party(game,team,won,"Рейд гильдии",str(context["nonce"]))
+	Relations.record_party(game,team,won,"Рейд гильдии",str(context["nonce"]),Relations.initial_levels(result))
 	_log(game,guild,"Рейд",text,true)
 	# If the real leader is an online NPC, allocate earned items using real needs.
 	var chief: Dictionary=_actor(game,str(guild["leader_id"]))
@@ -705,7 +843,7 @@ static func mass_ready(game,guild_id:String,allow_human:bool=true)->Dictionary:
 	return {"ready":unlocked and ready_ids.size()>=30 and cooldown<=0.0 and str(g.get("pending_war","")).is_empty() and str(g.get("pending_raid","")).is_empty(),
 		"count":ready_ids.size(),"eligible":ready_ids,"required":30,"required_guild_level":9,"required_level":20,"energy":25,"cooldown_left":cooldown,"unlocked":unlocked}
 
-static func _prepare_war(game,actor:Dictionary,target_guild_id:String,member_ids:Array,mass:bool=false)->Dictionary:
+static func _prepare_war(game,actor:Dictionary,target_guild_id:String,member_ids:Array,mass:bool=false,attend_human:bool=false)->Dictionary:
 	var guild:Dictionary=guild_of(game,actor)
 	var enemy:Dictionary=get_guild(game,target_guild_id)
 	if not _can_manage(guild,actor):return _bad("Войну назначают глава или офицер.")
@@ -718,7 +856,7 @@ static func _prepare_war(game,actor:Dictionary,target_guild_id:String,member_ids
 		return _bad("Один из отрядов отдыхает после войны.")
 	if mass and (int(guild["level"])<9 or int(enemy["level"])<9):
 		return _bad("Для войны 30×30 нужны две гильдии не ниже 9 уровня.")
-	var human:bool=str(actor["id"])=="player"
+	var human:bool=str(actor["id"])=="player" or attend_human
 	var minimum:int=30 if mass else 3
 	var maximum:int=30 if mass else 5
 	var min_level:int=20 if mass else 1
@@ -748,16 +886,16 @@ static func _prepare_war(game,actor:Dictionary,target_guild_id:String,member_ids
 		"participants":_ids(left),"reserved_energy":energy,"left_ids":_ids(left),"right_ids":_ids(right),"started_at":float(game.time_min)}
 	return _ok({"context":context,"left":left,"right":right})
 
-static func war(game,actor:Dictionary,target_guild_id:String,member_ids:Array=[])->Dictionary:
-	var prepared:Dictionary=_prepare_war(game,actor,target_guild_id,member_ids,false)
+static func war(game,actor:Dictionary,target_guild_id:String,member_ids:Array=[],attend_human:bool=false)->Dictionary:
+	var prepared:Dictionary=_prepare_war(game,actor,target_guild_id,member_ids,false,attend_human)
 	if not bool(prepared["ok"]):return prepared
-	var result:Dictionary=Combat.team_fight(prepared["left"],prepared["right"],game.rng,str(actor["id"])=="player")
+	var result:Dictionary=Combat.team_fight(prepared["left"],prepared["right"],game.rng,str(actor["id"])=="player" or attend_human)
 	return finish_manual(game,prepared["context"],result)
 
-static func mass_war(game,actor:Dictionary,target_guild_id:String,member_ids:Array=[])->Dictionary:
-	var prepared:Dictionary=_prepare_war(game,actor,target_guild_id,member_ids,true)
+static func mass_war(game,actor:Dictionary,target_guild_id:String,member_ids:Array=[],attend_human:bool=false)->Dictionary:
+	var prepared:Dictionary=_prepare_war(game,actor,target_guild_id,member_ids,true,attend_human)
 	if not bool(prepared["ok"]):return prepared
-	var result:Dictionary=Combat.team_fight(prepared["left"],prepared["right"],game.rng,str(actor["id"])=="player")
+	var result:Dictionary=Combat.team_fight(prepared["left"],prepared["right"],game.rng,str(actor["id"])=="player" or attend_human)
 	return finish_manual(game,prepared["context"],result)
 
 static func _begin_manual_war(game,actor:Dictionary,target_guild_id:String,member_ids:Array,mass:bool)->Dictionary:
@@ -816,12 +954,15 @@ static func _finish_war(game,context: Dictionary,result: Dictionary)->Dictionary
 	for side in [0,1]:
 		var participants: Array=left if side==0 else right
 		var side_won: bool=won if side==0 else not won
+		var side_utility:float=0.0
+		for member in participants:side_utility+=Career.combat_value(c.get(str(member["id"]),{}))
 		for a in participants:
 			var id: String=str(a["id"])
 			if not c.has(id):continue
 			(left_fought if side==0 else right_fought).append(id)
-			var pts: int=maxi(1,roundi(float(c[id]["damage"])/maxf(1.0,float(Combat.stats(a)["hp"]))*18.0))
-			_contrib(a,pts+(15 if side_won else (0 if bool(result.get("forfeit",false)) else 5)))
+			var utility:float=Career.combat_value(c[id])
+			var pts:int=maxi(0,roundi(utility/maxf(1.0,side_utility)*float(participants.size())*14.0))
+			if utility>0.0 and not bool(result.get("forfeit",false)):_contrib(a,pts+(15 if side_won else 5))
 			var lv: int=int(a["level"])
 			if side_won or not bool(result.get("forfeit",false)):
 				var gold:int=(55+lv*7) if side_won else (12+lv*2)
@@ -831,14 +972,16 @@ static func _finish_war(game,context: Dictionary,result: Dictionary)->Dictionary
 	var winner: Dictionary=guild if won else enemy
 	var loser: Dictionary=enemy if won else guild
 	var guild_multiplier:int=4 if mass else 1
-	_credit_treasury(winner,(140+int(winner["level"])*15)*guild_multiplier)
+	var before_treasury:int=int(winner["treasury"])
+	var credited:int=_credit_treasury(winner,(140+int(winner["level"])*15)*guild_multiplier)
+	if credited>0:_treasury_entry(game,winner,"war_reward","","",credited,before_treasury,str(context["nonce"]))
 	_guild_xp(game,winner,(95+int(winner["level"])*10)*guild_multiplier)
 	if not bool(result.get("forfeit",false)):_guild_xp(game,loser,25*guild_multiplier)
 	for g in [guild,enemy]:
 		g[count_key]=int(g.get(count_key,0))+1
 		g[cooldown_key]=maxf(float(g.get(cooldown_key,0.0)),float(game.time_min)+(360.0 if mass else 65.0))
-	Relations.record_party(game,left,won,"Война 30×30" if mass else "Война гильдий",str(context["nonce"])+":left")
-	Relations.record_party(game,right,not won,"Война 30×30" if mass else "Война гильдий",str(context["nonce"])+":right")
+	Relations.record_party(game,left,won,"Война 30×30" if mass else "Война гильдий",str(context["nonce"])+":left",Relations.initial_levels(result))
+	Relations.record_party(game,right,not won,"Война 30×30" if mass else "Война гильдий",str(context["nonce"])+":right",Relations.initial_levels(result))
 	var text:String="%s «%s» против «%s»: победа «%s». Рейтинг %d / %d." % [title,guild["name"],enemy["name"],winner["name"],delta,-delta]
 	var record: Dictionary={"time":float(game.time_min),"won":won,"opponent_id":target_guild_id,"opponent_name":enemy["name"],"rating_delta":delta,"participants":left_fought,"opponents":right_fought,"contributions":_summary_contributions(c),"scoreboard":result.get("scoreboard",[]),"mvp":result.get("mvp",{}),"mass_mode":mass,"summary":text}
 	guild[last_key]=record
@@ -888,113 +1031,155 @@ static func finish_manual(game,context: Dictionary,result: Dictionary)->Dictiona
 		return _finish_war(game,context,result)
 	return _bad("Неизвестный вид боя.")
 
-static func _auto_allocate(game, guild: Dictionary, leader: Dictionary) -> bool:
-	if guild["bank"].is_empty() or not _is_leader(guild,leader) or str(leader["id"])=="player":
-		return false
-	# Need (equipment score delta) and recorded contribution compete; an item can
-	# never be allocated if the member did not actually participate in its raid.
-	var profile: Dictionary=leader.get("profile",{})
-	var sociability: float=float(profile.get("sociability",0.5))
-	var risk: float=float(profile.get("risk",0.5))
+static func _auto_allocate(game,guild:Dictionary,leader:Dictionary)->bool:
+	if guild["bank"].is_empty() or not _is_leader(guild,leader) or str(leader["id"])=="player":return false
 	for item in guild["bank"].duplicate():
-		var contribution: Dictionary=item.get("guild_contributors",{})
-		var chosen: Dictionary={}
-		var best: float=-INF
-		var total_damage: float=0.0
-		for data in contribution.values():
-			total_damage+=float(data.get("damage",0))
-		for id in contribution:
-			var a: Dictionary=_actor(game,str(id))
-			if a.is_empty() or str(a.get("guild_id",""))!=str(guild["id"]):
-				continue
-			if a["id"]=="player" and (game.offline_catchup_active or game.player_resting):
-				continue
-			if not Economy.can_equip_item(a,item):
-				continue
-			if game.has_method("actor_in_manual_battle") and game.actor_in_manual_battle(str(a["id"])):
-				continue
-			var cls: String=str(a.get("class_id","warrior"))
-			var old: Dictionary=a.get("equipment",{}).get(str(item.get("slot","")),{})
-			var gain: float=float(Economy.compare_items(a,item).get("score_delta",0.0))
-			var need: float=clampf(gain/maxf(1.0,Economy.item_score(old,cls)), -0.5,2.0)
-			var contribution_ratio: float=float(contribution[id].get("damage",0))/maxf(1.0,total_damage)
-			var score: float=need*(0.6+0.9*sociability)+contribution_ratio*(1.4+0.7*risk)
-			score+=minf(0.25,float(a.get("guild_contrib",0))/2000.0)
-			score+=0.12 if _rank(a)=="veteran" else 0.0
-			score+=game.rng.randf_range(0.0,0.08)
-			if score>best:
-				best=score
-				chosen=a
-		if not chosen.is_empty():
-			return bool(allocate_loot(game,leader,str(item["id"]),str(chosen["id"])).get("ok",false))
+		var candidates:Array=loot_candidates(game,str(guild["id"]),str(item["id"]))
+		# A selfish leader may actually hoard an eligible trophy; if this
+		# violates the declared rule the same factual grievance path runs.
+		if leadership_style(leader)=="selfish" and game.rng.randf()<0.23:
+			for row in candidates:
+				if row["available"] and str(row["actor_id"])==str(leader["id"]) and float(row["need"])>0.0:return bool(allocate_loot(game,leader,str(item["id"]),str(leader["id"])).get("ok",false))
+		for row in candidates:
+			if not row["available"]:continue
+			return bool(allocate_loot(game,leader,str(item["id"]),str(row["actor_id"])).get("ok",false))
 	return false
+
+static func _officer_count(roster:Array)->int:
+	var officers:int=0
+	for actor in roster:
+		if _rank(actor)=="officer":officers+=1
+	return officers
+
+static func career_snapshot(game,actor:Dictionary,guild_id:String="")->Dictionary:
+	var guild:Dictionary=guild_of(game,actor) if guild_id.is_empty() else get_guild(game,guild_id)
+	var roster:Array=members(game,str(guild.get("id",""))) if not guild.is_empty() else []
+	var result:Dictionary=Career.profile(game,actor,guild,roster)
+	var same:bool=not guild.is_empty() and guild_of(game,actor)==guild
+	var next:String=Career.promotion_target(result,_officer_count(roster)) if same else ""
+	result["promotion_ready"]=not next.is_empty()
+	var target_rank:String=""
+	match _rank(actor):
+		"recruit":target_rank="member"
+		"member":target_rank="veteran"
+		"veteran":target_rank="officer"
+	result["next_rank"]=target_rank if same else ""
+	var score_passes:bool=bool(result["eligible"])
+	var open_recruit:bool=bool(guild.get("open",false))
+	var can_offer:bool=not guild.is_empty() and _can_receive_offer(game,actor,guild)
+	var pending:bool=not guild.is_empty() and _find_request(guild.get("invitations",[]),str(actor.get("id","")))>=0
+	result["score_passes"]=score_passes
+	result["admission_mode"]="open" if open_recruit else "selective"
+	result["eligible"]=same or (can_offer and (score_passes or open_recruit or pending))
+	result["can_accept_invite"]=pending and can_offer
+	result["invite_reason"]="" if pending and can_offer else ("Условия приглашения больше не выполнены." if pending else "Активного приглашения нет.")
+	var unlocks:Array=[]
+	for cfg in RAIDS:
+		unlocks.append({"id":int(cfg["id"]),"name":str(cfg["name"]),"unlocked":same and int(guild.get("level",0))>=int(cfg["min_guild_level"]) and int(actor.get("level",1))>=int(cfg["min_level"])})
+	result["raid_unlocks"]=unlocks
+	return result
 
 static func _auto_promote(game, guild: Dictionary, leader: Dictionary) -> bool:
-	if not _is_leader(guild,leader) or leader["id"]=="player":
-		return false
-	var roster: Array=members(game,str(guild["id"]))
-	var officers: int=0
-	for a in roster:
-		if _rank(a)=="officer":officers+=1
+	if not _is_leader(guild,leader) or leader["id"]=="player":return false
+	var roster:Array=members(game,str(guild["id"]))
+	var officers:int=_officer_count(roster)
+	var ctx:Dictionary=Career.context(game,guild,roster)
+	var best:float=-INF;var chosen:Dictionary={};var next_rank:String=""
 	for a in roster:
 		if a["id"]==leader["id"]:continue
-		var contrib: int=int(a.get("guild_contrib",0))
-		var rank: String=_rank(a)
-		var next: String=""
-		if rank=="recruit" and contrib>=50:
-			next="member"
-		elif rank=="member" and contrib>=180:
-			next="veteran"
-		elif rank=="veteran" and contrib>=350 and officers<2 and float(a.get("profile",{}).get("sociability",0.5))>=0.45:
-			next="officer"
-		if not next.is_empty():
-			return bool(set_rank(game,leader,str(a["id"]),next).get("ok",false))
-	return false
+		var profile_data:Dictionary=Career.profile(game,a,guild,roster,ctx)
+		var next:String=Career.promotion_target(profile_data,officers)
+		if next.is_empty():continue
+		var value:float=float(profile_data["merit"])+minf(20.0,float(profile_data["service"])/15.0)
+		if value>best:best=value;chosen=a;next_rank=next
+	return not chosen.is_empty() and bool(set_rank(game,leader,str(chosen["id"]),next_rank).get("ok",false))
 
-static func _admission_score(game,guild: Dictionary,leader: Dictionary,applicant: Dictionary)->float:
-	var policy: String=str(guild.get("strategy","balanced"))
-	var profile: Dictionary=applicant.get("profile",{})
-	var own: float=float(Combat.power(applicant))
-	var total: float=0.0
-	var roster: Array=members(game,str(guild["id"]))
-	for a in roster:total+=Combat.power(a)
-	var relative: float=clampf(own/maxf(1.0,total/maxi(1,roster.size())),0.0,1.6)
-	var social: float=float(profile.get("sociability",0.5))
-	var activity: float=float(profile.get("activity",0.5))
-	var builds: float=float(profile.get("builds",0.5))
-	# Existing actual arena encounters are weak social ties, not generated friendships.
-	var familiarity: float=0.0
-	var roster_ids: Array=guild["members"]
-	for record in applicant.get("history",[]):
-		if str(record.get("opponent_id","")) in roster_ids:
-			familiarity+=0.02
-	for member_id in roster_ids:
-		var link: Dictionary=applicant.get("relations",{}).get(str(member_id),{})
-		familiarity+=float(link.get("trust",0.0))*0.10-float(link.get("rivalry",0.0))*0.03
-	familiarity=clampf(familiarity,-0.10,0.22)
-	var matches: int=int(applicant.get("wins",0))+int(applicant.get("losses",0))
-	var skill_evidence: float=float(applicant.get("wins",0))/matches if matches>=5 else 0.50
-	var raid_evidence: float=minf(1.0,float(applicant.get("metrics",{}).get("raid_wins",0))/10.0)
-	var score: float
-	match policy:
-		"elite":score=relative*0.45+builds*0.24+activity*0.15+skill_evidence*0.12+raid_evidence*0.08+familiarity
-		"mass":score=social*0.52+activity*0.30+relative*0.12+familiarity+0.12
-		_:score=relative*0.32+social*0.24+activity*0.20+builds*0.12+skill_evidence*0.08+familiarity
-	# A small recruitment preference for an underrepresented combat role.
-	# Does not override real level, membership or leadership requirements.
-	var class_counts:Dictionary=_role_counts(roster)
-	score+=0.07/(1.0+float(class_counts.get(str(applicant.get("class_id","warrior")),0)))
-	return score+game.rng.randf_range(-0.08,0.08)
+static func _admission_score(game,guild:Dictionary,_leader:Dictionary,applicant:Dictionary)->float:
+	var roster:Array=members(game,str(guild["id"]))
+	return float(Career.profile(game,applicant,guild,roster)["score_raw"])
 
-static func _admit(game,guild: Dictionary,manager: Dictionary,applicant_id: String)->bool:
-	var applicant: Dictionary=_actor(game,applicant_id)
-	if applicant.is_empty() or not guild_of(game,applicant).is_empty():return false
-	var score: float=_admission_score(game,guild,manager,applicant)
-	var threshold: float=0.78 if str(guild.get("strategy","balanced"))=="elite" else (0.36 if str(guild.get("strategy","balanced"))=="mass" else 0.53)
-	# Early groups still need a viable roster; elite founders become selective
-	# once they have enough real participants to attempt a first raid.
-	if guild["members"].size()<3:threshold-=0.12
-	return score>=threshold
+static func _admit(game,guild:Dictionary,_manager:Dictionary,applicant_id:String)->bool:
+	var applicant:Dictionary=_actor(game,applicant_id)
+	if applicant.is_empty() or not guild_of(game,applicant).is_empty() or not _can_receive_offer(game,applicant,guild):return false
+	var roster:Array=members(game,str(guild["id"]))
+	return bool(Career.profile(game,applicant,guild,roster)["eligible"])
+
+static func _best_application(game,guild:Dictionary,manager:Dictionary)->String:
+	var best:float=-INF;var chosen:String=""
+	var roster:Array=members(game,str(guild["id"]))
+	var ctx:Dictionary=Career.context(game,guild,roster)
+	for entry in guild.get("applications",[]):
+		var a:Dictionary=_actor(game,str(entry.get("actor_id","")))
+		if a.is_empty():continue
+		var score:float=float(Career.profile(game,a,guild,roster,ctx)["score_raw"])
+		if score>best:best=score;chosen=str(a["id"])
+	return chosen if not chosen.is_empty() else str(guild.get("applications",[])[0].get("actor_id",""))
+
+static func _guild_fit(game,actor:Dictionary,guild:Dictionary)->Dictionary:
+	var roster:Array=members(game,str(guild["id"]))
+	return Career.profile(game,actor,guild,roster)
+
+static func _open_to_move(game,target:Dictionary,guild:Dictionary,new_strength:float)->bool:
+	var current:Dictionary=guild_of(game,target)
+	if current.is_empty():return true
+	if current==guild or float(game.time_min)-float(target.get("guild_joined_at",0.0))<180.0 or new_strength<0.35:return false
+	var current_profile:Dictionary=_guild_fit(game,target,current)
+	var loyalty:float=float(current_profile["components"]["loyalty"])/100.0
+	return new_strength-float(current_profile["guild_strength"])/100.0 >= 0.13+0.16*loyalty
+
+static func _best_recruit(game,guild:Dictionary,manager:Dictionary)->Dictionary:
+	var roster:Array=members(game,str(guild["id"]))
+	var ctx:Dictionary=Career.context(game,guild,roster)
+	var pool:Array=game.npcs.duplicate()
+	if not game.player.is_empty() and not game.offline_catchup_active and not game.player_resting and game.manual_pending.is_empty():pool.append(game.player)
+	var chosen:Dictionary={};var best:float=-INF;var ties:int=0
+	for target in pool:
+		if target.is_empty() or str(target["id"])==str(manager["id"]):continue
+		if str(target["id"])!="player" and not bool(target.get("online",false)):continue
+		if not _can_receive_offer(game,target,guild) or _find_request(guild["invitations"],str(target["id"]))>=0:continue
+		if not guild_of(game,target).is_empty() and not _open_to_move(game,target,guild,float(ctx["strength"])):continue
+		var evidence_data:Dictionary=Career.profile(game,target,guild,roster,ctx)
+		if not evidence_data["eligible"]:continue
+		var score:float=float(evidence_data["score_raw"])
+		if chosen.is_empty() or (score>best and not is_equal_approx(score,best)):best=score;chosen=target;ties=1
+		elif is_equal_approx(score,best):
+			ties+=1
+			if game.rng.randi_range(1,ties)==1:chosen=target
+	return chosen
+
+static func _recruit(game,guild:Dictionary,manager:Dictionary)->bool:
+	if not _room(guild) or float(game.time_min)<float(guild.get("next_recruit_at",0.0)):return false
+	guild["next_recruit_at"]=float(game.time_min)+18.0+game.rng.randf_range(0.0,10.0)
+	if guild["invitations"].size()>=mini(3,maxi(1,_recruit_limit(guild)-guild["members"].size())):return false
+	var target:Dictionary=_best_recruit(game,guild,manager)
+	if target.is_empty():return false
+	var offered:Dictionary=invite(game,manager,str(target["id"]))
+	if offered["ok"]:
+		var index:int=_find_request(guild["invitations"],str(target["id"]))
+		if index>=0:guild["invitations"][index]["expires"]=float(game.time_min)+240.0
+	return bool(offered["ok"])
+
+static func _choose_offer(game,actor:Dictionary,current:Dictionary)->Dictionary:
+	var chosen:Dictionary={};var best:float=-INF
+	for candidate in game.guilds:
+		if _find_request(candidate["invitations"],str(actor["id"]))<0 or not _can_receive_offer(game,actor,candidate):continue
+		var profile_data:Dictionary=_guild_fit(game,actor,candidate)
+		if not current.is_empty() and not _open_to_move(game,actor,candidate,float(profile_data["guild_strength"])/100.0):continue
+		var score:float=float(profile_data["guild_strength"])*0.7+float(profile_data["components"]["trust"])*0.3
+		if score>best:best=score;chosen=candidate
+	return chosen
+
+# Read-only decision predicate: real repeated current-guild grievances,
+# enough tenure and non-leader status are required even to risk departure.
+static func _dispute_exit_chance(game,actor:Dictionary,guild:Dictionary)->float:
+	if guild.is_empty() or _is_leader(guild,actor) or float(game.time_min)-float(actor.get("guild_joined_at",0.0))<120.0:return 0.0
+	var severe:bool=false
+	for key in ["guild_loot_dispute","guild_treasury_dispute"]:
+		var dispute:Dictionary=actor.get(key,{})
+		if str(dispute.get("guild_id",""))==str(guild["id"]) and int(dispute.get("count",0))>=3 and float(dispute.get("severity",0.0))>=0.60:severe=true;break
+	if not severe:return 0.0
+	var loyalty:int=int(_guild_fit(game,actor,guild)["components"]["loyalty"])
+	return 0.018+0.022*clampf(float(actor.get("profile",{}).get("aggression",0.5)),0.0,1.0) if loyalty<75 else 0.0
 
 static func actor_action(game, actor: Dictionary) -> bool:
 	if game.guilds.is_empty() or actor.is_empty() or actor["id"]=="player" or not bool(actor.get("online",false)):
@@ -1002,21 +1187,20 @@ static func actor_action(game, actor: Dictionary) -> bool:
 	var profile: Dictionary=actor.get("profile",{})
 	var guild: Dictionary=guild_of(game,actor)
 	var id: String=str(actor["id"])
+	var offer:Dictionary=_choose_offer(game,actor,guild)
+	if not offer.is_empty():
+		var accept_chance:float=0.45+0.45*float(profile.get("sociability",0.5))
+		if not guild.is_empty():accept_chance*=0.70
+		if game.rng.randf()<accept_chance:
+			if bool(accept_invite(game,actor,str(offer["id"])).get("ok",false)):
+				actor["activity"]="Вступил в гильдию" if guild.is_empty() else "Перешёл в более сильную гильдию"
+				return true
+		else:
+			var i:int=_find_request(offer["invitations"],id)
+			if i>=0:offer["invitations"].remove_at(i)
+			_log(game,offer,"Набор","%s отказался от приглашения."%_nick(actor))
+			actor["activity"]="Рассмотрел приглашение";return true
 	if guild.is_empty():
-		# Invitations are real pending requests. The recipient makes an independent choice.
-		for g in game.guilds:
-			var i: int=_find_request(g["invitations"],id)
-			if i>=0:
-				if game.rng.randf()<0.45+0.45*float(profile.get("sociability",0.5)):
-					var joined: Dictionary=accept_invite(game,actor,str(g["id"]))
-					if bool(joined.get("ok",false)):
-						actor["activity"]="Вступил в гильдию"
-						return true
-				else:
-					g["invitations"].remove_at(i)
-					_log(game,g,"Набор","%s отказался от приглашения." % _nick(actor))
-					actor["activity"]="Рассмотрел приглашение"
-					return true
 		if game.rng.randf()<0.025 and game.guilds.size()<MAX_GUILDS and float(game.time_min)>90.0 and int(actor.get("gold",0))>=450 and float(profile.get("sociability",0.0))>0.6:
 			if bool(create(game,actor,_unique_name(game),game.rng.randf()<0.7).get("ok",false)):
 				actor["activity"]="Основал гильдию"
@@ -1029,15 +1213,27 @@ static func actor_action(game, actor: Dictionary) -> bool:
 			var size_ratio: float=float(g["members"].size())/capacity(g)
 			var policy: String=str(g.get("strategy","balanced"))
 			var fit: float=float(profile.get("builds",0.5))*0.32 if policy=="elite" else (float(profile.get("sociability",0.5))*0.32 if policy=="mass" else 0.18)
-			var score: float=float(g["level"])*0.15+float(g["rating"])/1000.0*0.3+size_ratio*0.15+fit+(0.20 if g["open"] else 0.0)+game.rng.randf_range(0.0,0.8)
+			var score:float=float(g["level"])*0.10+minf(0.7,float(g.get("raid_wins",0))*0.06)+maxf(0.0,float(g.get("rating",1000))-1000.0)/1300.0+size_ratio*0.12+fit+(0.14 if g["open"] else 0.0)+game.rng.randf_range(0.0,0.40)
 			pool.append({"guild":g,"score":score})
 		pool.sort_custom(func(x,y):return float(x["score"])>float(y["score"]))
 		if not pool.is_empty() and game.rng.randf()<0.35+0.55*float(profile.get("sociability",0.5)):
-			var result: Dictionary=apply(game,actor,str(pool[0]["guild"]["id"]))
-			if bool(result.get("ok",false)):
-				actor["activity"]="Вступил в гильдию" if result.get("joined",false) else "Подал заявку в гильдию"
-				return true
+			# Full evidence for a small opportunity shortlist, instead of rescoring
+			# every roster and every NPC every simulated tick.
+			for i in mini(5,pool.size()):
+				var candidate:Dictionary=pool[i]["guild"]
+				if not candidate["open"] and not _guild_fit(game,actor,candidate)["eligible"]:continue
+				var result:Dictionary=apply(game,actor,str(candidate["id"]))
+				if bool(result.get("ok",false)):
+					actor["activity"]="Вступил в гильдию" if result.get("joined",false) else "Подал заявку в гильдию"
+					return true
 		return false
+	# Repeated evidenced unfair allocation can matter, but never one missing
+	# item, an innocent recipient, or an absent/offline participant. Loyalty
+	# and a chance check make departures rare rather than automatic.
+	var exit_chance:float=_dispute_exit_chance(game,actor,guild)
+	if exit_chance>0.0 and game.rng.randf()<exit_chance:
+		if bool(leave(game,actor).get("ok",false)):
+			actor["activity"]="Покинул гильдию после повторных споров о ресурсах";return true
 	# A disgruntled low-ranked NPC may leave a stagnant guild on their own,
 	# after real tenure and failed/no raids; leadership always remains persistent.
 	if _rank(actor) in ["recruit","member"] and float(game.time_min)-float(actor.get("guild_joined_at",0.0))>360.0:
@@ -1048,30 +1244,13 @@ static func actor_action(game, actor: Dictionary) -> bool:
 				return true
 	if _can_manage(guild,actor):
 		if not guild["applications"].is_empty() and _room(guild):
-			var applicant: String=str(guild["applications"][0]["actor_id"])
+			var applicant:String=_best_application(game,guild,actor)
 			var accept: bool=_admit(game,guild,actor,applicant)
 			if bool(decide_application(game,actor,applicant,accept).get("ok",false)):
 				actor["activity"]="Рассмотрел заявки гильдии"
 				return true
-		if _room(guild) and game.rng.randf()<0.35:
-			var chosen: Dictionary={}
-			var best: float=-INF
-			for i in range(10):
-				# The active player is a real candidate among all inhabitants, with
-				# the same selection and admission rules, never a specially generated recruit.
-				var human_available: bool=not game.offline_catchup_active and not game.player_resting and game.manual_pending.is_empty()
-				var index: int=game.rng.randi_range(-1 if human_available else 0,game.npcs.size()-1)
-				var target: Dictionary=game.player if index<0 else game.npcs[index]
-				var online: bool=human_available if index<0 else bool(target.get("online",false))
-				if online and not target.is_empty() and guild_of(game,target).is_empty():
-					var score: float=_admission_score(game,guild,actor,target)
-					if score>best:
-						best=score
-						chosen=target
-			if not chosen.is_empty() and _admit(game,guild,actor,str(chosen["id"])):
-				if bool(invite(game,actor,str(chosen["id"])).get("ok",false)):
-					actor["activity"]="Пригласил в гильдию"
-					return true
+		if _room(guild) and game.rng.randf()<0.35 and _recruit(game,guild,actor):
+			actor["activity"]="Пригласил в гильдию";return true
 	if int(actor.get("gold",0))>400 and game.rng.randf()<0.18+0.20*float(profile.get("sociability",0.5)):
 		var amount: int=mini(180,maxi(20,roundi(float(actor["gold"])*0.07)))
 		if bool(contribute(game,actor,amount).get("ok",false)):
@@ -1095,25 +1274,203 @@ static func _auto_develop(game,guild: Dictionary,chief: Dictionary)->void:
 		_log(game,guild,"Набор","После неудачных рейдов глава расширил цель состава до %d." % guild["recruit_target"])
 	elif strategy=="mass":
 		guild["recruit_target"]=cap
-	var treasury: int=int(guild["treasury"])
-	var threshold: int=500 if strategy=="mass" else (700 if strategy=="balanced" else 900)
+	var treasury:int=int(guild["treasury"])
+	var style:String=leadership_style(chief)
+	if style=="selfish" and treasury>=500 and game.rng.randf()<0.23:
+		var own_grant:int=mini(450,roundi(float(treasury)*0.33))
+		if own_grant>0 and bool(grant_treasury(game,chief,str(chief["id"]),own_grant).get("ok",false)):return
+	var threshold:int=500 if strategy=="mass" else (700 if strategy=="balanced" else 900)
 	if treasury>=threshold and int(guild["level"])<MAX_GUILD_LEVEL:
 		var ratio: float=0.36 if strategy=="mass" else (0.25 if strategy=="balanced" else 0.16)
 		var investment: int=clampi(roundi(float(treasury)*ratio),100,900)
 		invest(game,chief,investment)
-	elif strategy=="elite" and treasury>=450 and game.rng.randf()<0.45:
+	elif treasury>=550 and game.rng.randf()< (0.70 if style=="generous" else (0.15 if style=="selfish" else (0.55 if strategy=="elite" else 0.35))):
 		# Elite guilds sometimes help an actual productive member replace weak gear.
 		var chosen: Dictionary={}
 		var best: float=-1.0
-		for a in members(game,str(guild["id"])):
-			if a["id"]=="player" and (game.offline_catchup_active or game.player_resting):continue
-			if int(a.get("guild_contrib",0))<30:continue
-			var score: float=float(a.get("guild_contrib",0))/maxf(1.0,float(Combat.power(a)))
-			if score>best:
-				best=score
-				chosen=a
+		var roster:Array=members(game,str(guild["id"]))
+		var ctx:Dictionary=Career.context(game,guild,roster)
+		for a in roster:
+			if a["id"]==chief["id"] or (a["id"]=="player" and (game.offline_catchup_active or game.player_resting)):continue
+			var career_data:Dictionary=Career.profile(game,a,guild,roster,ctx)
+			if int(career_data["service"])<25 or int(career_data["guild_battles"])<1 or int(career_data["components"]["reliability"])<20:continue
+			var gap:float=1.0-float(career_data["components"]["gear"])/100.0
+			var score:float=float(career_data["merit"])*0.6+minf(25.0,float(career_data["service"])/10.0)+gap*28.0
+			if score>best:best=score;chosen=a
 		if not chosen.is_empty():
-			grant_treasury(game,chief,str(chosen["id"]),mini(150,int(float(treasury)*0.20)))
+			var amount:int=mini(250,mini(treasury-300,roundi(float(treasury)*0.15)))
+			if amount>0:grant_treasury(game,chief,str(chosen["id"]),amount)
+
+static func _plan_title(plan:Dictionary)->String:
+	match str(plan.get("kind","")):
+		"raid":
+			var id:int=int(plan.get("raid_id",-1))
+			return "Рейд · "+str(RAIDS[id]["name"]) if id>=0 and id<RAIDS.size() else "Рейд"
+		"mass_war":return "Война 30×30"
+	return "Война гильдий"
+
+static func _plan_valid(guild:Dictionary,now:float)->bool:
+	var plan:Dictionary=guild.get("activity_plan",{})
+	return not plan.is_empty() and not str(plan.get("id","" )).is_empty() and float(plan.get("expires",-1.0))>=now
+
+static func _ready_count(game,guild:Dictionary,min_level:int,energy:int)->int:
+	var count:int=0
+	for actor in members(game,str(guild["id"])):
+		if _available(game,actor,min_level,energy,true):count+=1
+	return count
+
+static func upcoming_activities(game,actor:Dictionary,horizon_minutes:float=360.0)->Array:
+	var guild:Dictionary=guild_of(game,actor)
+	if guild.is_empty():return []
+	var rows:Array=[];var now:float=float(game.time_min);var horizon:float=clampf(horizon_minutes,0.0,1440.0)
+	var current_kind:String=""
+	if _plan_valid(guild,now):
+		var plan:Dictionary=guild["activity_plan"]
+		var at:float=float(plan["at"])
+		if at<=now+horizon:
+			current_kind=str(plan["kind"])
+			var reserved:bool=str(actor["id"]) in plan.get("reserved_ids",[])
+			var can_reserve:bool=int(actor.get("level",1))>=int(plan["min_level"]) and str(actor["id"])!=str(plan.get("manager_id","")) and (reserved or plan.get("reserved_ids",[]).size()<maxi(1,int(plan["max_members"])-1))
+			rows.append({"id":plan["id"],"kind":current_kind,"title":_plan_title(plan),"time_min":at,"calendar_min":float(game.calendar_minutes())+at-now,"state":"planned","ready":_ready_count(game,guild,int(plan["min_level"]),int(plan["energy"])) ,"required":int(plan["min_members"]),"optional":true,"can_reserve":can_reserve,"reserved":reserved,"detail":"Запланированное окно. Если состав изменится, событие переносится. Пропуск без штрафа; запись — участие автобоем при доступности."})
+	var options:Array=[]
+	for i in range(RAIDS.size()-1,-1,-1):
+		var cfg:Dictionary=RAIDS[i]
+		if int(guild.get("level",1))>=int(cfg["min_guild_level"]) and int(actor.get("level",1))>=int(cfg["min_level"]):
+			options.append({"kind":"raid","raid_id":i,"at":maxf(now,float(guild.get("next_raid_at",now))),"min_level":cfg["min_level"],"energy":cfg["energy"],"required":cfg["min_members"]});break
+	options.append({"kind":"war","at":maxf(now,float(guild.get("next_war_at",now))),"min_level":1,"energy":15,"required":3})
+	if int(guild.get("level",1))>=9 and int(actor.get("level",1))>=20:
+		options.append({"kind":"mass_war","at":maxf(now,float(guild.get("next_mass_war_at",now))),"min_level":20,"energy":25,"required":30})
+	for option in options:
+		if option["kind"]==current_kind or float(option["at"])>now+horizon:continue
+		rows.append({"id":"available:"+str(option["kind"]),"kind":option["kind"],"title":_plan_title(option),"time_min":option["at"],"calendar_min":float(game.calendar_minutes())+float(option["at"])-now,"state":"available","ready":_ready_count(game,guild,int(option["min_level"]),int(option["energy"])) ,"required":option["required"],"optional":true,"can_reserve":false,"reserved":false,"detail":"Самое раннее возможное время после отдыха, а не назначенное событие."})
+	rows.sort_custom(func(x,y):return float(x["time_min"])<float(y["time_min"]))
+	return rows
+
+static func set_attendance(game,actor:Dictionary,plan_id:String,attend:bool)->Dictionary:
+	var guild:Dictionary=guild_of(game,actor)
+	if guild.is_empty() or not _plan_valid(guild,float(game.time_min)):return _bad("Гильдейское окно уже неактуально.")
+	var plan:Dictionary=guild["activity_plan"]
+	if str(plan["id"])!=plan_id:return _bad("Гильдейское окно изменилось.")
+	var id:String=str(actor["id"]);var reserved:Array=plan.get("reserved_ids",[])
+	if attend:
+		if id==str(plan.get("manager_id","")) or int(actor.get("level",1))<int(plan["min_level"]):return _bad("Условия участия пока не выполнены.")
+		if id in reserved:return _ok({"message":"Участие уже записано."})
+		if reserved.size()>=maxi(1,int(plan["max_members"])-1):return _bad("Все места предварительной записи заняты.")
+		reserved.append(id)
+	else:reserved.erase(id)
+	plan["reserved_ids"]=reserved
+	return _ok({"message":"Запись на добровольное участие автобоем." if attend else "Запись снята без штрафа."})
+
+static func reserved_energy(game,actor:Dictionary)->int:
+	var guild:Dictionary=guild_of(game,actor)
+	var now:float=float(game.time_min)
+	if guild.is_empty() or not _plan_valid(guild,now):return 0
+	var plan:Dictionary=guild["activity_plan"]
+	if float(plan["at"])-now>15.0:return 0
+	var id:String=str(actor["id"])
+	return int(plan["energy"]) if id in plan.get("reserved_ids",[]) or (id!="player" and id in plan.get("expected_ids",[])) else 0
+
+static func _stays_online(team:Array,at:float)->bool:
+	for actor in team:
+		if str(actor["id"])!="player" and float(actor.get("session_end",at+10.0))<at:return false
+	return true
+
+static func _plan_row(game,guild:Dictionary,manager:Dictionary,kind:String,at:float,team:Array,minimum:int,maximum:int,level:int,energy:int,raid_id:int=-1,enemy_id:String="")->Dictionary:
+	return {"id":"%s:plan:%08x"%[guild["id"],game.rng.randi()],"kind":kind,"at":at,"expires":at+24.0,"manager_id":str(manager["id"]),"min_members":minimum,"max_members":maximum,"min_level":level,"energy":energy,"raid_id":raid_id,"enemy_id":enemy_id,"expected_ids":_ids(team),"reserved_ids":[]}
+
+static func _schedule_plan(game,guild:Dictionary,manager:Dictionary)->bool:
+	var now:float=float(game.time_min)
+	if _plan_valid(guild,now) or float(guild.get("next_plan_at",0.0))>now or guild["members"].size()<3:return false
+	if not str(guild.get("pending_war","" )).is_empty() or not str(guild.get("pending_raid","" )).is_empty():return false
+	var candidates:Array=[]
+	var raid_at:float=maxf(now+5.0,float(guild.get("next_raid_at",now)))
+	if raid_at<=now+16.0:
+		for id in range(RAIDS.size()-1,-1,-1):
+			var cfg:Dictionary=RAIDS[id]
+			if int(guild["level"])<int(cfg["min_guild_level"]):continue
+			var team:Array=_team(game,guild,manager,[],int(cfg["min_members"]),int(cfg["max_members"]),int(cfg["min_level"]),int(cfg["energy"]),false)
+			if team.is_empty() or not _stays_online(team,raid_at):continue
+			var power:float=0.0
+			for member in team:power+=Combat.power(member)
+			if power<float(Combat.power(Combat.raid_boss(cfg)))*0.92:continue
+			candidates.append({"row":_plan_row(game,guild,manager,"raid",raid_at,team,int(cfg["min_members"]),int(cfg["max_members"]),int(cfg["min_level"]),int(cfg["energy"]),id),"score":1.0+game.rng.randf_range(0.0,0.7)});break
+	for kind in ["mass_war","war"]:
+		var mass:bool=kind=="mass_war"
+		if mass and (int(guild["level"])<9 or guild["members"].size()<30):continue
+		var minimum:int=30 if mass else 3;var maximum:int=30 if mass else 5
+		var level:int=20 if mass else 1;var energy:int=25 if mass else 15
+		var key:String="next_mass_war_at" if mass else "next_war_at"
+		var at:float=maxf(now+5.0,float(guild.get(key,now)))
+		if at>now+16.0:continue
+		var left:Array=_team(game,guild,manager,[],minimum,maximum,level,energy,false)
+		if left.is_empty() or not _stays_online(left,at):continue
+		var chosen:Dictionary={};var best:float=INF;var right_count:int=0
+		for rival in game.guilds:
+			if rival["id"]==guild["id"] or (mass and int(rival["level"])<9) or float(rival.get(key,now))>at:continue
+			if _plan_valid(rival,now) and absf(float(rival["activity_plan"]["at"])-at)<25.0:continue
+			if not str(rival.get("pending_war","" )).is_empty() or not str(rival.get("pending_raid","" )).is_empty():continue
+			var right:Array=_team(game,rival,{},[],minimum,maximum,level,energy,false)
+			if right.is_empty() or not _stays_online(right,at):continue
+			var rating_key:String="mass_rating" if mass else "rating"
+			var score:float=absf(float(guild.get(rating_key,1000))-float(rival.get(rating_key,1000)))/200.0+game.rng.randf_range(0.0,0.7)
+			if score<best:best=score;chosen=rival;right_count=right.size()
+		if chosen.is_empty():continue
+		var cap:int=mini(maximum,right_count)
+		if left.size()>cap:left.resize(cap)
+		candidates.append({"row":_plan_row(game,guild,manager,kind,at,left,minimum,cap,level,energy,-1,str(chosen["id"])),"score":(1.35 if mass else 0.9)+game.rng.randf_range(0.0,0.9)})
+	if candidates.is_empty():return false
+	candidates.sort_custom(func(a,b):return float(a["score"])>float(b["score"]))
+	var plan:Dictionary=candidates[0]["row"]
+	guild["activity_plan"]=plan
+	guild["next_action"]=minf(float(guild.get("next_action",plan["at"])),float(plan["at"]))
+	_log(game,guild,"Календарь","%s: назначено окно через %d мин. Участие добровольное."%[_plan_title(plan),ceili(float(plan["at"])-now)])
+	return true
+
+static func _plan_team(game,guild:Dictionary,manager:Dictionary,plan:Dictionary,maximum:int)->Array:
+	var min_level:int=int(plan["min_level"]);var energy:int=int(plan["energy"])
+	if not _available(game,manager,min_level,energy,false):return []
+	var chosen:Array=[manager];var chosen_ids:Array=[str(manager["id"])]
+	# Explicit opt-ins fill limited seats; identical rules apply to any member.
+	# Missing/offline reservations never charge energy or penalize career.
+	for id in plan.get("reserved_ids",[]):
+		if chosen.size()>=maximum:break
+		var a:Dictionary=_actor(game,str(id))
+		if str(id) in chosen_ids or a.is_empty() or guild_of(game,a)!=guild or not _available(game,a,min_level,energy,true):continue
+		chosen.append(a);chosen_ids.append(str(id))
+	var automatic:Array=_team(game,guild,manager,[],1,maximum,min_level,energy,false)
+	for a in automatic:
+		if chosen.size()>=maximum:break
+		if str(a["id"]) in chosen_ids:continue
+		chosen.append(a);chosen_ids.append(str(a["id"]))
+	return chosen if chosen.size()>=int(plan["min_members"]) else []
+
+static func _execute_plan(game,guild:Dictionary,manager:Dictionary)->bool:
+	var now:float=float(game.time_min)
+	var plan:Dictionary=guild.get("activity_plan",{})
+	if plan.is_empty():return false
+	if not _plan_valid(guild,now):guild["activity_plan"]={};return false
+	if now<float(plan["at"]):
+		guild["next_action"]=minf(float(guild.get("next_action",plan["at"])),float(plan["at"]))
+		return true
+	var kind:String=str(plan["kind"])
+	var maximum:int=int(plan["max_members"])
+	if kind!="raid":
+		var rival:Dictionary=get_guild(game,str(plan.get("enemy_id","")))
+		if rival.is_empty():guild["activity_plan"]={};return false
+		var defenders:Array=_team(game,rival,{},[],int(plan["min_members"]),maximum,int(plan["min_level"]),int(plan["energy"]),false)
+		if defenders.is_empty():return true
+		maximum=defenders.size()
+	var chosen:Array=_plan_team(game,guild,manager,plan,maximum)
+	if chosen.is_empty():return true
+	var ids:Array=_ids(chosen);var human:bool="player" in ids
+	var result:Dictionary={}
+	match kind:
+		"raid":result=raid(game,manager,int(plan["raid_id"]),ids,human)
+		"war":result=war(game,manager,str(plan["enemy_id"]),ids,human)
+		"mass_war":result=mass_war(game,manager,str(plan["enemy_id"]),ids,human)
+	if bool(result.get("ok",false)):
+		manager["activity"]=_plan_title(plan);guild["activity_plan"]={};guild["next_plan_at"]=now+30.0
+	return true
 
 static func tick(game, minutes: float) -> void:
 	if minutes<=0.0:return
@@ -1124,7 +1481,7 @@ static func tick(game, minutes: float) -> void:
 		for key in ["applications","invitations"]:
 			var requests: Array=guild[key]
 			for i in range(requests.size()-1,-1,-1):
-				if float(game.time_min)-float(requests[i].get("time",0.0))>1440.0:
+				if float(game.time_min)>float(requests[i].get("expires",float(requests[i].get("time",0.0))+1440.0)):
 					requests.remove_at(i)
 		var manager: Dictionary=_npc_manager(game,guild)
 		if manager.is_empty():continue
@@ -1135,50 +1492,8 @@ static func tick(game, minutes: float) -> void:
 			_auto_develop(game,guild,chief)
 		if not guild["applications"].is_empty() and _room(guild):
 			var profile: Dictionary=manager.get("profile",{})
-			var accept: bool=_admit(game,guild,manager,str(guild["applications"][0]["actor_id"]))
-			decide_application(game,manager,str(guild["applications"][0]["actor_id"]),accept)
-		if float(game.time_min)>=float(guild["next_raid_at"]) and guild["members"].size()>=3:
-			for id in range(RAIDS.size()-1,-1,-1):
-				var cfg: Dictionary=RAIDS[id]
-				if int(guild["level"])<int(cfg["min_guild_level"]) or int(manager.get("level",1))<int(cfg["min_level"]):continue
-				var team: Array=_team(game,guild,manager,[],int(cfg["min_members"]),int(cfg["max_members"]),int(cfg["min_level"]),int(cfg["energy"]),false)
-				if team.is_empty():continue
-				# Decisions use actual estimates, then accept the honest result.
-				var total_power: float=0.0
-				for a in team:total_power+=Combat.power(a)
-				if total_power < float(Combat.power(Combat.raid_boss(cfg)))*0.92:continue
-				if game.rng.randf()<0.55:
-					var attempt: Dictionary=raid(game,manager,id,_ids(team))
-					if bool(attempt.get("ok",false)):
-						manager["activity"]="Рейд гильдии"
-						break
-		if int(guild["level"])>=9 and guild["members"].size()>=30 and float(game.time_min)>=float(guild.get("next_mass_war_at",0.0)) and game.rng.randf()<0.18:
-			var own:Dictionary=mass_ready(game,str(guild["id"]),false)
-			if bool(own["ready"]):
-				var candidates:Array=[]
-				for rival in game.guilds:
-					if rival["id"]==guild["id"] or int(rival["level"])<9 or rival["members"].size()<30:continue
-					var readiness:Dictionary=mass_ready(game,str(rival["id"]),false)
-					if readiness["ready"]:
-						var score:float=absf(float(guild.get("mass_rating",1000))-float(rival.get("mass_rating",1000)))/200.0+game.rng.randf_range(0.0,1.0)
-						candidates.append({"guild":rival,"score":score})
-				candidates.sort_custom(func(x,y):return float(x["score"])<float(y["score"]))
-				if not candidates.is_empty():
-					var battle:Dictionary=mass_war(game,manager,str(candidates[0]["guild"]["id"]))
-					if bool(battle.get("ok",false)):manager["activity"]="Массовая война 30×30"
-		if float(game.time_min)>=float(guild["next_war_at"]) and guild["members"].size()>=3 and game.rng.randf()<0.32:
-			var targets: Array=[]
-			for enemy in game.guilds:
-				if enemy["id"]==guild["id"] or enemy["members"].size()<3 or float(game.time_min)<float(enemy["next_war_at"]):continue
-				var right: Array=_team(game,enemy,{},[],3,5,1,15,false)
-				if right.is_empty():continue
-				var left: Array=_team(game,guild,manager,[],3,right.size(),1,15,false)
-				if left.is_empty():continue
-				var score: float=absf(float(guild["rating"])-float(enemy["rating"]))/200.0+game.rng.randf_range(0.0,1.0)
-				targets.append({"guild":enemy,"team":left,"score":score})
-			targets.sort_custom(func(x,y):return float(x["score"])<float(y["score"]))
-			if not targets.is_empty():
-				var chosen: Dictionary=targets[0]
-				var battle: Dictionary=war(game,manager,str(chosen["guild"]["id"]),_ids(chosen["team"]))
-				if bool(battle.get("ok",false)):
-					manager["activity"]="Война гильдий"
+			var applicant:String=_best_application(game,guild,manager)
+			var accept:bool=_admit(game,guild,manager,applicant)
+			decide_application(game,manager,applicant,accept)
+		_recruit(game,guild,manager)
+		if not _execute_plan(game,guild,manager):_schedule_plan(game,guild,manager)

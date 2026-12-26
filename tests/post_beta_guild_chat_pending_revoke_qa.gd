@@ -65,7 +65,7 @@ func _run()->void:
 	if not check(game.save_game(),"real retry commits exact settled leave to original isolated path"):quit(1);return
 	ui._refresh_live();await frames(3)
 	check(not game.activity_status().get("pending_save",false) and FileAccess.get_sha256(good)!=saved_before and leave_presentations.size()==1 and leave_presentations[0]["id"]==leave_id and leave_presentations[0]["durable"] and leave_presentations[0]["ok"] and game.activity_data["receipts"].size()==receipts_before+1,"successful retry confirms exactly one same leave receipt, no duplicate")
-	check(not contains_text(ui.center,typed_text) and game.dialogue_messages().is_empty(),"actual confirmed leave cannot restore old selected typed text")
+	check(not contains_text(ui.center,typed_text) and game.dialogue_messages().is_empty() and not contains_text(ui.center,"Личные сообщения обновятся после сохранения.") and ui.chat_ui.history_page==0,"confirmed retry restores safe current empty history rather than stale pending placeholder")
 	if not _settle(game.guild_apply(gid)):quit(1);return
 	check(float(game.player["guild_joined_at"])>initial_tenure and game.dialogue_messages().is_empty(),"actual same-guild rejoin after successful retry cannot read older receipt")
 	if not await press(ui.nav_buttons.get("city"),"navigate to compact after retry"):quit(1);return

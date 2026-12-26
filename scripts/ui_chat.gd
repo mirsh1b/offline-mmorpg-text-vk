@@ -182,6 +182,7 @@ func redact_private_pending()->void:
 	for prior in last_private_entries:
 		if not prior in entries:revoke=true;break
 	if not revoke:return
+	history_page=0 # Invalidated older page must not keep the pending placeholder after a durable retry.
 	last_private_entries.clear();context_refs.clear();last_history_key="";last_reply_key=""
 	if is_instance_valid(rich):rich.text=""
 	if is_instance_valid(compact_context):compact_context.text="Личные сообщения обновятся после сохранения."

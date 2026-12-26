@@ -116,6 +116,7 @@ func _show_row(parent:Control,row:Dictionary,day:Dictionary,now:float,unknown:bo
 		var revision:int=int(row.get("revision",-1));var epoch:int=int(row.get("membership_epoch",-1))
 		var btn=ui._button(controls,str(action["label"]),func():_submit(id,expected,revision,epoch),145,34,TEAL)
 		btn.set_meta("weekly_action",action.duplicate(true))
+		btn.set_meta("weekly_action_row",id);btn.set_meta("weekly_action_revision",revision);btn.set_meta("weekly_action_epoch",epoch)
 		btn.tooltip_text="Только точное существующее игровое окно. Результат после фактического завершения и сохранения операции."
 	if not str(row["kind"]) in ["work","clock","save"]:
 		var detail=ui._button(controls,"Открыть",func():_open(row),122,31,MUTED)

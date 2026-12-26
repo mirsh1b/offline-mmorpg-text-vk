@@ -191,7 +191,7 @@ func _chip(parent:Control,value:String,width:int,accent:Color)->void:
 	var border=accent.darkened(.60)
 	var box=ui._flat_box(tint,border,4,0);box.set_corner_radius_all(4)
 	panel.add_theme_stylebox_override("panel",box);parent.add_child(panel)
-	var label=ui._text(panel,value,16,ui._legible_accent(accent,tint));label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;label.vertical_alignment=VERTICAL_ALIGNMENT_CENTER;label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	var label=ui._text(panel,value,16,ui._legible_accent(accent,tint));label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;label.vertical_alignment=VERTICAL_ALIGNMENT_CENTER;label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;label.tooltip_text=value
 
 func _space(parent:Control,width:int)->void:
 	ui._spacer(parent,width,0)

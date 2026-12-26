@@ -99,7 +99,7 @@ func _rank_chip(parent:Control,value:String,width:int,accent:Color)->void:
 	var plate=PanelContainer.new();plate.custom_minimum_size=Vector2(width,25);plate.size_flags_vertical=Control.SIZE_SHRINK_CENTER
 	plate.add_theme_stylebox_override("panel",ui._flat_box(Color("18222b").lerp(accent,.08),accent.darkened(.55),3,0))
 	parent.add_child(plate)
-	var label=ui._text(plate,value,16,ui._legible_accent(accent,Color("18222b").lerp(accent,.08)));label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;label.vertical_alignment=VERTICAL_ALIGNMENT_CENTER;label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	var label=ui._text(plate,value,16,ui._legible_accent(accent,Color("18222b").lerp(accent,.08)));label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;label.vertical_alignment=VERTICAL_ALIGNMENT_CENTER;label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;label.tooltip_text=value
 
 func _rank_cell(parent:Control,value:String,width:int,sz:int,color:Color,centered:bool=false,expand:bool=false)->Label:
 	var label=ui._text(parent,value,sz,color);label.custom_minimum_size.x=width

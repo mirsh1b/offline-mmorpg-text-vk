@@ -1,0 +1,883 @@
+Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org
+WARNING: Could not set V-Sync mode, as changing V-Sync mode is not supported by the graphics driver.
+     at: set_use_vsync (platform/linuxbsd/x11/gl_manager_x11.cpp:372)
+OpenGL API 4.5 (Core Profile) Mesa 25.0.7-2+deb13u1 - Compatibility - Using Device: Mesa - llvmpipe (LLVM 19.1.7, 256 bits)
+
+CHECK PASS  actual isolated 1000 NPC world | 
+CHECK PASS  actual guild action settlement | 
+CHECK PASS  actual guild action settlement | 
+CHECK PASS  actual guild action settlement | 
+CHECK PASS  actual guild members | 
+GEOMETRY requested=(1280, 720) actual=(1280, 720) logical=(1920.0, 1080.0) renderer=X11
+CHECK PASS 1280x720 exact requested window | (1280, 720)
+CHECK PASS 1280x720 actionable actual guild navigation | 
+CHECK PASS 1280x720 live exact same context/action before input actual guild navigation | 
+CHECK PASS 1280x720 actual button fully within logical viewport actual guild navigation | [P: (1321.0, 84.0), S: (113.0, 30.0)]
+CHECK PASS 1280x720 actual pointer physical within native window actual guild navigation | (918.3333, 66.0)
+POINTER BEFORE DOWN 1280x720 actual guild navigation logical=(1377.5, 99.0) physical=(918.3333, 66.0) transform=[X: (0.666667, 0.0), Y: (0.0, 0.666667), O: (0.0, 0.0)] mouse=(1920.0, 1080.0) initial#131600484213 target=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@71#131600484213 [P: (1321.0, 84.0), S: (113.0, 30.0)] hovered=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@71#131600484213 [P: (1321.0, 84.0), S: (113.0, 30.0)] refresh=8244->8244
+CHECK PASS 1280x720 actual pointer hover exact target before down actual guild navigation | /root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@71#131600484213 [P: (1321.0, 84.0), S: (113.0, 30.0)]
+POINTER EVENT 1280x720 actual guild navigation down=true target#131600484213 current=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@71#131600484213 [P: (1321.0, 84.0), S: (113.0, 30.0)] hovered=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@71#131600484213 [P: (1321.0, 84.0), S: (113.0, 30.0)] receipt=[0, 1, 0] refresh=8244
+POINTER EVENT 1280x720 actual guild navigation down=false target#131600484213 current=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@71#131600484213 [P: (1321.0, 84.0), S: (113.0, 30.0)] hovered=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@71#131600484213 [P: (1321.0, 84.0), S: (113.0, 30.0)] receipt=[1, 1, 1] refresh=11366
+CHECK PASS 1280x720 one real pointer dispatch actual guild navigation | [[1, 1, 1], (1377.5, 99.0)]
+CHECK PASS 1280x720 actual guild member role card visible | 
+CHECK PASS 1280x720 real compact commander card | 
+CHECK PASS 1280x720 role action UI disabled on actual reported clock error | 
+CHECK PASS 1280x720 native renderer required | 
+CHECK PASS 1280x720 actual game frame 01_role_empty | 
+CHECK PASS 1280x720 actual PNG dimensions | (1280, 720)
+CHECK PASS 1280x720 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-e0a915a/captures/1280x720_01_role_empty.png
+CHECK PASS 1280x720 actionable open real candidates | 
+CHECK PASS 1280x720 live exact same context/action before input open real candidates | 
+CHECK PASS 1280x720 actual button fully within logical viewport open real candidates | [P: (1749.0, 349.0), S: (140.0, 31.0)]
+CHECK PASS 1280x720 actual pointer physical within native window open real candidates | (1212.667, 243.0)
+POINTER BEFORE DOWN 1280x720 open real candidates logical=(1819.0, 364.5) physical=(1212.667, 243.0) transform=[X: (0.666667, 0.0), Y: (0.0, 0.666667), O: (0.0, 0.0)] mouse=(1920.0, 1080.0) initial#206745636133 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@900/@VBoxContainer@901/@HBoxContainer@906/@VBoxContainer@909/@Button@910#206745636133 [P: (1749.0, 349.0), S: (140.0, 31.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@900/@VBoxContainer@901/@HBoxContainer@906/@VBoxContainer@909/@Button@910#206745636133 [P: (1749.0, 349.0), S: (140.0, 31.0)] refresh=12162->12162
+CHECK PASS 1280x720 actual pointer hover exact target before down open real candidates | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@900/@VBoxContainer@901/@HBoxContainer@906/@VBoxContainer@909/@Button@910#206745636133 [P: (1749.0, 349.0), S: (140.0, 31.0)]
+POINTER EVENT 1280x720 open real candidates down=true target#206745636133 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@900/@VBoxContainer@901/@HBoxContainer@906/@VBoxContainer@909/@Button@910#206745636133 [P: (1749.0, 349.0), S: (140.0, 31.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@900/@VBoxContainer@901/@HBoxContainer@906/@VBoxContainer@909/@Button@910#206745636133 [P: (1749.0, 349.0), S: (140.0, 31.0)] receipt=[0, 1, 0] refresh=12162
+POINTER EVENT 1280x720 open real candidates down=false target#206745636133 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@900/@VBoxContainer@901/@HBoxContainer@906/@VBoxContainer@909/@Button@910#206745636133 [P: (1749.0, 349.0), S: (140.0, 31.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@900/@VBoxContainer@901/@HBoxContainer@906/@VBoxContainer@909/@Button@910#206745636133 [P: (1749.0, 349.0), S: (140.0, 31.0)] receipt=[1, 1, 1] refresh=12162
+CHECK PASS 1280x720 one real pointer dispatch open real candidates | [[1, 1, 1], (1819.0, 364.5)]
+CHECK PASS 1280x720 real bounded candidate overlay | 
+CHECK PASS 1280x720 candidate modal fully visible in root viewport | 
+CHECK PASS 1280x720 actual Tab focus confined to real modal | 0
+CHECK PASS 1280x720 actual Tab focus confined to real modal | 1
+CHECK PASS 1280x720 actual Tab focus confined to real modal | 2
+CHECK PASS 1280x720 actual Tab focus confined to real modal | 3
+CHECK PASS 1280x720 actual Tab focus confined to real modal | 4
+CHECK PASS 1280x720 actual Tab focus confined to real modal | 5
+CHECK PASS 1280x720 actual Tab focus confined to real modal | 6
+CHECK PASS 1280x720 actual Tab focus confined to real modal | 7
+CHECK PASS 1280x720 actual Escape dismisses focused modal | 
+CHECK PASS 1280x720 keyboard cancellation doesn't mutate role | 
+CHECK PASS 1280x720 actual Escape restores focus to live same-context Candidates | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@900/@VBoxContainer@901/@HBoxContainer@906/@VBoxContainer@909/@Button@910#206745636133 [P: (1749.0, 349.0), S: (140.0, 31.0)]
+CHECK PASS 1280x720 actionable reopen actual candidates after Escape | 
+CHECK PASS 1280x720 live exact same context/action before input reopen actual candidates after Escape | 
+CHECK PASS 1280x720 actual button fully within logical viewport reopen actual candidates after Escape | [P: (1749.0, 349.0), S: (140.0, 31.0)]
+CHECK PASS 1280x720 actual pointer physical within native window reopen actual candidates after Escape | (1212.667, 243.0)
+POINTER BEFORE DOWN 1280x720 reopen actual candidates after Escape logical=(1819.0, 364.5) physical=(1212.667, 243.0) transform=[X: (0.666667, 0.0), Y: (0.0, 0.666667), O: (0.0, 0.0)] mouse=(1920.0, 1080.0) initial#206745636133 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@900/@VBoxContainer@901/@HBoxContainer@906/@VBoxContainer@909/@Button@910#206745636133 [P: (1749.0, 349.0), S: (140.0, 31.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@900/@VBoxContainer@901/@HBoxContainer@906/@VBoxContainer@909/@Button@910#206745636133 [P: (1749.0, 349.0), S: (140.0, 31.0)] refresh=12162->12162
+CHECK PASS 1280x720 actual pointer hover exact target before down reopen actual candidates after Escape | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@900/@VBoxContainer@901/@HBoxContainer@906/@VBoxContainer@909/@Button@910#206745636133 [P: (1749.0, 349.0), S: (140.0, 31.0)]
+POINTER EVENT 1280x720 reopen actual candidates after Escape down=true target#206745636133 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@900/@VBoxContainer@901/@HBoxContainer@906/@VBoxContainer@909/@Button@910#206745636133 [P: (1749.0, 349.0), S: (140.0, 31.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@900/@VBoxContainer@901/@HBoxContainer@906/@VBoxContainer@909/@Button@910#206745636133 [P: (1749.0, 349.0), S: (140.0, 31.0)] receipt=[0, 1, 0] refresh=12162
+POINTER EVENT 1280x720 reopen actual candidates after Escape down=false target#206745636133 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@900/@VBoxContainer@901/@HBoxContainer@906/@VBoxContainer@909/@Button@910#206745636133 [P: (1749.0, 349.0), S: (140.0, 31.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@900/@VBoxContainer@901/@HBoxContainer@906/@VBoxContainer@909/@Button@910#206745636133 [P: (1749.0, 349.0), S: (140.0, 31.0)] receipt=[1, 1, 1] refresh=12162
+CHECK PASS 1280x720 one real pointer dispatch reopen actual candidates after Escape | [[1, 1, 1], (1819.0, 364.5)]
+CHECK PASS 1280x720 real modal reopened | 
+CHECK PASS 1280x720 actionable select exact real candidate | 
+CHECK PASS 1280x720 live exact same context/action before input select exact real candidate | 
+CHECK PASS 1280x720 actual button fully within logical viewport select exact real candidate | [P: (620.0, 495.0), S: (680.0, 35.0)]
+CHECK PASS 1280x720 actual pointer physical within native window select exact real candidate | (640.0, 341.6667)
+POINTER BEFORE DOWN 1280x720 select exact real candidate logical=(960.0, 512.5) physical=(640.0, 341.6667) transform=[X: (0.666667, 0.0), Y: (0.0, 0.666667), O: (0.0, 0.0)] mouse=(1920.0, 1080.0) initial#220603616137 target=/root/Rubezh/@ColorRect@1062/@CenterContainer@1063/@PanelContainer@1064/@VBoxContainer@1065/@ScrollContainer@1072/@VBoxContainer@1073/@ScrollContainer@1084/@VBoxContainer@1085/@Button@1086#220603616137 [P: (620.0, 495.0), S: (680.0, 35.0)] hovered=/root/Rubezh/@ColorRect@1062/@CenterContainer@1063/@PanelContainer@1064/@VBoxContainer@1065/@ScrollContainer@1072/@VBoxContainer@1073/@ScrollContainer@1084/@VBoxContainer@1085/@Button@1086#220603616137 [P: (620.0, 495.0), S: (680.0, 35.0)] refresh=12162->12162
+CHECK PASS 1280x720 actual pointer hover exact target before down select exact real candidate | /root/Rubezh/@ColorRect@1062/@CenterContainer@1063/@PanelContainer@1064/@VBoxContainer@1065/@ScrollContainer@1072/@VBoxContainer@1073/@ScrollContainer@1084/@VBoxContainer@1085/@Button@1086#220603616137 [P: (620.0, 495.0), S: (680.0, 35.0)]
+POINTER EVENT 1280x720 select exact real candidate down=true target#220603616137 current=/root/Rubezh/@ColorRect@1062/@CenterContainer@1063/@PanelContainer@1064/@VBoxContainer@1065/@ScrollContainer@1072/@VBoxContainer@1073/@ScrollContainer@1084/@VBoxContainer@1085/@Button@1086#220603616137 [P: (620.0, 495.0), S: (680.0, 35.0)] hovered=/root/Rubezh/@ColorRect@1062/@CenterContainer@1063/@PanelContainer@1064/@VBoxContainer@1065/@ScrollContainer@1072/@VBoxContainer@1073/@ScrollContainer@1084/@VBoxContainer@1085/@Button@1086#220603616137 [P: (620.0, 495.0), S: (680.0, 35.0)] receipt=[0, 1, 0] refresh=12162
+POINTER EVENT 1280x720 select exact real candidate down=false target#220603616137 current=/root/Rubezh/@ColorRect@1062/@CenterContainer@1063/@PanelContainer@1064/@VBoxContainer@1065/@ScrollContainer@1072/@VBoxContainer@1073/@ScrollContainer@1084/@VBoxContainer@1085/@Button@1086#220603616137 [P: (620.0, 523.0), S: (680.0, 35.0)] hovered=/root/Rubezh/@ColorRect@1062/@CenterContainer@1063/@PanelContainer@1064/@VBoxContainer@1065/@ScrollContainer@1072/@VBoxContainer@1073/@ScrollContainer@1084/@VBoxContainer@1085/@Button@1086#220603616137 [P: (620.0, 523.0), S: (680.0, 35.0)] receipt=[1, 1, 1] refresh=12162
+CHECK PASS 1280x720 one real pointer dispatch select exact real candidate | [[1, 1, 1], (960.0, 512.5)]
+CHECK PASS 1280x720 native renderer required | 
+CHECK PASS 1280x720 actual game frame 02_candidates | 
+CHECK PASS 1280x720 actual PNG dimensions | (1280, 720)
+CHECK PASS 1280x720 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-e0a915a/captures/1280x720_02_candidates.png
+CHECK PASS 1280x720 actionable actual offer confirm | 
+CHECK PASS 1280x720 live exact same context/action before input actual offer confirm | 
+CHECK PASS 1280x720 actual button fully within logical viewport actual offer confirm | [P: (1044.0, 729.0), S: (256.0, 38.0)]
+CHECK PASS 1280x720 actual pointer physical within native window actual offer confirm | (781.3333, 498.6667)
+POINTER BEFORE DOWN 1280x720 actual offer confirm logical=(1172.0, 748.0) physical=(781.3333, 498.6667) transform=[X: (0.666667, 0.0), Y: (0.0, 0.666667), O: (0.0, 0.0)] mouse=(1920.0, 1080.0) initial#220117077446 target=/root/Rubezh/@ColorRect@1062/@CenterContainer@1063/@PanelContainer@1064/@VBoxContainer@1065/@HBoxContainer@1075/@Button@1078#220117077446 [P: (1044.0, 729.0), S: (256.0, 38.0)] hovered=/root/Rubezh/@ColorRect@1062/@CenterContainer@1063/@PanelContainer@1064/@VBoxContainer@1065/@HBoxContainer@1075/@Button@1078#220117077446 [P: (1044.0, 729.0), S: (256.0, 38.0)] refresh=12162->12162
+CHECK PASS 1280x720 actual pointer hover exact target before down actual offer confirm | /root/Rubezh/@ColorRect@1062/@CenterContainer@1063/@PanelContainer@1064/@VBoxContainer@1065/@HBoxContainer@1075/@Button@1078#220117077446 [P: (1044.0, 729.0), S: (256.0, 38.0)]
+POINTER EVENT 1280x720 actual offer confirm down=true target#220117077446 current=/root/Rubezh/@ColorRect@1062/@CenterContainer@1063/@PanelContainer@1064/@VBoxContainer@1065/@HBoxContainer@1075/@Button@1078#220117077446 [P: (1044.0, 729.0), S: (256.0, 38.0)] hovered=/root/Rubezh/@ColorRect@1062/@CenterContainer@1063/@PanelContainer@1064/@VBoxContainer@1065/@HBoxContainer@1075/@Button@1078#220117077446 [P: (1044.0, 729.0), S: (256.0, 38.0)] receipt=[0, 1, 0] refresh=12162
+POINTER EVENT 1280x720 actual offer confirm down=false target#220117077446 current=freed hovered=freed receipt=[1, 1, 1] refresh=16663
+CHECK PASS 1280x720 one real pointer dispatch actual offer confirm | [[1, 1, 1], (1172.0, 748.0)]
+CHECK PASS 1280x720 pointer offer only; not accepted yet | 
+CHECK PASS 1280x720 actual isolated durable save/reload | 
+CHECK PASS 1280x720 pointer offer durable | 
+CHECK PASS 1280x720 NPC's own actual decision accepts offer | 
+CHECK PASS 1280x720 actual guild member role card visible | 
+CHECK PASS 1280x720 native renderer required | 
+CHECK PASS 1280x720 actual game frame 03_appointed | 
+CHECK PASS 1280x720 actual PNG dimensions | (1280, 720)
+CHECK PASS 1280x720 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-e0a915a/captures/1280x720_03_appointed.png
+CHECK PASS 1280x720 actionable actual current commander portfolio | 
+CHECK PASS 1280x720 live exact same context/action before input actual current commander portfolio | 
+CHECK PASS 1280x720 actual button fully within logical viewport actual current commander portfolio | [P: (1749.0, 422.0), S: (140.0, 34.0)]
+CHECK PASS 1280x720 actual pointer physical within native window actual current commander portfolio | (1212.667, 292.6667)
+POINTER BEFORE DOWN 1280x720 actual current commander portfolio logical=(1819.0, 439.0) physical=(1212.667, 292.6667) transform=[X: (0.666667, 0.0), Y: (0.0, 0.666667), O: (0.0, 0.0)] mouse=(1920.0, 1080.0) initial#250920045599 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@1467/@VBoxContainer@1468/@HBoxContainer@1473/@VBoxContainer@1482/@Button@1485#250920045599 [P: (1749.0, 422.0), S: (140.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@1467/@VBoxContainer@1468/@HBoxContainer@1473/@VBoxContainer@1482/@Button@1485#250920045599 [P: (1749.0, 422.0), S: (140.0, 34.0)] refresh=18090->18090
+CHECK PASS 1280x720 actual pointer hover exact target before down actual current commander portfolio | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@1467/@VBoxContainer@1468/@HBoxContainer@1473/@VBoxContainer@1482/@Button@1485#250920045599 [P: (1749.0, 422.0), S: (140.0, 34.0)]
+POINTER EVENT 1280x720 actual current commander portfolio down=true target#250920045599 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@1467/@VBoxContainer@1468/@HBoxContainer@1473/@VBoxContainer@1482/@Button@1485#250920045599 [P: (1749.0, 422.0), S: (140.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@1467/@VBoxContainer@1468/@HBoxContainer@1473/@VBoxContainer@1482/@Button@1485#250920045599 [P: (1749.0, 422.0), S: (140.0, 34.0)] receipt=[0, 1, 0] refresh=18090
+POINTER EVENT 1280x720 actual current commander portfolio down=false target#250920045599 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@1467/@VBoxContainer@1468/@HBoxContainer@1473/@VBoxContainer@1482/@Button@1485#250920045599 [P: (1749.0, 422.0), S: (140.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@1467/@VBoxContainer@1468/@HBoxContainer@1473/@VBoxContainer@1482/@Button@1485#250920045599 [P: (1749.0, 422.0), S: (140.0, 34.0)] receipt=[1, 1, 1] refresh=18090
+CHECK PASS 1280x720 one real pointer dispatch actual current commander portfolio | [[1, 1, 1], (1819.0, 439.0)]
+CHECK PASS 1280x720 real progress portfolio overlay | 
+CHECK PASS 1280x720 native renderer required | 
+CHECK PASS 1280x720 actual game frame 04_portfolio | 
+CHECK PASS 1280x720 actual PNG dimensions | (1280, 720)
+CHECK PASS 1280x720 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-e0a915a/captures/1280x720_04_portfolio.png
+CHECK PASS 1280x720 actionable close actual portfolio | 
+CHECK PASS 1280x720 live exact same context/action before input close actual portfolio | 
+CHECK PASS 1280x720 actual button fully within logical viewport close actual portfolio | [P: (1080.0, 744.0), S: (220.0, 38.0)]
+CHECK PASS 1280x720 actual pointer physical within native window close actual portfolio | (793.3333, 508.6667)
+POINTER BEFORE DOWN 1280x720 close actual portfolio logical=(1190.0, 763.0) physical=(793.3333, 508.6667) transform=[X: (0.666667, 0.0), Y: (0.0, 0.666667), O: (0.0, 0.0)] mouse=(1920.0, 1080.0) initial#260734718039 target=/root/Rubezh/@ColorRect@1609/@CenterContainer@1610/@PanelContainer@1611/@VBoxContainer@1612/@HBoxContainer@1622/@Button@1624#260734718039 [P: (1080.0, 744.0), S: (220.0, 38.0)] hovered=/root/Rubezh/@ColorRect@1609/@CenterContainer@1610/@PanelContainer@1611/@VBoxContainer@1612/@HBoxContainer@1622/@Button@1624#260734718039 [P: (1080.0, 744.0), S: (220.0, 38.0)] refresh=18090->18090
+CHECK PASS 1280x720 actual pointer hover exact target before down close actual portfolio | /root/Rubezh/@ColorRect@1609/@CenterContainer@1610/@PanelContainer@1611/@VBoxContainer@1612/@HBoxContainer@1622/@Button@1624#260734718039 [P: (1080.0, 744.0), S: (220.0, 38.0)]
+POINTER EVENT 1280x720 close actual portfolio down=true target#260734718039 current=/root/Rubezh/@ColorRect@1609/@CenterContainer@1610/@PanelContainer@1611/@VBoxContainer@1612/@HBoxContainer@1622/@Button@1624#260734718039 [P: (1080.0, 744.0), S: (220.0, 38.0)] hovered=/root/Rubezh/@ColorRect@1609/@CenterContainer@1610/@PanelContainer@1611/@VBoxContainer@1612/@HBoxContainer@1622/@Button@1624#260734718039 [P: (1080.0, 744.0), S: (220.0, 38.0)] receipt=[0, 1, 0] refresh=18090
+POINTER EVENT 1280x720 close actual portfolio down=false target#260734718039 current=freed hovered=freed receipt=[1, 1, 1] refresh=18090
+CHECK PASS 1280x720 one real pointer dispatch close actual portfolio | [[1, 1, 1], (1190.0, 763.0)]
+CHECK PASS 1280x720 actionable actual raid navigation | 
+CHECK PASS 1280x720 live exact same context/action before input actual raid navigation | 
+CHECK PASS 1280x720 actual button fully within logical viewport actual raid navigation | [P: (727.0, 267.0), S: (230.0, 34.0)]
+CHECK PASS 1280x720 actual pointer physical within native window actual raid navigation | (561.3333, 189.3333)
+POINTER BEFORE DOWN 1280x720 actual raid navigation logical=(842.0, 284.0) physical=(561.3333, 189.3333) transform=[X: (0.666667, 0.0), Y: (0.0, 0.666667), O: (0.0, 0.0)] mouse=(1920.0, 1080.0) initial#248940334533 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@1458/@Button@1462#248940334533 [P: (727.0, 267.0), S: (230.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@1458/@Button@1462#248940334533 [P: (727.0, 267.0), S: (230.0, 34.0)] refresh=18090->18090
+CHECK PASS 1280x720 actual pointer hover exact target before down actual raid navigation | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@1458/@Button@1462#248940334533 [P: (727.0, 267.0), S: (230.0, 34.0)]
+POINTER EVENT 1280x720 actual raid navigation down=true target#248940334533 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@1458/@Button@1462#248940334533 [P: (727.0, 267.0), S: (230.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@1458/@Button@1462#248940334533 [P: (727.0, 267.0), S: (230.0, 34.0)] receipt=[0, 1, 0] refresh=18090
+POINTER EVENT 1280x720 actual raid navigation down=false target#248940334533 current=freed hovered=freed receipt=[1, 1, 1] refresh=19401
+CHECK PASS 1280x720 one real pointer dispatch actual raid navigation | [[1, 1, 1], (842.0, 284.0)]
+CHECK PASS 1280x720 new appointment cannot inherit old explicit delegation | 
+CHECK PASS 1280x720 actionable explicit delegate switch | 
+CHECK PASS 1280x720 live exact same context/action before input explicit delegate switch | 
+CHECK PASS 1280x720 actual button fully within logical viewport explicit delegate switch | [P: (607.0, 771.0), S: (1277.0, 30.0)]
+CHECK PASS 1280x720 actual pointer physical within native window explicit delegate switch | (830.3333, 524.0)
+POINTER BEFORE DOWN 1280x720 explicit delegate switch logical=(1245.5, 786.0) physical=(830.3333, 524.0) transform=[X: (0.666667, 0.0), Y: (0.0, 0.666667), O: (0.0, 0.0)] mouse=(1920.0, 1080.0) initial#291051147343 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@1985/@PanelContainer@2045/@VBoxContainer@2046/@CheckButton@2074#291051147343 [P: (607.0, 771.0), S: (1277.0, 30.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@1985/@PanelContainer@2045/@VBoxContainer@2046/@CheckButton@2074#291051147343 [P: (607.0, 771.0), S: (1277.0, 30.0)] refresh=19965->19965
+CHECK PASS 1280x720 actual pointer hover exact target before down explicit delegate switch | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@1985/@PanelContainer@2045/@VBoxContainer@2046/@CheckButton@2074#291051147343 [P: (607.0, 771.0), S: (1277.0, 30.0)]
+POINTER EVENT 1280x720 explicit delegate switch down=true target#291051147343 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@1985/@PanelContainer@2045/@VBoxContainer@2046/@CheckButton@2074#291051147343 [P: (607.0, 771.0), S: (1277.0, 30.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@1985/@PanelContainer@2045/@VBoxContainer@2046/@CheckButton@2074#291051147343 [P: (607.0, 771.0), S: (1277.0, 30.0)] receipt=[0, 1, 0] refresh=19965
+POINTER EVENT 1280x720 explicit delegate switch down=false target#291051147343 current=freed hovered=freed receipt=[1, 1, 1] refresh=20382
+CHECK PASS 1280x720 one real pointer dispatch explicit delegate switch | [[1, 1, 1], (1245.5, 786.0)]
+CHECK PASS 1280x720 actionable request exact real plan | 
+CHECK PASS 1280x720 live exact same context/action before input request exact real plan | 
+CHECK PASS 1280x720 actual button fully within logical viewport request exact real plan | [P: (607.0, 807.0), S: (1277.0, 40.0)]
+CHECK PASS 1280x720 actual pointer physical within native window request exact real plan | (830.3333, 551.3333)
+POINTER BEFORE DOWN 1280x720 request exact real plan logical=(1245.5, 827.0) physical=(830.3333, 551.3333) transform=[X: (0.666667, 0.0), Y: (0.0, 0.666667), O: (0.0, 0.0)] mouse=(1920.0, 1080.0) initial#299943071444 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@2132/@PanelContainer@2192/@VBoxContainer@2193/@Button@2222#299943071444 [P: (607.0, 807.0), S: (1277.0, 40.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@2132/@PanelContainer@2192/@VBoxContainer@2193/@Button@2222#299943071444 [P: (607.0, 807.0), S: (1277.0, 40.0)] refresh=20382->20382
+CHECK PASS 1280x720 actual pointer hover exact target before down request exact real plan | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@2132/@PanelContainer@2192/@VBoxContainer@2193/@Button@2222#299943071444 [P: (607.0, 807.0), S: (1277.0, 40.0)]
+POINTER EVENT 1280x720 request exact real plan down=true target#299943071444 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@2132/@PanelContainer@2192/@VBoxContainer@2193/@Button@2222#299943071444 [P: (607.0, 807.0), S: (1277.0, 40.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@2132/@PanelContainer@2192/@VBoxContainer@2193/@Button@2222#299943071444 [P: (607.0, 807.0), S: (1277.0, 40.0)] receipt=[0, 1, 0] refresh=20382
+POINTER EVENT 1280x720 request exact real plan down=false target#299943071444 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@2132/@PanelContainer@2192/@VBoxContainer@2193/@Button@2222#299943071444 [P: (607.0, 807.0), S: (1277.0, 40.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@2132/@PanelContainer@2192/@VBoxContainer@2193/@Button@2222#299943071444 [P: (607.0, 807.0), S: (1277.0, 40.0)] receipt=[1, 1, 1] refresh=20382
+CHECK PASS 1280x720 one real pointer dispatch request exact real plan | [[1, 1, 1], (1245.5, 827.0)]
+CHECK PASS 1280x720 actual consent overlay | 
+CHECK PASS 1280x720 consent modal fully visible in root viewport | 
+CHECK PASS 1280x720 commander is actual prepared participant | 
+CHECK PASS 1280x720 real consent roster player | 
+CHECK PASS 1280x720 actual visible consent name player | 
+CHECK PASS 1280x720 actual visible consent status player | 
+CHECK PASS 1280x720 real consent roster npc_000 | 
+CHECK PASS 1280x720 actual visible consent name npc_000 | 
+CHECK PASS 1280x720 actual visible consent status npc_000 | 
+CHECK PASS 1280x720 real consent roster npc_001 | 
+CHECK PASS 1280x720 actual visible consent name npc_001 | 
+CHECK PASS 1280x720 actual visible consent status npc_001 | 
+CHECK PASS 1280x720 native renderer required | 
+CHECK PASS 1280x720 actual game frame 05_consents | 
+CHECK PASS 1280x720 actual PNG dimensions | (1280, 720)
+CHECK PASS 1280x720 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-e0a915a/captures/1280x720_05_consents.png
+CHECK PASS 1280x720 actionable confirm exact consent and book | 
+CHECK PASS 1280x720 live exact same context/action before input confirm exact consent and book | 
+CHECK PASS 1280x720 actual button fully within logical viewport confirm exact consent and book | [P: (1002.0, 754.0), S: (298.0, 38.0)]
+CHECK PASS 1280x720 actual pointer physical within native window confirm exact consent and book | (767.3333, 515.3333)
+POINTER BEFORE DOWN 1280x720 confirm exact consent and book logical=(1151.0, 773.0) physical=(767.3333, 515.3333) transform=[X: (0.666667, 0.0), Y: (0.0, 0.666667), O: (0.0, 0.0)] mouse=(1920.0, 1080.0) initial#301922783420 target=/root/Rubezh/@ColorRect@2223/@CenterContainer@2224/@PanelContainer@2225/@VBoxContainer@2226/@HBoxContainer@2236/@Button@2239#301922783420 [P: (1002.0, 754.0), S: (298.0, 38.0)] hovered=/root/Rubezh/@ColorRect@2223/@CenterContainer@2224/@PanelContainer@2225/@VBoxContainer@2226/@HBoxContainer@2236/@Button@2239#301922783420 [P: (1002.0, 754.0), S: (298.0, 38.0)] refresh=20382->20382
+CHECK PASS 1280x720 actual pointer hover exact target before down confirm exact consent and book | /root/Rubezh/@ColorRect@2223/@CenterContainer@2224/@PanelContainer@2225/@VBoxContainer@2226/@HBoxContainer@2236/@Button@2239#301922783420 [P: (1002.0, 754.0), S: (298.0, 38.0)]
+POINTER EVENT 1280x720 confirm exact consent and book down=true target#301922783420 current=/root/Rubezh/@ColorRect@2223/@CenterContainer@2224/@PanelContainer@2225/@VBoxContainer@2226/@HBoxContainer@2236/@Button@2239#301922783420 [P: (1002.0, 754.0), S: (298.0, 38.0)] hovered=/root/Rubezh/@ColorRect@2223/@CenterContainer@2224/@PanelContainer@2225/@VBoxContainer@2226/@HBoxContainer@2236/@Button@2239#301922783420 [P: (1002.0, 754.0), S: (298.0, 38.0)] receipt=[0, 1, 0] refresh=20382
+POINTER EVENT 1280x720 confirm exact consent and book down=false target#301922783420 current=freed hovered=freed receipt=[1, 1, 1] refresh=20382
+CHECK PASS 1280x720 one real pointer dispatch confirm exact consent and book | [[1, 1, 1], (1151.0, 773.0)]
+CHECK PASS 1280x720 actual canonical GUI-booked command | 
+CHECK PASS 1280x720 visible consent equals exact booked actual consent player | 
+CHECK PASS 1280x720 visible consent equals exact booked actual consent npc_000 | 
+CHECK PASS 1280x720 visible consent equals exact booked actual consent npc_001 | 
+CHECK PASS 1280x720 actual GUI booking compute | 
+CHECK PASS 1280x720 exact actual battle result | 
+CHECK PASS 1280x720 actual GUI-booked settlement | 
+CHECK PASS 1280x720 actual command portfolio evidence after settlement | 
+CHECK PASS 1280x720 actionable actual replay skip | 
+CHECK PASS 1280x720 live exact same context/action before input actual replay skip | 
+CHECK PASS 1280x720 actual button fully within logical viewport actual replay skip | [P: (374.0, 62.0), S: (140.0, 32.0)]
+CHECK PASS 1280x720 actual pointer physical within native window actual replay skip | (296.0, 52.0)
+POINTER BEFORE DOWN 1280x720 actual replay skip logical=(444.0, 78.0) physical=(296.0, 52.0) transform=[X: (0.666667, 0.0), Y: (0.0, 0.666667), O: (0.0, 0.0)] mouse=(1920.0, 1080.0) initial#309187317996 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@2337/@Button@2343#309187317996 [P: (374.0, 62.0), S: (140.0, 32.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@2337/@Button@2343#309187317996 [P: (374.0, 62.0), S: (140.0, 32.0)] refresh=0->0
+CHECK PASS 1280x720 actual pointer hover exact target before down actual replay skip | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@2337/@Button@2343#309187317996 [P: (374.0, 62.0), S: (140.0, 32.0)]
+POINTER EVENT 1280x720 actual replay skip down=true target#309187317996 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@2337/@Button@2343#309187317996 [P: (374.0, 62.0), S: (140.0, 32.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@2337/@Button@2343#309187317996 [P: (374.0, 62.0), S: (140.0, 32.0)] receipt=[0, 1, 0] refresh=0
+POINTER EVENT 1280x720 actual replay skip down=false target#309187317996 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@2337/@Button@2343#309187317996 [P: (374.0, 62.0), S: (140.0, 32.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@2337/@Button@2343#309187317996 [P: (374.0, 62.0), S: (140.0, 32.0)] receipt=[1, 1, 1] refresh=0
+CHECK PASS 1280x720 one real pointer dispatch actual replay skip | [[1, 1, 1], (444.0, 78.0)]
+CHECK PASS 1280x720 actionable actual visible replay return | 
+CHECK PASS 1280x720 live exact same context/action before input actual visible replay return | 
+CHECK PASS 1280x720 actual button fully within logical viewport actual visible replay return | [P: (1768.0, 62.0), S: (128.0, 32.0)]
+CHECK PASS 1280x720 actual pointer physical within native window actual visible replay return | (1221.333, 52.0)
+POINTER BEFORE DOWN 1280x720 actual visible replay return logical=(1832.0, 78.0) physical=(1221.333, 52.0) transform=[X: (0.666667, 0.0), Y: (0.0, 0.666667), O: (0.0, 0.0)] mouse=(1920.0, 1080.0) initial#309673857216 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@2337/@Button@2347#309673857216 [P: (1768.0, 62.0), S: (128.0, 32.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@2337/@Button@2347#309673857216 [P: (1768.0, 62.0), S: (128.0, 32.0)] refresh=0->0
+CHECK PASS 1280x720 actual pointer hover exact target before down actual visible replay return | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@2337/@Button@2347#309673857216 [P: (1768.0, 62.0), S: (128.0, 32.0)]
+POINTER EVENT 1280x720 actual visible replay return down=true target#309673857216 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@2337/@Button@2347#309673857216 [P: (1768.0, 62.0), S: (128.0, 32.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@2337/@Button@2347#309673857216 [P: (1768.0, 62.0), S: (128.0, 32.0)] receipt=[0, 1, 0] refresh=0
+POINTER EVENT 1280x720 actual visible replay return down=false target#309673857216 current=freed hovered=freed receipt=[1, 1, 1] refresh=24427
+CHECK PASS 1280x720 one real pointer dispatch actual visible replay return | [[1, 1, 1], (1832.0, 78.0)]
+CHECK PASS 1280x720 actual replay exited via visible control | guilds
+CHECK PASS 1280x720 actionable actual members tab | 
+CHECK PASS 1280x720 live exact same context/action before input actual members tab | 
+CHECK PASS 1280x720 actual button fully within logical viewport actual members tab | [P: (24.0, 267.0), S: (229.0, 34.0)]
+CHECK PASS 1280x720 actual pointer physical within native window actual members tab | (92.33334, 189.3333)
+POINTER BEFORE DOWN 1280x720 actual members tab logical=(138.5, 284.0) physical=(92.33334, 189.3333) transform=[X: (0.666667, 0.0), Y: (0.0, 0.666667), O: (0.0, 0.0)] mouse=(1920.0, 1080.0) initial#327742918942 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@2632/@Button@2633#327742918942 [P: (24.0, 267.0), S: (229.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@2632/@Button@2633#327742918942 [P: (24.0, 267.0), S: (229.0, 34.0)] refresh=24427->24427
+CHECK PASS 1280x720 actual pointer hover exact target before down actual members tab | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@2632/@Button@2633#327742918942 [P: (24.0, 267.0), S: (229.0, 34.0)]
+POINTER EVENT 1280x720 actual members tab down=true target#327742918942 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@2632/@Button@2633#327742918942 [P: (24.0, 267.0), S: (229.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@2632/@Button@2633#327742918942 [P: (24.0, 267.0), S: (229.0, 34.0)] receipt=[0, 1, 0] refresh=24427
+POINTER EVENT 1280x720 actual members tab down=false target#327742918942 current=freed hovered=freed receipt=[1, 1, 1] refresh=25095
+CHECK PASS 1280x720 one real pointer dispatch actual members tab | [[1, 1, 1], (138.5, 284.0)]
+CHECK PASS 1280x720 actual guild member role card visible | 
+CHECK PASS 1280x720 native renderer required | 
+CHECK PASS 1280x720 actual game frame 06_role_receipt | 
+CHECK PASS 1280x720 actual PNG dimensions | (1280, 720)
+CHECK PASS 1280x720 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-e0a915a/captures/1280x720_06_role_receipt.png
+CHECK PASS 1280x720 actionable open actual postbattle portfolio | 
+CHECK PASS 1280x720 live exact same context/action before input open actual postbattle portfolio | 
+CHECK PASS 1280x720 actual button fully within logical viewport open actual postbattle portfolio | [P: (1749.0, 422.0), S: (140.0, 34.0)]
+CHECK PASS 1280x720 actual pointer physical within native window open actual postbattle portfolio | (1212.667, 292.6667)
+POINTER BEFORE DOWN 1280x720 open actual postbattle portfolio logical=(1819.0, 439.0) physical=(1212.667, 292.6667) transform=[X: (0.666667, 0.0), Y: (0.0, 0.666667), O: (0.0, 0.0)] mouse=(1920.0, 1080.0) initial#352271207439 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@2975/@VBoxContainer@2976/@HBoxContainer@2981/@VBoxContainer@2990/@Button@2993#352271207439 [P: (1749.0, 422.0), S: (140.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@2975/@VBoxContainer@2976/@HBoxContainer@2981/@VBoxContainer@2990/@Button@2993#352271207439 [P: (1749.0, 422.0), S: (140.0, 34.0)] refresh=25485->25485
+CHECK PASS 1280x720 actual pointer hover exact target before down open actual postbattle portfolio | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@2975/@VBoxContainer@2976/@HBoxContainer@2981/@VBoxContainer@2990/@Button@2993#352271207439 [P: (1749.0, 422.0), S: (140.0, 34.0)]
+POINTER EVENT 1280x720 open actual postbattle portfolio down=true target#352271207439 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@2975/@VBoxContainer@2976/@HBoxContainer@2981/@VBoxContainer@2990/@Button@2993#352271207439 [P: (1749.0, 422.0), S: (140.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@2975/@VBoxContainer@2976/@HBoxContainer@2981/@VBoxContainer@2990/@Button@2993#352271207439 [P: (1749.0, 422.0), S: (140.0, 34.0)] receipt=[0, 1, 0] refresh=25485
+POINTER EVENT 1280x720 open actual postbattle portfolio down=false target#352271207439 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@2975/@VBoxContainer@2976/@HBoxContainer@2981/@VBoxContainer@2990/@Button@2993#352271207439 [P: (1749.0, 422.0), S: (140.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@2975/@VBoxContainer@2976/@HBoxContainer@2981/@VBoxContainer@2990/@Button@2993#352271207439 [P: (1749.0, 422.0), S: (140.0, 34.0)] receipt=[1, 1, 1] refresh=25485
+CHECK PASS 1280x720 one real pointer dispatch open actual postbattle portfolio | [[1, 1, 1], (1819.0, 439.0)]
+CHECK PASS 1280x720 postbattle portfolio exists | 
+CHECK PASS 1280x720 actual positive receipt displayed | 
+CHECK PASS 1280x720 native renderer required | 
+CHECK PASS 1280x720 actual game frame 07_actual_portfolio | 
+CHECK PASS 1280x720 actual PNG dimensions | (1280, 720)
+CHECK PASS 1280x720 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-e0a915a/captures/1280x720_07_actual_portfolio.png
+CHECK PASS 1280x720 actionable close postbattle portfolio | 
+CHECK PASS 1280x720 live exact same context/action before input close postbattle portfolio | 
+CHECK PASS 1280x720 actual button fully within logical viewport close postbattle portfolio | [P: (1080.0, 744.0), S: (220.0, 38.0)]
+CHECK PASS 1280x720 actual pointer physical within native window close postbattle portfolio | (793.3333, 508.6667)
+POINTER BEFORE DOWN 1280x720 close postbattle portfolio logical=(1190.0, 763.0) physical=(793.3333, 508.6667) transform=[X: (0.666667, 0.0), Y: (0.0, 0.666667), O: (0.0, 0.0)] mouse=(1920.0, 1080.0) initial#362035547832 target=/root/Rubezh/@ColorRect@3118/@CenterContainer@3119/@PanelContainer@3120/@VBoxContainer@3121/@HBoxContainer@3131/@Button@3133#362035547832 [P: (1080.0, 744.0), S: (220.0, 38.0)] hovered=/root/Rubezh/@ColorRect@3118/@CenterContainer@3119/@PanelContainer@3120/@VBoxContainer@3121/@HBoxContainer@3131/@Button@3133#362035547832 [P: (1080.0, 744.0), S: (220.0, 38.0)] refresh=25485->25485
+CHECK PASS 1280x720 actual pointer hover exact target before down close postbattle portfolio | /root/Rubezh/@ColorRect@3118/@CenterContainer@3119/@PanelContainer@3120/@VBoxContainer@3121/@HBoxContainer@3131/@Button@3133#362035547832 [P: (1080.0, 744.0), S: (220.0, 38.0)]
+POINTER EVENT 1280x720 close postbattle portfolio down=true target#362035547832 current=/root/Rubezh/@ColorRect@3118/@CenterContainer@3119/@PanelContainer@3120/@VBoxContainer@3121/@HBoxContainer@3131/@Button@3133#362035547832 [P: (1080.0, 744.0), S: (220.0, 38.0)] hovered=/root/Rubezh/@ColorRect@3118/@CenterContainer@3119/@PanelContainer@3120/@VBoxContainer@3121/@HBoxContainer@3131/@Button@3133#362035547832 [P: (1080.0, 744.0), S: (220.0, 38.0)] receipt=[0, 1, 0] refresh=25485
+POINTER EVENT 1280x720 close postbattle portfolio down=false target#362035547832 current=freed hovered=freed receipt=[1, 1, 1] refresh=25485
+CHECK PASS 1280x720 one real pointer dispatch close postbattle portfolio | [[1, 1, 1], (1190.0, 763.0)]
+CHECK PASS 1280x720 actionable actual replacement candidate dialog | 
+CHECK PASS 1280x720 live exact same context/action before input actual replacement candidate dialog | 
+CHECK PASS 1280x720 actual button fully within logical viewport actual replacement candidate dialog | [P: (1749.0, 349.0), S: (140.0, 31.0)]
+CHECK PASS 1280x720 actual pointer physical within native window actual replacement candidate dialog | (1212.667, 243.0)
+POINTER BEFORE DOWN 1280x720 actual replacement candidate dialog logical=(1819.0, 364.5) physical=(1212.667, 243.0) transform=[X: (0.666667, 0.0), Y: (0.0, 0.666667), O: (0.0, 0.0)] mouse=(1920.0, 1080.0) initial#352002771969 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@2975/@VBoxContainer@2976/@HBoxContainer@2981/@VBoxContainer@2990/@Button@2991#352002771969 [P: (1749.0, 349.0), S: (140.0, 31.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@2975/@VBoxContainer@2976/@HBoxContainer@2981/@VBoxContainer@2990/@Button@2991#352002771969 [P: (1749.0, 349.0), S: (140.0, 31.0)] refresh=25485->25485
+CHECK PASS 1280x720 actual pointer hover exact target before down actual replacement candidate dialog | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@2975/@VBoxContainer@2976/@HBoxContainer@2981/@VBoxContainer@2990/@Button@2991#352002771969 [P: (1749.0, 349.0), S: (140.0, 31.0)]
+POINTER EVENT 1280x720 actual replacement candidate dialog down=true target#352002771969 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@2975/@VBoxContainer@2976/@HBoxContainer@2981/@VBoxContainer@2990/@Button@2991#352002771969 [P: (1749.0, 349.0), S: (140.0, 31.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@2975/@VBoxContainer@2976/@HBoxContainer@2981/@VBoxContainer@2990/@Button@2991#352002771969 [P: (1749.0, 349.0), S: (140.0, 31.0)] receipt=[0, 1, 0] refresh=25485
+POINTER EVENT 1280x720 actual replacement candidate dialog down=false target#352002771969 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@2975/@VBoxContainer@2976/@HBoxContainer@2981/@VBoxContainer@2990/@Button@2991#352002771969 [P: (1749.0, 349.0), S: (140.0, 31.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@2975/@VBoxContainer@2976/@HBoxContainer@2981/@VBoxContainer@2990/@Button@2991#352002771969 [P: (1749.0, 349.0), S: (140.0, 31.0)] receipt=[1, 1, 1] refresh=25485
+CHECK PASS 1280x720 one real pointer dispatch actual replacement candidate dialog | [[1, 1, 1], (1819.0, 364.5)]
+CHECK PASS 1280x720 actionable actual replacement candidate select | 
+CHECK PASS 1280x720 live exact same context/action before input actual replacement candidate select | 
+CHECK PASS 1280x720 actual button fully within logical viewport actual replacement candidate select | [P: (620.0, 534.0), S: (680.0, 35.0)]
+CHECK PASS 1280x720 actual pointer physical within native window actual replacement candidate select | (640.0, 367.6667)
+POINTER BEFORE DOWN 1280x720 actual replacement candidate select logical=(960.0, 551.5) physical=(640.0, 367.6667) transform=[X: (0.666667, 0.0), Y: (0.0, 0.666667), O: (0.0, 0.0)] mouse=(1920.0, 1080.0) initial#365357436063 target=/root/Rubezh/@ColorRect@3149/@CenterContainer@3150/@PanelContainer@3151/@VBoxContainer@3152/@ScrollContainer@3159/@VBoxContainer@3160/@ScrollContainer@3171/@VBoxContainer@3172/@Button@3174#365357436063 [P: (620.0, 534.0), S: (680.0, 35.0)] hovered=/root/Rubezh/@ColorRect@3149/@CenterContainer@3150/@PanelContainer@3151/@VBoxContainer@3152/@ScrollContainer@3159/@VBoxContainer@3160/@ScrollContainer@3171/@VBoxContainer@3172/@Button@3174#365357436063 [P: (620.0, 534.0), S: (680.0, 35.0)] refresh=26999->26999
+CHECK PASS 1280x720 actual pointer hover exact target before down actual replacement candidate select | /root/Rubezh/@ColorRect@3149/@CenterContainer@3150/@PanelContainer@3151/@VBoxContainer@3152/@ScrollContainer@3159/@VBoxContainer@3160/@ScrollContainer@3171/@VBoxContainer@3172/@Button@3174#365357436063 [P: (620.0, 534.0), S: (680.0, 35.0)]
+POINTER EVENT 1280x720 actual replacement candidate select down=true target#365357436063 current=/root/Rubezh/@ColorRect@3149/@CenterContainer@3150/@PanelContainer@3151/@VBoxContainer@3152/@ScrollContainer@3159/@VBoxContainer@3160/@ScrollContainer@3171/@VBoxContainer@3172/@Button@3174#365357436063 [P: (620.0, 534.0), S: (680.0, 35.0)] hovered=/root/Rubezh/@ColorRect@3149/@CenterContainer@3150/@PanelContainer@3151/@VBoxContainer@3152/@ScrollContainer@3159/@VBoxContainer@3160/@ScrollContainer@3171/@VBoxContainer@3172/@Button@3174#365357436063 [P: (620.0, 534.0), S: (680.0, 35.0)] receipt=[0, 1, 0] refresh=26999
+POINTER EVENT 1280x720 actual replacement candidate select down=false target#365357436063 current=/root/Rubezh/@ColorRect@3149/@CenterContainer@3150/@PanelContainer@3151/@VBoxContainer@3152/@ScrollContainer@3159/@VBoxContainer@3160/@ScrollContainer@3171/@VBoxContainer@3172/@Button@3174#365357436063 [P: (620.0, 562.0), S: (680.0, 35.0)] hovered=/root/Rubezh/@ColorRect@3149/@CenterContainer@3150/@PanelContainer@3151/@VBoxContainer@3152/@ScrollContainer@3159/@VBoxContainer@3160/@ScrollContainer@3171/@VBoxContainer@3172/@Button@3174#365357436063 [P: (620.0, 562.0), S: (680.0, 35.0)] receipt=[1, 1, 1] refresh=26999
+CHECK PASS 1280x720 one real pointer dispatch actual replacement candidate select | [[1, 1, 1], (960.0, 551.5)]
+CHECK PASS 1280x720 actionable actual replacement offer | 
+CHECK PASS 1280x720 live exact same context/action before input actual replacement offer | 
+CHECK PASS 1280x720 actual button fully within logical viewport actual replacement offer | [P: (1044.0, 729.0), S: (256.0, 38.0)]
+CHECK PASS 1280x720 actual pointer physical within native window actual replacement offer | (781.3333, 498.6667)
+POINTER BEFORE DOWN 1280x720 actual replacement offer logical=(1172.0, 748.0) physical=(781.3333, 498.6667) transform=[X: (0.666667, 0.0), Y: (0.0, 0.666667), O: (0.0, 0.0)] mouse=(1920.0, 1080.0) initial#364736679649 target=/root/Rubezh/@ColorRect@3149/@CenterContainer@3150/@PanelContainer@3151/@VBoxContainer@3152/@HBoxContainer@3162/@Button@3165#364736679649 [P: (1044.0, 729.0), S: (256.0, 38.0)] hovered=/root/Rubezh/@ColorRect@3149/@CenterContainer@3150/@PanelContainer@3151/@VBoxContainer@3152/@HBoxContainer@3162/@Button@3165#364736679649 [P: (1044.0, 729.0), S: (256.0, 38.0)] refresh=26999->26999
+CHECK PASS 1280x720 actual pointer hover exact target before down actual replacement offer | /root/Rubezh/@ColorRect@3149/@CenterContainer@3150/@PanelContainer@3151/@VBoxContainer@3152/@HBoxContainer@3162/@Button@3165#364736679649 [P: (1044.0, 729.0), S: (256.0, 38.0)]
+POINTER EVENT 1280x720 actual replacement offer down=true target#364736679649 current=/root/Rubezh/@ColorRect@3149/@CenterContainer@3150/@PanelContainer@3151/@VBoxContainer@3152/@HBoxContainer@3162/@Button@3165#364736679649 [P: (1044.0, 729.0), S: (256.0, 38.0)] hovered=/root/Rubezh/@ColorRect@3149/@CenterContainer@3150/@PanelContainer@3151/@VBoxContainer@3152/@HBoxContainer@3162/@Button@3165#364736679649 [P: (1044.0, 729.0), S: (256.0, 38.0)] receipt=[0, 1, 0] refresh=26999
+POINTER EVENT 1280x720 actual replacement offer down=false target#364736679649 current=freed hovered=freed receipt=[1, 1, 1] refresh=28217
+CHECK PASS 1280x720 one real pointer dispatch actual replacement offer | [[1, 1, 1], (1172.0, 748.0)]
+CHECK PASS 1280x720 old role and pending new candidate | 
+CHECK PASS 1280x720 actionable open revoke against exact old snapshot | 
+CHECK PASS 1280x720 live exact same context/action before input open revoke against exact old snapshot | 
+CHECK PASS 1280x720 actual button fully within logical viewport open revoke against exact old snapshot | [P: (1749.0, 384.0), S: (140.0, 34.0)]
+CHECK PASS 1280x720 actual pointer physical within native window open revoke against exact old snapshot | (1212.667, 267.3333)
+POINTER BEFORE DOWN 1280x720 open revoke against exact old snapshot logical=(1819.0, 401.0) physical=(1212.667, 267.3333) transform=[X: (0.666667, 0.0), Y: (0.0, 0.666667), O: (0.0, 0.0)] mouse=(1920.0, 1080.0) initial#382788964156 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@3387/@VBoxContainer@3388/@HBoxContainer@3393/@VBoxContainer@3403/@Button@3405#382788964156 [P: (1749.0, 384.0), S: (140.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@3387/@VBoxContainer@3388/@HBoxContainer@3393/@VBoxContainer@3403/@Button@3405#382788964156 [P: (1749.0, 384.0), S: (140.0, 34.0)] refresh=28217->28217
+CHECK PASS 1280x720 actual pointer hover exact target before down open revoke against exact old snapshot | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@3387/@VBoxContainer@3388/@HBoxContainer@3393/@VBoxContainer@3403/@Button@3405#382788964156 [P: (1749.0, 384.0), S: (140.0, 34.0)]
+POINTER EVENT 1280x720 open revoke against exact old snapshot down=true target#382788964156 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@3387/@VBoxContainer@3388/@HBoxContainer@3393/@VBoxContainer@3403/@Button@3405#382788964156 [P: (1749.0, 384.0), S: (140.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@3387/@VBoxContainer@3388/@HBoxContainer@3393/@VBoxContainer@3403/@Button@3405#382788964156 [P: (1749.0, 384.0), S: (140.0, 34.0)] receipt=[0, 1, 0] refresh=28217
+POINTER EVENT 1280x720 open revoke against exact old snapshot down=false target#382788964156 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@3387/@VBoxContainer@3388/@HBoxContainer@3393/@VBoxContainer@3403/@Button@3405#382788964156 [P: (1749.0, 384.0), S: (140.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@3387/@VBoxContainer@3388/@HBoxContainer@3393/@VBoxContainer@3403/@Button@3405#382788964156 [P: (1749.0, 384.0), S: (140.0, 34.0)] receipt=[1, 1, 1] refresh=28217
+CHECK PASS 1280x720 one real pointer dispatch open revoke against exact old snapshot | [[1, 1, 1], (1819.0, 401.0)]
+CHECK PASS 1280x720 replacement accepts after modal opened | 
+CHECK PASS 1280x720 actionable actual stale revoke confirm | 
+CHECK PASS 1280x720 live exact same context/action before input actual stale revoke confirm | 
+CHECK PASS 1280x720 actual button fully within logical viewport actual stale revoke confirm | [P: (1080.0, 639.0), S: (220.0, 38.0)]
+CHECK PASS 1280x720 actual pointer physical within native window actual stale revoke confirm | (793.3333, 438.6667)
+POINTER BEFORE DOWN 1280x720 actual stale revoke confirm logical=(1190.0, 658.0) physical=(793.3333, 438.6667) transform=[X: (0.666667, 0.0), Y: (0.0, 0.666667), O: (0.0, 0.0)] mouse=(1920.0, 1080.0) initial#392721075893 target=/root/Rubezh/@ColorRect@3531/@CenterContainer@3532/@PanelContainer@3533/@VBoxContainer@3534/@HBoxContainer@3544/@Button@3547#392721075893 [P: (1080.0, 639.0), S: (220.0, 38.0)] hovered=/root/Rubezh/@ColorRect@3531/@CenterContainer@3532/@PanelContainer@3533/@VBoxContainer@3534/@HBoxContainer@3544/@Button@3547#392721075893 [P: (1080.0, 639.0), S: (220.0, 38.0)] refresh=28217->28217
+CHECK PASS 1280x720 actual pointer hover exact target before down actual stale revoke confirm | /root/Rubezh/@ColorRect@3531/@CenterContainer@3532/@PanelContainer@3533/@VBoxContainer@3534/@HBoxContainer@3544/@Button@3547#392721075893 [P: (1080.0, 639.0), S: (220.0, 38.0)]
+POINTER EVENT 1280x720 actual stale revoke confirm down=true target#392721075893 current=/root/Rubezh/@ColorRect@3531/@CenterContainer@3532/@PanelContainer@3533/@VBoxContainer@3534/@HBoxContainer@3544/@Button@3547#392721075893 [P: (1080.0, 639.0), S: (220.0, 38.0)] hovered=/root/Rubezh/@ColorRect@3531/@CenterContainer@3532/@PanelContainer@3533/@VBoxContainer@3534/@HBoxContainer@3544/@Button@3547#392721075893 [P: (1080.0, 639.0), S: (220.0, 38.0)] receipt=[0, 1, 0] refresh=28217
+POINTER EVENT 1280x720 actual stale revoke confirm down=false target#392721075893 current=freed hovered=freed receipt=[1, 1, 1] refresh=28217
+CHECK PASS 1280x720 one real pointer dispatch actual stale revoke confirm | [[1, 1, 1], (1190.0, 658.0)]
+CHECK PASS 1280x720 stale literal confirm cannot revoke newly accepted role | 
+CHECK PASS 1280x720 actionable revoke opens explicit confirmation | 
+CHECK PASS 1280x720 live exact same context/action before input revoke opens explicit confirmation | 
+CHECK PASS 1280x720 actual button fully within logical viewport revoke opens explicit confirmation | [P: (1749.0, 384.0), S: (140.0, 34.0)]
+CHECK PASS 1280x720 actual pointer physical within native window revoke opens explicit confirmation | (1212.667, 267.3333)
+POINTER BEFORE DOWN 1280x720 revoke opens explicit confirmation logical=(1819.0, 401.0) physical=(1212.667, 267.3333) transform=[X: (0.666667, 0.0), Y: (0.0, 0.666667), O: (0.0, 0.0)] mouse=(1920.0, 1080.0) initial#397200591124 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@3585/@VBoxContainer@3586/@HBoxContainer@3591/@VBoxContainer@3600/@Button@3602#397200591124 [P: (1749.0, 384.0), S: (140.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@3585/@VBoxContainer@3586/@HBoxContainer@3591/@VBoxContainer@3600/@Button@3602#397200591124 [P: (1749.0, 384.0), S: (140.0, 34.0)] refresh=29055->29055
+CHECK PASS 1280x720 actual pointer hover exact target before down revoke opens explicit confirmation | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@3585/@VBoxContainer@3586/@HBoxContainer@3591/@VBoxContainer@3600/@Button@3602#397200591124 [P: (1749.0, 384.0), S: (140.0, 34.0)]
+POINTER EVENT 1280x720 revoke opens explicit confirmation down=true target#397200591124 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@3585/@VBoxContainer@3586/@HBoxContainer@3591/@VBoxContainer@3600/@Button@3602#397200591124 [P: (1749.0, 384.0), S: (140.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@3585/@VBoxContainer@3586/@HBoxContainer@3591/@VBoxContainer@3600/@Button@3602#397200591124 [P: (1749.0, 384.0), S: (140.0, 34.0)] receipt=[0, 1, 0] refresh=29055
+POINTER EVENT 1280x720 revoke opens explicit confirmation down=false target#397200591124 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@3585/@VBoxContainer@3586/@HBoxContainer@3591/@VBoxContainer@3600/@Button@3602#397200591124 [P: (1749.0, 384.0), S: (140.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@3585/@VBoxContainer@3586/@HBoxContainer@3591/@VBoxContainer@3600/@Button@3602#397200591124 [P: (1749.0, 384.0), S: (140.0, 34.0)] receipt=[1, 1, 1] refresh=29055
+CHECK PASS 1280x720 one real pointer dispatch revoke opens explicit confirmation | [[1, 1, 1], (1819.0, 401.0)]
+CHECK PASS 1280x720 explicit future-only revoke overlay | 
+CHECK PASS 1280x720 native renderer required | 
+CHECK PASS 1280x720 actual game frame 08_revoke | 
+CHECK PASS 1280x720 actual PNG dimensions | (1280, 720)
+CHECK PASS 1280x720 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-e0a915a/captures/1280x720_08_revoke.png
+CHECK PASS 1280x720 exact current role remains until actual confirm | 
+CHECK PASS 1280x720 actionable actual confirmed revoke | 
+CHECK PASS 1280x720 live exact same context/action before input actual confirmed revoke | 
+CHECK PASS 1280x720 actual button fully within logical viewport actual confirmed revoke | [P: (1080.0, 639.0), S: (220.0, 38.0)]
+CHECK PASS 1280x720 actual pointer physical within native window actual confirmed revoke | (793.3333, 438.6667)
+POINTER BEFORE DOWN 1280x720 actual confirmed revoke logical=(1190.0, 658.0) physical=(793.3333, 438.6667) transform=[X: (0.666667, 0.0), Y: (0.0, 0.666667), O: (0.0, 0.0)] mouse=(1920.0, 1080.0) initial#407032041495 target=/root/Rubezh/@ColorRect@3728/@CenterContainer@3729/@PanelContainer@3730/@VBoxContainer@3731/@HBoxContainer@3741/@Button@3744#407032041495 [P: (1080.0, 639.0), S: (220.0, 38.0)] hovered=/root/Rubezh/@ColorRect@3728/@CenterContainer@3729/@PanelContainer@3730/@VBoxContainer@3731/@HBoxContainer@3741/@Button@3744#407032041495 [P: (1080.0, 639.0), S: (220.0, 38.0)] refresh=29055->29055
+CHECK PASS 1280x720 actual pointer hover exact target before down actual confirmed revoke | /root/Rubezh/@ColorRect@3728/@CenterContainer@3729/@PanelContainer@3730/@VBoxContainer@3731/@HBoxContainer@3741/@Button@3744#407032041495 [P: (1080.0, 639.0), S: (220.0, 38.0)]
+POINTER EVENT 1280x720 actual confirmed revoke down=true target#407032041495 current=/root/Rubezh/@ColorRect@3728/@CenterContainer@3729/@PanelContainer@3730/@VBoxContainer@3731/@HBoxContainer@3741/@Button@3744#407032041495 [P: (1080.0, 639.0), S: (220.0, 38.0)] hovered=/root/Rubezh/@ColorRect@3728/@CenterContainer@3729/@PanelContainer@3730/@VBoxContainer@3731/@HBoxContainer@3741/@Button@3744#407032041495 [P: (1080.0, 639.0), S: (220.0, 38.0)] receipt=[0, 1, 0] refresh=29055
+POINTER EVENT 1280x720 actual confirmed revoke down=false target#407032041495 current=freed hovered=freed receipt=[1, 1, 1] refresh=30147
+CHECK PASS 1280x720 one real pointer dispatch actual confirmed revoke | [[1, 1, 1], (1190.0, 658.0)]
+CHECK PASS 1280x720 pointer revocation removes future role | 
+CHECK PASS 1280x720 actual isolated durable save/reload | 
+CHECK PASS 1280x720 role revocation and portfolio durable | 
+CHECK PASS 1280x720 actual guild member role card visible | 
+CHECK PASS 1280x720 native renderer required | 
+CHECK PASS 1280x720 actual game frame 09_revoked | 
+CHECK PASS 1280x720 actual PNG dimensions | (1280, 720)
+CHECK PASS 1280x720 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-e0a915a/captures/1280x720_09_revoked.png
+CHECK PASS 1280x720 actionable actual own hero navigation | 
+CHECK PASS 1280x720 live exact same context/action before input actual own hero navigation | 
+CHECK PASS 1280x720 actual button fully within logical viewport actual own hero navigation | [P: (134.0, 84.0), S: (113.0, 30.0)]
+CHECK PASS 1280x720 actual pointer physical within native window actual own hero navigation | (127.0, 66.0)
+POINTER BEFORE DOWN 1280x720 actual own hero navigation logical=(190.5, 99.0) physical=(127.0, 66.0) transform=[X: (0.666667, 0.0), Y: (0.0, 0.666667), O: (0.0, 0.0)] mouse=(1920.0, 1080.0) initial#129587218213 target=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@61#129587218213 [P: (134.0, 84.0), S: (113.0, 30.0)] hovered=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@61#129587218213 [P: (134.0, 84.0), S: (113.0, 30.0)] refresh=31413->31413
+CHECK PASS 1280x720 actual pointer hover exact target before down actual own hero navigation | /root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@61#129587218213 [P: (134.0, 84.0), S: (113.0, 30.0)]
+POINTER EVENT 1280x720 actual own hero navigation down=true target#129587218213 current=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@61#129587218213 [P: (134.0, 84.0), S: (113.0, 30.0)] hovered=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@61#129587218213 [P: (134.0, 84.0), S: (113.0, 30.0)] receipt=[0, 1, 0] refresh=31413
+POINTER EVENT 1280x720 actual own hero navigation down=false target#129587218213 current=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@61#129587218213 [P: (134.0, 84.0), S: (113.0, 30.0)] hovered=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@61#129587218213 [P: (134.0, 84.0), S: (113.0, 30.0)] receipt=[1, 1, 1] refresh=31802
+CHECK PASS 1280x720 one real pointer dispatch actual own hero navigation | [[1, 1, 1], (190.5, 99.0)]
+CHECK PASS 1280x720 visible separate own tactical XP card | 
+CHECK PASS 1280x720 actionable actual own tactical portfolio | 
+CHECK PASS 1280x720 live exact same context/action before input actual own tactical portfolio | 
+CHECK PASS 1280x720 actual button fully within logical viewport actual own tactical portfolio | [P: (330.0, 926.0), S: (108.0, 31.0)]
+CHECK PASS 1280x720 actual pointer physical within native window actual own tactical portfolio | (256.0, 627.6667)
+POINTER BEFORE DOWN 1280x720 actual own tactical portfolio logical=(384.0, 941.5) physical=(256.0, 627.6667) transform=[X: (0.666667, 0.0), Y: (0.0, 0.666667), O: (0.0, 0.0)] mouse=(1920.0, 1080.0) initial#435133878089 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@4094/@PanelContainer@4095/@VBoxContainer@4096/@PanelContainer@4118/@VBoxContainer@4119/@HBoxContainer@4120/@Button@4122#435133878089 [P: (330.0, 926.0), S: (108.0, 31.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@4094/@PanelContainer@4095/@VBoxContainer@4096/@PanelContainer@4118/@VBoxContainer@4119/@HBoxContainer@4120/@Button@4122#435133878089 [P: (330.0, 926.0), S: (108.0, 31.0)] refresh=31802->31802
+CHECK PASS 1280x720 actual pointer hover exact target before down actual own tactical portfolio | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@4094/@PanelContainer@4095/@VBoxContainer@4096/@PanelContainer@4118/@VBoxContainer@4119/@HBoxContainer@4120/@Button@4122#435133878089 [P: (330.0, 926.0), S: (108.0, 31.0)]
+POINTER EVENT 1280x720 actual own tactical portfolio down=true target#435133878089 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@4094/@PanelContainer@4095/@VBoxContainer@4096/@PanelContainer@4118/@VBoxContainer@4119/@HBoxContainer@4120/@Button@4122#435133878089 [P: (330.0, 926.0), S: (108.0, 31.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@4094/@PanelContainer@4095/@VBoxContainer@4096/@PanelContainer@4118/@VBoxContainer@4119/@HBoxContainer@4120/@Button@4122#435133878089 [P: (330.0, 926.0), S: (108.0, 31.0)] receipt=[0, 1, 0] refresh=31802
+POINTER EVENT 1280x720 actual own tactical portfolio down=false target#435133878089 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@4094/@PanelContainer@4095/@VBoxContainer@4096/@PanelContainer@4118/@VBoxContainer@4119/@HBoxContainer@4120/@Button@4122#435133878089 [P: (330.0, 926.0), S: (108.0, 31.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@4094/@PanelContainer@4095/@VBoxContainer@4096/@PanelContainer@4118/@VBoxContainer@4119/@HBoxContainer@4120/@Button@4122#435133878089 [P: (330.0, 926.0), S: (108.0, 31.0)] receipt=[1, 1, 1] refresh=31802
+CHECK PASS 1280x720 one real pointer dispatch actual own tactical portfolio | [[1, 1, 1], (384.0, 941.5)]
+CHECK PASS 1280x720 native renderer required | 
+CHECK PASS 1280x720 actual game frame 10_hero_portfolio | 
+CHECK PASS 1280x720 actual PNG dimensions | (1280, 720)
+CHECK PASS 1280x720 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-e0a915a/captures/1280x720_10_hero_portfolio.png
+CHECK PASS 1280x720 actionable close own portfolio | 
+CHECK PASS 1280x720 live exact same context/action before input close own portfolio | 
+CHECK PASS 1280x720 actual button fully within logical viewport close own portfolio | [P: (1080.0, 744.0), S: (220.0, 38.0)]
+CHECK PASS 1280x720 actual pointer physical within native window close own portfolio | (793.3333, 508.6667)
+POINTER BEFORE DOWN 1280x720 close own portfolio logical=(1190.0, 763.0) physical=(793.3333, 508.6667) transform=[X: (0.666667, 0.0), Y: (0.0, 0.666667), O: (0.0, 0.0)] mouse=(1920.0, 1080.0) initial#449562282896 target=/root/Rubezh/@ColorRect@4326/@CenterContainer@4327/@PanelContainer@4328/@VBoxContainer@4329/@HBoxContainer@4339/@Button@4341#449562282896 [P: (1080.0, 744.0), S: (220.0, 38.0)] hovered=/root/Rubezh/@ColorRect@4326/@CenterContainer@4327/@PanelContainer@4328/@VBoxContainer@4329/@HBoxContainer@4339/@Button@4341#449562282896 [P: (1080.0, 744.0), S: (220.0, 38.0)] refresh=31802->31802
+CHECK PASS 1280x720 actual pointer hover exact target before down close own portfolio | /root/Rubezh/@ColorRect@4326/@CenterContainer@4327/@PanelContainer@4328/@VBoxContainer@4329/@HBoxContainer@4339/@Button@4341#449562282896 [P: (1080.0, 744.0), S: (220.0, 38.0)]
+POINTER EVENT 1280x720 close own portfolio down=true target#449562282896 current=/root/Rubezh/@ColorRect@4326/@CenterContainer@4327/@PanelContainer@4328/@VBoxContainer@4329/@HBoxContainer@4339/@Button@4341#449562282896 [P: (1080.0, 744.0), S: (220.0, 38.0)] hovered=/root/Rubezh/@ColorRect@4326/@CenterContainer@4327/@PanelContainer@4328/@VBoxContainer@4329/@HBoxContainer@4339/@Button@4341#449562282896 [P: (1080.0, 744.0), S: (220.0, 38.0)] receipt=[0, 1, 0] refresh=31802
+POINTER EVENT 1280x720 close own portfolio down=false target#449562282896 current=freed hovered=freed receipt=[1, 1, 1] refresh=31802
+CHECK PASS 1280x720 one real pointer dispatch close own portfolio | [[1, 1, 1], (1190.0, 763.0)]
+GEOMETRY requested=(1920, 1080) actual=(1920, 1080) logical=(1920.0, 1080.0) renderer=X11
+CHECK PASS 1920x1080 exact requested window | (1920, 1080)
+CHECK PASS 1920x1080 actionable actual guild navigation | 
+CHECK PASS 1920x1080 live exact same context/action before input actual guild navigation | 
+CHECK PASS 1920x1080 actual button fully within logical viewport actual guild navigation | [P: (1321.0, 84.0), S: (113.0, 30.0)]
+CHECK PASS 1920x1080 actual pointer physical within native window actual guild navigation | (1377.5, 99.0)
+POINTER BEFORE DOWN 1920x1080 actual guild navigation logical=(1377.5, 99.0) physical=(1377.5, 99.0) transform=[X: (1.0, 0.0), Y: (0.0, 1.0), O: (0.0, 0.0)] mouse=(1280.0, 720.0) initial#131600484213 target=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@71#131600484213 [P: (1321.0, 84.0), S: (113.0, 30.0)] hovered=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@71#131600484213 [P: (1321.0, 84.0), S: (113.0, 30.0)] refresh=31802->31802
+CHECK PASS 1920x1080 actual pointer hover exact target before down actual guild navigation | /root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@71#131600484213 [P: (1321.0, 84.0), S: (113.0, 30.0)]
+POINTER EVENT 1920x1080 actual guild navigation down=true target#131600484213 current=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@71#131600484213 [P: (1321.0, 84.0), S: (113.0, 30.0)] hovered=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@71#131600484213 [P: (1321.0, 84.0), S: (113.0, 30.0)] receipt=[0, 1, 0] refresh=31802
+POINTER EVENT 1920x1080 actual guild navigation down=false target#131600484213 current=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@71#131600484213 [P: (1321.0, 84.0), S: (113.0, 30.0)] hovered=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@71#131600484213 [P: (1321.0, 84.0), S: (113.0, 30.0)] receipt=[1, 1, 1] refresh=33859
+CHECK PASS 1920x1080 one real pointer dispatch actual guild navigation | [[1, 1, 1], (1377.5, 99.0)]
+CHECK PASS 1920x1080 actual guild member role card visible | 
+CHECK PASS 1920x1080 real compact commander card | 
+CHECK PASS 1920x1080 native renderer required | 
+CHECK PASS 1920x1080 actual game frame 01_role_empty | 
+CHECK PASS 1920x1080 actual PNG dimensions | (1920, 1080)
+CHECK PASS 1920x1080 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-e0a915a/captures/1920x1080_01_role_empty.png
+CHECK PASS 1920x1080 actionable open real candidates | 
+CHECK PASS 1920x1080 live exact same context/action before input open real candidates | 
+CHECK PASS 1920x1080 actual button fully within logical viewport open real candidates | [P: (1749.0, 349.0), S: (140.0, 31.0)]
+CHECK PASS 1920x1080 actual pointer physical within native window open real candidates | (1819.0, 364.5)
+POINTER BEFORE DOWN 1920x1080 open real candidates logical=(1819.0, 364.5) physical=(1819.0, 364.5) transform=[X: (1.0, 0.0), Y: (0.0, 1.0), O: (0.0, 0.0)] mouse=(1280.0, 720.0) initial#457950890791 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@4468/@VBoxContainer@4469/@HBoxContainer@4474/@VBoxContainer@4478/@Button@4479#457950890791 [P: (1749.0, 349.0), S: (140.0, 31.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@4468/@VBoxContainer@4469/@HBoxContainer@4474/@VBoxContainer@4478/@Button@4479#457950890791 [P: (1749.0, 349.0), S: (140.0, 31.0)] refresh=33859->33859
+CHECK PASS 1920x1080 actual pointer hover exact target before down open real candidates | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@4468/@VBoxContainer@4469/@HBoxContainer@4474/@VBoxContainer@4478/@Button@4479#457950890791 [P: (1749.0, 349.0), S: (140.0, 31.0)]
+POINTER EVENT 1920x1080 open real candidates down=true target#457950890791 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@4468/@VBoxContainer@4469/@HBoxContainer@4474/@VBoxContainer@4478/@Button@4479#457950890791 [P: (1749.0, 349.0), S: (140.0, 31.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@4468/@VBoxContainer@4469/@HBoxContainer@4474/@VBoxContainer@4478/@Button@4479#457950890791 [P: (1749.0, 349.0), S: (140.0, 31.0)] receipt=[0, 1, 0] refresh=33859
+POINTER EVENT 1920x1080 open real candidates down=false target#457950890791 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@4468/@VBoxContainer@4469/@HBoxContainer@4474/@VBoxContainer@4478/@Button@4479#457950890791 [P: (1749.0, 349.0), S: (140.0, 31.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@4468/@VBoxContainer@4469/@HBoxContainer@4474/@VBoxContainer@4478/@Button@4479#457950890791 [P: (1749.0, 349.0), S: (140.0, 31.0)] receipt=[1, 1, 1] refresh=33859
+CHECK PASS 1920x1080 one real pointer dispatch open real candidates | [[1, 1, 1], (1819.0, 364.5)]
+CHECK PASS 1920x1080 real bounded candidate overlay | 
+CHECK PASS 1920x1080 candidate modal fully visible in root viewport | 
+CHECK PASS 1920x1080 actionable select exact real candidate | 
+CHECK PASS 1920x1080 live exact same context/action before input select exact real candidate | 
+CHECK PASS 1920x1080 actual button fully within logical viewport select exact real candidate | [P: (620.0, 495.0), S: (680.0, 35.0)]
+CHECK PASS 1920x1080 actual pointer physical within native window select exact real candidate | (960.0, 512.5)
+POINTER BEFORE DOWN 1920x1080 select exact real candidate logical=(960.0, 512.5) physical=(960.0, 512.5) transform=[X: (1.0, 0.0), Y: (0.0, 1.0), O: (0.0, 0.0)] mouse=(1280.0, 720.0) initial#468168216687 target=/root/Rubezh/@ColorRect@4605/@CenterContainer@4606/@PanelContainer@4607/@VBoxContainer@4608/@ScrollContainer@4615/@VBoxContainer@4616/@ScrollContainer@4627/@VBoxContainer@4628/@Button@4629#468168216687 [P: (620.0, 495.0), S: (680.0, 35.0)] hovered=/root/Rubezh/@ColorRect@4605/@CenterContainer@4606/@PanelContainer@4607/@VBoxContainer@4608/@ScrollContainer@4615/@VBoxContainer@4616/@ScrollContainer@4627/@VBoxContainer@4628/@Button@4629#468168216687 [P: (620.0, 495.0), S: (680.0, 35.0)] refresh=33859->33859
+CHECK PASS 1920x1080 actual pointer hover exact target before down select exact real candidate | /root/Rubezh/@ColorRect@4605/@CenterContainer@4606/@PanelContainer@4607/@VBoxContainer@4608/@ScrollContainer@4615/@VBoxContainer@4616/@ScrollContainer@4627/@VBoxContainer@4628/@Button@4629#468168216687 [P: (620.0, 495.0), S: (680.0, 35.0)]
+POINTER EVENT 1920x1080 select exact real candidate down=true target#468168216687 current=/root/Rubezh/@ColorRect@4605/@CenterContainer@4606/@PanelContainer@4607/@VBoxContainer@4608/@ScrollContainer@4615/@VBoxContainer@4616/@ScrollContainer@4627/@VBoxContainer@4628/@Button@4629#468168216687 [P: (620.0, 495.0), S: (680.0, 35.0)] hovered=/root/Rubezh/@ColorRect@4605/@CenterContainer@4606/@PanelContainer@4607/@VBoxContainer@4608/@ScrollContainer@4615/@VBoxContainer@4616/@ScrollContainer@4627/@VBoxContainer@4628/@Button@4629#468168216687 [P: (620.0, 495.0), S: (680.0, 35.0)] receipt=[0, 1, 0] refresh=33859
+POINTER EVENT 1920x1080 select exact real candidate down=false target#468168216687 current=/root/Rubezh/@ColorRect@4605/@CenterContainer@4606/@PanelContainer@4607/@VBoxContainer@4608/@ScrollContainer@4615/@VBoxContainer@4616/@ScrollContainer@4627/@VBoxContainer@4628/@Button@4629#468168216687 [P: (620.0, 523.0), S: (680.0, 35.0)] hovered=/root/Rubezh/@ColorRect@4605/@CenterContainer@4606/@PanelContainer@4607/@VBoxContainer@4608/@ScrollContainer@4615/@VBoxContainer@4616/@ScrollContainer@4627/@VBoxContainer@4628/@Button@4629#468168216687 [P: (620.0, 523.0), S: (680.0, 35.0)] receipt=[1, 1, 1] refresh=33859
+CHECK PASS 1920x1080 one real pointer dispatch select exact real candidate | [[1, 1, 1], (960.0, 512.5)]
+CHECK PASS 1920x1080 native renderer required | 
+CHECK PASS 1920x1080 actual game frame 02_candidates | 
+CHECK PASS 1920x1080 actual PNG dimensions | (1920, 1080)
+CHECK PASS 1920x1080 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-e0a915a/captures/1920x1080_02_candidates.png
+CHECK PASS 1920x1080 actionable actual offer confirm | 
+CHECK PASS 1920x1080 live exact same context/action before input actual offer confirm | 
+CHECK PASS 1920x1080 actual button fully within logical viewport actual offer confirm | [P: (1044.0, 729.0), S: (256.0, 38.0)]
+CHECK PASS 1920x1080 actual pointer physical within native window actual offer confirm | (1172.0, 748.0)
+POINTER BEFORE DOWN 1920x1080 actual offer confirm logical=(1172.0, 748.0) physical=(1172.0, 748.0) transform=[X: (1.0, 0.0), Y: (0.0, 1.0), O: (0.0, 0.0)] mouse=(1280.0, 720.0) initial#467681677631 target=/root/Rubezh/@ColorRect@4605/@CenterContainer@4606/@PanelContainer@4607/@VBoxContainer@4608/@HBoxContainer@4618/@Button@4621#467681677631 [P: (1044.0, 729.0), S: (256.0, 38.0)] hovered=/root/Rubezh/@ColorRect@4605/@CenterContainer@4606/@PanelContainer@4607/@VBoxContainer@4608/@HBoxContainer@4618/@Button@4621#467681677631 [P: (1044.0, 729.0), S: (256.0, 38.0)] refresh=33859->33859
+CHECK PASS 1920x1080 actual pointer hover exact target before down actual offer confirm | /root/Rubezh/@ColorRect@4605/@CenterContainer@4606/@PanelContainer@4607/@VBoxContainer@4608/@HBoxContainer@4618/@Button@4621#467681677631 [P: (1044.0, 729.0), S: (256.0, 38.0)]
+POINTER EVENT 1920x1080 actual offer confirm down=true target#467681677631 current=/root/Rubezh/@ColorRect@4605/@CenterContainer@4606/@PanelContainer@4607/@VBoxContainer@4608/@HBoxContainer@4618/@Button@4621#467681677631 [P: (1044.0, 729.0), S: (256.0, 38.0)] hovered=/root/Rubezh/@ColorRect@4605/@CenterContainer@4606/@PanelContainer@4607/@VBoxContainer@4608/@HBoxContainer@4618/@Button@4621#467681677631 [P: (1044.0, 729.0), S: (256.0, 38.0)] receipt=[0, 1, 0] refresh=33859
+POINTER EVENT 1920x1080 actual offer confirm down=false target#467681677631 current=freed hovered=freed receipt=[1, 1, 1] refresh=37076
+CHECK PASS 1920x1080 one real pointer dispatch actual offer confirm | [[1, 1, 1], (1172.0, 748.0)]
+CHECK PASS 1920x1080 pointer offer only; not accepted yet | 
+CHECK PASS 1920x1080 actual isolated durable save/reload | 
+CHECK PASS 1920x1080 pointer offer durable | 
+CHECK PASS 1920x1080 NPC's own actual decision accepts offer | 
+CHECK PASS 1920x1080 actual guild member role card visible | 
+CHECK PASS 1920x1080 native renderer required | 
+CHECK PASS 1920x1080 actual game frame 03_appointed | 
+CHECK PASS 1920x1080 actual PNG dimensions | (1920, 1080)
+CHECK PASS 1920x1080 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-e0a915a/captures/1920x1080_03_appointed.png
+CHECK PASS 1920x1080 actionable actual current commander portfolio | 
+CHECK PASS 1920x1080 live exact same context/action before input actual current commander portfolio | 
+CHECK PASS 1920x1080 actual button fully within logical viewport actual current commander portfolio | [P: (1749.0, 422.0), S: (140.0, 34.0)]
+CHECK PASS 1920x1080 actual pointer physical within native window actual current commander portfolio | (1819.0, 439.0)
+POINTER BEFORE DOWN 1920x1080 actual current commander portfolio logical=(1819.0, 439.0) physical=(1819.0, 439.0) transform=[X: (1.0, 0.0), Y: (0.0, 1.0), O: (0.0, 0.0)] mouse=(1280.0, 720.0) initial#498618863102 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@5012/@VBoxContainer@5013/@HBoxContainer@5018/@VBoxContainer@5027/@Button@5030#498618863102 [P: (1749.0, 422.0), S: (140.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@5012/@VBoxContainer@5013/@HBoxContainer@5018/@VBoxContainer@5027/@Button@5030#498618863102 [P: (1749.0, 422.0), S: (140.0, 34.0)] refresh=38506->38506
+CHECK PASS 1920x1080 actual pointer hover exact target before down actual current commander portfolio | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@5012/@VBoxContainer@5013/@HBoxContainer@5018/@VBoxContainer@5027/@Button@5030#498618863102 [P: (1749.0, 422.0), S: (140.0, 34.0)]
+POINTER EVENT 1920x1080 actual current commander portfolio down=true target#498618863102 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@5012/@VBoxContainer@5013/@HBoxContainer@5018/@VBoxContainer@5027/@Button@5030#498618863102 [P: (1749.0, 422.0), S: (140.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@5012/@VBoxContainer@5013/@HBoxContainer@5018/@VBoxContainer@5027/@Button@5030#498618863102 [P: (1749.0, 422.0), S: (140.0, 34.0)] receipt=[0, 1, 0] refresh=38506
+POINTER EVENT 1920x1080 actual current commander portfolio down=false target#498618863102 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@5012/@VBoxContainer@5013/@HBoxContainer@5018/@VBoxContainer@5027/@Button@5030#498618863102 [P: (1749.0, 422.0), S: (140.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@5012/@VBoxContainer@5013/@HBoxContainer@5018/@VBoxContainer@5027/@Button@5030#498618863102 [P: (1749.0, 422.0), S: (140.0, 34.0)] receipt=[1, 1, 1] refresh=38506
+CHECK PASS 1920x1080 one real pointer dispatch actual current commander portfolio | [[1, 1, 1], (1819.0, 439.0)]
+CHECK PASS 1920x1080 real progress portfolio overlay | 
+CHECK PASS 1920x1080 native renderer required | 
+CHECK PASS 1920x1080 actual game frame 04_portfolio | 
+CHECK PASS 1920x1080 actual PNG dimensions | (1920, 1080)
+CHECK PASS 1920x1080 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-e0a915a/captures/1920x1080_04_portfolio.png
+CHECK PASS 1920x1080 actionable close actual portfolio | 
+CHECK PASS 1920x1080 live exact same context/action before input close actual portfolio | 
+CHECK PASS 1920x1080 actual button fully within logical viewport close actual portfolio | [P: (1080.0, 744.0), S: (220.0, 38.0)]
+CHECK PASS 1920x1080 actual pointer physical within native window close actual portfolio | (1190.0, 763.0)
+POINTER BEFORE DOWN 1920x1080 close actual portfolio logical=(1190.0, 763.0) physical=(1190.0, 763.0) transform=[X: (1.0, 0.0), Y: (0.0, 1.0), O: (0.0, 0.0)] mouse=(1280.0, 720.0) initial#508517420262 target=/root/Rubezh/@ColorRect@5155/@CenterContainer@5156/@PanelContainer@5157/@VBoxContainer@5158/@HBoxContainer@5168/@Button@5170#508517420262 [P: (1080.0, 744.0), S: (220.0, 38.0)] hovered=/root/Rubezh/@ColorRect@5155/@CenterContainer@5156/@PanelContainer@5157/@VBoxContainer@5158/@HBoxContainer@5168/@Button@5170#508517420262 [P: (1080.0, 744.0), S: (220.0, 38.0)] refresh=38506->38506
+CHECK PASS 1920x1080 actual pointer hover exact target before down close actual portfolio | /root/Rubezh/@ColorRect@5155/@CenterContainer@5156/@PanelContainer@5157/@VBoxContainer@5158/@HBoxContainer@5168/@Button@5170#508517420262 [P: (1080.0, 744.0), S: (220.0, 38.0)]
+POINTER EVENT 1920x1080 close actual portfolio down=true target#508517420262 current=/root/Rubezh/@ColorRect@5155/@CenterContainer@5156/@PanelContainer@5157/@VBoxContainer@5158/@HBoxContainer@5168/@Button@5170#508517420262 [P: (1080.0, 744.0), S: (220.0, 38.0)] hovered=/root/Rubezh/@ColorRect@5155/@CenterContainer@5156/@PanelContainer@5157/@VBoxContainer@5158/@HBoxContainer@5168/@Button@5170#508517420262 [P: (1080.0, 744.0), S: (220.0, 38.0)] receipt=[0, 1, 0] refresh=38506
+POINTER EVENT 1920x1080 close actual portfolio down=false target#508517420262 current=freed hovered=freed receipt=[1, 1, 1] refresh=38506
+CHECK PASS 1920x1080 one real pointer dispatch close actual portfolio | [[1, 1, 1], (1190.0, 763.0)]
+CHECK PASS 1920x1080 actionable actual raid navigation | 
+CHECK PASS 1920x1080 live exact same context/action before input actual raid navigation | 
+CHECK PASS 1920x1080 actual button fully within logical viewport actual raid navigation | [P: (727.0, 267.0), S: (230.0, 34.0)]
+CHECK PASS 1920x1080 actual pointer physical within native window actual raid navigation | (842.0, 284.0)
+POINTER BEFORE DOWN 1920x1080 actual raid navigation logical=(842.0, 284.0) physical=(842.0, 284.0) transform=[X: (1.0, 0.0), Y: (0.0, 1.0), O: (0.0, 0.0)] mouse=(1280.0, 720.0) initial#496739815745 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@5003/@Button@5007#496739815745 [P: (727.0, 267.0), S: (230.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@5003/@Button@5007#496739815745 [P: (727.0, 267.0), S: (230.0, 34.0)] refresh=38506->38506
+CHECK PASS 1920x1080 actual pointer hover exact target before down actual raid navigation | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@5003/@Button@5007#496739815745 [P: (727.0, 267.0), S: (230.0, 34.0)]
+POINTER EVENT 1920x1080 actual raid navigation down=true target#496739815745 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@5003/@Button@5007#496739815745 [P: (727.0, 267.0), S: (230.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@5003/@Button@5007#496739815745 [P: (727.0, 267.0), S: (230.0, 34.0)] receipt=[0, 1, 0] refresh=38506
+POINTER EVENT 1920x1080 actual raid navigation down=false target#496739815745 current=freed hovered=freed receipt=[1, 1, 1] refresh=40800
+CHECK PASS 1920x1080 one real pointer dispatch actual raid navigation | [[1, 1, 1], (842.0, 284.0)]
+CHECK PASS 1920x1080 new appointment cannot inherit old explicit delegation | 
+CHECK PASS 1920x1080 actionable explicit delegate switch | 
+CHECK PASS 1920x1080 live exact same context/action before input explicit delegate switch | 
+CHECK PASS 1920x1080 actual button fully within logical viewport explicit delegate switch | [P: (607.0, 771.0), S: (1277.0, 30.0)]
+CHECK PASS 1920x1080 actual pointer physical within native window explicit delegate switch | (1245.5, 786.0)
+POINTER BEFORE DOWN 1920x1080 explicit delegate switch logical=(1245.5, 786.0) physical=(1245.5, 786.0) transform=[X: (1.0, 0.0), Y: (0.0, 1.0), O: (0.0, 0.0)] mouse=(1280.0, 720.0) initial#536501816640 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@5556/@PanelContainer@5616/@VBoxContainer@5617/@CheckButton@5645#536501816640 [P: (607.0, 771.0), S: (1277.0, 30.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@5556/@PanelContainer@5616/@VBoxContainer@5617/@CheckButton@5645#536501816640 [P: (607.0, 771.0), S: (1277.0, 30.0)] refresh=41521->41521
+CHECK PASS 1920x1080 actual pointer hover exact target before down explicit delegate switch | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@5556/@PanelContainer@5616/@VBoxContainer@5617/@CheckButton@5645#536501816640 [P: (607.0, 771.0), S: (1277.0, 30.0)]
+POINTER EVENT 1920x1080 explicit delegate switch down=true target#536501816640 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@5556/@PanelContainer@5616/@VBoxContainer@5617/@CheckButton@5645#536501816640 [P: (607.0, 771.0), S: (1277.0, 30.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@5556/@PanelContainer@5616/@VBoxContainer@5617/@CheckButton@5645#536501816640 [P: (607.0, 771.0), S: (1277.0, 30.0)] receipt=[0, 1, 0] refresh=41521
+POINTER EVENT 1920x1080 explicit delegate switch down=false target#536501816640 current=freed hovered=freed receipt=[1, 1, 1] refresh=42257
+CHECK PASS 1920x1080 one real pointer dispatch explicit delegate switch | [[1, 1, 1], (1245.5, 786.0)]
+CHECK PASS 1920x1080 actionable request exact real plan | 
+CHECK PASS 1920x1080 live exact same context/action before input request exact real plan | 
+CHECK PASS 1920x1080 actual button fully within logical viewport request exact real plan | [P: (607.0, 807.0), S: (1277.0, 40.0)]
+CHECK PASS 1920x1080 actual pointer physical within native window request exact real plan | (1245.5, 827.0)
+POINTER BEFORE DOWN 1920x1080 request exact real plan logical=(1245.5, 827.0) physical=(1245.5, 827.0) transform=[X: (1.0, 0.0), Y: (0.0, 1.0), O: (0.0, 0.0)] mouse=(1280.0, 720.0) initial#546115162264 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@5713/@PanelContainer@5773/@VBoxContainer@5774/@Button@5803#546115162264 [P: (607.0, 807.0), S: (1277.0, 40.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@5713/@PanelContainer@5773/@VBoxContainer@5774/@Button@5803#546115162264 [P: (607.0, 807.0), S: (1277.0, 40.0)] refresh=42257->42257
+CHECK PASS 1920x1080 actual pointer hover exact target before down request exact real plan | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@5713/@PanelContainer@5773/@VBoxContainer@5774/@Button@5803#546115162264 [P: (607.0, 807.0), S: (1277.0, 40.0)]
+POINTER EVENT 1920x1080 request exact real plan down=true target#546115162264 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@5713/@PanelContainer@5773/@VBoxContainer@5774/@Button@5803#546115162264 [P: (607.0, 807.0), S: (1277.0, 40.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@5713/@PanelContainer@5773/@VBoxContainer@5774/@Button@5803#546115162264 [P: (607.0, 807.0), S: (1277.0, 40.0)] receipt=[0, 1, 0] refresh=42257
+POINTER EVENT 1920x1080 request exact real plan down=false target#546115162264 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@5713/@PanelContainer@5773/@VBoxContainer@5774/@Button@5803#546115162264 [P: (607.0, 807.0), S: (1277.0, 40.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@5713/@PanelContainer@5773/@VBoxContainer@5774/@Button@5803#546115162264 [P: (607.0, 807.0), S: (1277.0, 40.0)] receipt=[1, 1, 1] refresh=42257
+CHECK PASS 1920x1080 one real pointer dispatch request exact real plan | [[1, 1, 1], (1245.5, 827.0)]
+CHECK PASS 1920x1080 actual consent overlay | 
+CHECK PASS 1920x1080 consent modal fully visible in root viewport | 
+CHECK PASS 1920x1080 commander is actual prepared participant | 
+CHECK PASS 1920x1080 real consent roster player | 
+CHECK PASS 1920x1080 actual visible consent name player | 
+CHECK PASS 1920x1080 actual visible consent status player | 
+CHECK PASS 1920x1080 real consent roster npc_000 | 
+CHECK PASS 1920x1080 actual visible consent name npc_000 | 
+CHECK PASS 1920x1080 actual visible consent status npc_000 | 
+CHECK PASS 1920x1080 real consent roster npc_001 | 
+CHECK PASS 1920x1080 actual visible consent name npc_001 | 
+CHECK PASS 1920x1080 actual visible consent status npc_001 | 
+CHECK PASS 1920x1080 native renderer required | 
+CHECK PASS 1920x1080 actual game frame 05_consents | 
+CHECK PASS 1920x1080 actual PNG dimensions | (1920, 1080)
+CHECK PASS 1920x1080 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-e0a915a/captures/1920x1080_05_consents.png
+CHECK PASS 1920x1080 actionable confirm exact consent and book | 
+CHECK PASS 1920x1080 live exact same context/action before input confirm exact consent and book | 
+CHECK PASS 1920x1080 actual button fully within logical viewport confirm exact consent and book | [P: (1002.0, 754.0), S: (298.0, 38.0)]
+CHECK PASS 1920x1080 actual pointer physical within native window confirm exact consent and book | (1151.0, 773.0)
+POINTER BEFORE DOWN 1920x1080 confirm exact consent and book logical=(1151.0, 773.0) physical=(1151.0, 773.0) transform=[X: (1.0, 0.0), Y: (0.0, 1.0), O: (0.0, 0.0)] mouse=(1280.0, 720.0) initial#548698852153 target=/root/Rubezh/@ColorRect@5814/@CenterContainer@5815/@PanelContainer@5816/@VBoxContainer@5817/@HBoxContainer@5827/@Button@5830#548698852153 [P: (1002.0, 754.0), S: (298.0, 38.0)] hovered=/root/Rubezh/@ColorRect@5814/@CenterContainer@5815/@PanelContainer@5816/@VBoxContainer@5817/@HBoxContainer@5827/@Button@5830#548698852153 [P: (1002.0, 754.0), S: (298.0, 38.0)] refresh=42257->42257
+CHECK PASS 1920x1080 actual pointer hover exact target before down confirm exact consent and book | /root/Rubezh/@ColorRect@5814/@CenterContainer@5815/@PanelContainer@5816/@VBoxContainer@5817/@HBoxContainer@5827/@Button@5830#548698852153 [P: (1002.0, 754.0), S: (298.0, 38.0)]
+POINTER EVENT 1920x1080 confirm exact consent and book down=true target#548698852153 current=/root/Rubezh/@ColorRect@5814/@CenterContainer@5815/@PanelContainer@5816/@VBoxContainer@5817/@HBoxContainer@5827/@Button@5830#548698852153 [P: (1002.0, 754.0), S: (298.0, 38.0)] hovered=/root/Rubezh/@ColorRect@5814/@CenterContainer@5815/@PanelContainer@5816/@VBoxContainer@5817/@HBoxContainer@5827/@Button@5830#548698852153 [P: (1002.0, 754.0), S: (298.0, 38.0)] receipt=[0, 1, 0] refresh=42257
+POINTER EVENT 1920x1080 confirm exact consent and book down=false target#548698852153 current=freed hovered=freed receipt=[1, 1, 1] refresh=44159
+CHECK PASS 1920x1080 one real pointer dispatch confirm exact consent and book | [[1, 1, 1], (1151.0, 773.0)]
+CHECK PASS 1920x1080 actual canonical GUI-booked command | 
+CHECK PASS 1920x1080 visible consent equals exact booked actual consent player | 
+CHECK PASS 1920x1080 visible consent equals exact booked actual consent npc_000 | 
+CHECK PASS 1920x1080 visible consent equals exact booked actual consent npc_001 | 
+CHECK PASS 1920x1080 actual GUI booking compute | 
+CHECK PASS 1920x1080 exact actual battle result | 
+CHECK PASS 1920x1080 actual GUI-booked settlement | 
+CHECK PASS 1920x1080 actual command portfolio evidence after settlement | 
+CHECK PASS 1920x1080 actionable actual replay skip | 
+CHECK PASS 1920x1080 live exact same context/action before input actual replay skip | 
+CHECK PASS 1920x1080 actual button fully within logical viewport actual replay skip | [P: (374.0, 62.0), S: (140.0, 32.0)]
+CHECK PASS 1920x1080 actual pointer physical within native window actual replay skip | (444.0, 78.0)
+POINTER BEFORE DOWN 1920x1080 actual replay skip logical=(444.0, 78.0) physical=(444.0, 78.0) transform=[X: (1.0, 0.0), Y: (0.0, 1.0), O: (0.0, 0.0)] mouse=(1280.0, 720.0) initial#564905642824 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@6090/@Button@6096#564905642824 [P: (374.0, 62.0), S: (140.0, 32.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@6090/@Button@6096#564905642824 [P: (374.0, 62.0), S: (140.0, 32.0)] refresh=0->0
+CHECK PASS 1920x1080 actual pointer hover exact target before down actual replay skip | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@6090/@Button@6096#564905642824 [P: (374.0, 62.0), S: (140.0, 32.0)]
+POINTER EVENT 1920x1080 actual replay skip down=true target#564905642824 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@6090/@Button@6096#564905642824 [P: (374.0, 62.0), S: (140.0, 32.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@6090/@Button@6096#564905642824 [P: (374.0, 62.0), S: (140.0, 32.0)] receipt=[0, 1, 0] refresh=0
+POINTER EVENT 1920x1080 actual replay skip down=false target#564905642824 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@6090/@Button@6096#564905642824 [P: (374.0, 62.0), S: (140.0, 32.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@6090/@Button@6096#564905642824 [P: (374.0, 62.0), S: (140.0, 32.0)] receipt=[1, 1, 1] refresh=0
+CHECK PASS 1920x1080 one real pointer dispatch actual replay skip | [[1, 1, 1], (444.0, 78.0)]
+CHECK PASS 1920x1080 actionable actual visible replay return | 
+CHECK PASS 1920x1080 live exact same context/action before input actual visible replay return | 
+CHECK PASS 1920x1080 actual button fully within logical viewport actual visible replay return | [P: (1768.0, 62.0), S: (128.0, 32.0)]
+CHECK PASS 1920x1080 actual pointer physical within native window actual visible replay return | (1832.0, 78.0)
+POINTER BEFORE DOWN 1920x1080 actual visible replay return logical=(1832.0, 78.0) physical=(1832.0, 78.0) transform=[X: (1.0, 0.0), Y: (0.0, 1.0), O: (0.0, 0.0)] mouse=(1280.0, 720.0) initial#565392182015 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@6090/@Button@6100#565392182015 [P: (1768.0, 62.0), S: (128.0, 32.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@6090/@Button@6100#565392182015 [P: (1768.0, 62.0), S: (128.0, 32.0)] refresh=0->0
+CHECK PASS 1920x1080 actual pointer hover exact target before down actual visible replay return | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@6090/@Button@6100#565392182015 [P: (1768.0, 62.0), S: (128.0, 32.0)]
+POINTER EVENT 1920x1080 actual visible replay return down=true target#565392182015 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@6090/@Button@6100#565392182015 [P: (1768.0, 62.0), S: (128.0, 32.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@6090/@Button@6100#565392182015 [P: (1768.0, 62.0), S: (128.0, 32.0)] receipt=[0, 1, 0] refresh=0
+POINTER EVENT 1920x1080 actual visible replay return down=false target#565392182015 current=freed hovered=freed receipt=[1, 1, 1] refresh=47684
+CHECK PASS 1920x1080 one real pointer dispatch actual visible replay return | [[1, 1, 1], (1832.0, 78.0)]
+CHECK PASS 1920x1080 actual replay exited via visible control | guilds
+CHECK PASS 1920x1080 actionable actual members tab | 
+CHECK PASS 1920x1080 live exact same context/action before input actual members tab | 
+CHECK PASS 1920x1080 actual button fully within logical viewport actual members tab | [P: (24.0, 267.0), S: (229.0, 34.0)]
+CHECK PASS 1920x1080 actual pointer physical within native window actual members tab | (138.5, 284.0)
+POINTER BEFORE DOWN 1920x1080 actual members tab logical=(138.5, 284.0) physical=(138.5, 284.0) transform=[X: (1.0, 0.0), Y: (0.0, 1.0), O: (0.0, 0.0)] mouse=(1280.0, 720.0) initial#579854143560 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@6388/@Button@6389#579854143560 [P: (24.0, 267.0), S: (229.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@6388/@Button@6389#579854143560 [P: (24.0, 267.0), S: (229.0, 34.0)] refresh=47684->47684
+CHECK PASS 1920x1080 actual pointer hover exact target before down actual members tab | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@6388/@Button@6389#579854143560 [P: (24.0, 267.0), S: (229.0, 34.0)]
+POINTER EVENT 1920x1080 actual members tab down=true target#579854143560 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@6388/@Button@6389#579854143560 [P: (24.0, 267.0), S: (229.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@6388/@Button@6389#579854143560 [P: (24.0, 267.0), S: (229.0, 34.0)] receipt=[0, 1, 0] refresh=47684
+POINTER EVENT 1920x1080 actual members tab down=false target#579854143560 current=freed hovered=freed receipt=[1, 1, 1] refresh=48986
+CHECK PASS 1920x1080 one real pointer dispatch actual members tab | [[1, 1, 1], (138.5, 284.0)]
+CHECK PASS 1920x1080 actual guild member role card visible | 
+CHECK PASS 1920x1080 native renderer required | 
+CHECK PASS 1920x1080 actual game frame 06_role_receipt | 
+CHECK PASS 1920x1080 actual PNG dimensions | (1920, 1080)
+CHECK PASS 1920x1080 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-e0a915a/captures/1920x1080_06_role_receipt.png
+CHECK PASS 1920x1080 actionable open actual postbattle portfolio | 
+CHECK PASS 1920x1080 live exact same context/action before input open actual postbattle portfolio | 
+CHECK PASS 1920x1080 actual button fully within logical viewport open actual postbattle portfolio | [P: (1749.0, 422.0), S: (140.0, 34.0)]
+CHECK PASS 1920x1080 actual pointer physical within native window open actual postbattle portfolio | (1819.0, 439.0)
+POINTER BEFORE DOWN 1920x1080 open actual postbattle portfolio logical=(1819.0, 439.0) physical=(1819.0, 439.0) transform=[X: (1.0, 0.0), Y: (0.0, 1.0), O: (0.0, 0.0)] mouse=(1280.0, 720.0) initial#605070298695 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@6731/@VBoxContainer@6732/@HBoxContainer@6737/@VBoxContainer@6746/@Button@6749#605070298695 [P: (1749.0, 422.0), S: (140.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@6731/@VBoxContainer@6732/@HBoxContainer@6737/@VBoxContainer@6746/@Button@6749#605070298695 [P: (1749.0, 422.0), S: (140.0, 34.0)] refresh=49568->49568
+CHECK PASS 1920x1080 actual pointer hover exact target before down open actual postbattle portfolio | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@6731/@VBoxContainer@6732/@HBoxContainer@6737/@VBoxContainer@6746/@Button@6749#605070298695 [P: (1749.0, 422.0), S: (140.0, 34.0)]
+POINTER EVENT 1920x1080 open actual postbattle portfolio down=true target#605070298695 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@6731/@VBoxContainer@6732/@HBoxContainer@6737/@VBoxContainer@6746/@Button@6749#605070298695 [P: (1749.0, 422.0), S: (140.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@6731/@VBoxContainer@6732/@HBoxContainer@6737/@VBoxContainer@6746/@Button@6749#605070298695 [P: (1749.0, 422.0), S: (140.0, 34.0)] receipt=[0, 1, 0] refresh=49568
+POINTER EVENT 1920x1080 open actual postbattle portfolio down=false target#605070298695 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@6731/@VBoxContainer@6732/@HBoxContainer@6737/@VBoxContainer@6746/@Button@6749#605070298695 [P: (1749.0, 422.0), S: (140.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@6731/@VBoxContainer@6732/@HBoxContainer@6737/@VBoxContainer@6746/@Button@6749#605070298695 [P: (1749.0, 422.0), S: (140.0, 34.0)] receipt=[1, 1, 1] refresh=49568
+CHECK PASS 1920x1080 one real pointer dispatch open actual postbattle portfolio | [[1, 1, 1], (1819.0, 439.0)]
+CHECK PASS 1920x1080 postbattle portfolio exists | 
+CHECK PASS 1920x1080 actual positive receipt displayed | 
+CHECK PASS 1920x1080 native renderer required | 
+CHECK PASS 1920x1080 actual game frame 07_actual_portfolio | 
+CHECK PASS 1920x1080 actual PNG dimensions | (1920, 1080)
+CHECK PASS 1920x1080 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-e0a915a/captures/1920x1080_07_actual_portfolio.png
+CHECK PASS 1920x1080 actionable close postbattle portfolio | 
+CHECK PASS 1920x1080 live exact same context/action before input close postbattle portfolio | 
+CHECK PASS 1920x1080 actual button fully within logical viewport close postbattle portfolio | [P: (1080.0, 744.0), S: (220.0, 38.0)]
+CHECK PASS 1920x1080 actual pointer physical within native window close postbattle portfolio | (1190.0, 763.0)
+POINTER BEFORE DOWN 1920x1080 close postbattle portfolio logical=(1190.0, 763.0) physical=(1190.0, 763.0) transform=[X: (1.0, 0.0), Y: (0.0, 1.0), O: (0.0, 0.0)] mouse=(1280.0, 720.0) initial#614952078165 target=/root/Rubezh/@ColorRect@6874/@CenterContainer@6875/@PanelContainer@6876/@VBoxContainer@6877/@HBoxContainer@6887/@Button@6889#614952078165 [P: (1080.0, 744.0), S: (220.0, 38.0)] hovered=/root/Rubezh/@ColorRect@6874/@CenterContainer@6875/@PanelContainer@6876/@VBoxContainer@6877/@HBoxContainer@6887/@Button@6889#614952078165 [P: (1080.0, 744.0), S: (220.0, 38.0)] refresh=49568->49568
+CHECK PASS 1920x1080 actual pointer hover exact target before down close postbattle portfolio | /root/Rubezh/@ColorRect@6874/@CenterContainer@6875/@PanelContainer@6876/@VBoxContainer@6877/@HBoxContainer@6887/@Button@6889#614952078165 [P: (1080.0, 744.0), S: (220.0, 38.0)]
+POINTER EVENT 1920x1080 close postbattle portfolio down=true target#614952078165 current=/root/Rubezh/@ColorRect@6874/@CenterContainer@6875/@PanelContainer@6876/@VBoxContainer@6877/@HBoxContainer@6887/@Button@6889#614952078165 [P: (1080.0, 744.0), S: (220.0, 38.0)] hovered=/root/Rubezh/@ColorRect@6874/@CenterContainer@6875/@PanelContainer@6876/@VBoxContainer@6877/@HBoxContainer@6887/@Button@6889#614952078165 [P: (1080.0, 744.0), S: (220.0, 38.0)] receipt=[0, 1, 0] refresh=49568
+POINTER EVENT 1920x1080 close postbattle portfolio down=false target#614952078165 current=freed hovered=freed receipt=[1, 1, 1] refresh=49568
+CHECK PASS 1920x1080 one real pointer dispatch close postbattle portfolio | [[1, 1, 1], (1190.0, 763.0)]
+CHECK PASS 1920x1080 actionable revoke opens explicit confirmation | 
+CHECK PASS 1920x1080 live exact same context/action before input revoke opens explicit confirmation | 
+CHECK PASS 1920x1080 actual button fully within logical viewport revoke opens explicit confirmation | [P: (1749.0, 384.0), S: (140.0, 34.0)]
+CHECK PASS 1920x1080 actual pointer physical within native window revoke opens explicit confirmation | (1819.0, 401.0)
+POINTER BEFORE DOWN 1920x1080 revoke opens explicit confirmation logical=(1819.0, 401.0) physical=(1819.0, 401.0) transform=[X: (1.0, 0.0), Y: (0.0, 1.0), O: (0.0, 0.0)] mouse=(1280.0, 720.0) initial#604936080944 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@6731/@VBoxContainer@6732/@HBoxContainer@6737/@VBoxContainer@6746/@Button@6748#604936080944 [P: (1749.0, 384.0), S: (140.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@6731/@VBoxContainer@6732/@HBoxContainer@6737/@VBoxContainer@6746/@Button@6748#604936080944 [P: (1749.0, 384.0), S: (140.0, 34.0)] refresh=49568->49568
+CHECK PASS 1920x1080 actual pointer hover exact target before down revoke opens explicit confirmation | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@6731/@VBoxContainer@6732/@HBoxContainer@6737/@VBoxContainer@6746/@Button@6748#604936080944 [P: (1749.0, 384.0), S: (140.0, 34.0)]
+POINTER EVENT 1920x1080 revoke opens explicit confirmation down=true target#604936080944 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@6731/@VBoxContainer@6732/@HBoxContainer@6737/@VBoxContainer@6746/@Button@6748#604936080944 [P: (1749.0, 384.0), S: (140.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@6731/@VBoxContainer@6732/@HBoxContainer@6737/@VBoxContainer@6746/@Button@6748#604936080944 [P: (1749.0, 384.0), S: (140.0, 34.0)] receipt=[0, 1, 0] refresh=49568
+POINTER EVENT 1920x1080 revoke opens explicit confirmation down=false target#604936080944 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@6731/@VBoxContainer@6732/@HBoxContainer@6737/@VBoxContainer@6746/@Button@6748#604936080944 [P: (1749.0, 384.0), S: (140.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@6731/@VBoxContainer@6732/@HBoxContainer@6737/@VBoxContainer@6746/@Button@6748#604936080944 [P: (1749.0, 384.0), S: (140.0, 34.0)] receipt=[1, 1, 1] refresh=49568
+CHECK PASS 1920x1080 one real pointer dispatch revoke opens explicit confirmation | [[1, 1, 1], (1819.0, 401.0)]
+CHECK PASS 1920x1080 explicit future-only revoke overlay | 
+CHECK PASS 1920x1080 native renderer required | 
+CHECK PASS 1920x1080 actual game frame 08_revoke | 
+CHECK PASS 1920x1080 actual PNG dimensions | (1920, 1080)
+CHECK PASS 1920x1080 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-e0a915a/captures/1920x1080_08_revoke.png
+CHECK PASS 1920x1080 exact current role remains until actual confirm | 
+CHECK PASS 1920x1080 actionable actual confirmed revoke | 
+CHECK PASS 1920x1080 live exact same context/action before input actual confirmed revoke | 
+CHECK PASS 1920x1080 actual button fully within logical viewport actual confirmed revoke | [P: (1080.0, 639.0), S: (220.0, 38.0)]
+CHECK PASS 1920x1080 actual pointer physical within native window actual confirmed revoke | (1190.0, 658.0)
+POINTER BEFORE DOWN 1920x1080 actual confirmed revoke logical=(1190.0, 658.0) physical=(1190.0, 658.0) transform=[X: (1.0, 0.0), Y: (0.0, 1.0), O: (0.0, 0.0)] mouse=(1280.0, 720.0) initial#617971976923 target=/root/Rubezh/@ColorRect@6911/@CenterContainer@6912/@PanelContainer@6913/@VBoxContainer@6914/@HBoxContainer@6924/@Button@6927#617971976923 [P: (1080.0, 639.0), S: (220.0, 38.0)] hovered=/root/Rubezh/@ColorRect@6911/@CenterContainer@6912/@PanelContainer@6913/@VBoxContainer@6914/@HBoxContainer@6924/@Button@6927#617971976923 [P: (1080.0, 639.0), S: (220.0, 38.0)] refresh=49568->49568
+CHECK PASS 1920x1080 actual pointer hover exact target before down actual confirmed revoke | /root/Rubezh/@ColorRect@6911/@CenterContainer@6912/@PanelContainer@6913/@VBoxContainer@6914/@HBoxContainer@6924/@Button@6927#617971976923 [P: (1080.0, 639.0), S: (220.0, 38.0)]
+POINTER EVENT 1920x1080 actual confirmed revoke down=true target#617971976923 current=/root/Rubezh/@ColorRect@6911/@CenterContainer@6912/@PanelContainer@6913/@VBoxContainer@6914/@HBoxContainer@6924/@Button@6927#617971976923 [P: (1080.0, 639.0), S: (220.0, 38.0)] hovered=/root/Rubezh/@ColorRect@6911/@CenterContainer@6912/@PanelContainer@6913/@VBoxContainer@6914/@HBoxContainer@6924/@Button@6927#617971976923 [P: (1080.0, 639.0), S: (220.0, 38.0)] receipt=[0, 1, 0] refresh=49568
+POINTER EVENT 1920x1080 actual confirmed revoke down=false target#617971976923 current=freed hovered=freed receipt=[1, 1, 1] refresh=52784
+CHECK PASS 1920x1080 one real pointer dispatch actual confirmed revoke | [[1, 1, 1], (1190.0, 658.0)]
+CHECK PASS 1920x1080 pointer revocation removes future role | 
+CHECK PASS 1920x1080 actual isolated durable save/reload | 
+CHECK PASS 1920x1080 role revocation and portfolio durable | 
+CHECK PASS 1920x1080 actual guild member role card visible | 
+CHECK PASS 1920x1080 native renderer required | 
+CHECK PASS 1920x1080 actual game frame 09_revoked | 
+CHECK PASS 1920x1080 actual PNG dimensions | (1920, 1080)
+CHECK PASS 1920x1080 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-e0a915a/captures/1920x1080_09_revoked.png
+CHECK PASS 1920x1080 actionable actual own hero navigation | 
+CHECK PASS 1920x1080 live exact same context/action before input actual own hero navigation | 
+CHECK PASS 1920x1080 actual button fully within logical viewport actual own hero navigation | [P: (134.0, 84.0), S: (113.0, 30.0)]
+CHECK PASS 1920x1080 actual pointer physical within native window actual own hero navigation | (190.5, 99.0)
+POINTER BEFORE DOWN 1920x1080 actual own hero navigation logical=(190.5, 99.0) physical=(190.5, 99.0) transform=[X: (1.0, 0.0), Y: (0.0, 1.0), O: (0.0, 0.0)] mouse=(1280.0, 720.0) initial#129587218213 target=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@61#129587218213 [P: (134.0, 84.0), S: (113.0, 30.0)] hovered=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@61#129587218213 [P: (134.0, 84.0), S: (113.0, 30.0)] refresh=54227->54227
+CHECK PASS 1920x1080 actual pointer hover exact target before down actual own hero navigation | /root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@61#129587218213 [P: (134.0, 84.0), S: (113.0, 30.0)]
+POINTER EVENT 1920x1080 actual own hero navigation down=true target#129587218213 current=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@61#129587218213 [P: (134.0, 84.0), S: (113.0, 30.0)] hovered=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@61#129587218213 [P: (134.0, 84.0), S: (113.0, 30.0)] receipt=[0, 1, 0] refresh=54227
+POINTER EVENT 1920x1080 actual own hero navigation down=false target#129587218213 current=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@61#129587218213 [P: (134.0, 84.0), S: (113.0, 30.0)] hovered=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@61#129587218213 [P: (134.0, 84.0), S: (113.0, 30.0)] receipt=[1, 1, 1] refresh=55095
+CHECK PASS 1920x1080 one real pointer dispatch actual own hero navigation | [[1, 1, 1], (190.5, 99.0)]
+CHECK PASS 1920x1080 visible separate own tactical XP card | 
+CHECK PASS 1920x1080 actionable actual own tactical portfolio | 
+CHECK PASS 1920x1080 live exact same context/action before input actual own tactical portfolio | 
+CHECK PASS 1920x1080 actual button fully within logical viewport actual own tactical portfolio | [P: (330.0, 926.0), S: (108.0, 31.0)]
+CHECK PASS 1920x1080 actual pointer physical within native window actual own tactical portfolio | (384.0, 941.5)
+POINTER BEFORE DOWN 1920x1080 actual own tactical portfolio logical=(384.0, 941.5) physical=(384.0, 941.5) transform=[X: (1.0, 0.0), Y: (0.0, 1.0), O: (0.0, 0.0)] mouse=(1280.0, 720.0) initial#657784311732 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@7448/@PanelContainer@7449/@VBoxContainer@7450/@PanelContainer@7472/@VBoxContainer@7473/@HBoxContainer@7474/@Button@7476#657784311732 [P: (330.0, 926.0), S: (108.0, 31.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@7448/@PanelContainer@7449/@VBoxContainer@7450/@PanelContainer@7472/@VBoxContainer@7473/@HBoxContainer@7474/@Button@7476#657784311732 [P: (330.0, 926.0), S: (108.0, 31.0)] refresh=55095->55095
+CHECK PASS 1920x1080 actual pointer hover exact target before down actual own tactical portfolio | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@7448/@PanelContainer@7449/@VBoxContainer@7450/@PanelContainer@7472/@VBoxContainer@7473/@HBoxContainer@7474/@Button@7476#657784311732 [P: (330.0, 926.0), S: (108.0, 31.0)]
+POINTER EVENT 1920x1080 actual own tactical portfolio down=true target#657784311732 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@7448/@PanelContainer@7449/@VBoxContainer@7450/@PanelContainer@7472/@VBoxContainer@7473/@HBoxContainer@7474/@Button@7476#657784311732 [P: (330.0, 926.0), S: (108.0, 31.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@7448/@PanelContainer@7449/@VBoxContainer@7450/@PanelContainer@7472/@VBoxContainer@7473/@HBoxContainer@7474/@Button@7476#657784311732 [P: (330.0, 926.0), S: (108.0, 31.0)] receipt=[0, 1, 0] refresh=55095
+POINTER EVENT 1920x1080 actual own tactical portfolio down=false target#657784311732 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@7448/@PanelContainer@7449/@VBoxContainer@7450/@PanelContainer@7472/@VBoxContainer@7473/@HBoxContainer@7474/@Button@7476#657784311732 [P: (330.0, 926.0), S: (108.0, 31.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@7448/@PanelContainer@7449/@VBoxContainer@7450/@PanelContainer@7472/@VBoxContainer@7473/@HBoxContainer@7474/@Button@7476#657784311732 [P: (330.0, 926.0), S: (108.0, 31.0)] receipt=[1, 1, 1] refresh=55095
+CHECK PASS 1920x1080 one real pointer dispatch actual own tactical portfolio | [[1, 1, 1], (384.0, 941.5)]
+CHECK PASS 1920x1080 native renderer required | 
+CHECK PASS 1920x1080 actual game frame 10_hero_portfolio | 
+CHECK PASS 1920x1080 actual PNG dimensions | (1920, 1080)
+CHECK PASS 1920x1080 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-e0a915a/captures/1920x1080_10_hero_portfolio.png
+CHECK PASS 1920x1080 actionable close own portfolio | 
+CHECK PASS 1920x1080 live exact same context/action before input close own portfolio | 
+CHECK PASS 1920x1080 actual button fully within logical viewport close own portfolio | [P: (1080.0, 744.0), S: (220.0, 38.0)]
+CHECK PASS 1920x1080 actual pointer physical within native window close own portfolio | (1190.0, 763.0)
+POINTER BEFORE DOWN 1920x1080 close own portfolio logical=(1190.0, 763.0) physical=(1190.0, 763.0) transform=[X: (1.0, 0.0), Y: (0.0, 1.0), O: (0.0, 0.0)] mouse=(1280.0, 720.0) initial#667850640431 target=/root/Rubezh/@ColorRect@7680/@CenterContainer@7681/@PanelContainer@7682/@VBoxContainer@7683/@HBoxContainer@7693/@Button@7695#667850640431 [P: (1080.0, 744.0), S: (220.0, 38.0)] hovered=/root/Rubezh/@ColorRect@7680/@CenterContainer@7681/@PanelContainer@7682/@VBoxContainer@7683/@HBoxContainer@7693/@Button@7695#667850640431 [P: (1080.0, 744.0), S: (220.0, 38.0)] refresh=55095->55095
+CHECK PASS 1920x1080 actual pointer hover exact target before down close own portfolio | /root/Rubezh/@ColorRect@7680/@CenterContainer@7681/@PanelContainer@7682/@VBoxContainer@7683/@HBoxContainer@7693/@Button@7695#667850640431 [P: (1080.0, 744.0), S: (220.0, 38.0)]
+POINTER EVENT 1920x1080 close own portfolio down=true target#667850640431 current=/root/Rubezh/@ColorRect@7680/@CenterContainer@7681/@PanelContainer@7682/@VBoxContainer@7683/@HBoxContainer@7693/@Button@7695#667850640431 [P: (1080.0, 744.0), S: (220.0, 38.0)] hovered=/root/Rubezh/@ColorRect@7680/@CenterContainer@7681/@PanelContainer@7682/@VBoxContainer@7683/@HBoxContainer@7693/@Button@7695#667850640431 [P: (1080.0, 744.0), S: (220.0, 38.0)] receipt=[0, 1, 0] refresh=55095
+POINTER EVENT 1920x1080 close own portfolio down=false target#667850640431 current=freed hovered=freed receipt=[1, 1, 1] refresh=55095
+CHECK PASS 1920x1080 one real pointer dispatch close own portfolio | [[1, 1, 1], (1190.0, 763.0)]
+GEOMETRY requested=(2560, 1440) actual=(2560, 1440) logical=(1920.0, 1080.0) renderer=X11
+CHECK PASS 2560x1440 exact requested window | (2560, 1440)
+CHECK PASS 2560x1440 actionable actual guild navigation | 
+CHECK PASS 2560x1440 live exact same context/action before input actual guild navigation | 
+CHECK PASS 2560x1440 actual button fully within logical viewport actual guild navigation | [P: (1321.0, 84.0), S: (113.0, 30.0)]
+CHECK PASS 2560x1440 actual pointer physical within native window actual guild navigation | (1836.667, 132.0)
+POINTER BEFORE DOWN 2560x1440 actual guild navigation logical=(1377.5, 99.0) physical=(1836.667, 132.0) transform=[X: (1.333333, 0.0), Y: (0.0, 1.333333), O: (0.0, 0.0)] mouse=(959.9999, 539.9999) initial#131600484213 target=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@71#131600484213 [P: (1321.0, 84.0), S: (113.0, 30.0)] hovered=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@71#131600484213 [P: (1321.0, 84.0), S: (113.0, 30.0)] refresh=55095->55095
+CHECK PASS 2560x1440 actual pointer hover exact target before down actual guild navigation | /root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@71#131600484213 [P: (1321.0, 84.0), S: (113.0, 30.0)]
+POINTER EVENT 2560x1440 actual guild navigation down=true target#131600484213 current=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@71#131600484213 [P: (1321.0, 84.0), S: (113.0, 30.0)] hovered=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@71#131600484213 [P: (1321.0, 84.0), S: (113.0, 30.0)] receipt=[0, 1, 0] refresh=55095
+POINTER EVENT 2560x1440 actual guild navigation down=false target#131600484213 current=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@71#131600484213 [P: (1321.0, 84.0), S: (113.0, 30.0)] hovered=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@71#131600484213 [P: (1321.0, 84.0), S: (113.0, 30.0)] receipt=[1, 1, 1] refresh=58294
+CHECK PASS 2560x1440 one real pointer dispatch actual guild navigation | [[1, 1, 1], (1377.5, 99.0)]
+CHECK PASS 2560x1440 actual guild member role card visible | 
+CHECK PASS 2560x1440 real compact commander card | 
+CHECK PASS 2560x1440 paused unchanged guild preserves exact live button beyond former wall bucket | 
+CHECK PASS 2560x1440 native renderer required | 
+CHECK PASS 2560x1440 actual game frame 01_role_empty | 
+CHECK PASS 2560x1440 actual PNG dimensions | (2560, 1440)
+CHECK PASS 2560x1440 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-e0a915a/captures/2560x1440_01_role_empty.png
+CHECK PASS 2560x1440 actionable open real candidates | 
+CHECK PASS 2560x1440 live exact same context/action before input open real candidates | 
+CHECK PASS 2560x1440 actual button fully within logical viewport open real candidates | [P: (1749.0, 349.0), S: (140.0, 31.0)]
+CHECK PASS 2560x1440 actual pointer physical within native window open real candidates | (2425.333, 486.0)
+POINTER BEFORE DOWN 2560x1440 open real candidates logical=(1819.0, 364.5) physical=(2425.333, 486.0) transform=[X: (1.333333, 0.0), Y: (0.0, 1.333333), O: (0.0, 0.0)] mouse=(959.9999, 539.9999) initial#676490907944 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@7822/@VBoxContainer@7823/@HBoxContainer@7828/@VBoxContainer@7832/@Button@7833#676490907944 [P: (1749.0, 349.0), S: (140.0, 31.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@7822/@VBoxContainer@7823/@HBoxContainer@7828/@VBoxContainer@7832/@Button@7833#676490907944 [P: (1749.0, 349.0), S: (140.0, 31.0)] refresh=58294->58294
+CHECK PASS 2560x1440 actual pointer hover exact target before down open real candidates | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@7822/@VBoxContainer@7823/@HBoxContainer@7828/@VBoxContainer@7832/@Button@7833#676490907944 [P: (1749.0, 349.0), S: (140.0, 31.0)]
+POINTER EVENT 2560x1440 open real candidates down=true target#676490907944 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@7822/@VBoxContainer@7823/@HBoxContainer@7828/@VBoxContainer@7832/@Button@7833#676490907944 [P: (1749.0, 349.0), S: (140.0, 31.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@7822/@VBoxContainer@7823/@HBoxContainer@7828/@VBoxContainer@7832/@Button@7833#676490907944 [P: (1749.0, 349.0), S: (140.0, 31.0)] receipt=[0, 1, 0] refresh=58294
+CHECK PASS 2560x1440 actual down held before live state change | [0, 1, 0]
+CHECK PASS 2560x1440 real NPC contributor available during held pointer | 
+CHECK PASS 2560x1440 actual guild action settlement | 
+CHECK PASS 2560x1440 actual canonical NPC guild contribution while pointer held | 
+CHECK PASS 2560x1440 actual authoritative guild state changed during held pointer | [400, 401]
+CHECK PASS 2560x1440 real mouse held through former 5s refresh bucket | 5820
+CHECK PASS 2560x1440 actual live refresh deferred while held | 
+CHECK PASS 2560x1440 same actual held target survives changed state, no premature click | [0, 1, 0]
+POINTER EVENT 2560x1440 open real candidates down=false target#676490907944 current=freed hovered=freed receipt=[1, 1, 1] refresh=72154
+CHECK PASS 2560x1440 actual deferred guild state flushes after release | [58294, 72154]
+CHECK PASS 2560x1440 one real pointer dispatch open real candidates | [[1, 1, 1], (1819.0, 364.5)]
+CHECK PASS 2560x1440 real bounded candidate overlay | 
+CHECK PASS 2560x1440 candidate modal fully visible in root viewport | 
+CHECK PASS 2560x1440 actionable select exact real candidate | 
+CHECK PASS 2560x1440 live exact same context/action before input select exact real candidate | 
+CHECK PASS 2560x1440 actual button fully within logical viewport select exact real candidate | [P: (620.0, 495.0), S: (680.0, 35.0)]
+CHECK PASS 2560x1440 actual pointer physical within native window select exact real candidate | (1280.0, 683.3333)
+POINTER BEFORE DOWN 2560x1440 select exact real candidate logical=(960.0, 512.5) physical=(1280.0, 683.3333) transform=[X: (1.333333, 0.0), Y: (0.0, 1.333333), O: (0.0, 0.0)] mouse=(959.9999, 539.9999) initial#687245102006 target=/root/Rubezh/@ColorRect@7959/@CenterContainer@7960/@PanelContainer@7961/@VBoxContainer@7962/@ScrollContainer@7969/@VBoxContainer@7970/@ScrollContainer@7981/@VBoxContainer@7982/@Button@7983#687245102006 [P: (620.0, 495.0), S: (680.0, 35.0)] hovered=/root/Rubezh/@ColorRect@7959/@CenterContainer@7960/@PanelContainer@7961/@VBoxContainer@7962/@ScrollContainer@7969/@VBoxContainer@7970/@ScrollContainer@7981/@VBoxContainer@7982/@Button@7983#687245102006 [P: (620.0, 495.0), S: (680.0, 35.0)] refresh=72154->72154
+CHECK PASS 2560x1440 actual pointer hover exact target before down select exact real candidate | /root/Rubezh/@ColorRect@7959/@CenterContainer@7960/@PanelContainer@7961/@VBoxContainer@7962/@ScrollContainer@7969/@VBoxContainer@7970/@ScrollContainer@7981/@VBoxContainer@7982/@Button@7983#687245102006 [P: (620.0, 495.0), S: (680.0, 35.0)]
+POINTER EVENT 2560x1440 select exact real candidate down=true target#687245102006 current=/root/Rubezh/@ColorRect@7959/@CenterContainer@7960/@PanelContainer@7961/@VBoxContainer@7962/@ScrollContainer@7969/@VBoxContainer@7970/@ScrollContainer@7981/@VBoxContainer@7982/@Button@7983#687245102006 [P: (620.0, 495.0), S: (680.0, 35.0)] hovered=/root/Rubezh/@ColorRect@7959/@CenterContainer@7960/@PanelContainer@7961/@VBoxContainer@7962/@ScrollContainer@7969/@VBoxContainer@7970/@ScrollContainer@7981/@VBoxContainer@7982/@Button@7983#687245102006 [P: (620.0, 495.0), S: (680.0, 35.0)] receipt=[0, 1, 0] refresh=72154
+POINTER EVENT 2560x1440 select exact real candidate down=false target#687245102006 current=/root/Rubezh/@ColorRect@7959/@CenterContainer@7960/@PanelContainer@7961/@VBoxContainer@7962/@ScrollContainer@7969/@VBoxContainer@7970/@ScrollContainer@7981/@VBoxContainer@7982/@Button@7983#687245102006 [P: (620.0, 523.0), S: (680.0, 35.0)] hovered=/root/Rubezh/@ColorRect@7959/@CenterContainer@7960/@PanelContainer@7961/@VBoxContainer@7962/@ScrollContainer@7969/@VBoxContainer@7970/@ScrollContainer@7981/@VBoxContainer@7982/@Button@7983#687245102006 [P: (620.0, 523.0), S: (680.0, 35.0)] receipt=[1, 1, 1] refresh=72154
+CHECK PASS 2560x1440 one real pointer dispatch select exact real candidate | [[1, 1, 1], (960.0, 512.5)]
+CHECK PASS 2560x1440 native renderer required | 
+CHECK PASS 2560x1440 actual game frame 02_candidates | 
+CHECK PASS 2560x1440 actual PNG dimensions | (2560, 1440)
+CHECK PASS 2560x1440 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-e0a915a/captures/2560x1440_02_candidates.png
+CHECK PASS 2560x1440 actionable actual offer confirm | 
+CHECK PASS 2560x1440 live exact same context/action before input actual offer confirm | 
+CHECK PASS 2560x1440 actual button fully within logical viewport actual offer confirm | [P: (1044.0, 729.0), S: (256.0, 38.0)]
+CHECK PASS 2560x1440 actual pointer physical within native window actual offer confirm | (1562.667, 997.3333)
+POINTER BEFORE DOWN 2560x1440 actual offer confirm logical=(1172.0, 748.0) physical=(1562.667, 997.3333) transform=[X: (1.333333, 0.0), Y: (0.0, 1.333333), O: (0.0, 0.0)] mouse=(959.9999, 539.9999) initial#686758562367 target=/root/Rubezh/@ColorRect@7959/@CenterContainer@7960/@PanelContainer@7961/@VBoxContainer@7962/@HBoxContainer@7972/@Button@7975#686758562367 [P: (1044.0, 729.0), S: (256.0, 38.0)] hovered=/root/Rubezh/@ColorRect@7959/@CenterContainer@7960/@PanelContainer@7961/@VBoxContainer@7962/@HBoxContainer@7972/@Button@7975#686758562367 [P: (1044.0, 729.0), S: (256.0, 38.0)] refresh=72154->72154
+CHECK PASS 2560x1440 actual pointer hover exact target before down actual offer confirm | /root/Rubezh/@ColorRect@7959/@CenterContainer@7960/@PanelContainer@7961/@VBoxContainer@7962/@HBoxContainer@7972/@Button@7975#686758562367 [P: (1044.0, 729.0), S: (256.0, 38.0)]
+POINTER EVENT 2560x1440 actual offer confirm down=true target#686758562367 current=/root/Rubezh/@ColorRect@7959/@CenterContainer@7960/@PanelContainer@7961/@VBoxContainer@7962/@HBoxContainer@7972/@Button@7975#686758562367 [P: (1044.0, 729.0), S: (256.0, 38.0)] hovered=/root/Rubezh/@ColorRect@7959/@CenterContainer@7960/@PanelContainer@7961/@VBoxContainer@7962/@HBoxContainer@7972/@Button@7975#686758562367 [P: (1044.0, 729.0), S: (256.0, 38.0)] receipt=[0, 1, 0] refresh=72154
+POINTER EVENT 2560x1440 actual offer confirm down=false target#686758562367 current=freed hovered=freed receipt=[1, 1, 1] refresh=75501
+CHECK PASS 2560x1440 one real pointer dispatch actual offer confirm | [[1, 1, 1], (1172.0, 748.0)]
+CHECK PASS 2560x1440 pointer offer only; not accepted yet | 
+CHECK PASS 2560x1440 actual isolated durable save/reload | 
+CHECK PASS 2560x1440 pointer offer durable | 
+CHECK PASS 2560x1440 NPC's own actual decision accepts offer | 
+CHECK PASS 2560x1440 actual guild member role card visible | 
+CHECK PASS 2560x1440 native renderer required | 
+CHECK PASS 2560x1440 actual game frame 03_appointed | 
+CHECK PASS 2560x1440 actual PNG dimensions | (2560, 1440)
+CHECK PASS 2560x1440 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-e0a915a/captures/2560x1440_03_appointed.png
+CHECK PASS 2560x1440 actionable actual current commander portfolio | 
+CHECK PASS 2560x1440 live exact same context/action before input actual current commander portfolio | 
+CHECK PASS 2560x1440 actual button fully within logical viewport actual current commander portfolio | [P: (1749.0, 422.0), S: (140.0, 34.0)]
+CHECK PASS 2560x1440 actual pointer physical within native window actual current commander portfolio | (2425.333, 585.3333)
+POINTER BEFORE DOWN 2560x1440 actual current commander portfolio logical=(1819.0, 439.0) physical=(2425.333, 585.3333) transform=[X: (1.333333, 0.0), Y: (0.0, 1.333333), O: (0.0, 0.0)] mouse=(959.9999, 539.9999) initial#730245108097 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@8537/@VBoxContainer@8538/@HBoxContainer@8543/@VBoxContainer@8552/@Button@8555#730245108097 [P: (1749.0, 422.0), S: (140.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@8537/@VBoxContainer@8538/@HBoxContainer@8543/@VBoxContainer@8552/@Button@8555#730245108097 [P: (1749.0, 422.0), S: (140.0, 34.0)] refresh=77179->77179
+CHECK PASS 2560x1440 actual pointer hover exact target before down actual current commander portfolio | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@8537/@VBoxContainer@8538/@HBoxContainer@8543/@VBoxContainer@8552/@Button@8555#730245108097 [P: (1749.0, 422.0), S: (140.0, 34.0)]
+POINTER EVENT 2560x1440 actual current commander portfolio down=true target#730245108097 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@8537/@VBoxContainer@8538/@HBoxContainer@8543/@VBoxContainer@8552/@Button@8555#730245108097 [P: (1749.0, 422.0), S: (140.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@8537/@VBoxContainer@8538/@HBoxContainer@8543/@VBoxContainer@8552/@Button@8555#730245108097 [P: (1749.0, 422.0), S: (140.0, 34.0)] receipt=[0, 1, 0] refresh=77179
+POINTER EVENT 2560x1440 actual current commander portfolio down=false target#730245108097 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@8537/@VBoxContainer@8538/@HBoxContainer@8543/@VBoxContainer@8552/@Button@8555#730245108097 [P: (1749.0, 422.0), S: (140.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@8537/@VBoxContainer@8538/@HBoxContainer@8543/@VBoxContainer@8552/@Button@8555#730245108097 [P: (1749.0, 422.0), S: (140.0, 34.0)] receipt=[1, 1, 1] refresh=77179
+CHECK PASS 2560x1440 one real pointer dispatch actual current commander portfolio | [[1, 1, 1], (1819.0, 439.0)]
+CHECK PASS 2560x1440 real progress portfolio overlay | 
+CHECK PASS 2560x1440 native renderer required | 
+CHECK PASS 2560x1440 actual game frame 04_portfolio | 
+CHECK PASS 2560x1440 actual PNG dimensions | (2560, 1440)
+CHECK PASS 2560x1440 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-e0a915a/captures/2560x1440_04_portfolio.png
+CHECK PASS 2560x1440 actionable close actual portfolio | 
+CHECK PASS 2560x1440 live exact same context/action before input close actual portfolio | 
+CHECK PASS 2560x1440 actual button fully within logical viewport close actual portfolio | [P: (1080.0, 744.0), S: (220.0, 38.0)]
+CHECK PASS 2560x1440 actual pointer physical within native window close actual portfolio | (1586.667, 1017.333)
+POINTER BEFORE DOWN 2560x1440 close actual portfolio logical=(1190.0, 763.0) physical=(1586.667, 1017.333) transform=[X: (1.333333, 0.0), Y: (0.0, 1.333333), O: (0.0, 0.0)] mouse=(959.9999, 539.9999) initial#740294659367 target=/root/Rubezh/@ColorRect@8680/@CenterContainer@8681/@PanelContainer@8682/@VBoxContainer@8683/@HBoxContainer@8693/@Button@8695#740294659367 [P: (1080.0, 744.0), S: (220.0, 38.0)] hovered=/root/Rubezh/@ColorRect@8680/@CenterContainer@8681/@PanelContainer@8682/@VBoxContainer@8683/@HBoxContainer@8693/@Button@8695#740294659367 [P: (1080.0, 744.0), S: (220.0, 38.0)] refresh=77179->77179
+CHECK PASS 2560x1440 actual pointer hover exact target before down close actual portfolio | /root/Rubezh/@ColorRect@8680/@CenterContainer@8681/@PanelContainer@8682/@VBoxContainer@8683/@HBoxContainer@8693/@Button@8695#740294659367 [P: (1080.0, 744.0), S: (220.0, 38.0)]
+POINTER EVENT 2560x1440 close actual portfolio down=true target#740294659367 current=/root/Rubezh/@ColorRect@8680/@CenterContainer@8681/@PanelContainer@8682/@VBoxContainer@8683/@HBoxContainer@8693/@Button@8695#740294659367 [P: (1080.0, 744.0), S: (220.0, 38.0)] hovered=/root/Rubezh/@ColorRect@8680/@CenterContainer@8681/@PanelContainer@8682/@VBoxContainer@8683/@HBoxContainer@8693/@Button@8695#740294659367 [P: (1080.0, 744.0), S: (220.0, 38.0)] receipt=[0, 1, 0] refresh=77179
+POINTER EVENT 2560x1440 close actual portfolio down=false target#740294659367 current=freed hovered=freed receipt=[1, 1, 1] refresh=77179
+CHECK PASS 2560x1440 one real pointer dispatch close actual portfolio | [[1, 1, 1], (1190.0, 763.0)]
+CHECK PASS 2560x1440 actionable actual raid navigation | 
+CHECK PASS 2560x1440 live exact same context/action before input actual raid navigation | 
+CHECK PASS 2560x1440 actual button fully within logical viewport actual raid navigation | [P: (727.0, 267.0), S: (230.0, 34.0)]
+CHECK PASS 2560x1440 actual pointer physical within native window actual raid navigation | (1122.667, 378.6667)
+POINTER BEFORE DOWN 2560x1440 actual raid navigation logical=(842.0, 284.0) physical=(1122.667, 378.6667) transform=[X: (1.333333, 0.0), Y: (0.0, 1.333333), O: (0.0, 0.0)] mouse=(959.9999, 539.9999) initial#728366058325 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@8528/@Button@8532#728366058325 [P: (727.0, 267.0), S: (230.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@8528/@Button@8532#728366058325 [P: (727.0, 267.0), S: (230.0, 34.0)] refresh=77179->77179
+CHECK PASS 2560x1440 actual pointer hover exact target before down actual raid navigation | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@8528/@Button@8532#728366058325 [P: (727.0, 267.0), S: (230.0, 34.0)]
+POINTER EVENT 2560x1440 actual raid navigation down=true target#728366058325 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@8528/@Button@8532#728366058325 [P: (727.0, 267.0), S: (230.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@8528/@Button@8532#728366058325 [P: (727.0, 267.0), S: (230.0, 34.0)] receipt=[0, 1, 0] refresh=77179
+POINTER EVENT 2560x1440 actual raid navigation down=false target#728366058325 current=freed hovered=freed receipt=[1, 1, 1] refresh=80658
+CHECK PASS 2560x1440 one real pointer dispatch actual raid navigation | [[1, 1, 1], (842.0, 284.0)]
+CHECK PASS 2560x1440 new appointment cannot inherit old explicit delegation | 
+CHECK PASS 2560x1440 actionable explicit delegate switch | 
+CHECK PASS 2560x1440 live exact same context/action before input explicit delegate switch | 
+CHECK PASS 2560x1440 actual button fully within logical viewport explicit delegate switch | [P: (607.0, 771.0), S: (1277.0, 30.0)]
+CHECK PASS 2560x1440 actual pointer physical within native window explicit delegate switch | (1660.667, 1048.0)
+POINTER BEFORE DOWN 2560x1440 explicit delegate switch logical=(1245.5, 786.0) physical=(1660.667, 1048.0) transform=[X: (1.333333, 0.0), Y: (0.0, 1.333333), O: (0.0, 0.0)] mouse=(959.9999, 539.9999) initial#768748818132 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@9087/@PanelContainer@9147/@VBoxContainer@9148/@CheckButton@9176#768748818132 [P: (607.0, 771.0), S: (1277.0, 30.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@9087/@PanelContainer@9147/@VBoxContainer@9148/@CheckButton@9176#768748818132 [P: (607.0, 771.0), S: (1277.0, 30.0)] refresh=81684->81684
+CHECK PASS 2560x1440 actual pointer hover exact target before down explicit delegate switch | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@9087/@PanelContainer@9147/@VBoxContainer@9148/@CheckButton@9176#768748818132 [P: (607.0, 771.0), S: (1277.0, 30.0)]
+POINTER EVENT 2560x1440 explicit delegate switch down=true target#768748818132 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@9087/@PanelContainer@9147/@VBoxContainer@9148/@CheckButton@9176#768748818132 [P: (607.0, 771.0), S: (1277.0, 30.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@9087/@PanelContainer@9147/@VBoxContainer@9148/@CheckButton@9176#768748818132 [P: (607.0, 771.0), S: (1277.0, 30.0)] receipt=[0, 1, 0] refresh=81684
+POINTER EVENT 2560x1440 explicit delegate switch down=false target#768748818132 current=freed hovered=freed receipt=[1, 1, 1] refresh=82937
+CHECK PASS 2560x1440 one real pointer dispatch explicit delegate switch | [[1, 1, 1], (1245.5, 786.0)]
+CHECK PASS 2560x1440 actionable request exact real plan | 
+CHECK PASS 2560x1440 live exact same context/action before input request exact real plan | 
+CHECK PASS 2560x1440 actual button fully within logical viewport request exact real plan | [P: (607.0, 807.0), S: (1277.0, 40.0)]
+CHECK PASS 2560x1440 actual pointer physical within native window request exact real plan | (1660.667, 1102.667)
+POINTER BEFORE DOWN 2560x1440 request exact real plan logical=(1245.5, 827.0) physical=(1660.667, 1102.667) transform=[X: (1.333333, 0.0), Y: (0.0, 1.333333), O: (0.0, 0.0)] mouse=(959.9999, 539.9999) initial#778462826808 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@9244/@PanelContainer@9304/@VBoxContainer@9305/@Button@9334#778462826808 [P: (607.0, 807.0), S: (1277.0, 40.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@9244/@PanelContainer@9304/@VBoxContainer@9305/@Button@9334#778462826808 [P: (607.0, 807.0), S: (1277.0, 40.0)] refresh=82937->82937
+CHECK PASS 2560x1440 actual pointer hover exact target before down request exact real plan | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@9244/@PanelContainer@9304/@VBoxContainer@9305/@Button@9334#778462826808 [P: (607.0, 807.0), S: (1277.0, 40.0)]
+POINTER EVENT 2560x1440 request exact real plan down=true target#778462826808 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@9244/@PanelContainer@9304/@VBoxContainer@9305/@Button@9334#778462826808 [P: (607.0, 807.0), S: (1277.0, 40.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@9244/@PanelContainer@9304/@VBoxContainer@9305/@Button@9334#778462826808 [P: (607.0, 807.0), S: (1277.0, 40.0)] receipt=[0, 1, 0] refresh=82937
+POINTER EVENT 2560x1440 request exact real plan down=false target#778462826808 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@9244/@PanelContainer@9304/@VBoxContainer@9305/@Button@9334#778462826808 [P: (607.0, 807.0), S: (1277.0, 40.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@9244/@PanelContainer@9304/@VBoxContainer@9305/@Button@9334#778462826808 [P: (607.0, 807.0), S: (1277.0, 40.0)] receipt=[1, 1, 1] refresh=82937
+CHECK PASS 2560x1440 one real pointer dispatch request exact real plan | [[1, 1, 1], (1245.5, 827.0)]
+CHECK PASS 2560x1440 actual consent overlay | 
+CHECK PASS 2560x1440 consent modal fully visible in root viewport | 
+CHECK PASS 2560x1440 commander is actual prepared participant | 
+CHECK PASS 2560x1440 real consent roster player | 
+CHECK PASS 2560x1440 actual visible consent name player | 
+CHECK PASS 2560x1440 actual visible consent status player | 
+CHECK PASS 2560x1440 real consent roster npc_000 | 
+CHECK PASS 2560x1440 actual visible consent name npc_000 | 
+CHECK PASS 2560x1440 actual visible consent status npc_000 | 
+CHECK PASS 2560x1440 real consent roster npc_001 | 
+CHECK PASS 2560x1440 actual visible consent name npc_001 | 
+CHECK PASS 2560x1440 actual visible consent status npc_001 | 
+CHECK PASS 2560x1440 native renderer required | 
+CHECK PASS 2560x1440 actual game frame 05_consents | 
+CHECK PASS 2560x1440 actual PNG dimensions | (2560, 1440)
+CHECK PASS 2560x1440 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-e0a915a/captures/2560x1440_05_consents.png
+CHECK PASS 2560x1440 actionable confirm exact consent and book | 
+CHECK PASS 2560x1440 live exact same context/action before input confirm exact consent and book | 
+CHECK PASS 2560x1440 actual button fully within logical viewport confirm exact consent and book | [P: (1002.0, 754.0), S: (298.0, 38.0)]
+CHECK PASS 2560x1440 actual pointer physical within native window confirm exact consent and book | (1534.667, 1030.667)
+POINTER BEFORE DOWN 2560x1440 confirm exact consent and book logical=(1151.0, 773.0) physical=(1534.667, 1030.667) transform=[X: (1.333333, 0.0), Y: (0.0, 1.333333), O: (0.0, 0.0)] mouse=(959.9999, 539.9999) initial#781197513030 target=/root/Rubezh/@ColorRect@9345/@CenterContainer@9346/@PanelContainer@9347/@VBoxContainer@9348/@HBoxContainer@9358/@Button@9361#781197513030 [P: (1002.0, 754.0), S: (298.0, 38.0)] hovered=/root/Rubezh/@ColorRect@9345/@CenterContainer@9346/@PanelContainer@9347/@VBoxContainer@9348/@HBoxContainer@9358/@Button@9361#781197513030 [P: (1002.0, 754.0), S: (298.0, 38.0)] refresh=82937->82937
+CHECK PASS 2560x1440 actual pointer hover exact target before down confirm exact consent and book | /root/Rubezh/@ColorRect@9345/@CenterContainer@9346/@PanelContainer@9347/@VBoxContainer@9348/@HBoxContainer@9358/@Button@9361#781197513030 [P: (1002.0, 754.0), S: (298.0, 38.0)]
+POINTER EVENT 2560x1440 confirm exact consent and book down=true target#781197513030 current=/root/Rubezh/@ColorRect@9345/@CenterContainer@9346/@PanelContainer@9347/@VBoxContainer@9348/@HBoxContainer@9358/@Button@9361#781197513030 [P: (1002.0, 754.0), S: (298.0, 38.0)] hovered=/root/Rubezh/@ColorRect@9345/@CenterContainer@9346/@PanelContainer@9347/@VBoxContainer@9348/@HBoxContainer@9358/@Button@9361#781197513030 [P: (1002.0, 754.0), S: (298.0, 38.0)] receipt=[0, 1, 0] refresh=82937
+POINTER EVENT 2560x1440 confirm exact consent and book down=false target#781197513030 current=freed hovered=freed receipt=[1, 1, 1] refresh=86031
+CHECK PASS 2560x1440 one real pointer dispatch confirm exact consent and book | [[1, 1, 1], (1151.0, 773.0)]
+CHECK PASS 2560x1440 actual canonical GUI-booked command | 
+CHECK PASS 2560x1440 visible consent equals exact booked actual consent player | 
+CHECK PASS 2560x1440 visible consent equals exact booked actual consent npc_000 | 
+CHECK PASS 2560x1440 visible consent equals exact booked actual consent npc_001 | 
+CHECK PASS 2560x1440 actual GUI booking compute | 
+CHECK PASS 2560x1440 exact actual battle result | 
+CHECK PASS 2560x1440 actual GUI-booked settlement | 
+CHECK PASS 2560x1440 actual command portfolio evidence after settlement | 
+CHECK PASS 2560x1440 actionable actual replay skip | 
+CHECK PASS 2560x1440 live exact same context/action before input actual replay skip | 
+CHECK PASS 2560x1440 actual button fully within logical viewport actual replay skip | [P: (374.0, 62.0), S: (140.0, 32.0)]
+CHECK PASS 2560x1440 actual pointer physical within native window actual replay skip | (592.0, 104.0)
+POINTER BEFORE DOWN 2560x1440 actual replay skip logical=(444.0, 78.0) physical=(592.0, 104.0) transform=[X: (1.333333, 0.0), Y: (0.0, 1.333333), O: (0.0, 0.0)] mouse=(959.9999, 539.9999) initial#797437858195 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@9621/@Button@9627#797437858195 [P: (374.0, 62.0), S: (140.0, 32.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@9621/@Button@9627#797437858195 [P: (374.0, 62.0), S: (140.0, 32.0)] refresh=0->0
+CHECK PASS 2560x1440 actual pointer hover exact target before down actual replay skip | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@9621/@Button@9627#797437858195 [P: (374.0, 62.0), S: (140.0, 32.0)]
+POINTER EVENT 2560x1440 actual replay skip down=true target#797437858195 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@9621/@Button@9627#797437858195 [P: (374.0, 62.0), S: (140.0, 32.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@9621/@Button@9627#797437858195 [P: (374.0, 62.0), S: (140.0, 32.0)] receipt=[0, 1, 0] refresh=0
+POINTER EVENT 2560x1440 actual replay skip down=false target#797437858195 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@9621/@Button@9627#797437858195 [P: (374.0, 62.0), S: (140.0, 32.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@9621/@Button@9627#797437858195 [P: (374.0, 62.0), S: (140.0, 32.0)] receipt=[1, 1, 1] refresh=0
+CHECK PASS 2560x1440 one real pointer dispatch actual replay skip | [[1, 1, 1], (444.0, 78.0)]
+CHECK PASS 2560x1440 actionable actual visible replay return | 
+CHECK PASS 2560x1440 live exact same context/action before input actual visible replay return | 
+CHECK PASS 2560x1440 actual button fully within logical viewport actual visible replay return | [P: (1768.0, 62.0), S: (128.0, 32.0)]
+CHECK PASS 2560x1440 actual pointer physical within native window actual visible replay return | (2442.667, 104.0)
+POINTER BEFORE DOWN 2560x1440 actual visible replay return logical=(1832.0, 78.0) physical=(2442.667, 104.0) transform=[X: (1.333333, 0.0), Y: (0.0, 1.333333), O: (0.0, 0.0)] mouse=(959.9999, 539.9999) initial#797924396820 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@9621/@Button@9631#797924396820 [P: (1768.0, 62.0), S: (128.0, 32.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@9621/@Button@9631#797924396820 [P: (1768.0, 62.0), S: (128.0, 32.0)] refresh=0->0
+CHECK PASS 2560x1440 actual pointer hover exact target before down actual visible replay return | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@9621/@Button@9631#797924396820 [P: (1768.0, 62.0), S: (128.0, 32.0)]
+POINTER EVENT 2560x1440 actual visible replay return down=true target#797924396820 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@9621/@Button@9631#797924396820 [P: (1768.0, 62.0), S: (128.0, 32.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@9621/@Button@9631#797924396820 [P: (1768.0, 62.0), S: (128.0, 32.0)] receipt=[0, 1, 0] refresh=0
+POINTER EVENT 2560x1440 actual visible replay return down=false target#797924396820 current=freed hovered=freed receipt=[1, 1, 1] refresh=90810
+CHECK PASS 2560x1440 one real pointer dispatch actual visible replay return | [[1, 1, 1], (1832.0, 78.0)]
+CHECK PASS 2560x1440 actual replay exited via visible control | guilds
+CHECK PASS 2560x1440 actionable actual members tab | 
+CHECK PASS 2560x1440 live exact same context/action before input actual members tab | 
+CHECK PASS 2560x1440 actual button fully within logical viewport actual members tab | [P: (24.0, 267.0), S: (229.0, 34.0)]
+CHECK PASS 2560x1440 actual pointer physical within native window actual members tab | (184.6667, 378.6667)
+POINTER BEFORE DOWN 2560x1440 actual members tab logical=(138.5, 284.0) physical=(184.6667, 378.6667) transform=[X: (1.333333, 0.0), Y: (0.0, 1.333333), O: (0.0, 0.0)] mouse=(959.9999, 539.9999) initial#811597828362 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@9919/@Button@9920#811597828362 [P: (24.0, 267.0), S: (229.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@9919/@Button@9920#811597828362 [P: (24.0, 267.0), S: (229.0, 34.0)] refresh=90810->90810
+CHECK PASS 2560x1440 actual pointer hover exact target before down actual members tab | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@9919/@Button@9920#811597828362 [P: (24.0, 267.0), S: (229.0, 34.0)]
+POINTER EVENT 2560x1440 actual members tab down=true target#811597828362 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@9919/@Button@9920#811597828362 [P: (24.0, 267.0), S: (229.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@9919/@Button@9920#811597828362 [P: (24.0, 267.0), S: (229.0, 34.0)] receipt=[0, 1, 0] refresh=90810
+POINTER EVENT 2560x1440 actual members tab down=false target#811597828362 current=freed hovered=freed receipt=[1, 1, 1] refresh=92827
+CHECK PASS 2560x1440 one real pointer dispatch actual members tab | [[1, 1, 1], (138.5, 284.0)]
+CHECK PASS 2560x1440 actual guild member role card visible | 
+CHECK PASS 2560x1440 native renderer required | 
+CHECK PASS 2560x1440 actual game frame 06_role_receipt | 
+CHECK PASS 2560x1440 actual PNG dimensions | (2560, 1440)
+CHECK PASS 2560x1440 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-e0a915a/captures/2560x1440_06_role_receipt.png
+CHECK PASS 2560x1440 actionable open actual postbattle portfolio | 
+CHECK PASS 2560x1440 live exact same context/action before input open actual postbattle portfolio | 
+CHECK PASS 2560x1440 actual button fully within logical viewport open actual postbattle portfolio | [P: (1749.0, 422.0), S: (140.0, 34.0)]
+CHECK PASS 2560x1440 actual pointer physical within native window open actual postbattle portfolio | (2425.333, 585.3333)
+POINTER BEFORE DOWN 2560x1440 open actual postbattle portfolio logical=(1819.0, 439.0) physical=(2425.333, 585.3333) transform=[X: (1.333333, 0.0), Y: (0.0, 1.333333), O: (0.0, 0.0)] mouse=(959.9999, 539.9999) initial#837334076244 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@10262/@VBoxContainer@10263/@HBoxContainer@10268/@VBoxContainer@10277/@Button@10280#837334076244 [P: (1749.0, 422.0), S: (140.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@10262/@VBoxContainer@10263/@HBoxContainer@10268/@VBoxContainer@10277/@Button@10280#837334076244 [P: (1749.0, 422.0), S: (140.0, 34.0)] refresh=93828->93828
+CHECK PASS 2560x1440 actual pointer hover exact target before down open actual postbattle portfolio | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@10262/@VBoxContainer@10263/@HBoxContainer@10268/@VBoxContainer@10277/@Button@10280#837334076244 [P: (1749.0, 422.0), S: (140.0, 34.0)]
+POINTER EVENT 2560x1440 open actual postbattle portfolio down=true target#837334076244 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@10262/@VBoxContainer@10263/@HBoxContainer@10268/@VBoxContainer@10277/@Button@10280#837334076244 [P: (1749.0, 422.0), S: (140.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@10262/@VBoxContainer@10263/@HBoxContainer@10268/@VBoxContainer@10277/@Button@10280#837334076244 [P: (1749.0, 422.0), S: (140.0, 34.0)] receipt=[0, 1, 0] refresh=93828
+POINTER EVENT 2560x1440 open actual postbattle portfolio down=false target#837334076244 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@10262/@VBoxContainer@10263/@HBoxContainer@10268/@VBoxContainer@10277/@Button@10280#837334076244 [P: (1749.0, 422.0), S: (140.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@10262/@VBoxContainer@10263/@HBoxContainer@10268/@VBoxContainer@10277/@Button@10280#837334076244 [P: (1749.0, 422.0), S: (140.0, 34.0)] receipt=[1, 1, 1] refresh=93828
+CHECK PASS 2560x1440 one real pointer dispatch open actual postbattle portfolio | [[1, 1, 1], (1819.0, 439.0)]
+CHECK PASS 2560x1440 postbattle portfolio exists | 
+CHECK PASS 2560x1440 actual positive receipt displayed | 
+CHECK PASS 2560x1440 native renderer required | 
+CHECK PASS 2560x1440 actual game frame 07_actual_portfolio | 
+CHECK PASS 2560x1440 actual PNG dimensions | (2560, 1440)
+CHECK PASS 2560x1440 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-e0a915a/captures/2560x1440_07_actual_portfolio.png
+CHECK PASS 2560x1440 actionable close postbattle portfolio | 
+CHECK PASS 2560x1440 live exact same context/action before input close postbattle portfolio | 
+CHECK PASS 2560x1440 actual button fully within logical viewport close postbattle portfolio | [P: (1080.0, 744.0), S: (220.0, 38.0)]
+CHECK PASS 2560x1440 actual pointer physical within native window close postbattle portfolio | (1586.667, 1017.333)
+POINTER BEFORE DOWN 2560x1440 close postbattle portfolio logical=(1190.0, 763.0) physical=(1586.667, 1017.333) transform=[X: (1.333333, 0.0), Y: (0.0, 1.333333), O: (0.0, 0.0)] mouse=(959.9999, 539.9999) initial#847366851605 target=/root/Rubezh/@ColorRect@10405/@CenterContainer@10406/@PanelContainer@10407/@VBoxContainer@10408/@HBoxContainer@10418/@Button@10420#847366851605 [P: (1080.0, 744.0), S: (220.0, 38.0)] hovered=/root/Rubezh/@ColorRect@10405/@CenterContainer@10406/@PanelContainer@10407/@VBoxContainer@10408/@HBoxContainer@10418/@Button@10420#847366851605 [P: (1080.0, 744.0), S: (220.0, 38.0)] refresh=93828->93828
+CHECK PASS 2560x1440 actual pointer hover exact target before down close postbattle portfolio | /root/Rubezh/@ColorRect@10405/@CenterContainer@10406/@PanelContainer@10407/@VBoxContainer@10408/@HBoxContainer@10418/@Button@10420#847366851605 [P: (1080.0, 744.0), S: (220.0, 38.0)]
+POINTER EVENT 2560x1440 close postbattle portfolio down=true target#847366851605 current=/root/Rubezh/@ColorRect@10405/@CenterContainer@10406/@PanelContainer@10407/@VBoxContainer@10408/@HBoxContainer@10418/@Button@10420#847366851605 [P: (1080.0, 744.0), S: (220.0, 38.0)] hovered=/root/Rubezh/@ColorRect@10405/@CenterContainer@10406/@PanelContainer@10407/@VBoxContainer@10408/@HBoxContainer@10418/@Button@10420#847366851605 [P: (1080.0, 744.0), S: (220.0, 38.0)] receipt=[0, 1, 0] refresh=93828
+POINTER EVENT 2560x1440 close postbattle portfolio down=false target#847366851605 current=freed hovered=freed receipt=[1, 1, 1] refresh=93828
+CHECK PASS 2560x1440 one real pointer dispatch close postbattle portfolio | [[1, 1, 1], (1190.0, 763.0)]
+CHECK PASS 2560x1440 actionable revoke opens explicit confirmation | 
+CHECK PASS 2560x1440 live exact same context/action before input revoke opens explicit confirmation | 
+CHECK PASS 2560x1440 actual button fully within logical viewport revoke opens explicit confirmation | [P: (1749.0, 384.0), S: (140.0, 34.0)]
+CHECK PASS 2560x1440 actual pointer physical within native window revoke opens explicit confirmation | (2425.333, 534.6667)
+POINTER BEFORE DOWN 2560x1440 revoke opens explicit confirmation logical=(1819.0, 401.0) physical=(2425.333, 534.6667) transform=[X: (1.333333, 0.0), Y: (0.0, 1.333333), O: (0.0, 0.0)] mouse=(959.9999, 539.9999) initial#837199859832 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@10262/@VBoxContainer@10263/@HBoxContainer@10268/@VBoxContainer@10277/@Button@10279#837199859832 [P: (1749.0, 384.0), S: (140.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@10262/@VBoxContainer@10263/@HBoxContainer@10268/@VBoxContainer@10277/@Button@10279#837199859832 [P: (1749.0, 384.0), S: (140.0, 34.0)] refresh=93828->93828
+CHECK PASS 2560x1440 actual pointer hover exact target before down revoke opens explicit confirmation | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@10262/@VBoxContainer@10263/@HBoxContainer@10268/@VBoxContainer@10277/@Button@10279#837199859832 [P: (1749.0, 384.0), S: (140.0, 34.0)]
+POINTER EVENT 2560x1440 revoke opens explicit confirmation down=true target#837199859832 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@10262/@VBoxContainer@10263/@HBoxContainer@10268/@VBoxContainer@10277/@Button@10279#837199859832 [P: (1749.0, 384.0), S: (140.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@10262/@VBoxContainer@10263/@HBoxContainer@10268/@VBoxContainer@10277/@Button@10279#837199859832 [P: (1749.0, 384.0), S: (140.0, 34.0)] receipt=[0, 1, 0] refresh=93828
+POINTER EVENT 2560x1440 revoke opens explicit confirmation down=false target#837199859832 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@10262/@VBoxContainer@10263/@HBoxContainer@10268/@VBoxContainer@10277/@Button@10279#837199859832 [P: (1749.0, 384.0), S: (140.0, 34.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@PanelContainer@10262/@VBoxContainer@10263/@HBoxContainer@10268/@VBoxContainer@10277/@Button@10279#837199859832 [P: (1749.0, 384.0), S: (140.0, 34.0)] receipt=[1, 1, 1] refresh=93828
+CHECK PASS 2560x1440 one real pointer dispatch revoke opens explicit confirmation | [[1, 1, 1], (1819.0, 401.0)]
+CHECK PASS 2560x1440 explicit future-only revoke overlay | 
+CHECK PASS 2560x1440 native renderer required | 
+CHECK PASS 2560x1440 actual game frame 08_revoke | 
+CHECK PASS 2560x1440 actual PNG dimensions | (2560, 1440)
+CHECK PASS 2560x1440 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-e0a915a/captures/2560x1440_08_revoke.png
+CHECK PASS 2560x1440 exact current role remains until actual confirm | 
+CHECK PASS 2560x1440 actionable actual confirmed revoke | 
+CHECK PASS 2560x1440 live exact same context/action before input actual confirmed revoke | 
+CHECK PASS 2560x1440 actual button fully within logical viewport actual confirmed revoke | [P: (1080.0, 639.0), S: (220.0, 38.0)]
+CHECK PASS 2560x1440 actual pointer physical within native window actual confirmed revoke | (1586.667, 877.3333)
+POINTER BEFORE DOWN 2560x1440 actual confirmed revoke logical=(1190.0, 658.0) physical=(1586.667, 877.3333) transform=[X: (1.333333, 0.0), Y: (0.0, 1.333333), O: (0.0, 0.0)] mouse=(959.9999, 539.9999) initial#850839736283 target=/root/Rubezh/@ColorRect@10448/@CenterContainer@10449/@PanelContainer@10450/@VBoxContainer@10451/@HBoxContainer@10461/@Button@10464#850839736283 [P: (1080.0, 639.0), S: (220.0, 38.0)] hovered=/root/Rubezh/@ColorRect@10448/@CenterContainer@10449/@PanelContainer@10450/@VBoxContainer@10451/@HBoxContainer@10461/@Button@10464#850839736283 [P: (1080.0, 639.0), S: (220.0, 38.0)] refresh=93828->93828
+CHECK PASS 2560x1440 actual pointer hover exact target before down actual confirmed revoke | /root/Rubezh/@ColorRect@10448/@CenterContainer@10449/@PanelContainer@10450/@VBoxContainer@10451/@HBoxContainer@10461/@Button@10464#850839736283 [P: (1080.0, 639.0), S: (220.0, 38.0)]
+POINTER EVENT 2560x1440 actual confirmed revoke down=true target#850839736283 current=/root/Rubezh/@ColorRect@10448/@CenterContainer@10449/@PanelContainer@10450/@VBoxContainer@10451/@HBoxContainer@10461/@Button@10464#850839736283 [P: (1080.0, 639.0), S: (220.0, 38.0)] hovered=/root/Rubezh/@ColorRect@10448/@CenterContainer@10449/@PanelContainer@10450/@VBoxContainer@10451/@HBoxContainer@10461/@Button@10464#850839736283 [P: (1080.0, 639.0), S: (220.0, 38.0)] receipt=[0, 1, 0] refresh=93828
+POINTER EVENT 2560x1440 actual confirmed revoke down=false target#850839736283 current=freed hovered=freed receipt=[1, 1, 1] refresh=99485
+CHECK PASS 2560x1440 one real pointer dispatch actual confirmed revoke | [[1, 1, 1], (1190.0, 658.0)]
+CHECK PASS 2560x1440 pointer revocation removes future role | 
+CHECK PASS 2560x1440 actual isolated durable save/reload | 
+CHECK PASS 2560x1440 role revocation and portfolio durable | 
+CHECK PASS 2560x1440 actual guild member role card visible | 
+CHECK PASS 2560x1440 native renderer required | 
+CHECK PASS 2560x1440 actual game frame 09_revoked | 
+CHECK PASS 2560x1440 actual PNG dimensions | (2560, 1440)
+CHECK PASS 2560x1440 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-e0a915a/captures/2560x1440_09_revoked.png
+CHECK PASS 2560x1440 actionable actual own hero navigation | 
+CHECK PASS 2560x1440 live exact same context/action before input actual own hero navigation | 
+CHECK PASS 2560x1440 actual button fully within logical viewport actual own hero navigation | [P: (134.0, 84.0), S: (113.0, 30.0)]
+CHECK PASS 2560x1440 actual pointer physical within native window actual own hero navigation | (254.0, 132.0)
+POINTER BEFORE DOWN 2560x1440 actual own hero navigation logical=(190.5, 99.0) physical=(254.0, 132.0) transform=[X: (1.333333, 0.0), Y: (0.0, 1.333333), O: (0.0, 0.0)] mouse=(959.9999, 539.9999) initial#129587218213 target=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@61#129587218213 [P: (134.0, 84.0), S: (113.0, 30.0)] hovered=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@61#129587218213 [P: (134.0, 84.0), S: (113.0, 30.0)] refresh=101253->101253
+CHECK PASS 2560x1440 actual pointer hover exact target before down actual own hero navigation | /root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@61#129587218213 [P: (134.0, 84.0), S: (113.0, 30.0)]
+POINTER EVENT 2560x1440 actual own hero navigation down=true target#129587218213 current=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@61#129587218213 [P: (134.0, 84.0), S: (113.0, 30.0)] hovered=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@61#129587218213 [P: (134.0, 84.0), S: (113.0, 30.0)] receipt=[0, 1, 0] refresh=101253
+POINTER EVENT 2560x1440 actual own hero navigation down=false target#129587218213 current=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@61#129587218213 [P: (134.0, 84.0), S: (113.0, 30.0)] hovered=/root/Rubezh/@VBoxContainer@3/@PanelContainer@58/@HBoxContainer@59/@Button@61#129587218213 [P: (134.0, 84.0), S: (113.0, 30.0)] receipt=[1, 1, 1] refresh=102492
+CHECK PASS 2560x1440 one real pointer dispatch actual own hero navigation | [[1, 1, 1], (190.5, 99.0)]
+CHECK PASS 2560x1440 visible separate own tactical XP card | 
+CHECK PASS 2560x1440 actionable actual own tactical portfolio | 
+CHECK PASS 2560x1440 live exact same context/action before input actual own tactical portfolio | 
+CHECK PASS 2560x1440 actual button fully within logical viewport actual own tactical portfolio | [P: (330.0, 926.0), S: (108.0, 31.0)]
+CHECK PASS 2560x1440 actual pointer physical within native window actual own tactical portfolio | (512.0, 1255.333)
+POINTER BEFORE DOWN 2560x1440 actual own tactical portfolio logical=(384.0, 941.5) physical=(512.0, 1255.333) transform=[X: (1.333333, 0.0), Y: (0.0, 1.333333), O: (0.0, 0.0)] mouse=(959.9999, 539.9999) initial#890853396346 target=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@10985/@PanelContainer@10986/@VBoxContainer@10987/@PanelContainer@11009/@VBoxContainer@11010/@HBoxContainer@11011/@Button@11013#890853396346 [P: (330.0, 926.0), S: (108.0, 31.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@10985/@PanelContainer@10986/@VBoxContainer@10987/@PanelContainer@11009/@VBoxContainer@11010/@HBoxContainer@11011/@Button@11013#890853396346 [P: (330.0, 926.0), S: (108.0, 31.0)] refresh=102492->102492
+CHECK PASS 2560x1440 actual pointer hover exact target before down actual own tactical portfolio | /root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@10985/@PanelContainer@10986/@VBoxContainer@10987/@PanelContainer@11009/@VBoxContainer@11010/@HBoxContainer@11011/@Button@11013#890853396346 [P: (330.0, 926.0), S: (108.0, 31.0)]
+POINTER EVENT 2560x1440 actual own tactical portfolio down=true target#890853396346 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@10985/@PanelContainer@10986/@VBoxContainer@10987/@PanelContainer@11009/@VBoxContainer@11010/@HBoxContainer@11011/@Button@11013#890853396346 [P: (330.0, 926.0), S: (108.0, 31.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@10985/@PanelContainer@10986/@VBoxContainer@10987/@PanelContainer@11009/@VBoxContainer@11010/@HBoxContainer@11011/@Button@11013#890853396346 [P: (330.0, 926.0), S: (108.0, 31.0)] receipt=[0, 1, 0] refresh=102492
+POINTER EVENT 2560x1440 actual own tactical portfolio down=false target#890853396346 current=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@10985/@PanelContainer@10986/@VBoxContainer@10987/@PanelContainer@11009/@VBoxContainer@11010/@HBoxContainer@11011/@Button@11013#890853396346 [P: (330.0, 926.0), S: (108.0, 31.0)] hovered=/root/Rubezh/@VBoxContainer@3/@HBoxContainer@88/@PanelContainer@94/@ScrollContainer@97/@VBoxContainer@98/@HBoxContainer@10985/@PanelContainer@10986/@VBoxContainer@10987/@PanelContainer@11009/@VBoxContainer@11010/@HBoxContainer@11011/@Button@11013#890853396346 [P: (330.0, 926.0), S: (108.0, 31.0)] receipt=[1, 1, 1] refresh=102492
+CHECK PASS 2560x1440 one real pointer dispatch actual own tactical portfolio | [[1, 1, 1], (384.0, 941.5)]
+CHECK PASS 2560x1440 native renderer required | 
+CHECK PASS 2560x1440 actual game frame 10_hero_portfolio | 
+CHECK PASS 2560x1440 actual PNG dimensions | (2560, 1440)
+CHECK PASS 2560x1440 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-e0a915a/captures/2560x1440_10_hero_portfolio.png
+CHECK PASS 2560x1440 actionable close own portfolio | 
+CHECK PASS 2560x1440 live exact same context/action before input close own portfolio | 
+CHECK PASS 2560x1440 actual button fully within logical viewport close own portfolio | [P: (1080.0, 744.0), S: (220.0, 38.0)]
+CHECK PASS 2560x1440 actual pointer physical within native window close own portfolio | (1586.667, 1017.333)
+POINTER BEFORE DOWN 2560x1440 close own portfolio logical=(1190.0, 763.0) physical=(1586.667, 1017.333) transform=[X: (1.333333, 0.0), Y: (0.0, 1.333333), O: (0.0, 0.0)] mouse=(959.9999, 539.9999) initial#900919726188 target=/root/Rubezh/@ColorRect@11217/@CenterContainer@11218/@PanelContainer@11219/@VBoxContainer@11220/@HBoxContainer@11230/@Button@11232#900919726188 [P: (1080.0, 744.0), S: (220.0, 38.0)] hovered=/root/Rubezh/@ColorRect@11217/@CenterContainer@11218/@PanelContainer@11219/@VBoxContainer@11220/@HBoxContainer@11230/@Button@11232#900919726188 [P: (1080.0, 744.0), S: (220.0, 38.0)] refresh=102492->102492
+CHECK PASS 2560x1440 actual pointer hover exact target before down close own portfolio | /root/Rubezh/@ColorRect@11217/@CenterContainer@11218/@PanelContainer@11219/@VBoxContainer@11220/@HBoxContainer@11230/@Button@11232#900919726188 [P: (1080.0, 744.0), S: (220.0, 38.0)]
+POINTER EVENT 2560x1440 close own portfolio down=true target#900919726188 current=/root/Rubezh/@ColorRect@11217/@CenterContainer@11218/@PanelContainer@11219/@VBoxContainer@11220/@HBoxContainer@11230/@Button@11232#900919726188 [P: (1080.0, 744.0), S: (220.0, 38.0)] hovered=/root/Rubezh/@ColorRect@11217/@CenterContainer@11218/@PanelContainer@11219/@VBoxContainer@11220/@HBoxContainer@11230/@Button@11232#900919726188 [P: (1080.0, 744.0), S: (220.0, 38.0)] receipt=[0, 1, 0] refresh=102492
+POINTER EVENT 2560x1440 close own portfolio down=false target#900919726188 current=freed hovered=freed receipt=[1, 1, 1] refresh=102492
+CHECK PASS 2560x1440 one real pointer dispatch close own portfolio | [[1, 1, 1], (1190.0, 763.0)]
+TACTICS POINTER QA checks=676 failures=0 actual_pointer_clicks=66 raw_images=30

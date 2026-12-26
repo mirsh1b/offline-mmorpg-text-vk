@@ -88,9 +88,9 @@ func _show_row(parent:Control,row:Dictionary,day:Dictionary,now:float,unknown:bo
 	elif row["end"]>=0.0 and row["start"]<float(day["start"]):ui._text(t,"Продолжение",15,MUTED)
 	var v=ui._v(h,2);v.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	ui._text(v,str(row["title"]),19,IVORY,true)
-	ui._text(v,_status(row),16,accent,true)
-	ui._text(v,str(row["detail"]),15,MUTED,true)
-	for conflict in row["conflicts"]:ui._text(v,str(conflict),15,RED,true)
+	ui._text(v,_status(row),17,accent,true)
+	ui._text(v,str(row["detail"]),17,MUTED,true)
+	for conflict in row["conflicts"]:ui._text(v,str(conflict),17,RED,true)
 	var controls=ui._v(h,4)
 	controls.custom_minimum_size.x=128
 	var action:Dictionary=row.get("action",{})
@@ -120,7 +120,7 @@ func render()->void:
 		if r.get("state") in ["recurring","concrete","attending"]:count+=1
 		if r.get("reserved",false):accepted+=1
 	ui._text(body,"%d согласованных окна арены · %d отмеченных записей. Это не обещание боёв или наград."%[count,accepted],16,TEAL,true)
-	ui._text(body,str(data["work_caption"]),16,MUTED,true)
+	ui._text(body,str(data["work_caption"]),17,MUTED,true)
 	if not bool(data["action_available"]):ui._text(body,"Сейчас просмотр: герой занят, идёт загрузка, либо запись/часы ещё не подтверждены.",15,RED,true)
 	var nav=ui._h(ui.center,5)
 	for i in days.size():
@@ -128,7 +128,7 @@ func render()->void:
 		var label:String=("%s · %d"%["Сегодня" if i==0 else "День %d"%(int(d["day"])+1),d["ids"].size()])
 		var b=ui._button(nav,label,func():selected_day=i;ui._render_center(true),0,40,TEAL)
 		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL;ui._nav_skin(b);b.toggle_mode=true;b.set_pressed_no_signal(i==selected_day)
-		b.set_meta("weekly_day",i)
+		b.add_theme_font_size_override("font_size",18);b.set_meta("weekly_day",i)
 		b.tooltip_text="День %d · %d фактических записей/повторяющихся окон"%(int(d["day"])+1,d["ids"].size())
 	var day:Dictionary=days[selected_day]
 	var title=ui._h(ui.center,8)
@@ -149,6 +149,6 @@ func render()->void:
 		ui._text(col,"Группа · %s · %d/%d"%[party["name"],party["members"],party["target"]],17,GOLD,true)
 		var details:String="Цель: подземелье %d, этап %d · %s. "%[int(party["dungeon_id"])+1,party["stage"],party["difficulty"]]+str(party["detail"])
 		if float(party["earliest"])>float(data["now"]):details+=" Доступно не раньше "+_date(float(party["earliest"]))+"."
-		ui._text(col,details,15,MUTED,true)
+		ui._text(col,details,17,MUTED,true)
 		ui._button(h,"Группа",func():ui._go("party"),100,33,TEAL)
 	ui._text(ui.center,"Повторы дальше 24 ч доступны только для просмотра. Рабочие пересечения показаны лишь по сохранённому графику, сон и отдых — только по фактическому резерву.",15,MUTED,true)

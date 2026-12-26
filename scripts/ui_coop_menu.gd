@@ -286,7 +286,7 @@ func _refresh_register_preview()->void:
 	for id in guest_classes:
 		if is_instance_valid(guest_classes[id]):guest_classes[id].set_pressed_no_signal(id==guest_class)
 	if is_instance_valid(guest_budget_label):
-		var budget:int=int(Economy.BUDGET_MODES.get(guest_mode,0))
+		var budget:int=int(ui.Economy.BUDGET_MODES.get(guest_mode,0)) if ui.Economy!=null else 0
 		guest_budget_label.text="Виртуальный бюджет: %s ₽. Настоящие платежи отключены."%ui._fmt(budget)
 
 func _register_start()->void:

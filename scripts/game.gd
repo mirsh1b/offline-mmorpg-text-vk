@@ -1899,6 +1899,9 @@ func tournament_rsvp(kind:String,match_id:String,yes:bool)->Dictionary:
 func tournament_view()->Dictionary:
 	return TournamentAdapter.view(self)
 
+func tournament_status(kind:String,epoch_id:String="")->Dictionary:
+	return TournamentAdapter.status(self,kind,epoch_id)
+
 func raid_presentation_view(raid_id:int,combat:Dictionary,visible_events:int=-1)->Dictionary:
 	return RaidPresentation.project(raid_id,combat,visible_events)
 

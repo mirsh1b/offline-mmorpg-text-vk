@@ -22,16 +22,41 @@ func host_speed_press(mult:int,label:String)->bool:
 		var b:Button=ui.header_labels.get(key) as Button
 		return is_instance_valid(b) and b.is_visible_in_tree() and not b.disabled,"actual ready host speed Control "+str(mult),5000):return false
 	return await click(ui.header_labels.get(key) as Button,label)
+func new_host_dungeon_reports(before:Dictionary,before_seq:int)->Array:
+	var out:Array=[]
+	for report in game.battle_report_archive().get("reports",[]):
+		var id:String=str(report.get("receipt",""))
+		if id.is_empty() or before.has(id) or report.get("kind")!="dungeon" or int(report.get("seq",-1))<=before_seq:continue
+		var active_ids:Array=[]
+		for actor in report.get("aggregate",{}).get("actors",[]):
+			if actor.get("role")=="active":active_ids.append(actor.get("id",""))
+		if active_ids!=["player"]:continue
+		var row:Dictionary=ring_row(id,game.activity_data["receipts"])
+		if row.size()==5 and row.get("kind")=="dungeon" and row.get("seq")==report.get("seq") and row.get("end_ms")==report.get("end_ms") and row.get("digest")==report.get("source_digest"):out.append(report)
+	return out
 func host_dungeon()->String:
 	if not await wait_for(func():
 		var b:Button=ui.nav_buttons.get("dungeon") as Button
 		return is_instance_valid(b) and b.is_visible_in_tree() and not b.disabled,"actual ready host dungeon navigation",5000):return ""
 	if not await click(ui.nav_buttons.get("dungeon") as Button,"actual host dungeon navigation"):return ""
 	if not await wait_for(func():return is_instance_valid(first_timed(ui.center,"player_dungeon")),"actual ready host timed dungeon reservation Control",5000):return ""
+	var prior:Dictionary={}
+	for report in game.battle_report_archive().get("reports",[]):prior[str(report.get("receipt",""))]=true
+	var pre_seq:int=int(game.activity_data["seq"]);var start_speed:int=int(game.time_scale)
 	if not await click(first_timed(ui.center,"player_dungeon"),"actual host dungeon reserve"):return ""
 	var a:Dictionary=game.activity_status("player").get("active",{})
-	var id:String=str(a.get("job_id",""))
-	if not check(not id.is_empty() and a.get("kind")=="dungeon" and S.job(game,id).get("real_ids",[])==["player"],"actual host actor canonical job"):return ""
+	var id:String=str(a.get("job_id",""));var job:Dictionary=S.job(game,id)
+	if not id.is_empty() and a.get("kind")=="dungeon" and job.get("real_ids",[])==["player"] and int(job.get("seq",-1))>pre_seq:
+		check(true,"actual new live host canonical solo dungeon job");return id
+	# At nonzero canonical speed the real combat can finish during its
+	# synchronous save / frames. Require the exact new confirmed host report,
+	# with actor=player active, canonical digest and physical saved report.
+	# Paused simultaneous booking MUST still have an actual live job.
+	if not check(start_speed>0 and int(game.time_scale)==start_speed,"only naturally advancing clock permits a completed-report fallback"):return ""
+	if not await wait_for(func():return new_host_dungeon_reports(prior,pre_seq).size()==1,"actual one new confirmed host dungeon report and canonical receipt after real pointer",5000):return ""
+	var report:Dictionary=new_host_dungeon_reports(prior,pre_seq)[0];id=str(report["receipt"])
+	var disk:=host_disk();var row:Dictionary=ring_row(id,game.activity_data["receipts"]);var saved_reports:Array=disk.get("battle_reports",{}).get("reports",[]).filter(func(r):return r.get("receipt")==id)
+	if not check(row.size()==5 and ring_row(id,disk.get("activity_data",{}).get("receipts",[]))==row and saved_reports.size()==1 and saved_reports[0]==report and S.job(game,id).is_empty() and int(game.time_scale)==start_speed,"actual short host dungeon already durable in exact player report and physical ring, no timer reset"):return ""
 	return id
 
 func peers(source:Dictionary)->Array:

@@ -235,6 +235,32 @@ func _tournament_calendar()->void:
 			ui.rankings_ui.season_panel=kind
 			ui._go("seasons"),145,32,TEAL)
 
+func _weekly_tournament_signature(game)->Array:
+	# Only the already-authorized current own-guild fixture fields rendered
+	# by the weekly planner. No raw brackets, unrelated guild rows, private
+	# NPC answers, or historical Combat evidence enter this signature.
+	if game.player.is_empty() or str(game.player.get("guild_id","")).is_empty() or not game.has_method("tournament_status"):return []
+	var now:float=float(game.calendar_minutes())
+	var origin:float=now-float(game.time_min)
+	var stop:float=float(floori(now/1440.0)+7)*1440.0
+	var out:Array=[]
+	for kind in ["guild_war","guild_mass_war"]:
+		var data:Dictionary=game.tournament_status(kind)
+		if not bool(data.get("current",false)):continue
+		for round_rows in data.get("rounds",[]):
+			for row in round_rows:
+				if not bool(row.get("own",false)):continue
+				var state:String=str(row.get("status",""))
+				if state=="waiting":
+					var start:float=origin+float(row["open_ms"])/60000.0
+					var end:float=origin+float(row["close_ms"])/60000.0
+					if start<0.0 or start>=stop or end<=now or end<=start:continue
+					out.append([kind,row["id"],state,row["names"],start,end,row.get("rsvp",""),start<=now+1440.0 and bool(row.get("can_rsvp",false))])
+				elif state=="running" and not str(row.get("job_id","")).is_empty():
+					# The same actual job is projected as one pending row.
+					out.append([kind,row["id"],state,row["names"],row["job_id"],row.get("started_ms",-1),row.get("ended_ms",-1)])
+	return out
+
 func weekly_signature()->String:
 	# The weekly view updates with factual game/roster/attendance changes,
 	# not wall-clock seconds while the game is paused. This preserves current
@@ -256,4 +282,4 @@ func weekly_signature()->String:
 		if candidate.get("id")==p.get("party_id"):party=candidate;break
 	var guild_state:Array=[g.get("id",""),hash(g.get("activity_plan",{})),g.get("pending_activity",""),g.get("pending_action","")]
 	var party_state:Array=[party.get("id",""),party.get("name",""),party.get("target_size",0),hash(party.get("members",[])),party.get("difficulty",""),party.get("dungeon_id",0),party.get("stage",0),party.get("next_dungeon_at",0),party.get("pending_activity","")]
-	return str([floori(float(game.time_min)),game.activity_data.get("seq",0),game.activity_data.get("last_completed_ms",-1),game.season_state.get("index",-1),game.season_state.get("end",0),p.get("guild_id",""),p.get("guild_joined_at",-1),p.get("party_id",""),hash(p.get("time_profile",{})),game.player_resting,teams,guild_state,party_state])
+	return str([floori(float(game.time_min)),game.activity_data.get("seq",0),game.activity_data.get("last_completed_ms",-1),game.season_state.get("index",-1),game.season_state.get("end",0),p.get("guild_id",""),p.get("guild_joined_at",-1),p.get("party_id",""),hash(p.get("time_profile",{})),game.player_resting,teams,guild_state,party_state,_weekly_tournament_signature(game)])

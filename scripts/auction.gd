@@ -181,22 +181,52 @@ static func _base_estimate(item: Dictionary) -> float:
 		base+=investment*0.18
 	return base
 
-# Read-only projection for UI. The cached sample key is deliberately coarse;
-# historical rows do not preserve full identity or stats. One observation
-# does not affect the model estimate; two+ still produce a model blend,
-# never a claim that someone actually paid the estimate.
+# Shape validation is not independent transaction attestation. The bounded
+# historical quote cache can outlive retained terminal evidence; never
+# describe it as a verified actual sale price.
+static func _valid_quote_cache(rows: Variant, now: float) -> bool:
+	if not rows is Array or rows.size()>MARKET_SAMPLE_LIMIT or not is_finite(now) or now<0.0:
+		return false
+	var seen: Dictionary = {}
+	var previous: float = -1.0
+	for row in rows:
+		if not row is Dictionary or row.size()!=6 or not row.get("price") is int or int(row["price"])<1 or int(row["price"])>MAX_PRICE:
+			return false
+		for field in ["id","item_id","seller_id","buyer_id"]:
+			if not row.get(field) is String or row[field].is_empty():
+				return false
+		var id: String = row["id"]
+		if not id.begins_with("auction_") or seen.has(id) or row["seller_id"]==row["buyer_id"]:
+			return false
+		var serial: String = id.trim_prefix("auction_")
+		if not serial.is_valid_int() or serial.to_int()<=0 or str(serial.to_int())!=serial:
+			return false
+		if not (row.get("time") is float or row.get("time") is int):
+			return false
+		var at: float = float(row["time"])
+		if not is_finite(at) or at<0.0 or at<previous or at>now:
+			return false
+		seen[id]=true;previous=at
+	return true
+
+# Read-only price projection for UI; existing catalog/history behavior is
+# separate. One coarse cache sample does not affect the model estimate;
+# two+ still produce a model blend, not a quoted actual sale price.
 static func market_price_projection(state: Dictionary, item: Dictionary, now: float) -> Dictionary:
 	var base: float = _base_estimate(item)
 	var recent: Array = []
-	# A legacy sample cache may be absent or migration pending. Do not repair
-	# it in a UI query or invent a sale; existing live auction maintenance is
-	# still responsible for canonical migration.
-	if int(state.get("market_version",0)) == 2 and state.get("market_samples") is Dictionary:
+	var cache_status: String = "unavailable"
+	# Legacy cache may be absent or migration pending. Do not repair it here.
+	# Valid canonical v2 rows preserve the original numeric blend exactly.
+	if state.get("market_version") is int and state["market_version"]==2 and state.get("market_samples") is Dictionary:
 		var rows: Variant = state["market_samples"].get(_market_key(item),[])
-		if rows is Array:
+		if _valid_quote_cache(rows,now):
+			cache_status="shape_only"
 			for row in rows:
-				if row is Dictionary and (row.get("time") is float or row.get("time") is int) and int(row.get("price",0)) > 0 and float(row["time"]) <= now and now-float(row["time"]) <= float(MARKET_DAYS)*1440.0:
+				if now-float(row["time"]) <= float(MARKET_DAYS)*1440.0:
 					recent.append(row.duplicate(true))
+		else:
+			cache_status="invalid_shape"
 	var prices: Array[int]=[]
 	for row in recent:prices.append(int(row["price"]))
 	prices.sort()
@@ -211,7 +241,7 @@ static func market_price_projection(state: Dictionary, item: Dictionary, now: fl
 		"range":[prices[0],prices[-1]] if count>0 else [],"last_price":int(recent[-1]["price"]) if count>0 else 0,
 		"last_time":float(recent[-1]["time"]) if count>0 else 0.0,"estimate":clampi(roundi(estimate),1,MAX_PRICE),
 		"model_base":clampi(roundi(base),1,MAX_PRICE),"source":"model_blended" if count>=2 else "base",
-		"comparison_scope":"coarse_bucket","confidence":"multiple_coarse_samples" if count>=2 else ("single_coarse_sample" if count==1 else "no_observed_sample"),"sample_days":MARKET_DAYS,"samples":recent}
+		"comparison_scope":"coarse_bucket","cache_status":cache_status,"confidence":"multiple_coarse_samples" if count>=2 else ("single_coarse_sample" if count==1 else ("no_observed_sample" if cache_status=="shape_only" else "unknown_cache")),"sample_days":MARKET_DAYS,"samples":recent}
 
 static func market_insights(game,item: Dictionary) -> Dictionary:
 	# Keep the existing actual quote input and canonical migration path. The

@@ -163,7 +163,11 @@ static func observe(actors:Dictionary,guilds:Array,state:Dictionary,item:Diction
 	summary["comparison_scope"]="coarse_bucket"
 	summary["confidence"]="multiple_coarse_samples" if samples.size()>=2 else ("single_coarse_sample" if samples.size()==1 else "no_observed_sample")
 	var compatible_summary:Dictionary={"opening":_summary(compatible_opening),"buy_now":_summary(compatible_buy_now),"highest_bid":_summary(compatible_bids)}
-	return {"ok":true,"observed":{"from":cutoff,"through":now,"retained_from":retained_from,"coverage":"retained_history_only","history_limit":Auction.HISTORY_LIMIT,"history_rows":history.size(),"possibly_truncated":history.size()==Auction.HISTORY_LIMIT},"sold":sold,"sale_count":sold.size(),"sample":samples,"sample_excluded":excluded,"completed_prices":summary,"active_asks":asks,"ask_prices":asks_summary,"compatible_ask_count":compatible_count,"coarse_only_ask_count":asks.size()-compatible_count,"compatible_ask_prices":compatible_summary,"blocked_escrow":blocked,"expired_unsettled_escrow":expired_unsettled,"price_status":"observed_sales" if not samples.is_empty() else "no_observed_sales","estimate":Auction.market_price_projection(state,item,now)}
+	var model:Dictionary=Auction.market_price_projection(state,item,now)
+	# The model's coarse cached aggregate is separate from retained terminal
+	# evidence. Never publish cached actor/item IDs as a second history.
+	model.erase("samples")
+	return {"ok":true,"observed":{"from":cutoff,"through":now,"retained_from":retained_from,"coverage":"retained_history_only","history_limit":Auction.HISTORY_LIMIT,"history_rows":history.size(),"possibly_truncated":history.size()==Auction.HISTORY_LIMIT},"sold":sold,"sale_count":sold.size(),"sample":samples,"sample_excluded":excluded,"completed_prices":summary,"active_asks":asks,"ask_prices":asks_summary,"compatible_ask_count":compatible_count,"coarse_only_ask_count":asks.size()-compatible_count,"compatible_ask_prices":compatible_summary,"blocked_escrow":blocked,"expired_unsettled_escrow":expired_unsettled,"price_status":"observed_sales" if not samples.is_empty() else "no_observed_sales","estimate":model}
 
 static func current_item(actors:Dictionary,guilds:Array,state:Dictionary,viewer_id:String,item_id:String,now:float)->Dictionary:
 	# Only actual own equipment/bag or public active listing; a historical

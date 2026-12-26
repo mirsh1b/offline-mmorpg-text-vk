@@ -147,13 +147,19 @@ func _buy(p:Dictionary)->void:
 	for l in listings.slice(page*PAGE_SIZE,mini(listings.size(),(page+1)*PAGE_SIZE)):_listing(ui.center,l,p)
 	_pager(ui.center,listings.size())
 
-func _insight_text(item:Dictionary)->String:
-	if not Auction.has_method("market_price_projection"):return "Модельная оценка: %s зол." % ui._fmt(Auction.estimate_price(item))
+func _price_projection(item:Dictionary)->Dictionary:
+	# Pricing display and seller suggestion use the same read-only projection.
+	# Catalog/history retain their existing auction access behavior.
+	if not Auction.has_method("market_price_projection"):return {"estimate":Auction.estimate_price(item),"source":"base","count":0,"cache_status":"unavailable"}
 	var state:Variant=ui.game.get("auction_state")
-	var data:Dictionary=Auction.market_price_projection(state if state is Dictionary else {},item,float(ui.game.time_min))
+	return Auction.market_price_projection(state if state is Dictionary else {},item,float(ui.game.time_min))
+
+func _insight_text(item:Dictionary)->String:
+	var data:Dictionary=_price_projection(item)
 	var estimate:String="%s: %s зол." % ["Модель с грубой выборкой" if data["source"]=="model_blended" else "Модельная оценка",ui._fmt(data["estimate"])]
+	if data["cache_status"]!="shape_only":return estimate+" · данные ценовой выборки неизвестны"
 	if int(data["count"])<=0:return estimate+" · нет данных выборки в широкой группе"
-	return estimate+" · %d продаж в широкой группе (не точные аналоги), медиана %s зол." % [data["count"],ui._fmt(data["median"])]
+	return estimate+" · %d записей ценовой выборки (широкая группа), медиана %s зол." % [data["count"],ui._fmt(data["median"])]
 
 func _observations_text(item_id:String)->String:
 	if not ui.game.has_method("market_observation"):return "Фактические данные недоступны."
@@ -271,7 +277,7 @@ func _sell(p:Dictionary)->void:
 		list.disabled=unavailable or ui._timing_blocked("auction_list")
 	var update=func(index):
 		var item=loot[index]
-		var suggested=maxi(1,int(Auction.estimate_price(item,ui.game)))
+		var suggested=maxi(1,int(_price_projection(item)["estimate"]))
 		item_art.texture=ui.Art.icon(item,ui.RARITY[ui._rarity(item)],160) if ui.Art!=null else null
 		name.text=str(item.get("name","Предмет"));name.add_theme_color_override("font_color",ui._rarity_color(ui._rarity(item)))
 		estimate.text=_insight_text(item);details.text=ui._item_details(item)

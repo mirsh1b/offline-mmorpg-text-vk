@@ -1315,29 +1315,60 @@ static func _npc_same_trophy_kind(a: Dictionary, b: Dictionary) -> bool:
 			return false
 	return true
 
+static func _npc_stat_vector_at_least(a: Variant, b: Variant) -> bool:
+	if not a is Dictionary or not b is Dictionary:
+		return false
+	for vector in [a,b]:
+		for stat in vector:
+			if stat not in STAT_KEYS or not (vector[stat] is int or vector[stat] is float) or not is_finite(float(vector[stat])):
+				return false
+	for stat in STAT_KEYS:
+		if float(a.get(stat,0.0)) < float(b.get(stat,0.0)):
+			return false
+	return true
+
 static func npc_noninferior_trophy(actor: Dictionary, alternative: Dictionary, candidate: Dictionary) -> bool:
 	if not _npc_same_trophy_kind(alternative,candidate):
 		return false
-	# A piece obtainable no later in level and at least as enhanced is a
-	# conservative substitute. Do not trade a higher-rank or future-use
-	# trophy merely because the currently worn item happens to score well.
-	if int(alternative.get("level",1)) > int(candidate.get("level",1)) or int(alternative.get("upgrade",0)) < int(candidate.get("upgrade",0)):
+	# No later equip level or lower current rank. Set bonuses themselves
+	# scale with actual ordered piece levels, so even a stronger lower-level
+	# item is NOT a substitute for a higher-level same-family set piece.
+	for field in ["level","upgrade"]:
+		if not alternative.get(field) is int or not candidate.get(field) is int:
+			return false
+	for item in [alternative,candidate]:
+		if int(item["level"])<1 or int(item["level"])>MAX_LEVEL or int(item["upgrade"])<0 or int(item["upgrade"])>MAX_UPGRADE:
+			return false
+	if int(alternative["level"]) > int(candidate["level"]) or int(alternative["upgrade"]) < int(candidate["upgrade"]):
+		return false
+	if not str(candidate.get("set_id","")).is_empty() and alternative["level"] != candidate["level"]:
 		return false
 	if can_equip_item(actor,candidate) and not can_equip_item(actor,alternative):
 		return false
 	# A scalar class score can hide a distinct build, and an incompatible
-	# weapon's class score is zero. Compare actual stats instead: no actual
-	# stat or special-affix strength may be worse.
-	if not alternative.get("stats") is Dictionary or not candidate.get("stats") is Dictionary:
-		return false
-	var alt_stats: Dictionary = alternative["stats"]
-	var candidate_stats: Dictionary = candidate["stats"]
-	for stat in STAT_KEYS:
-		if float(alt_stats.get(stat,0.0)) < float(candidate_stats.get(stat,0.0)):
+	# weapon's class score is zero. Compare actual current stats AND both
+	# actual unenhanced vectors. A lower-level enhanced piece may look
+	# stronger now but lose at equal maximum rank. Missing legacy bases
+	# are unknown, not recoverable by dividing rounded current stats.
+	for field in ["stats","base_main","base_bonus"]:
+		if not _npc_stat_vector_at_least(alternative.get(field),candidate.get(field)):
 			return false
-	if not candidate["special_affix"].is_empty() and float(alternative["special_affix"].get("bonus",0.0)) < float(candidate["special_affix"].get("bonus",0.0)):
+	if alternative["base_main"].is_empty() or candidate["base_main"].is_empty():
 		return false
-	return true
+	if not candidate["special_affix"].is_empty():
+		var a: Variant = alternative["special_affix"].get("bonus")
+		var b: Variant = candidate["special_affix"].get("bonus")
+		if not (a is int or a is float) or not (b is int or b is float) or not is_finite(float(a)) or not is_finite(float(b)) or float(b)<=0.0 or float(a) < float(b):
+			return false
+	# Check the actual shared enhancement projection at equal maximum rank.
+	# Private copies only, no upgrade action, payment, RNG or original write.
+	var alt_cap: Dictionary = alternative.duplicate()
+	var candidate_cap: Dictionary = candidate.duplicate()
+	alt_cap["upgrade"] = MAX_UPGRADE
+	candidate_cap["upgrade"] = MAX_UPGRADE
+	_recompute_item(alt_cap)
+	_recompute_item(candidate_cap)
+	return _npc_stat_vector_at_least(alt_cap["stats"],candidate_cap["stats"])
 
 static func _npc_owned_alternatives(actor: Dictionary) -> Array:
 	# Equipment first gives an identical equipped trophy priority; bag order

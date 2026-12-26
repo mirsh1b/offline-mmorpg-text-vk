@@ -10,6 +10,20 @@ var bridge_timed:Dictionary={}
 var first_commander:String=""
 var checked_battles:int=0
 var accepted_typed:String=""
+var bridge_raid_before:Dictionary={}
+var actual_new_private_bank_items:int=0
+var no_positive_bank_control:int=0
+
+func _bank_snapshot(guild:Dictionary)->Dictionary:
+	# QA observation only: actual physical bank item IDs and exact records.
+	# Capture immediately before the genuine timed completion, never infer
+	# new loot from an already-populated old bank.
+	if guild.is_empty() or not guild.get("bank") is Array or not guild.get("reward_receipts",{}) is Dictionary:return {}
+	var items:Dictionary={}
+	for item in guild["bank"]:
+		if not item is Dictionary or not item.get("id") is String or item["id"].is_empty() or items.has(item["id"]):return {}
+		items[item["id"]]=item.duplicate(true)
+	return {"guild_id":guild["id"],"items":items,"raid_count":int(guild.get("raid_count",0)),"raid_wins":int(guild.get("raid_wins",0)),"item_seq":int(guild.get("item_seq",0)),"reward_receipts":guild.get("reward_receipts",{}).duplicate(true)}
 
 func advance(ms:int)->bool:
 	# Record only the actual immutable timed job immediately before the
@@ -18,6 +32,8 @@ func advance(ms:int)->bool:
 		var job:Dictionary=Scheduler.job(game,bridge_job)
 		if job.get("status")=="timed" and int(job.get("end_ms",-1))==ms:
 			bridge_timed=job.duplicate(true)
+			if job.get("kind")=="guild_raid":
+				bridge_raid_before=_bank_snapshot(Guild.get_guild(game,str(job["context"].get("guild_id",""))))
 	return super.advance(ms)
 
 func _archive()->Dictionary:return game._provenance.archive_for_save().duplicate(true)
@@ -28,7 +44,7 @@ func finish_and_reload(job_id:String,issuer_id:String,positive:bool=false)->bool
 	var before_job:Dictionary=Scheduler.job(game,job_id).duplicate(true)
 	if first_commander.is_empty() and before_job.get("context",{}).get("actor_id")=="player" and issuer_id!="player":
 		first_commander=issuer_id
-	bridge_job=job_id;bridge_timed={}
+	bridge_job=job_id;bridge_timed={};bridge_raid_before={}
 	var notices:Array=[]
 	var observer:Callable=func(outcome):
 		if outcome.get("job_id")==job_id:notices.append(outcome.duplicate(true))
@@ -66,10 +82,76 @@ func finish_and_reload(job_id:String,issuer_id:String,positive:bool=false)->bool
 	check(after["reward_rows"]==prior["reward_rows"] and after["evicted_reward_rows"]==prior["evicted_reward_rows"] and after["materials"]==prior["materials"] and after["dialogue"]==prior["dialogue"],"actual ordinary battle creates no fabricated personal origin, material award or typed reply")
 	check(game.material_status().get("enabled",true)==false,"unapproved material policy stays disabled")
 	if actual["kind"]=="guild_raid":
-		for item in own.get("bank",[]):
-			check(item.get("owner_id","")==own["id"] and not game.item_provenance(str(item["id"])).get("ok",false),"actual raid bank custody, no personal origin disclosure")
+		_check_actual_raid_bank(actual,own)
 	checked_battles+=1
 	return true
+
+func _check_actual_raid_bank(actual:Dictionary,own:Dictionary)->void:
+	var failures_before:int=failures
+	var pre:Dictionary=bridge_raid_before
+	var post:Dictionary=_bank_snapshot(own)
+	if pre.is_empty() or post.is_empty() or pre.get("guild_id")!=actual["context"].get("guild_id") or post.get("guild_id")!=pre.get("guild_id"):
+		check(false,"raid bank actual pre-due and post-confirmed guild snapshots exist");return
+	var guild_id:String=pre["guild_id"]
+	var record:Dictionary=own.get("last_raid",{})
+	var won:bool=bool(actual["result"].get("won",false))
+	var count:Variant=record.get("loot_count")
+	var raid_id:int=int(actual["context"]["raid_id"])
+	check(record.get("won")==won and record.get("raid_id")==raid_id and own.get("last_raid_receipt")==actual["context"].get("nonce") and post["raid_count"]==pre["raid_count"]+1 and post["raid_wins"]==pre["raid_wins"]+(1 if won else 0),"actual raid bank record belongs to exactly this genuine battle")
+	if raid_id<0 or raid_id>=Guild.RAIDS.size() or not count is int or int(count)<0 or int(count)>int(Guild.RAIDS[raid_id]["loot_count"]):
+		check(false,"actual raid result contains valid generated-item count within unchanged actual raid catalog");return
+	var new_ids:Array=[]
+	for id in pre["items"]:
+		check(post["items"].get(id)==pre["items"][id],"actual timed raid preserves each previously owned bank item")
+	for id in post["items"]:
+		if not pre["items"].has(id):new_ids.append(id)
+	new_ids.sort()
+	check(new_ids.size()==int(count) and post["items"].size()==pre["items"].size()+int(count) and post["item_seq"]==pre["item_seq"]+int(count),"actual raid bank physical ID difference exactly recorded new loot count, no auto-allocation or fabricated duplicate")
+	for key in pre["reward_receipts"]:
+		check(post["reward_receipts"].get(key)==pre["reward_receipts"][key],"actual old guild reward receipts preserved")
+	if not won or int(count)==0:
+		# A loss/no-actual-loot is not a positive bank grant test. Do not
+		# extend the battle, hunt seeds, or claim a privacy positive control.
+		check((won or int(count)==0) and new_ids.is_empty(),"actual loss or zero loot has no new physical bank grant")
+		no_positive_bank_control+=1
+		print("STAGE3 RAID BANK no actual new loot; positive custody/query control NOT EXERCISED")
+		return
+	if new_ids.size()!=int(count):
+		check(false,"actual positive loot count and unique bank IDs disagree");return
+	# Public APIs are deliberately blocked during pending write. Assert
+	# actual newest commit and current full-world ownership before testing
+	# private-item denial, not a vacuous pending-save rejection.
+	if game.activity_status().get("pending_save",false) or not game.save_enabled or game._save_generation!=game._save_committed_generation:
+		check(false,"actual positive raid item privacy checked only after newest durable confirmation");return
+	var actors:Dictionary={"player":game.player}
+	for actor in game.npcs:actors[str(actor["id"])]=actor
+	var custody:Dictionary=Market.custody(actors,game.guilds,game.auction_state)
+	if not custody.get("ok",false):
+		check(false,"actual positive bank custody is globally consistent, not a generic invalid-state denial");return
+	var before_queries:String=Worker.digest([own["bank"],own.get("reward_receipts",{}),game.player.get("gold"),game.player.get("inventory",[]),game.player.get("equipment",{}),game.auction_state,game.activity_data,game.rng.state,game.time_min,game._provenance.archive_for_save()])
+	var positive_ok:bool=true
+	for id in new_ids:
+		var item:Dictionary=post["items"][id]
+		var physical:Dictionary=custody["index"].get(id,{})
+		var prefix:String="%s:raid:%d:"%[guild_id,int(post["raid_count"])]
+		var exact_source_receipt:bool=false
+		for key in post["reward_receipts"]:
+			if not key is String or not key.begins_with(prefix) or pre["reward_receipts"].has(key) or post["reward_receipts"][key]!=id:continue
+			var index:String=key.trim_prefix(prefix)
+			if index.is_valid_int() and str(index.to_int())==index and index.to_int()>=0 and index.to_int()<int(Guild.RAIDS[raid_id]["loot_count"]):
+				exact_source_receipt=true;break
+		var metadata_ok:bool=item.get("owner_id")==guild_id and item.get("origin_owner")==guild_id and item.get("guild_source")==guild_id and item.get("guild_raid_id")==raid_id and item.get("guild_contributors")==actual["result"].get("contributions") and item.get("ownership_assigned",false) and item.get("origin_raw_id") is String and not item["origin_raw_id"].is_empty() and str(id).begins_with(guild_id+":") and str(id).ends_with(":"+str(item["origin_raw_id"])) and post["reward_receipts"].get(item["origin_raw_id"])==id and exact_source_receipt
+		var custody_ok:bool=physical.get("custodian")==guild_id and physical.get("place")=="guild_bank"
+		var origin_view:Dictionary=game.item_provenance(str(id))
+		var market_view:Dictionary=game.market_observation(str(id))
+		var private_ok:bool=not origin_view.get("ok",false) and origin_view.get("error")=="Предмет недоступен." and not market_view.get("ok",false) and market_view.get("error")=="Предмет недоступен."
+		check(metadata_ok and custody_ok and private_ok,"actual new guild-bank physical item has real source/custody and no public origin/market disclosure")
+		positive_ok=positive_ok and metadata_ok and custody_ok and private_ok
+	var unchanged:bool=not before_queries.is_empty() and Worker.digest([own["bank"],own.get("reward_receipts",{}),game.player.get("gold"),game.player.get("inventory",[]),game.player.get("equipment",{}),game.auction_state,game.activity_data,game.rng.state,game.time_min,game._provenance.archive_for_save()])==before_queries
+	check(unchanged,"actual private bank public observation attempts do not change custody, archive, receipt, time or RNG")
+	if positive_ok and unchanged and failures==failures_before:
+		actual_new_private_bank_items+=new_ids.size()
+		print("STAGE3 RAID BANK actual new confirmed private custody/query controls=",new_ids.size())
 
 func _fixture_ready(id:String)->void:
 	# Same explicit synthetic availability pattern as exact107/76, only
@@ -166,5 +248,5 @@ func stop()->void:
 	else:
 		check(false,"three actual baseline ordinary battles and positive controls required")
 	check(not accepted_typed.is_empty(),"actual accepted typed non-authority receipt present")
-	print("STAGE3 TACTICS OBSERVER BRIDGE battles=",checked_battles," typed_receipt=",accepted_typed," failures=",failures)
+	print("STAGE3 TACTICS OBSERVER BRIDGE battles=",checked_battles," typed_receipt=",accepted_typed," actual_new_private_bank_items=",actual_new_private_bank_items," no_positive_bank_control=",no_positive_bank_control," failures=",failures)
 	super.stop()

@@ -1944,6 +1944,7 @@ func _guild_action(method: String, args: Array, success: String = "") -> Diction
 		var before := _economy_checkpoint(actor_ids, affected, true)
 		return _finish_durable_economy(module.callv(method, full_args), before, success)
 	if method in ["tactics_offer","tactics_revoke"]:
+		if not _activity_clock_error.is_empty():return _reject("Игровые часы остановлены из-за ошибки.")
 		var own:Dictionary=Guild.guild_of(self,player)
 		var before:=_economy_checkpoint([],[own],true)
 		return _finish_durable_economy(module.callv(method,full_args),before,success)
@@ -2006,6 +2007,7 @@ func guild_tactics_offer(target_id:String)->Dictionary:
 func guild_tactics_revoke()->Dictionary:
 	return _guild_action("tactics_revoke",[],"Назначение отозвано для будущих боёв.")
 func guild_tactics_preview(kind:String,target:Variant,member_ids:Array=[],manual:bool=false)->Dictionary:
+	if not _activity_clock_error.is_empty():return _reject("Игровые часы остановлены из-за ошибки.")
 	var guard:=_guard_battle()
 	if not guard["ok"]:return guard
 	if not activity_scheduler_enabled() or not kind in Guild.COMBAT_KINDS:return _reject("Канонический план недоступен.")
@@ -2019,6 +2021,7 @@ func guild_tactics_preview(kind:String,target:Variant,member_ids:Array=[],manual
 	return Guild.tactics_preview(self,player,kind,parameters,manual)
 
 func guild_tactics_book(kind:String,target:Variant,member_ids:Array,manual:bool,seal:String)->Dictionary:
+	if not _activity_clock_error.is_empty():return _reject("Игровые часы остановлены из-за ошибки.")
 	var guard:=_guard_battle()
 	if not guard["ok"]:return guard
 	if not activity_scheduler_enabled() or not kind in Guild.COMBAT_KINDS:return _reject("Канонический план недоступен.")

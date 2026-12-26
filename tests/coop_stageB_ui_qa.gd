@@ -104,8 +104,12 @@ func run_guest()->void:
 	var product:=shop_product(view,"weapon")
 	if not check(view.get("actor_id")==id and wallet_view(view)==initial.get("wallet") and not product.is_empty() and product.get("price")==view.get("shop_gear_price") and int(view.get("gold",0))>=int(product.get("price",0)),"actual frozen own wallet and host-confirmed gear catalog/price, no host inventory leak"):stop();return
 	var price:int=int(product["price"]);var start_gold:int=int(view["gold"])
-	var buy_button:=control(ui,"coop_control","shop_buy:weapon") as Button
-	if not check(is_instance_valid(buy_button) and buy_button.text.contains(str(ui._fmt(price))),"actual visible host-confirmed shop price on real Control"):stop();return
+	# Reception of a valid view and its .65s actual Control refresh are
+	# separate boundaries. Wait for the real current quoted button; no
+	# second action or forced UI state.
+	if not await wait_for(func():
+		var p:=own_view();var b:=control(ui,"coop_control","shop_buy:weapon") as Button
+		return not p.is_empty() and shop_product(p,"weapon").get("price")==price and is_instance_valid(b) and b.is_visible_in_tree() and not b.disabled and b.text.contains(str(ui._fmt(price))),"actual visible enabled host-confirmed price Control rendered from the fresh view",7000):stop();return
 	if not await guest_reserve("shop_buy:weapon","buy_gear",id,"b_buy_reserved"):stop();return
 	if not await wait_for(func():
 		var b:=control(ui,"coop_control","shop_buy:weapon") as Button
@@ -117,9 +121,12 @@ func run_guest()->void:
 		return not p.is_empty() and wallet_view(p)==paid.get("wallet") and has_item(p,item_id),"actual new confirmed owned item and updated wallet after paid receipt"):stop();return
 	if not check(int(own_view().get("gold",-1))==start_gold-price and physical_count(own_view(),item_id)==1 and state()["last_receipt"].get("result",{}).get("cost")==price and local_empty(),"actual one purchase and debit, no double item or client-local credit"):stop();return
 	if not await wait_for(func():
-		var b:=control(ui,"coop_control","shop_buy:weapon") as Button
-		return is_instance_valid(b) and b.disabled and int(own_view().get("gold",999999))<price,"actual fresh insufficient wallet disables second purchase"):stop();return
+		var p:=own_view();var b:=control(ui,"coop_control","shop_buy:weapon") as Button;var wallet:=control(ui,"coop_economy_wallet",true) as Label;var info:=control(ui,"coop_economy_status",true) as Label
+		return not p.is_empty() and not state().get("pending_save",false) and not state().get("pending_command",false) and state().get("activity",{}).get("active",{}).is_empty() and is_instance_valid(b) and b.disabled and int(p.get("gold",999999))<price and is_instance_valid(wallet) and wallet.text.contains(str(ui._fmt(p["gold"]))+" зол.") and is_instance_valid(info) and info.text.contains("Подтверждённое имущество"),"actual refreshed visible wallet and genuinely insufficient gold disables another purchase",7000):stop();return
 	if not await press("guest_tab_inventory") or not await wait_view("actual fresh owned inventory UI"):stop();return
+	if not await wait_for(func():
+		var b:=control(ui,"coop_control","equip:"+item_id) as Button
+		return is_instance_valid(b) and b.is_visible_in_tree() and not b.disabled and b.get_meta("coop_physical_item_id","")==item_id,"actual newly rendered physical owned item equip Control",7000):stop();return
 	var prior:=str(state()["last_receipt"]["id"])
 	for spec in [["equip:"+item_id,"equip","b_equip_reserved","b_equip_done"],["unequip:weapon","unequip","b_unequip_reserved","b_unequip_done"],["equip:"+item_id,"equip","b_requip_reserved","b_requip_done"]]:
 		var meta:String=spec[0];var kind:String=spec[1];var reserved:String=spec[2];var done:String=spec[3]
@@ -128,6 +135,10 @@ func run_guest()->void:
 		if not await wait_for(func():
 			var p:=own_view()
 			return not p.is_empty() and wallet_view(p)==expected.get("wallet") and physical_count(p,item_id)==1 and (p.get("equipment",{}).get("weapon",{}).get("id")==item_id if kind=="equip" else has_item(p,item_id)),"actual refreshed owned inventory after "+kind+" exact canonical receipt"):stop();return
+		var visible_meta:String="unequip:weapon" if kind=="equip" else "equip:"+item_id
+		if not await wait_for(func():
+			var b:=control(ui,"coop_control",visible_meta) as Button;var p:=own_view();var wallet:=control(ui,"coop_economy_wallet",true) as Label
+			return not p.is_empty() and is_instance_valid(b) and b.is_visible_in_tree() and not b.disabled and b.get_meta("coop_physical_item_id","")==item_id and is_instance_valid(wallet) and wallet.text.contains(str(ui._fmt(p["gold"]))+" зол."),"actual rendered current physical item/slot and confirmed wallet after "+kind,7000):stop();return
 		prior=str(state()["last_receipt"]["id"])
 	var confirmed_receipt:Dictionary=state()["last_receipt"].duplicate(true);var final_wallet:=wallet_view(own_view())
 	if not mark("b_guest_final_before_restart",{}) or not await wait_for(func():return state().get("mode")=="choose" and not state().get("connected",false),"actual host process exit/disconnect",30000):stop();return
@@ -143,6 +154,9 @@ func run_guest()->void:
 	if not await wait_for(func():
 		var p:=own_view()
 		return not p.is_empty() and wallet_view(p)==final_wallet and wallet_view(p)==final_expected.get("wallet") and physical_count(p,item_id)==1 and p.get("equipment",{}).get("weapon",{}).get("id")==item_id,"actual newly requested confirmed paid equipment/wallet from restarted host, no duplicate"):stop();return
+	if not await wait_for(func():
+		var p:=own_view();var b:=control(ui,"coop_control","unequip:weapon") as Button;var wallet:=control(ui,"coop_economy_wallet",true) as Label
+		return not p.is_empty() and is_instance_valid(b) and b.is_visible_in_tree() and not b.disabled and b.get_meta("coop_physical_item_id","")==item_id and is_instance_valid(wallet) and wallet.text.contains(str(ui._fmt(p["gold"]))+" зол."),"actual rendered paid item and wallet on restarted guest inventory",7000):stop();return
 	if not check(state()["last_receipt"]==final_expected.get("receipt") and local_empty(),"same durable prior receipt and exact physical custody after restart"):stop();return
 	if not mark("b_guest_finished",{}):stop();return
 	stop()

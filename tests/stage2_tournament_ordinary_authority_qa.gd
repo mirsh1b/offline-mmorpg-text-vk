@@ -18,6 +18,7 @@ var good_path:=""
 var own_id:=""
 var rival_id:=""
 var commander_id:=""
+var negative_baseline:Array=[]
 func _initialize()->void:_run.call_deferred()
 func check(ok:bool,msg:String,detail:Variant="")->bool:
 	checks+=1
@@ -41,17 +42,36 @@ func actors()->Dictionary:
 	var ids:Dictionary={"player":game.player}
 	for a in game.npcs:ids[a["id"]]=a
 	return ids
+func canonical_fields()->Array:
+	return [game.player,game.npcs,game.guilds,game.parties,game.team_arena_data,game.activity_data,game.season_tournaments,game.season_state,game.rng.state,game.time_min]
 func digest()->String:
-	return W.digest([game.player,game.npcs,game.guilds,game.parties,game.team_arena_data,game.activity_data,game.season_tournaments,game.season_state,game.rng.state,game.time_min])
-func negative_digest()->String:
-	# Separate negative transaction snapshot: failed requests must not even
-	# advance a save generation, manual mirror, clock/seed or disk bytes.
-	# Reload comparisons use digest() instead because their save generation
-	# and lease bookkeeping legitimately advance.
-	var canonical:=digest()
-	if canonical.is_empty():return ""
+	return W.digest(canonical_fields())
+func transaction_fields()->Array:
+	# Entire canonical domain plus actual transaction/lease/UI outcome state.
 	var path:String=ProjectSettings.globalize_path(good_path)
-	return W.digest([canonical,game.manual_pending,game.time_scale,game.farm_enabled,game._activity_unsaved,game._activity_clock_error,game._save_generation,game._save_committed_generation,game._save_expected_path,game._save_expected_hash,game._journal_expected_hash,game._save_expected_stamp,game.rng.seed,game.save_path,game.offline_catchup_active,game.player_resting,game._file_identity(path),game._file_identity(path+".manual"),game.last_action,game.last_battle,game.events,game.chat,game.rare_drops])
+	return [canonical_fields(),game.manual_pending,game.time_scale,game.farm_enabled,game._activity_unsaved,game._activity_clock_error,game._save_generation,game._save_committed_generation,game._save_expected_path,game._save_expected_hash,game._journal_expected_hash,game._save_expected_stamp,game.rng.seed,game.save_path,game.offline_catchup_active,game.player_resting,game._file_identity(path),game._file_identity(path+".manual"),game.last_action,game.last_battle,game.events,game.chat,game.rare_drops]
+func exact_serialized_sha(fields:Array)->String:
+	# Native exact serialization/SHA, identical byte mechanism to Worker.digest.
+	# Verified plain once per immutable baseline; every subsequent comparison
+	# also checks deep value equality against that plain immutable duplicate.
+	var bytes:PackedByteArray=var_to_bytes(fields)
+	if bytes.is_empty():return ""
+	var hashing:=HashingContext.new()
+	if hashing.start(HashingContext.HASH_SHA256)!=OK or hashing.update(bytes)!=OK:return ""
+	return hashing.finish().hex_encode()
+func begin_negative_snapshot()->String:
+	var fields:=transaction_fields()
+	if not W.plain(fields):
+		negative_baseline.clear()
+		return ""
+	negative_baseline=fields.duplicate(true)
+	return exact_serialized_sha(fields)
+func negative_digest()->String:
+	var fields:=transaction_fields()
+	if negative_baseline.is_empty() or fields!=negative_baseline:return ""
+	return exact_serialized_sha(fields)
+func progress(label:String)->void:
+	print("STAGE2_AUTHORITY ",label," checks=",checks," failures=",failures)
 func willing(a:Dictionary)->bool:
 	# Exactly the existing actual offer and per-battle decision rules, not a
 	# changed personality, seed search or forced response.
@@ -77,7 +97,7 @@ func rejected(label:String,action:Callable,before:String)->bool:
 	# reservation, Guild change, RNG advance, or bracket binding.
 	return check(result is Dictionary and not result.get("ok",false) and negative_digest()==before,label+" rejected + exact transaction/save/RNG/disk unchanged",str(result.get("error","")).left(240) if result is Dictionary else str(typeof(result)))
 func parameter_negatives(kind:String,p:Dictionary,ordinary_seal:String)->bool:
-	var before:=negative_digest()
+	var before:=begin_negative_snapshot()
 	var alternatives:Array=[]
 	for bad_seal in [null,"","f".repeat(64),ordinary_seal]:
 		var bad:Dictionary=p.duplicate(true);bad["tactic_seal"]=bad_seal
@@ -95,6 +115,7 @@ func parameter_negatives(kind:String,p:Dictionary,ordinary_seal:String)->bool:
 	for key in ["tactic_plan","tactics_receipt","tactic_events","tournament_joined_ms","manual","controlled_ids"]:
 		var bad:Dictionary=p.duplicate(true);bad[key]=null
 		alternatives.append(["caller-only hybrid metadata "+key,bad])
+	var progress_index:=0
 	for entry in alternatives:
 		var bad:Dictionary=entry[1]
 		var label:String=kind+" "+entry[0]
@@ -102,6 +123,8 @@ func parameter_negatives(kind:String,p:Dictionary,ordinary_seal:String)->bool:
 		if not rejected(label+" direct start",func():return Guild.start_scheduled(game,game.player,kind,bad,false),before):return false
 		if not rejected(label+" direct preview",func():return Guild.tactics_preview(game,game.player,kind,bad,false),before):return false
 		if not rejected(label+" direct adapter authority",func():return game.tournament_authorize_reservation(game.player,kind,bad),before):return false
+		progress_index+=1
+		if progress_index%4==0:progress(kind+" mixed parameter batch "+str(progress_index))
 	if not rejected(kind+" genuine tournament preview cannot become a tactic quote",func():return Guild.tactics_preview(game,game.player,kind,p,false),before):return false
 	if not rejected(kind+" actual eligible human manual prepare",func():return Guild.prepare_scheduled(game,game.player,kind,p,true),before):return false
 	if not rejected(kind+" actual eligible human manual start",func():return Guild.start_scheduled(game,game.player,kind,p,true),before):return false
@@ -114,7 +137,7 @@ func parameter_negatives(kind:String,p:Dictionary,ordinary_seal:String)->bool:
 	return true
 
 func scheduler_negatives(kind:String,prepared:Dictionary)->bool:
-	var before:=negative_digest()
+	var before:=begin_negative_snapshot()
 	var ctx:Dictionary=prepared["context"].duplicate(true)
 	var opts:Dictionary=prepared["options"].duplicate(true)
 	if not check(ctx.has("tournament") and ctx.has("tournament_joined_ms") and not ctx.has("tactic_plan") and not bool(opts.get("manual",false)) and opts["controlled_ids"].is_empty(),"real ordinary automatic prepared context with current tenure, no tactic plan"):return false
@@ -183,7 +206,7 @@ func corrupt_pending(kind:String,id:String)->bool:
 	return true
 
 func corrupt_timed_raw(kind:String,id:String)->bool:
-	var before:=negative_digest()
+	var before:=begin_negative_snapshot()
 	if not check(not before.is_empty(),"nonempty exact timed-raw corruption snapshot"):return false
 	for key in ["tactic_events","tactic_seal","tactic_ended_by"]:
 		var bad:Dictionary=game.activity_data.duplicate(true)
@@ -196,7 +219,7 @@ func corrupt_timed_raw(kind:String,id:String)->bool:
 	return true
 
 func corrupt_receipts(kind:String,id:String)->bool:
-	var before:=negative_digest()
+	var before:=begin_negative_snapshot()
 	if not check(not before.is_empty(),"nonempty exact retained-receipt corruption snapshot"):return false
 	var forged:Dictionary={"issuer_id":"player","seal":"a".repeat(64),"source":"human","xp":0,"target_key":kind+":"+rival_id,"executed_count":0,"reason":"no_credit","ended_by":""}
 	for val in [null,{},forged]:
@@ -215,7 +238,7 @@ func actual_ordinary(kind:String)->bool:
 	var num:int=B.MODES[kind]
 	if not check(left.size()==num and right.size()==num and left[0]=="player","actual full eligible current-tenure player-left roster "+kind):return false
 	var params:Dictionary={"target_guild_id":rival_id,"member_ids":left,"tournament_enemy_ids":right,"tournament":{"epoch":T._cycle(game)["id"],"match_id":row["id"]},"attend_human":true}
-	var before:=negative_digest()
+	var before:=begin_negative_snapshot()
 	if not check(not before.is_empty(),"nonempty exact ordinary/tournament preflight snapshot"):return false
 	if not check(commander_id in left and Roles.active(game,mine).get("npc_id")==commander_id and FileAccess.file_exists(ProjectSettings.globalize_path(good_path)),"real accepted current commander included in both tournament rosters; existing committed isolated bytes"):return false
 	# Positive comparator: real current role can give an otherwise-valid
@@ -226,34 +249,45 @@ func actual_ordinary(kind:String)->bool:
 	if not check(game.tournament_authorize_reservation(game.player,kind,params).get("ok",false) and negative_digest()==before,"actual exact tournament authority valid before negative tests"):return false
 	var prepared:=Guild.prepare_scheduled(game,game.player,kind,params,false)
 	if not check(prepared.get("ok",false) and negative_digest()==before,"actual ordinary tournament preparation read-only and legal"):return false
-	if not parameter_negatives(kind,params,str(ordinary["plan"]["seal"])) or not scheduler_negatives(kind,prepared):return false
+	progress(kind+" actual role + ordinary preview + tournament authority verified")
+	if not parameter_negatives(kind,params,str(ordinary["plan"]["seal"])):return false
+	progress(kind+" all caller/adapter mixed requests rejected no mutation")
+	if not scheduler_negatives(kind,prepared):return false
+	progress(kind+" all direct scheduler mixed requests rejected no mutation")
 	var xp_before:=tactical_fields(left+right)
 	game.save_enabled=true
 	if not check(T._start(game,T._cycle(game),kind,row,left,right),"actual ordinary-only single durable tournament reservation "+kind):return false
 	var id:String=row["job_id"]
 	var reserved:=S.job(game,id)
 	if not check(reserved["real_ids"]==left+right and not reserved["manual"] and not X.has_tactical_metadata(reserved["context"]) and row["winner"]=="","canonical book binds plain automatic roster, no early winner"):return false
+	progress(kind+" actual ordinary reservation bound")
 	if not corrupt_pending(kind,id):return false
+	progress(kind+" actual staged corrupt load rejected, genuine pending reload intact")
 	if not step(S.now_ms(game)):return false
 	var job:=S.job(game,id)
 	var raw:Dictionary=job.get("result",{}).duplicate(true)
 	if not check(job.get("status")=="timed" and raw.get("scoreboard",[]).size()==num*2 and not X.has_mode_metadata(raw) and W.digest(raw)==job["digest"],"actual ordinary Combat raw digest with no tactical metadata "+kind):return false
 	if not corrupt_timed_raw(kind,id):return false
+	progress(kind+" actual ordinary raw combat computed; copied timed-raw corruption rejected")
 	if not step(int(job["end_ms"])):return false
 	row=current_row(kind)
 	var rec:Array=game.activity_data["receipts"].filter(func(r):return r["id"]==id)
 	if not check(rec.size()==1 and rec[0]=={"id":id,"seq":job["seq"],"kind":kind,"end_ms":job["end_ms"],"digest":job["digest"]} and row["result"]["id"]==id and row["result"]["digest"]==job["digest"] and row["result"]["summary"]==B.combat_summary(raw) and row["winner"]==row["guild_ids"][raw["winner"]] and T._cycle(game)["modes"][kind]["champion"]==row["winner"],"actual ordinary tournament five-key receipt and genuine final champion "+kind):return false
 	if not check(tactical_fields(left+right)==xp_before and B.validate_loaded(game.season_tournaments,actor_ids(),game.activity_data,S.now_ms(game),actors()),"every participant tactics XP and Guild appointment unchanged; actual bracket validates "+kind):return false
 	if not corrupt_receipts(kind,id):return false
+	progress(kind+" real ordinary receipt/champion and unchanged commander verified")
 	var settled:=digest()
 	if not check(not settled.is_empty(),"nonempty exact completed canonical reload snapshot"):return false
 	if not check(game.save_game() and game.load_game(false) and digest()==settled,"true ordinary completed tournament durable reload "+kind):return false
-	return check(step(S.now_ms(game)) and digest()==settled,"actual duplicate same boundary no second debit/reward/command "+kind)
+	var duplicate_ok:=check(step(S.now_ms(game)) and digest()==settled,"actual duplicate same boundary no second debit/reward/command "+kind)
+	if duplicate_ok:progress(kind+" completed ordinary durable reload and duplicate boundary")
+	return duplicate_ok
 
 func _run()->void:
 	game=root.get_node("Game");game.set_process(false);game.activity_worker_count=1;game.save_enabled=false
 	game.save_path="user://stage2_tournament_ordinary_%d.save"%OS.get_process_id();good_path=game.save_path
 	if not check(game.create_character("QA ordinary tournament",0,"warrior","QA authority","f2p",991736).get("ok",false),"fresh actual synthetic 1000 NPC world"):finish();return
+	progress("fresh actual 1000 NPC world")
 	game.set_speed(0)
 	var founding:Dictionary=game.guild_create("QA Ordinary Guild",true)
 	if not check(founding.get("ok",false) and founding.has("job_id"),"actual human guild founding reserve"):finish();return
@@ -289,6 +323,7 @@ func _run()->void:
 	if not check(game.guild_tactics_offer(commander_id).get("ok",false) and Roles.active(game,mine).is_empty() and Roles.status(game,mine)["offer"].get("npc_id")==commander_id,"real durable leader offer, no implied acceptance"):finish();return
 	if not check(Guild.actor_action(game,game.get_actor(commander_id)) and Roles.active(game,mine).get("npc_id")==commander_id,"actual NPC independently accepts via existing actor decision rule"):finish();return
 	if not check(game.save_game(),"save real accepted role before tournament registration and negatives"):finish();return
+	progress("real accepted commander durable; current actual role held")
 	for kind in Modes:
 		if not check(game.tournament_register(kind).get("ok",false) and T._register(game,T._cycle(game),game.get_actor(str(enemy["leader_id"])),kind),"genuine own/rival manager registration "+kind):finish();return
 	var c:=T._cycle(game)
@@ -302,6 +337,7 @@ func _run()->void:
 			for a in Guild.members(game,str(g["id"])):
 				if a["id"]!="player" and not check(T.rsvp_actor(game,row,kind,str(g["id"]),a,true),"actual separate NPC current-tenure decision "+kind):finish();return
 	if not step(int(current_row("guild_war")["open_ms"])):finish();return
+	progress("both genuine brackets/rosters independent RSVP ready at actual open")
 	for kind in Modes:
 		if not actual_ordinary(kind):finish();return
 	finish()

@@ -7,6 +7,9 @@ const Combat=preload("res://scripts/combat.gd")
 const Economy=preload("res://scripts/economy.gd")
 const Worker=preload("res://scripts/activity_combat_worker.gd")
 const Memory=preload("res://scripts/mass_camera_memory.gd")
+const MassPresentation=preload("res://scripts/mass_actor_presentation.gd")
+const Guild=preload("res://scripts/guilds.gd")
+const Bridge=preload("res://scripts/ui_battle_metrics_bridge.gd")
 var checks:int=0
 var failures:int=0
 
@@ -125,6 +128,91 @@ func _camera_and_select(team:Control,snapshot:Dictionary)->void:
 func _frames()->void:
 	for i in 3:await process_frame
 
+func _live_presentation(game:Node)->void:
+	# Explicit real Game world, independent/detached true Combat preview only.
+	# Prefer real VIP and guild members to exercise positive and absent cases.
+	var chosen:Array=[game.player];var ids:Dictionary={str(game.player["id"]):true}
+	for a in game.npcs:
+		if int(a.get("vip",0))>0 and not ids.has(a["id"]) and chosen.size()<8:
+			chosen.append(a);ids[a["id"]]=true
+	for a in game.npcs:
+		if not Guild.guild_of(game,a).is_empty() and not ids.has(a["id"]) and chosen.size()<30:
+			chosen.append(a);ids[a["id"]]=true
+	for a in game.npcs:
+		if chosen.size()>=60:break
+		if not ids.has(a["id"]):chosen.append(a);ids[a["id"]]=true
+	_check(chosen.size()==60,"60 distinct persistent Game actors selected for presentation QA")
+	if chosen.size()!=60:return
+	var projected:Array=chosen.map(func(a):return Worker.project_actor(a))
+	var session:Dictionary=Combat.begin_battle(projected.slice(0,30),projected.slice(30,60),_rng(9881),[str(chosen[0]["id"])],true)
+	var snap:Dictionary=Combat.battle_snapshot(session)
+	_check(snap.get("ok",false) and snap.get("units",[]).size()==60,"actual indexed Game actor Combat snapshot")
+	if not snap.get("ok",false):return
+	var snapshot_hash:String=Worker.digest(snap)
+	var game_hash:String=Worker.digest([chosen,game.guilds,game.rng.state,game.time_min])
+	var metadata:Dictionary=MassPresentation.build(game,snap["initial_units"])
+	var verified_vip:int=0;var verified_guild:int=0;var verified_league:int=0
+	for row in snap["initial_units"]:
+		var a:Dictionary=game.get_actor(str(row["id"]));var actual:Dictionary=metadata.get(row["id"],{})
+		var guild:Dictionary=Guild.guild_of(game,a)
+		if int(a.get("vip",0))>0:
+			_check(actual.get("vip")==a["vip"] and actual.get("vip_color")==Color(Economy.vip_benefits(a["vip"])["nick_color"]),"exact genuine VIP tier and established color "+str(row["id"]))
+			verified_vip+=1
+		else:_check(not actual.has("vip"),"no invented VIP badge")
+		if not guild.is_empty():
+			_check(actual.get("guild_id")==guild["id"] and actual.get("guild_name")==guild["name"] and actual.get("guild_rank")==Guild.rank_name(a["guild_rank"]),"exact live guild membership and role "+str(row["id"]))
+			verified_guild+=1
+		else:_check(not actual.has("guild_id") and not actual.has("guild_crest"),"no invented guild crest")
+		if a.get("rating") is int:
+			_check(actual.get("rating")==a["rating"] and actual.get("league")==game.league(a["rating"]),"exact live arena league and rating")
+			verified_league+=1
+	var wrong:Dictionary=snap["initial_units"][0].duplicate(true);wrong["class_id"]="no_real_class"
+	_check(MassPresentation.build(game,[wrong,{"id":"missing-actor-qa","class_id":"warrior"}]).is_empty(),"unknown/mismatched actor cannot acquire a fake emblem")
+	_check(verified_vip>0 and verified_guild>0 and verified_league==60,"actual positive VIP, guild, and rank coverage")
+	var view=View.new();root.add_child(view);view.size=Vector2(1920,1080)
+	view.set_actor_presentation(metadata);view.show_snapshot(snap,"qa-live-presentation")
+	await _frames()
+	var field:Control=view.team_view
+	var actual_rows_hash:String=Worker.digest(field.rows)
+	_check(field.actor_presentation(0)==metadata.get(str(field.rows[0]["id"]),{}),"annotation is a separate indexed presentation map")
+	var compact:Rect2=field.mass_nameplate_rect(0)
+	view.set_mass_nameplates_detailed(true);await _frames()
+	_check(field.mass_nameplate_rect(0).size.y>compact.size.y,"detail mode expands only the text region")
+	_check(Worker.digest(field.rows)==actual_rows_hash,"nameplate toggle preserves canonical rows")
+	for size in [Vector2(1280,720),Vector2(1920,1080),Vector2(2560,1440)]:_fit(field,size)
+	view.set_mass_nameplates_detailed(false)
+	_fit(field,Vector2(1920,1080));field.set_zoom(1.7,Vector2(760,550))
+	var idx:int=0
+	# Use a genuinely visible center actor after zoom to exercise transformed
+	# hover rather than assigning hover_index by hand.
+	for id in field.rows:
+		var center:Vector2=field.stage.position+field.mass_nameplate_rect(id).get_center()*field.stage.scale
+		if Rect2(Vector2(50,80),field.size-Vector2(100,160)).has_point(center):idx=id;break
+	var move=InputEventMouseMotion.new();move.position=field.stage.position+field.mass_nameplate_rect(idx).get_center()*field.stage.scale
+	field._gui_input(move)
+	_check(field.hover_index==idx and field.tooltip_text.contains(str(field.rows[idx]["nick"])) and field.tooltip_text.contains("HP %d/%d"%[field.rows[idx]["hp"],field.rows[idx]["max_hp"]]),"zoomed nameplate hover shows actual full nick and HP")
+	if not field.actor_presentation(idx).is_empty():_check(field.tooltip_text.contains("сейчас"),"hover identifies current world metadata, not historical replay rank")
+	field.set_zoom(1.0);_check(field.camera_state()["zoom"]==1.0,"return from close to whole arena")
+	var dock:=VBoxContainer.new();root.add_child(dock);var row:=HBoxContainer.new();dock.add_child(row)
+	var meter:Control=Bridge.make_dock(row,dock,snap,true)
+	_check(is_instance_valid(meter) and Bridge.present_snapshot(meter,snap),"actual live snapshot meter attached")
+	if is_instance_valid(meter):
+		var meter_before:Dictionary=meter.meter_snapshot()
+		meter.set_mass_compact(true)
+		_check(meter._toggle.text=="Все 60" and meter._mode_label.get_parent()==meter._root,"compact dock shows actual roster and untruncated canonical clock")
+		meter.set_expanded(true)
+		_check(meter.get_parent()==dock and meter._mode_label.get_parent()==meter._options,"all actors expands without replacing actual meter")
+		meter.set_expanded(false);meter.visible=false;meter.visible=true
+		_check(meter.get_parent()==row and meter.meter_snapshot()==meter_before,"meter compact/expand/hide preserves displayed prefix")
+		var smaller:Dictionary=Combat.battle_snapshot(Combat.begin_battle(projected.slice(0,5),projected.slice(30,35),_rng(9882),[str(chosen[0]["id"])],true))
+		var small_meter:Control=Bridge.make_dock(row,dock,smaller,true)
+		if is_instance_valid(small_meter):
+			small_meter.set_mass_compact(true);_check(small_meter._toggle.text=="Все 10","roster button derives actual count, not hardcoded 60")
+		else:_check(false,"actual smaller roster meter")
+	_check(Worker.digest(snap)==snapshot_hash and Worker.digest([chosen,game.guilds,game.rng.state,game.time_min])==game_hash,"metadata, geometry, hover and meter do not mutate actual snapshot, actors, guilds, RNG or world clock")
+	print("MASS PRESENTATION VERIFIED vip=",verified_vip," guild=",verified_guild," league=",verified_league)
+	view.queue_free();dock.queue_free();await _frames()
+
 func _actual_ui(left:Array,right:Array)->void:
 	# Bounded opt-in: actual main.tscn and persisted-in-memory manual mirror.
 	# The detached test session is never a real guild reward/reservation.
@@ -132,6 +220,7 @@ func _actual_ui(left:Array,right:Array)->void:
 	game.set_process(false);game.save_enabled=false
 	game.save_path="user://mass_camera_qa_%d.save"%OS.get_process_id()
 	_check(game.create_character("QA арена",0,"warrior","QA","f2p",5193781).get("ok",false),"real UI world isolated")
+	await _live_presentation(game)
 	var ui=load("res://scenes/main.tscn").instantiate()
 	root.add_child(ui);await _frames()
 	var session=_session(left,right,8971)
@@ -181,6 +270,10 @@ func _run()->void:
 	for resolution in [Vector2(960,476),Vector2(1366,768),Vector2(1920,1080),Vector2(1280,680)]:
 		_fit(team,resolution)
 	_fit(team,Vector2(1920,1080))
+	team.set_mass_nameplates_detailed(true)
+	_geometry(team,initial["units"])
+	for resolution in [Vector2(960,476),Vector2(1280,720),Vector2(1920,1080),Vector2(2560,1440)]:_fit(team,resolution)
+	team.set_mass_nameplates_detailed(false);_fit(team,Vector2(1920,1080))
 	_camera_and_select(team,initial)
 	_check(Worker.digest(initial)==source_hash,"camera and selection never mutate source engine snapshot")
 	team.set_zoom(1.7,Vector2(850,510));var known:Dictionary=team.camera_state()

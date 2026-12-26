@@ -13,6 +13,7 @@ const ActivityScheduler = preload("res://scripts/activity_scheduler.gd")
 const ActivityGameClock = preload("res://scripts/activity_game_clock.gd")
 const SeasonTournament=preload("res://scripts/season_tournament.gd")
 const TournamentAdapter=preload("res://scripts/season_tournament_adapter.gd")
+const RaidPresentation=preload("res://scripts/raid_presentation.gd")
 const TimedEconomy = preload("res://scripts/economy_timing.gd")
 const GroupTiming = preload("res://scripts/group_timing.gd")
 const ActiveCareer = preload("res://scripts/activity_career_history.gd")
@@ -1207,6 +1208,8 @@ func _activity_present_outcome(outcome:Dictionary,durable:bool) -> void:
 		elif category=="rest":notice.emit("Отдых завершён: +%d энергии, мир продвинулся на %d мин." % [int(result.get("restored",0)),int(result.get("minutes",0))])
 		else:notice.emit(str(result.get("reply",result.get("message","Действие завершено."))))
 	elif not bool(action.get("auto_farm",false)) and not result.is_empty():
+		if kind=="guild_raid":
+			result["raid_presentation"]=RaidPresentation.project(int(action.get("raid_id",-1)),result)
 		last_battle=result;battle_started.emit(result)
 	activity_completed.emit(outcome)
 	changed.emit()
@@ -1405,6 +1408,8 @@ func manual_state() -> Dictionary:
 	var session: Dictionary = manual_pending.get("session", {})
 	var snapshot: Dictionary = engine.battle_snapshot(session)
 	snapshot["context"] = manual_pending.get("context", {}).duplicate(true)
+	if snapshot["context"].get("kind")=="guild_raid":
+		snapshot["raid_presentation"]=RaidPresentation.project(int(snapshot["context"].get("raid_id",-1)),snapshot)
 	snapshot["choice"] = engine.battle_choice(session)
 	if manual_pending.has("activity_job_id") and activity_scheduler_enabled():
 		snapshot["choice"] = ActivityScheduler.manual_choice(self, str(manual_pending["activity_job_id"]))
@@ -1893,6 +1898,12 @@ func tournament_rsvp(kind:String,match_id:String,yes:bool)->Dictionary:
 
 func tournament_view()->Dictionary:
 	return TournamentAdapter.view(self)
+
+func raid_presentation_view(raid_id:int,combat:Dictionary,visible_events:int=-1)->Dictionary:
+	return RaidPresentation.project(raid_id,combat,visible_events)
+
+func raid_replay_cue(raid_id:int,combat:Dictionary,event_index:int)->Dictionary:
+	return RaidPresentation.replay_cue(raid_id,combat,event_index)
 
 func _guild_script() -> Variant:
 	return Guild

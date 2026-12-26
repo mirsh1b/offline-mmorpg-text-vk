@@ -131,6 +131,16 @@ func _frames()->void:
 func _live_presentation(game:Node)->void:
 	# Explicit real Game world, independent/detached true Combat preview only.
 	# Prefer real VIP and guild members to exercise positive and absent cases.
+	# A freshly initialized world has not yet spent virtual currency. Create
+	# a positive VIP in this isolated NPC fixture using the real Economy
+	# operation, never setting VIP or donated fields by hand.
+	var funded:Dictionary={}
+	for a in game.npcs:
+		if int(a.get("budget",0))>=299:funded=a;break
+	_check(not funded.is_empty(),"real NPC with virtual budget for VIP QA")
+	if not funded.is_empty():
+		var purchase:Dictionary=Economy.buy_crystals(funded,"mini",1)
+		_check(purchase.get("ok",false) and purchase.get("virtual_only",false) and int(funded.get("vip",0))>0,"real virtual-only purchase yields genuine VIP tier")
 	var chosen:Array=[game.player];var ids:Dictionary={str(game.player["id"]):true}
 	for a in game.npcs:
 		if int(a.get("vip",0))>0 and not ids.has(a["id"]) and chosen.size()<8:

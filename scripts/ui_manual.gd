@@ -3,6 +3,7 @@ extends RefCounted
 # Manual mode consumes only the live Combat snapshot and permitted choices.
 const Timing=preload("res://scripts/ui_group_timing.gd")
 const BattleMetrics=preload("res://scripts/ui_battle_metrics_bridge.gd")
+const MassPresentation=preload("res://scripts/mass_actor_presentation.gd")
 const CameraMemory=preload("res://scripts/mass_camera_memory.gd")
 var _tactical_camera=CameraMemory.new()
 const GOLD=Color("e4c28a")
@@ -25,6 +26,7 @@ var target_widgets:Dictionary={}
 var target_picker:OptionButton
 var target_options:Array[int]=[]
 var mass_visual=true
+var mass_names_detailed:=false
 var visual:Control
 var catchup_label:Label
 var tactical_visible=true
@@ -75,7 +77,14 @@ func render(owner,snapshot:Dictionary)->void:
 		for view in [true,false]:
 			var button=ui._button(header,"Поле боя" if view else "Тактика 3×10",func():mass_visual=view;ui._render_center(true),130,36,TEAL)
 			button.toggle_mode=true;button.set_pressed_no_signal(mass_visual==view)
-		if mass_visual:ui._text(header,"Колесо мыши · масштаб",14,MUTED)
+		if mass_visual:
+			ui._text(header,"Колесо мыши · масштаб",14,MUTED)
+			var plates=ui._button(header,"Имена −" if mass_names_detailed else "Имена +",func():
+				mass_names_detailed=not mass_names_detailed
+				if is_instance_valid(visual):visual.set_mass_nameplates_detailed(mass_names_detailed)
+			,100,33,TEAL)
+			plates.toggle_mode=true;plates.set_pressed_no_signal(mass_names_detailed)
+			plates.toggled.connect(func(on):plates.text="Имена −" if on else "Имена +")
 	catchup_label=null
 	if ui._catching_up():
 		catchup_label=ui._text(header,"",16,TEAL)
@@ -109,6 +118,9 @@ func render(owner,snapshot:Dictionary)->void:
 		visual.custom_minimum_size.y=field_height
 		visual.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		field.add_child(visual)
+		if mass:
+			visual.set_actor_presentation(MassPresentation.build(ui.game,state.get("initial_units",[])))
+			visual.set_mass_nameplates_detailed(mass_names_detailed)
 		visual.show_snapshot(state,session_token)
 		if mass:
 			visual.tactical_camera_changed.connect(func(moved:Dictionary):_tactical_camera.remember(moved))
@@ -136,7 +148,9 @@ func render(owner,snapshot:Dictionary)->void:
 	battle_meter=null
 	if meter_visible:
 		battle_meter=BattleMetrics.make_dock(arena_row,ui.center,state,true)
-		if is_instance_valid(battle_meter):BattleMetrics.present_snapshot(battle_meter,state)
+		if is_instance_valid(battle_meter):
+			if mass:battle_meter.set_mass_compact(true)
+			BattleMetrics.present_snapshot(battle_meter,state)
 	var choice_box=ui._panel(ui.center,Color("1b2932"),Color("5a6156"),5)
 	var body=ui._v(choice_box,4)
 	var acting={}

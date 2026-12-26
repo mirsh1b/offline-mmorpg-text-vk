@@ -10,6 +10,7 @@ const CosmeticRigScript=preload("res://scripts/cosmetic_rig.gd")
 const WeaponGlow=preload("res://scripts/weapon_glow.gd")
 const BowVFX=preload("res://scripts/bow_projectile_fx.gd")
 const HUD=preload("res://scripts/battle_hud_skin.gd")
+const MassPresentation=preload("res://scripts/mass_actor_presentation.gd")
 const W:float=960.0
 const H:float=476.0
 # Mass fights own a much larger tactical floor, not a squeezed 60-unit
@@ -17,7 +18,8 @@ const H:float=476.0
 const MASS_W:float=1920.0
 const MASS_H:float=1080.0
 const MASS_ZOOM_MAX:float=2.6
-const MASS_PLATE_SIZE:=Vector2(134,61)
+const MASS_PLATE_SIZE:=Vector2(122,40)
+const MASS_DETAIL_PLATE_SIZE:=Vector2(134,50)
 const ALLY=Color("#78d8cd")
 const FOE=Color("#e79b91")
 const GOLD=Color("#e5c783")
@@ -53,6 +55,9 @@ var zoom_level:float=1.0
 var zoom_focus:Vector2=Vector2(W*.5,H*.5)
 var hover_index:int=-1
 var _camera_dragging:bool=false
+var mass_nameplates_detailed:bool=false
+# Read-only annotations indexed by canonical actor ID, never merged into rows.
+var _actor_presentation:Dictionary={}
 
 class Field extends Node2D:
 	var host:TeamBattleView
@@ -102,12 +107,22 @@ class Field extends Node2D:
 			var x:float=18.0 if side==0 else 658.0
 			var c:Color=ALLY if side==0 else FOE
 			var label:String="ВАШ ОТРЯД" if side==0 else "ПРОТИВНИКИ"
-			HUD.plate(self,Rect2(x,10,284,38),HUD.INK,c.darkened(.20),true)
-			_txt(label,x+8,24,12,c)
-			_txt("%d/%d"%[alive[side],total[side]],x+223,24,12,TEXT,50,HORIZONTAL_ALIGNMENT_RIGHT)
-			var bar:=Rect2(x+8,29,268,13)
-			HUD.health(self,bar,clampf(float(hps[side])/maxf(1,maxs[side]),0,1),c)
-			_center("%d / %d HP"%[hps[side],maxs[side]],x+142,39,268,10,TEXT)
+			if host.mass_mode:
+				# A quiet transparent strip, not a second black banner.
+				draw_rect(Rect2(x,9,284,36),Color(.035,.05,.065,.63))
+				draw_line(Vector2(x,10),Vector2(x+284,10),Color(c,.48),1,true)
+				_txt(label,x+8,23,11,c)
+				_txt("%d/%d"%[alive[side],total[side]],x+223,23,12,TEXT,50,HORIZONTAL_ALIGNMENT_RIGHT)
+				_center("%d / %d HP"%[hps[side],maxs[side]],x+142,35,268,10,TEXT)
+				var bar:=Rect2(x+8,38,268,3.8)
+				draw_rect(bar,Color(.02,.035,.05,.76));draw_rect(Rect2(bar.position,Vector2(bar.size.x*clampf(float(hps[side])/maxf(1,maxs[side]),0,1),bar.size.y)),c)
+			else:
+				HUD.plate(self,Rect2(x,10,284,38),HUD.INK,c.darkened(.20),true)
+				_txt(label,x+8,24,12,c)
+				_txt("%d/%d"%[alive[side],total[side]],x+223,24,12,TEXT,50,HORIZONTAL_ALIGNMENT_RIGHT)
+				var bar:=Rect2(x+8,29,268,13)
+				HUD.health(self,bar,clampf(float(hps[side])/maxf(1,maxs[side]),0,1),c)
+				_center("%d / %d HP"%[hps[side],maxs[side]],x+142,39,268,10,TEXT)
 		HUD.plate(self,Rect2(389,10,182,38),HUD.INK,GOLD.darkened(.18),true)
 		_center("ХОД  %02d / %02d"%[host.round_n,host.total_rounds],480,25,176,13,GOLD)
 		_center("МАССОВАЯ · %d%%"%roundi(host.zoom_level*100) if host.mass_mode else "КОМАНДНЫЙ БОЙ",480,40,176,10,TEXT)
@@ -176,7 +191,7 @@ class Overlay extends Node2D:
 		while px>minimum and font.get_string_size(value,HORIZONTAL_ALIGNMENT_LEFT,-1,px).x>width:px-=1
 		return px
 	func _mass_text(value:String,p:Vector2,px:int,width:float,col:Color)->void:
-		draw_string_outline(font,p,value,HORIZONTAL_ALIGNMENT_CENTER,width,px,2,Color("#081117"))
+		draw_string_outline(font,p,value,HORIZONTAL_ALIGNMENT_CENTER,width,px,2,Color(.025,.045,.06,.92))
 		draw_string(font,p,value,HORIZONTAL_ALIGNMENT_CENTER,width,px,col)
 	func _draw()->void:
 		if host==null:return
@@ -189,32 +204,66 @@ class Overlay extends Node2D:
 			var hp:int=int(r.get("hp",0))
 			var col:Color=ALLY if side==0 else FOE
 			if host.mass_mode:
-				# One real plate above every combatant, not only hovered rows.
+				# MMO-style transparent labels: no black nameplate rectangles.
+				# The compact 122×40 logical region is materially smaller while
+				# preserving actual nick, level/GS, numeric HP, and team bar.
 				var box:Rect2=host.mass_nameplate_rect(id)
 				var values:Dictionary=host.mass_nameplate_fields(id)
 				var ratio:float=clampf(float(host.shown_hp.get(id,hp))/maxf(1,int(r.get("max_hp",1))),0,1)
 				var active:bool=id in [host.active_index,host.target_index,host.hover_index]
-				var cosmetic_frame:Dictionary=r.get("cosmetic_visuals",{}).get("frame",{})
-				var edge:Color=GOLD if active else Color.html(str(cosmetic_frame.get("color","d4b68f"))) if str(cosmetic_frame.get("style","none"))!="none" else col.darkened(.12)
-				if hp<=0 and not active:edge=col.darkened(.56)
-				HUD.plate(self,box,Color(.025,.04,.06,.96),edge,active)
-				# Text remains in logical scene units and grows with the camera.
-				# Long names are shortened visually only; the tooltip keeps the exact nickname.
-				var w:float=box.size.x-12.0
+				var meta:Dictionary=host.actor_presentation(id)
+				var name_color:Color=TEXT if hp>0 else Color("#aebbc1")
+				if meta.has("vip_color") and hp>0:
+					# Genuine VIP color, softened toward ivory for visual restraint.
+					name_color=Color(meta["vip_color"]).lerp(Color("#f4eedc"),.38)
+				var x:float=box.position.x;var y:float=box.position.y
+				var reserve_left:float=0.0;var reserve_right:float=0.0
+				var crest:Texture2D=meta.get("guild_crest")
+				if crest!=null:
+					var crest_rect:=Rect2(x+2,y+2,11,11)
+					draw_texture_rect(crest,crest_rect,false,Color(1,1,1,.90 if hp>0 else .45));reserve_left=14.0
+					# Only the genuinely known guild role colors the tiny emblem.
+					if meta.get("guild_rank_id","") in ["leader","officer","veteran"]:draw_rect(crest_rect.grow(.5),Color(meta.get("guild_rank_color",TEXT)),false,.8)
+				elif meta.has("league_index"):
+					# Arena league badge appears only from an actual reported rating.
+					var badge:=Vector2(x+7,y+7);var rank_c:Color=meta.get("league_color",TEXT)
+					var diamond:=PackedVector2Array([badge+Vector2(0,-5),badge+Vector2(5,0),badge+Vector2(0,5),badge+Vector2(-5,0)])
+					draw_colored_polygon(diamond,Color(rank_c,.80));reserve_left=14.0
+				var vip_icon:Texture2D=meta.get("vip_icon")
+				if vip_icon!=null:
+					draw_texture_rect(vip_icon,Rect2(box.end.x-13,y+1,11,11),false,Color(1,1,1,.84 if hp>0 else .42));reserve_right=14.0
+				var nw:float=box.size.x-reserve_left-reserve_right-2.0
 				var nick:String=str(values["nick"])
-				var name_px:int=_fit_px(nick,w,19,14)
-				while font.get_string_size(nick,HORIZONTAL_ALIGNMENT_LEFT,-1,name_px).x>w and nick.length()>1:
+				var name_px:int=_fit_px(nick,nw,15 if not host.mass_nameplates_detailed else 16,11)
+				while font.get_string_size(nick,HORIZONTAL_ALIGNMENT_LEFT,-1,name_px).x>nw and nick.length()>1:
 					nick=nick.trim_suffix("…").substr(0,nick.trim_suffix("…").length()-1)+"…"
-				_mass_text(nick,box.position+Vector2(6,19),name_px,w,TEXT if hp>0 else Color("#abb8c0"))
+				_mass_text(nick,Vector2(x+reserve_left+1,y+13),name_px,nw,name_color)
+				var w:float=box.size.x-10.0
 				var detail:String=str(values["detail"])
-				_mass_text(detail,box.position+Vector2(6,35),_fit_px(detail,w,16,12),w,Color("#b9d1da"))
+				_mass_text(detail,Vector2(x+5,y+24),_fit_px(detail,w,11,10),w,Color("#c8dce2") if hp>0 else Color("#a8b2b7"))
 				var exact_hp:String=str(values["hp"])
-				_mass_text(exact_hp,box.position+Vector2(6,51),_fit_px(exact_hp,w,17,12),w,TEXT)
-				var bar:=Rect2(box.position+Vector2(6,54),Vector2(w,5))
-				HUD.health(self,bar,ratio,col,clampf(float(r.get("shield",0))/maxf(1,int(r.get("max_hp",1))),0,1))
-				var wing:Dictionary=r.get("cosmetic_visuals",{}).get("wing",{})
-				if str(wing.get("style","none"))!="none":
-					draw_circle(box.position+Vector2(box.size.x-8,8),3.0,Color.html(str(wing.get("color","a9f4f4"))))
+				_mass_text(exact_hp,Vector2(x+5,y+34),_fit_px(exact_hp,w,11,10),w,TEXT if hp>0 else Color("#bcc6c9"))
+				if host.mass_nameplates_detailed:
+					var tags:PackedStringArray=[]
+					if meta.has("vip"):tags.append("VIP %d"%meta["vip"])
+					if meta.has("guild_rank"):tags.append(str(meta["guild_rank"]))
+					if meta.has("league"):tags.append(str(meta["league"]))
+					if not tags.is_empty():
+						var tag:String=" · ".join(tags);var tag_px:int=_fit_px(tag,w,10,9)
+						while font.get_string_size(tag,HORIZONTAL_ALIGNMENT_LEFT,-1,tag_px).x>w and tag.length()>1:tag=tag.trim_suffix("…").substr(0,tag.trim_suffix("…").length()-1)+"…"
+						_mass_text(tag,Vector2(x+5,y+44),tag_px,w,Color("#e4d3aa"))
+				var bar_w:float=minf(88.0,w)
+				var bar:=Rect2(box.get_center().x-bar_w*.5,box.end.y-3.6,bar_w,3.3)
+				draw_rect(bar.grow(.65),Color(.02,.035,.05,.87))
+				draw_rect(bar,Color(.055,.085,.10,.9))
+				draw_rect(Rect2(bar.position,Vector2(bar.size.x*ratio,bar.size.y)),Color(col,.90 if hp>0 else .40))
+				if int(r.get("shield",0))>0:
+					draw_rect(Rect2(bar.position-Vector2(0,1.3),Vector2(bar.size.x*clampf(float(r["shield"])/maxf(1,int(r.get("max_hp",1))),0,1),1.2)),Color("#b5e7ff"))
+				if active:
+					# Tiny selection brackets, never a dense black panel.
+					for k in [-1,1]:
+						var bx:float=bar.get_center().x+float(k)*(bar_w*.5+3)
+						draw_line(Vector2(bx,bar.position.y-2),Vector2(bx,bar.end.y+2),GOLD,1.5,true)
 				continue
 			var w:float=clampf(s*.72,70.0,128.0)
 			var y:float=pos.y-s-9.0
@@ -293,7 +342,18 @@ func arena_dimensions()->Vector2:
 func mass_nameplate_rect(index:int)->Rect2:
 	if not mass_mode or not positions.has(index):return Rect2()
 	var at:Vector2=positions[index]
-	return Rect2(at-Vector2(MASS_PLATE_SIZE.x*.5,float(sizes[index])+MASS_PLATE_SIZE.y+3.0),MASS_PLATE_SIZE)
+	var ps:Vector2=MASS_DETAIL_PLATE_SIZE if mass_nameplates_detailed else MASS_PLATE_SIZE
+	return Rect2(at-Vector2(ps.x*.5,float(sizes[index])+ps.y+3.0),ps)
+
+func set_actor_presentation(metadata:Dictionary)->void:
+	_actor_presentation=metadata.duplicate(true)
+
+func actor_presentation(index:int)->Dictionary:
+	if not rows.has(index):return {}
+	return _actor_presentation.get(str(rows[index].get("id","")),{})
+
+func set_mass_nameplates_detailed(enabled:bool)->void:
+	mass_nameplates_detailed=enabled
 
 func mass_nameplate_fields(index:int)->Dictionary:
 	if not rows.has(index):return {}
@@ -578,6 +638,8 @@ func _gui_input(event:InputEvent)->void:
 			tooltip_text="%s · ур. %s\nHP %d/%d"%[row.get("nick","Боец"),row.get("level","—"),row.get("hp",0),row.get("max_hp",1)]
 			if row.has("gear_score"):tooltip_text+="\nГС: %s"%row.gear_score
 			if row.has("power"):tooltip_text+=" · Сила: %s"%row.power
+			if int(row.get("shield",0))>0:tooltip_text+="\nЩит: %d"%int(row["shield"])
+			for line in MassPresentation.tooltip_lines(actor_presentation(hover_index)):tooltip_text+="\n"+line
 		else:tooltip_text="Колесо: зум · СКМ: панорама · ПКМ: вся арена" if mass_mode else ""
 		return
 	if event is InputEventMouseButton:

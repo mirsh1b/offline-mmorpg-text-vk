@@ -10,6 +10,8 @@ var _manual_camera=CameraMemory.new()
 var _camera_manual_mode:bool=false
 const TeamView=preload("res://scripts/team_battle_view.gd")
 var team_view: Control
+var _actor_presentation:Dictionary={}
+var _mass_nameplates_detailed:bool=false
 const Art = preload("res://scripts/art.gd")
 const CosmeticRigScript=preload("res://scripts/cosmetic_rig.gd")
 const WeaponGlow=preload("res://scripts/weapon_glow.gd")
@@ -232,6 +234,8 @@ func _team_field() -> Control:
 		remove_child(team_view)
 		team_view.queue_free()
 	team_view=TeamView.new()
+	team_view.set_actor_presentation(_actor_presentation)
+	team_view.set_mass_nameplates_detailed(_mass_nameplates_detailed)
 	team_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(team_view)
 	team_view.set_speed(speed_multiplier)
@@ -257,6 +261,14 @@ func restore_tactical_camera(camera:Dictionary)->void:
 
 func tactical_camera_state()->Dictionary:
 	return team_view.camera_state() if is_instance_valid(team_view) and team_view.mass_mode else {}
+
+func set_actor_presentation(metadata:Dictionary)->void:
+	_actor_presentation=metadata.duplicate(true)
+	if is_instance_valid(team_view):team_view.set_actor_presentation(_actor_presentation)
+
+func set_mass_nameplates_detailed(enabled:bool)->void:
+	_mass_nameplates_detailed=enabled
+	if is_instance_valid(team_view):team_view.set_mass_nameplates_detailed(enabled)
 
 func set_target(index:int) -> void:
 	if is_instance_valid(team_view):team_view.set_target(index)

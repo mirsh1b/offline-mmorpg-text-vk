@@ -16,6 +16,7 @@ const BRONZE = Color("6b5b43")
 const Heraldry=preload("res://scripts/ui_heraldry.gd")
 const ActivityUI=preload("res://scripts/ui_activity.gd")
 const BattleMetrics=preload("res://scripts/ui_battle_metrics_bridge.gd")
+const MassPresentation=preload("res://scripts/mass_actor_presentation.gd")
 const BattleReportUI=preload("res://scripts/ui_battle_report.gd")
 const UI_PREFS_PATH = "user://rubezh_ui_layout.cfg"
 const RARITY = ["common", "uncommon", "rare", "epic", "legendary", "mythic"]
@@ -120,6 +121,7 @@ var last_chat_key = ""
 var active_battle: Control
 var active_battle_meter:Control
 var battle_meter_visible:=true
+var battle_nameplates_detailed:=false
 var report_return:="hero"
 var report_return_detail:Dictionary={}
 var report_receipt:=""
@@ -2738,6 +2740,14 @@ func _screen_battle() -> void:
 	if str(battle_result.get("kind",""))=="dungeon":commands.add_child(auto)
 	else:auto.queue_free()
 	_spacer(commands).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if bool(battle_result.get("mass_mode",false)):
+		var plates=_button(commands,"Имена +" if not battle_nameplates_detailed else "Имена −",func():
+			battle_nameplates_detailed=not battle_nameplates_detailed
+			if is_instance_valid(active_battle):active_battle.set_mass_nameplates_detailed(battle_nameplates_detailed)
+		,104,37,TEAL)
+		plates.toggle_mode=true;plates.set_pressed_no_signal(battle_nameplates_detailed)
+		plates.toggled.connect(func(on):plates.text="Имена −" if on else "Имена +")
+		plates.tooltip_text="Компактные или подробные подписи. Наведите на бойца для всех сведений."
 	var meter_toggle = _button(commands,"Показатели",func():
 		battle_meter_visible=not battle_meter_visible
 		if is_instance_valid(active_battle_meter):active_battle_meter.visible=battle_meter_visible
@@ -2771,6 +2781,10 @@ func _screen_battle() -> void:
 				if is_instance_valid(bound_meter) and bound_meter==active_battle_meter:BattleMetrics.displayed(bound_meter,bound_result,count,terminal)
 			)
 		else:meter_toggle.disabled=true
+		if bool(battle_result.get("mass_mode",false)):
+			active_battle.set_actor_presentation(MassPresentation.build(game,battle_result.get("initial_units",[])))
+			active_battle.set_mass_nameplates_detailed(battle_nameplates_detailed)
+			if is_instance_valid(active_battle_meter):active_battle_meter.set_mass_compact(true)
 		active_battle.set_speed(float(battle_speed))
 		var instance=active_battle
 		active_battle.finished.connect(func():

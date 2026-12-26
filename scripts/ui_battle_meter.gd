@@ -32,6 +32,8 @@ var _last_boundary:Dictionary={}
 var _has_snapshot:bool=false
 var _sort:String="dps"
 var _expanded:bool=false
+var _mass_compact:bool=false
+var _heading:Label
 var _built:bool=false
 var _dirty:bool=false
 var _timer:Timer
@@ -61,7 +63,7 @@ func _build()->void:
 	if _built:return
 	_built=true;add_theme_stylebox_override("panel",_box(PANEL,EDGE,7));custom_minimum_size.x=344
 	_root=_v(self,5);_header=_h(_root,5)
-	_label(_header,"БОЕВЫЕ ПОКАЗАТЕЛИ",16,GOLD)
+	_heading=_label(_header,"БОЕВЫЕ ПОКАЗАТЕЛИ",16,GOLD)
 	_toggle=Button.new();_toggle.text="Все бойцы";_toggle.custom_minimum_size=Vector2(103,31);_header.add_child(_toggle);_toggle.pressed.connect(func():set_expanded(not _expanded))
 	var options:=_h(_root,4);_mode_label=_label(options,"0,000 с · данных нет",13,MUTED)
 	_sort_option=OptionButton.new();_sort_option.custom_minimum_size=Vector2(142,31)
@@ -222,8 +224,23 @@ func _sorted(rows:Array,side:int=-1)->Array:
 func set_sort_metric(key:String)->bool:
 	if not key in SORT_KEYS:return false
 	_sort=key;_sort_option.select(SORT_KEYS.find(key));_queue_refresh(true);return true
+func set_mass_compact(enabled:bool)->void:
+	_mass_compact=enabled
+	_apply_density()
+
+func _apply_density()->void:
+	custom_minimum_size.x=790 if _expanded else (276 if _mass_compact else 344)
+	if is_instance_valid(_heading):
+		_heading.text="ПОКАЗАТЕЛИ" if _mass_compact and not _expanded else "БОЕВЫЕ ПОКАЗАТЕЛИ"
+		_heading.add_theme_font_size_override("font_size",14 if _mass_compact and not _expanded else 16)
+		_toggle.custom_minimum_size.x=84 if _mass_compact and not _expanded else 103
+		_sort_option.custom_minimum_size.x=122 if _mass_compact and not _expanded else 142
+		size_flags_vertical=Control.SIZE_SHRINK_BEGIN if _mass_compact and not _expanded else Control.SIZE_FILL
+		_toggle.text="Свернуть" if _expanded else ("Все 60" if _mass_compact else "Все бойцы")
+	_queue_refresh(true)
+
 func set_expanded(enabled:bool)->void:
-	_expanded=enabled;custom_minimum_size.x=790 if enabled else 344;_toggle.text="Свернуть" if enabled else "Все бойцы";_compact.visible=not enabled;_large.visible=enabled;_queue_refresh(true);expanded_changed.emit(enabled)
+	_expanded=enabled;_compact.visible=not enabled;_large.visible=enabled;_apply_density();expanded_changed.emit(enabled)
 func _queue_refresh(now:bool=false)->void:
 	if not _built:return
 	_dirty=true

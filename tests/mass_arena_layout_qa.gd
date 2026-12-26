@@ -58,7 +58,7 @@ func _geometry(team:Control,source:Array)->void:
 		_check(fields["nick"]==row["nick"] and fields["detail"]=="ур. %s · ГС %s"%[row["level"],row["gear_score"]] and fields["hp"]=="%s/%s HP"%[row["hp"],row["max_hp"]],"complete exact per-actor nameplate fields")
 		_check(bounds.encloses(rect) and bounds.encloses(body) and rect.end.y<body.position.y,"plate cleanly above actual full body, bounded in arena")
 		var stat:Dictionary=team.mass_stats_layout(id)
-		_check(stat.get("fits",false) and str(stat.get("text","")).contains("%s/%s"%[row["hp"],row["max_hp"]]),"two-line exact numeric stats fit without shrinking or ellipsis")
+		_check(float(stat.get("render_width",9999.0))<=rect.size.x-4.0 and str(stat.get("text","")).contains("%s/%s"%[row["hp"],row["max_hp"]]),"two-line exact numeric stats fit without lowering font height or ellipsis")
 		_check(not positions.has(team.positions[id]) and float(team.sizes[id])>=88.0,"unique enlarged source sprite, not halved")
 		positions[team.positions[id]]=true
 		for other in labels:

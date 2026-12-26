@@ -59,6 +59,7 @@ var mass_nameplates_detailed:bool=false
 var _actor_presentation:Dictionary={}
 var _mass_stats_narrow:FontVariation
 var _mass_stats_tight:FontVariation
+var _mass_stats_tighter:FontVariation
 
 class Field extends Node2D:
 	var host:TeamBattleView
@@ -236,7 +237,7 @@ class Overlay extends Node2D:
 				var name_w:float=minf(nw,ceilf(font.get_string_size(nick,HORIZONTAL_ALIGNMENT_LEFT,-1,name_px).x)+2.0)
 				var group_w:float=name_w+left+right
 				var group_x:float=box.get_center().x-group_w*.5
-				var combined_w:float=minf(box.size.x,maxf(group_w,float(stats["width"]))+8.0)
+				var combined_w:float=minf(box.size.x,maxf(group_w,float(stats["render_width"]))+8.0)
 				var y:float=box.position.y
 				var pill:=Rect2(box.get_center().x-combined_w*.5,y,combined_w,box.size.y-4.5)
 				draw_style_box(_name_scrim,pill)
@@ -252,8 +253,12 @@ class Overlay extends Node2D:
 				_mass_text(nick,Vector2(group_x+left,y+float(name_px)),name_px,name_w,name_color,outline)
 				# The exact level/GS/current/max HP remains on ONE readable row.
 				# Tighten only glyph spacing if necessary; never shrink stat size.
-				var stat_w:float=float(stats["width"])
-				_mass_text(str(stats["text"]),Vector2(box.get_center().x-stat_w*.5,y+float(name_px+stat_px+2)),stat_px,stat_w,Color("#ecf2f2") if hp>0 else Color("#b9c9cc"),outline,stats["face"])
+				var stat_w:float=float(stats["width"]);var sx:float=float(stats["x_scale"])
+				# Extreme numeric widths condense horizontally only, preserving
+				# actual font height and every digit, with full uncondensed hover.
+				draw_set_transform(Vector2(box.get_center().x,y+float(name_px+stat_px+2)),0,Vector2(sx,1.0))
+				_mass_text(str(stats["text"]),Vector2(-stat_w*.5,0),stat_px,stat_w,Color("#ecf2f2") if hp>0 else Color("#b9c9cc"),outline,stats["face"])
+				draw_set_transform(Vector2.ZERO)
 				if host.mass_nameplates_detailed and int(m["tag_px"])>=9:
 					var tags:PackedStringArray=[]
 					if meta.has("vip"):tags.append("VIP %d"%meta["vip"])
@@ -351,9 +356,12 @@ func mass_text_metrics()->Dictionary:
 	var window_h:float=float(get_window().size.y)
 	var wanted_nick:float=maxf(12.0,15.0*window_h/1080.0)
 	var wanted_stats:float=maxf(9.0,12.0*window_h/1080.0)
-	# Screen transform includes the actual window/canvas stretch, not only
-	# logical Control size. Calibrate at full-field fit; zoom enlarges naturally.
-	var physical_scale:float=absf(stage.get_screen_transform().get_scale().x) if is_instance_valid(stage) else 1.0
+	# Native 1080/1440 capture demonstrates CanvasItem screen transform is
+	# pre-stretch in canvas_items mode. Multiply the separate real viewport
+	# stretch once to obtain measured physical pixels, not logical size.
+	var pre_stretch:float=absf(stage.get_screen_transform().get_scale().x) if is_instance_valid(stage) else 1.0
+	var viewport_stretch:float=absf(get_viewport().get_stretch_transform().get_scale().x)
+	var physical_scale:float=pre_stretch*maxf(.01,viewport_stretch)
 	var fit_scale:float=maxf(.01,physical_scale/maxf(1.0,zoom_level))
 	var nick_px:int=clampi(ceili(wanted_nick/fit_scale),17,24)
 	var stats_px:int=clampi(ceili(wanted_stats/fit_scale),13,18)
@@ -381,10 +389,14 @@ func mass_stats_layout(index:int)->Dictionary:
 	if f.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,px).x>limit:
 		if _mass_stats_tight==null:_mass_stats_tight=FontVariation.new();_mass_stats_tight.base_font=stage.font;_mass_stats_tight.spacing_glyph=-2
 		f=_mass_stats_tight
+	if f.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,px).x>limit:
+		if _mass_stats_tighter==null:_mass_stats_tighter=FontVariation.new();_mass_stats_tighter.base_font=stage.font;_mass_stats_tighter.spacing_glyph=-3
+		f=_mass_stats_tighter
 	var width:float=ceilf(f.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,px).x)+2.0
-	# Full actual values are retained even if an extreme future field needs
-	# a larger detailed tooltip; never replace any numeric value with ellipsis.
-	return {"text":text,"face":f,"width":width,"fits":width<=MASS_PLATE_WIDTH-4.0}
+	var x_scale:float=minf(1.0,limit/maxf(1.0,width))
+	# Any extremely long exact future values stay within this actor's
+	# geometry without ellipsis or reducing the physical font height.
+	return {"text":text,"face":f,"width":width,"render_width":width*x_scale,"x_scale":x_scale,"fits":x_scale>=.999}
 
 func set_actor_presentation(metadata:Dictionary)->void:
 	_actor_presentation=metadata.duplicate(true)

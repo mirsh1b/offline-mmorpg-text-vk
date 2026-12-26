@@ -1132,6 +1132,32 @@ func _activity_settle(packet: Dictionary) -> Dictionary:
 	result["canonical_duration_ms"] = int(packet["duration_ms"]);result["manual_wait_ms"] = int(packet["manual_wait_ms"])
 	return {"ok":true,"category":"combat","result":result,"actor_id":str(actor["id"]),"action":ctx,"prior":prior,"_report_capture":captured_report}
 
+func _activity_positive_npc_tactic_award(completion:Dictionary,action:Dictionary,result:Dictionary)->bool:
+	if not str(action.get("kind","")) in Guild.COMBAT_KINDS or Tactics.has_tournament_metadata(action) or not action.get("tactic_plan") is Dictionary:return false
+	var plan:Dictionary=action["tactic_plan"]
+	if plan.get("mode")!="npc" or plan.get("issuer_id")=="player":return false
+	var summary:Variant=result.get("tactic_command")
+	var award:Variant=result.get("tactics_receipt")
+	if not summary is Dictionary or not award is Dictionary or not award.get("xp") is int or int(award["xp"])<=0 or not award.get("awards") is Array or award["awards"].is_empty():return false
+	var receipts:Array=activity_data.get("receipts",[])
+	if receipts.is_empty():return false
+	var receipt:Dictionary=receipts[-1]
+	var id:String=str(completion.get("job_id",""))
+	if receipt.size()!=6 or receipt.get("id")!=id or receipt.get("kind")!=action.get("kind") or receipt.get("end_ms")!=completion.get("ended_ms") or result.get("canonical_job_id")!=id:return false
+	var canonical:Variant=receipt.get("tactics")
+	if not canonical is Dictionary or canonical.size()!=8 or canonical.get("source")!="npc" or canonical.get("reason")!="earned" or canonical.get("xp")!=award["xp"]:return false
+	if summary.get("receipt_id")!=id or award.get("id")!=id or summary.get("result_digest")!=receipt.get("digest") or award.get("result_digest")!=receipt.get("digest"):return false
+	if not (award.get("time") is int or award.get("time") is float) or not is_finite(float(award["time"])) or roundi(float(award["time"])*60000.0)!=receipt["end_ms"]:return false
+	for key in ["issuer_id","seal","source","xp","target_key"]:
+		if canonical.get(key)!=summary.get(key) or canonical.get(key)!=award.get(key):return false
+	for key in ["reason","executed_count","ended_by"]:
+		if canonical.get(key)!=summary.get(key):return false
+	if canonical.get("issuer_id")!=plan.get("issuer_id") or canonical.get("seal")!=plan.get("seal"):return false
+	var issuer:=get_actor(str(canonical.get("issuer_id","")))
+	if issuer.is_empty() or issuer.get("id")=="player" or not Tactics.valid_state(issuer):return false
+	var actual:Array=issuer.get("tactics_experience",{}).get("receipts",[])
+	return not actual.is_empty() and actual[-1]==award
+
 func _activity_after_complete(completion: Dictionary) -> void:
 	# At this point job receipt committed and all actors released. Presentation
 	# must never change completion time, cost, result or reward.
@@ -1173,7 +1199,13 @@ func _activity_after_complete(completion: Dictionary) -> void:
 		add_event("Автофарм","%s: %s · +%s золота, +%s опыта" % [result.get("title","Подземелье"),"победа" if bool(result.get("won",false)) else "поражение",reward.get("gold",0),reward.get("xp",0)])
 	outcome["job_id"]=id
 	var affects_human:bool="player" in completion.get("restored_actor_ids",[]) or "player" in completion.get("released_defense_ids",[])
-	if (affects_human or action.has("tournament")) and save_enabled and not offline_catchup_active:
+	var positive_npc:bool=not human and not affects_human and category=="combat" and _activity_positive_npc_tactic_award(completion,action,result)
+	if positive_npc and save_enabled and not offline_catchup_active and not _activity_unsaved.is_empty():
+		# Another award during a failed/pending write belongs in the next
+		# snapshot too. An older in-flight snapshot cannot clear this barrier;
+		# do not start a second forced write or buffer a fake human result.
+		_activity_unsaved["generation"]=maxi(int(_activity_unsaved.get("generation",0)),_save_generation+1)
+	if (affects_human or action.has("tournament") or (positive_npc and _activity_unsaved.is_empty())) and save_enabled and not offline_catchup_active:
 		if not save_game():
 			var buffer:Array=_activity_unsaved.get("presentations",[])
 			if human:buffer.append(outcome.duplicate(true))

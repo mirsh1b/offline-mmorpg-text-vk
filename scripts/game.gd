@@ -21,6 +21,7 @@ const ActiveCareer = preload("res://scripts/activity_career_history.gd")
 const GameBattleReports = preload("res://scripts/game_battle_reports.gd")
 const GameProvenance = preload("res://scripts/game_provenance.gd")
 const WorldChatPolicy = preload("res://scripts/world_chat.gd")
+const CoopAccounts = preload("res://scripts/coop_accounts.gd")
 # Integration branch only: all mode adapters and global chronology must pass
 # before this constant becomes true in a user-facing build. Tests explicitly
 # enable the staged bridge; there is no production UI toggle for partial timing.
@@ -35,6 +36,7 @@ signal manual_updated(snapshot: Dictionary)
 signal activity_completed(outcome: Dictionary)
 
 const SAVE_VERSION := 4
+const COOP_SAVE_VERSION := 5
 const DEFAULT_SAVE := "user://rubezh_v4.save"
 const NPC_COUNT := 1000
 const OFFLINE_CAP_MINUTES := 720
@@ -42,6 +44,7 @@ const ENERGY_MAX := 100.0
 const ENERGY_REGEN := 2.0
 const ENERGY_COST := {"dungeon": 12, "tower": 15, "arena": 10, "boss": 20, "guild_raid": 20, "guild_war": 15, "guild_mass_war": 25, "party_dungeon": 15}
 const SPEEDS := [0, 1, 5, 20]
+const COOP_SPEEDS := [0, 1, 3, 5, 20]
 const CLASSES := ["warrior", "assassin", "mage", "berserker", "archer"]
 const MODES := ["f2p", "small", "medium", "whale", "sandbox"]
 const RARITY_NAMES := ["Обычный", "Необычный", "Редкий", "Эпический", "Легендарный", "Мифический"]
@@ -52,6 +55,10 @@ const MAX_CHAT := 500
 
 var player: Dictionary = {}
 var npcs: Array[Dictionary] = []
+# Distinct created human peer heroes; never part of NPC_COUNT/autonomy.
+var peer_actors: Array[Dictionary] = []
+var coop_accounts:Dictionary={}
+var _coop_v5:bool=false
 var _actor_index: Dictionary = {}
 var guilds: Array[Dictionary] = []
 var parties: Array[Dictionary] = []
@@ -75,6 +82,10 @@ var _legacy_immediate_qa := OS.has_feature("editor") and DisplayServer.get_name(
 # A failed completion write cannot announce success or permit new player
 # actions. The prior durable reservation remains replayable with exact seeds.
 var _activity_unsaved: Dictionary = {}
+# Transient opt-in co-op authority. Never part of the save schema.
+var _coop_default_save_path:String=""
+var _coop_controlled_actor_id:String=""
+var _coop_dispatch_actor_id:String=""
 var _activity_clock_error := ""
 var _sleep_fast_forward := false
 var _sleep_restore_speed := 1
@@ -112,6 +123,7 @@ var _autosave_destination := ""
 var _autosave_queued := false
 var _autosave_report_snapshot: Dictionary = {}
 var _autosave_provenance_snapshot: Dictionary = {}
+var _autosave_coop_snapshot:Dictionary={}
 var _save_lease = SaveLease.new()
 # A missing file has a different identity from an unreadable one. These are
 # transient guards, not save format fields or gameplay RNG.
@@ -139,9 +151,90 @@ func _ready() -> void:
 			# QA export only. Never open or overwrite a player's production save.
 			call_deferred("_visual_qa", arg.trim_prefix("--rubezh-visual="))
 			return
-	# UI stays responsive while the offline elapsed period is actually simulated.
-	if FileAccess.file_exists(save_path) and not load_game(true, true) and save_load_error.is_empty():
-		save_load_error = "Не удалось открыть сохранение. Игра не будет перезаписывать его автоматически."
+	_coop_default_save_path=save_path
+	var coop:Node=get_node_or_null("/root/CoopSession")
+	if coop!=null and coop.has_method("startup_requires_mode") and coop.startup_requires_mode():
+		# An actual guest never loads a local solo or host world, never runs
+		# its own clock and never writes a local game save.
+		save_enabled=false;set_process(false);return
+	_open_startup_world()
+
+func _open_startup_world()->bool:
+	# Same historical solo loading/elapsed time behavior after choosing solo.
+	if FileAccess.file_exists(save_path) and not load_game(true,true):
+		if save_load_error.is_empty():save_load_error="Не удалось открыть сохранение. Игра не будет перезаписывать его автоматически."
+		return false
+	return true
+
+func coop_begin_local(host_mode:bool)->Dictionary:
+	if not player.is_empty():return {"ok":false,"error":"Мир уже открыт."}
+	if _coop_default_save_path.is_empty():_coop_default_save_path=save_path
+	# Hosting is an explicit distinct local slot; never open/overwrite the
+	# ordinary solo save merely by switching to network mode.
+	_coop_v5=host_mode
+	save_path=("user://rubezh_coop_beta_v5.save" if OS.has_feature("rubezh_qa") else "user://rubezh_coop_v5.save") if host_mode else _coop_default_save_path
+	save_enabled=true;set_process(true);_last_tick_ms=Time.get_ticks_msec()
+	if not _open_startup_world():
+		save_enabled=false;set_process(false);_coop_v5=false
+		return {"ok":false,"error":save_load_error}
+	return {"ok":true,"needs_character":player.is_empty()}
+
+func coop_real_human(id:String)->bool:
+	return not id.is_empty() and coop_accounts.has(id) and CoopAccounts.peer_id(id)
+
+func coop_account(id:String)->Dictionary:
+	return coop_accounts.get(id,{}) if coop_real_human(id) else {}
+
+func coop_create_peer_actor(id:String,token_hash:String,nick:String,class_id:String,avatar:int,budget_mode:String="f2p")->Dictionary:
+	# Session authenticated registration is the only creation route. The
+	# same host initializer, actual RNG/equipment/currency rules as solo.
+	var coop:Node=get_node_or_null("/root/CoopSession")
+	if not _coop_v5 or coop==null or not coop.registration_dispatch_allowed(id,token_hash) or not save_enabled or player.is_empty() or offline_catchup_active or not _activity_unsaved.is_empty() or not _activity_clock_error.is_empty():return {"ok":false,"error":"Создание героя сейчас недоступно."}
+	if not CoopAccounts.peer_id(id) or not CoopAccounts.hex(token_hash,64) or not peer_actors.is_empty() or not coop_accounts.is_empty() or not get_actor(id).is_empty():return {"ok":false,"error":"В этом мире уже есть герой другого игрока."}
+	var clean:=nick.strip_edges()
+	if clean.is_empty() or clean.length()>24 or not class_id in CLASSES or not avatar in range(6) or not budget_mode in MODES:return {"ok":false,"error":"Проверьте имя, класс, портрет и режим бюджета."}
+	for a in [player]+npcs+peer_actors:
+		if str(a.get("nick","")).to_lower()==clean.to_lower():return {"ok":false,"error":"Этот ник уже занят в мире."}
+	var old_seed:int=rng.seed;var old_state:int=rng.state
+	var actor:=make_actor(clean,class_id,avatar,budget_mode,id)
+	actor["online"]=false
+	peer_actors.append(actor)
+	coop_accounts[id]={"actor_id":id,"token_hash":token_hash,"created_ms":ActivityScheduler.now_ms(self),"jobs":{},"receipt":{}}
+	_rebuild_actor_index()
+	if not save_game():
+		# Failed registration is never presented as a durable identity.
+		peer_actors.clear();coop_accounts.erase(id);_rebuild_actor_index()
+		rng.seed=old_seed;rng.state=old_state
+		return {"ok":false,"error":"Не удалось сохранить нового героя."}
+	changed.emit()
+	return {"ok":true,"actor_id":id}
+
+func coop_set_controlled_actor(id:String)->void:
+	# Persistent human heroes remain real and never become autonomous NPCs.
+	if not id.is_empty() and (not coop_real_human(id) or get_actor(id).is_empty()):return
+	var old:String=_coop_controlled_actor_id
+	if old==id:return
+	if coop_real_human(old):
+		var a:=get_actor(old);a["online"]=false
+		if activity_physiology_enabled():ActivityScheduler.transition_presence(self,old,false)
+	_coop_controlled_actor_id=id;_coop_dispatch_actor_id=""
+	if coop_real_human(id):
+		var a:=get_actor(id);a["online"]=true
+		if activity_physiology_enabled():ActivityScheduler.transition_presence(self,id,true)
+
+func coop_set_dispatch_actor(id:String)->void:
+	_coop_dispatch_actor_id=id if coop_real_human(id) and id==_coop_controlled_actor_id else ""
+
+func coop_controls_actor(id:String)->bool:
+	return coop_real_human(id) and id==_coop_controlled_actor_id
+
+func coop_allows_reservation(ids:Array,passive:Array=[])->bool:
+	# StageA only actual explicit individual commands; no autonomous or
+	# passive/group allocation of a human peer, even while disconnected.
+	for id in ids+passive:
+		if coop_real_human(str(id)):
+			if _coop_dispatch_actor_id!=id or _coop_controlled_actor_id!=id or ids!=[id] or id in passive:return false
+	return true
 
 # Dynamically loaded only by the Visual QA feature. Production exports omit
 # the QA fixture script; normal game and user saves never enter this path.
@@ -291,12 +384,16 @@ func rest_player(minutes: int = 15) -> Dictionary:
 	save_game()
 	return {"ok": true, "minutes": duration, "restored": restored, "energy": energy_of()}
 
+func coop_speed_choices()->Array:return COOP_SPEEDS.duplicate() if _coop_v5 else SPEEDS.duplicate()
+
 func set_speed(mult: int) -> void:
-	if mult in SPEEDS and not offline_catchup_active:
+	var coop:Node=get_node_or_null("/root/CoopSession")
+	if coop!=null and coop.has_method("local_world_actions_allowed") and not coop.local_world_actions_allowed():return
+	if mult in coop_speed_choices() and not offline_catchup_active:
 		if mult!=0 and not _activity_clock_error.is_empty():
 			notice.emit("Мир приостановлен. Требуется восстановить сохранение.");return
 		_sleep_fast_forward = false
-		if activity_scheduler_enabled() and mult != 0:
+		if not _coop_v5 and activity_scheduler_enabled() and mult != 0:
 			var id := ActivityScheduler.busy_job(self, "player")
 			if not id.is_empty() and bool(ActivityScheduler.job(self, id).get("manual", false)): mult = 1
 		time_scale = mult
@@ -317,6 +414,8 @@ func make_actor(nick: String, class_id: String, avatar: int, mode: String, id: S
 	return actor
 
 func create_character(nick: String, avatar: int, class_id: String, server: String, mode: String = "f2p", requested_seed: int = 0) -> Dictionary:
+	var coop:Node=get_node_or_null("/root/CoopSession")
+	if coop!=null and coop.has_method("local_world_actions_allowed") and not coop.local_world_actions_allowed():return _reject("Сначала выберите локальный мир. Гость использует мир хоста.")
 	if not player.is_empty():
 		return _reject("Сервер уже создан.")
 	if save_enabled and FileAccess.file_exists(save_path):
@@ -361,6 +460,7 @@ func create_character(nick: String, avatar: int, class_id: String, server: Strin
 		rng.seed = requested_seed
 	server_name = clean_server
 	player = make_actor(clean_nick, class_id, avatar, mode, "player")
+	peer_actors.clear();coop_accounts.clear()
 	npcs.assign(World.make_npcs(self, NPC_COUNT))
 	_rebuild_actor_index()
 	guilds.clear()
@@ -1000,6 +1100,7 @@ func sleep_player(minutes: int = 420, advance_until_wake: bool = false) -> Dicti
 	return result
 
 func activity_advance_until_wake() -> Dictionary:
+	if _coop_v5:return _reject("В совместном мире сон идёт по общим часам хоста.")
 	var active:Dictionary=activity_status().get("active",{})
 	if str(active.get("kind",""))!="sleep" or offline_catchup_active or not _activity_unsaved.is_empty():return _reject("Нет начатого сна, который можно промотать.")
 	if not _sleep_fast_forward:
@@ -1079,7 +1180,7 @@ func activity_start_solo(actor: Dictionary, kind: String, parameters: Dictionary
 	var old_speed := time_scale
 	var old_farm := farm_enabled
 	if kind == "boss": actor["boss_cycle_attempted"] = int(ctx["cycle"])
-	if manual and time_scale != 0: time_scale = 1
+	if manual and not _coop_v5 and time_scale != 0: time_scale = 1
 	if id == "player":
 		if not bool(ctx["auto_farm"]): farm_enabled = false
 		if save_enabled and not offline_catchup_active and not save_game():
@@ -1156,7 +1257,7 @@ func _activity_settle(packet: Dictionary) -> Dictionary:
 		if str(actor["id"]) == "player": player_resting = false
 		else:
 			var world_module: Variant = World
-			if kind == "sleep" and world_module.has_method("on_sleep_completed"):
+			if kind == "sleep" and not coop_real_human(str(actor["id"])) and world_module.has_method("on_sleep_completed"):
 				world_module.on_sleep_completed(self,actor,ctx,result)
 		return {"ok":true,"category":"rest","actor_id":str(actor["id"]),"action":ctx,"result":{"ok":true,"minutes":duration,"energy":energy_of(actor),"restored":maxi(0,energy_of(actor)-int(ctx.get("energy_before",0)))}}
 	if kind == "chat_reply":
@@ -1258,14 +1359,14 @@ func _activity_after_complete(completion: Dictionary) -> void:
 	var id := str(completion.get("job_id", ""))
 	if bool(completion.get("manual", false)):
 		_activity_sync_manual(id, false)
-		if time_scale != 0: time_scale = int(completion.get("restore_speed", 1))
+		if not _coop_v5 and time_scale != 0: time_scale = int(completion.get("restore_speed", 1))
 	var actor := get_actor(str(outcome.get("actor_id","")))
 	var category := str(outcome.get("category","combat"))
 	var action: Dictionary = outcome.get("action",{})
 	var result: Dictionary = outcome.get("result",{})
 	var action_kind := str(action.get("kind",""))
 	var world_module: Variant = World
-	if not actor.is_empty() and str(actor["id"]) != "player":
+	if not actor.is_empty() and str(actor["id"]) != "player" and not coop_real_human(str(actor["id"])):
 		if category == "combat" and action_kind in ["dungeon","tower","boss","arena"] and world_module.has_method("on_solo_completed"):
 			world_module.on_solo_completed(self,actor,action_kind,action,result,outcome.get("prior",{}))
 		elif category == "economy" and world_module.has_method("on_economy_completed"):
@@ -1288,13 +1389,14 @@ func _activity_after_complete(completion: Dictionary) -> void:
 		add_event("Автофарм","%s: %s · +%s золота, +%s опыта" % [result.get("title","Подземелье"),"победа" if bool(result.get("won",false)) else "поражение",reward.get("gold",0),reward.get("xp",0)])
 	outcome["job_id"]=id
 	var affects_human:bool="player" in completion.get("restored_actor_ids",[]) or "player" in completion.get("released_defense_ids",[])
+	var coop:Node=get_node_or_null("/root/CoopSession")
+	var guest_completion:bool=coop!=null and coop.has_method("observe_guest_completion") and bool(coop.observe_guest_completion(completion))
 	var positive_npc:bool=not human and not affects_human and category=="combat" and _activity_positive_npc_tactic_award(completion,action,result)
-	if positive_npc and save_enabled and not offline_catchup_active and not _activity_unsaved.is_empty():
-		# Another award during a failed/pending write belongs in the next
-		# snapshot too. An older in-flight snapshot cannot clear this barrier;
-		# do not start a second forced write or buffer a fake human result.
+	if (positive_npc or guest_completion) and save_enabled and not offline_catchup_active and not _activity_unsaved.is_empty():
+		# Another genuine award or guest completion during a pending write
+		# belongs in the next snapshot; older in-flight saves cannot clear it.
 		_activity_unsaved["generation"]=maxi(int(_activity_unsaved.get("generation",0)),_save_generation+1)
-	if (affects_human or action.has("tournament") or (positive_npc and _activity_unsaved.is_empty())) and save_enabled and not offline_catchup_active:
+	if (affects_human or action.has("tournament") or ((positive_npc or guest_completion) and _activity_unsaved.is_empty())) and save_enabled and not offline_catchup_active:
 		if not save_game():
 			var buffer:Array=_activity_unsaved.get("presentations",[])
 			if human:buffer.append(outcome.duplicate(true))
@@ -1347,10 +1449,10 @@ func actor_in_manual_battle(id: String) -> bool:
 
 func _rebuild_actor_index() -> void:
 	_actor_index.clear()
-	for npc in npcs:
-		var id := str(npc.get("id", ""))
+	for actor in npcs+peer_actors:
+		var id := str(actor.get("id", ""))
 		if not id.is_empty():
-			_actor_index[id] = npc
+			_actor_index[id] = actor
 
 func get_actor(id: String) -> Dictionary:
 	if id == str(player.get("id", "")):
@@ -1358,7 +1460,7 @@ func get_actor(id: String) -> Dictionary:
 	if id.is_empty():
 		return {}
 	# Index references canonical actor dictionaries; it is derived, never saved.
-	if _actor_index.size() != npcs.size():
+	if _actor_index.size() != npcs.size()+peer_actors.size():
 		_rebuild_actor_index()
 	return _actor_index.get(id, {})
 
@@ -2164,7 +2266,7 @@ func guild_tactics_book(kind:String,target:Variant,member_ids:Array,manual:bool,
 func _activity_accept_group(module: Variant, started: Dictionary, manual: bool) -> Dictionary:
 	if not bool(started.get("ok", false)): return _reject(str(started.get("error", "Действие недоступно.")))
 	var old_speed := time_scale;var old_farm := farm_enabled
-	if manual and time_scale != 0: time_scale = 1
+	if manual and not _coop_v5 and time_scale != 0: time_scale = 1
 	farm_enabled = false
 	if save_enabled and not offline_catchup_active and not save_game():
 		if not module.rollback_scheduled_start(self, str(started["job_id"])): push_error("Не удалось восстановить резерв группы после ошибки сохранения.")
@@ -2423,8 +2525,8 @@ func _save_identity_matches(destination: String, full_world_hash: bool = true) -
 	return true
 
 func _capture_save_state(timestamp_override: float = -1.0) -> Dictionary:
-	return {
-		"version": SAVE_VERSION,
+	var snapshot:Dictionary={
+		"version": COOP_SAVE_VERSION if _coop_v5 else SAVE_VERSION,
 		"server_name": server_name, "player": player, "npcs": npcs, "guilds": guilds, "parties": parties,
 		"manual_pending": manual_pending, "manual_sequence": manual_sequence, "world_nonce": world_nonce,
 		"season_state": season_state, "season_days": season_days, "season_tournaments":season_tournaments,
@@ -2438,8 +2540,27 @@ func _capture_save_state(timestamp_override: float = -1.0) -> Dictionary:
 		"last_action": last_action,
 		"last_boss_announced": _last_boss_announced, "last_boss_warning": _last_boss_warning
 	}
+	if _coop_v5:
+		var stored_peers:Array=peer_actors.duplicate(true)
+		for a in stored_peers:a["online"]=false # presence is an actual session state, never a saved login
+		snapshot["peer_actors"]=stored_peers
+		snapshot["coop_accounts"]=coop_accounts
+	return snapshot
 
-func _commit_save_blob(temp_absolute: String, destination_absolute: String, generation: int, clear_journal: bool = false, verified_hash: String = "", report_snapshot: Dictionary = {}, provenance_snapshot: Dictionary = {}) -> bool:
+func _coop_save_proof(snapshot:Dictionary)->Dictionary:
+	var coop:Node=get_node_or_null("/root/CoopSession")
+	if coop==null or str(coop.mode)!="host":return {}
+	# Read exact bytes represented by this capture, not a later live ring.
+	var activity:Dictionary=snapshot.get("activity_data",{})
+	var accounts:Dictionary=snapshot.get("coop_accounts",{}).duplicate(true)
+	var jobs:Dictionary={};var peer_ids:Array=[]
+	for a in snapshot.get("peer_actors",[]):peer_ids.append(a.get("id",""))
+	for acc in accounts.values():
+		for id in acc.get("jobs",{}):
+			jobs[id]=activity.get("jobs",{}).get(id,{}).duplicate(true)
+	return {"world_nonce":snapshot.get("world_nonce",""),"receipts":activity.get("receipts",[]).duplicate(true),"accounts":accounts,"peer_ids":peer_ids,"jobs":jobs}
+
+func _commit_save_blob(temp_absolute: String, destination_absolute: String, generation: int, clear_journal: bool = false, verified_hash: String = "", report_snapshot: Dictionary = {}, provenance_snapshot: Dictionary = {}, coop_snapshot:Dictionary={}) -> bool:
 	# Old background snapshots can never overwrite a newer synchronous save.
 	if generation <= _save_committed_generation or destination_absolute != _save_absolute():
 		if FileAccess.file_exists(temp_absolute):DirAccess.remove_absolute(temp_absolute)
@@ -2466,6 +2587,8 @@ func _commit_save_blob(temp_absolute: String, destination_absolute: String, gene
 	# Only after the verified atomic rename and matching journal cleanup may
 	# a previously failed canonical transaction publish its durable outcome.
 	_activity_flush_pending(generation)
+	var coop:Node=get_node_or_null("/root/CoopSession")
+	if coop!=null and coop.has_method("host_saved"):coop.host_saved(generation,coop_snapshot)
 	return true
 
 func save_game(timestamp_override: float = -1.0) -> bool:
@@ -2480,13 +2603,14 @@ func save_game(timestamp_override: float = -1.0) -> bool:
 	var destination := _save_absolute()
 	var temp := destination + ".sync_%s_%d.tmp" % [_save_lease.token,generation]
 	var captured := _capture_save_state(timestamp_override)
+	var coop_proof:Dictionary=_coop_save_proof(captured)
 	var result := SaveWorker.write_blob(captured, temp)
 	if not bool(result.get("ok", false)):
 		push_warning(str(result.get("error", "Не удалось сохранить игру.")))
 		if FileAccess.file_exists(temp):DirAccess.remove_absolute(temp)
 		return false
 	_autosave_queued = false
-	return _commit_save_blob(temp, destination, generation, manual_pending.is_empty(), str(result.get("sha256","")), captured["battle_reports"], captured["provenance"])
+	return _commit_save_blob(temp, destination, generation, manual_pending.is_empty(), str(result.get("sha256","")), captured["battle_reports"],captured["provenance"],coop_proof)
 
 func request_save() -> bool:
 	# Coalesced, non-critical autosave: one immutable snapshot per worker;
@@ -2512,6 +2636,7 @@ func _start_autosave() -> bool:
 	var frozen := _capture_save_state().duplicate(true)
 	_autosave_report_snapshot=frozen["battle_reports"]
 	_autosave_provenance_snapshot=frozen["provenance"]
+	_autosave_coop_snapshot=_coop_save_proof(frozen)
 	var target := _autosave_temp
 	_autosave_queued = false
 	_autosave_thread = Thread.new()
@@ -2528,7 +2653,7 @@ func _poll_autosave() -> void:
 	var result: Variant = _autosave_thread.wait_to_finish()
 	_autosave_thread = null
 	if result is Dictionary and bool(result.get("ok", false)):
-		_commit_save_blob(_autosave_temp, _autosave_destination, _autosave_generation,false,str(result.get("sha256","")),_autosave_report_snapshot,_autosave_provenance_snapshot)
+		_commit_save_blob(_autosave_temp, _autosave_destination, _autosave_generation,false,str(result.get("sha256","")),_autosave_report_snapshot,_autosave_provenance_snapshot,_autosave_coop_snapshot)
 	else:
 		push_warning("Фоновое сохранение не удалось.")
 		if FileAccess.file_exists(_autosave_temp):
@@ -2544,7 +2669,7 @@ func _drain_autosave(commit_latest: bool) -> void:
 	var result: Variant = _autosave_thread.wait_to_finish()
 	_autosave_thread = null
 	if commit_latest and result is Dictionary and bool(result.get("ok", false)):
-		_commit_save_blob(_autosave_temp, _autosave_destination, _autosave_generation,false,str(result.get("sha256","")),_autosave_report_snapshot,_autosave_provenance_snapshot)
+		_commit_save_blob(_autosave_temp, _autosave_destination, _autosave_generation,false,str(result.get("sha256","")),_autosave_report_snapshot,_autosave_provenance_snapshot,_autosave_coop_snapshot)
 	elif FileAccess.file_exists(_autosave_temp):
 		DirAccess.remove_absolute(_autosave_temp)
 
@@ -2640,6 +2765,8 @@ func _read_save_data(path: String) -> Variant:
 	return file.get_var(false)
 
 func load_game(apply_offline: bool = true, async_catchup: bool = false) -> bool:
+	var coop:Node=get_node_or_null("/root/CoopSession")
+	if coop!=null and coop.has_method("world_replacement_allowed") and not coop.world_replacement_allowed():return _save_problem("Сначала завершите сетевую сессию и сохраните действия гостя.")
 	_drain_autosave(false)
 	var destination:=_save_absolute()
 	if not FileAccess.file_exists(destination):return false
@@ -2659,10 +2786,16 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 	if not raw is Dictionary:
 		return false
 	var data: Dictionary = raw
-	if int(data.get("version", 0)) != SAVE_VERSION or not data.get("player") is Dictionary or not data.get("npcs") is Array:
+	if int(data.get("version", 0)) != (COOP_SAVE_VERSION if _coop_v5 else SAVE_VERSION) or not data.get("player") is Dictionary or not data.get("npcs") is Array:
 		return false
 	var loaded_player: Dictionary = data["player"]
 	var loaded_npcs: Array = data["npcs"]
+	var loaded_peers:Variant=data.get("peer_actors",[])
+	var loaded_accounts:Variant=data.get("coop_accounts",{})
+	if _coop_v5:
+		if not is_finite(float(data.get("time_min",0.0))) or float(data.get("time_min",0.0))<0.0:return false
+		if not data.has("peer_actors") or not data.has("coop_accounts") or not CoopAccounts.validate(loaded_peers,loaded_accounts,data.get("activity_data",{}),ActivityScheduler.to_ms(float(data.get("time_min",0.0)))):return _save_problem("Некорректные записи героев совместного мира.")
+	elif data.has("peer_actors") or data.has("coop_accounts"):return _save_problem("Совместный мир нельзя открывать как одиночный.")
 	if loaded_player.is_empty() or loaded_npcs.size() != NPC_COUNT:
 		push_warning("Сохранение неполное: ожидалось %d постоянных виртуальных игроков." % NPC_COUNT)
 		return false
@@ -2677,6 +2810,9 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 			push_warning("В сохранении обнаружены повторяющиеся или пустые идентификаторы NPC.")
 			return false
 		seen_ids[id] = true
+	for peer in loaded_peers:
+		if seen_ids.has(peer["id"]):return false
+		seen_ids[peer["id"]]=true
 	# Reject a damaged snapshot before replacing any live state.
 	var integrity_error:=SaveIntegrity.validate(data)
 	if not integrity_error.is_empty():return _save_problem(integrity_error+" Исходный файл защищён.")
@@ -2702,7 +2838,7 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 				return false
 			staged_guild_members[member_id]=guild_id
 		seen_guilds[guild_id] = true
-	for actor_data in [loaded_player]+loaded_npcs:
+	for actor_data in [loaded_player]+loaded_npcs+loaded_peers:
 		if str(actor_data.get("guild_id",""))!=str(staged_guild_members.get(str(actor_data["id"]),"")):
 			return _save_problem("Некорректное членство в гильдии.")
 	var seen_parties := {}
@@ -2722,7 +2858,7 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 				return false
 			party_members[aid] = party_id
 		seen_parties[party_id] = record
-	for actor_data in [loaded_player] + loaded_npcs:
+	for actor_data in [loaded_player] + loaded_npcs + loaded_peers:
 		if str(actor_data.get("party_id", "")) != str(party_members.get(str(actor_data["id"]), "")):
 			return false
 	var pending: Dictionary = data.get("manual_pending", {})
@@ -2739,10 +2875,10 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 	if not is_finite(float(data.get("time_min", 0.0))) or float(data.get("time_min", 0.0)) < 0.0:
 		return false
 	var loaded_actor_map: Dictionary = {"player":loaded_player}
-	for a in loaded_npcs: loaded_actor_map[str(a["id"])] = a
+	for a in loaded_npcs+loaded_peers: loaded_actor_map[str(a["id"])] = a
 	if not WorldChatPolicy.validate_guild_chat_rows(data.get("chat",[]),seen_ids,float(data.get("time_min",0.0)),loaded_actor_map):
 		return _save_problem("Некорректная аудитория личных записей гильдии.")
-	if not ActivityScheduler.validate_loaded(data.get("activity_data", {}), seen_ids, pending, ActivityScheduler.to_ms(float(data.get("time_min",0.0)))):
+	if not ActivityScheduler.validate_loaded(data.get("activity_data", {}), seen_ids, pending, ActivityScheduler.to_ms(float(data.get("time_min",0.0))),_coop_v5):
 		return false
 	var loaded_tournaments:Variant=data.get("season_tournaments",SeasonTournament.fresh())
 	if not SeasonTournament.validate_loaded(loaded_tournaments,seen_ids,data.get("activity_data",{}),ActivityScheduler.to_ms(float(data.get("time_min",0.0))),loaded_actor_map) or not SeasonTournament.valid_calendar(loaded_tournaments,data.get("season_state",{}),ActivityScheduler.to_ms(float(data.get("time_min",0.0)))):
@@ -2780,6 +2916,8 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 	_activity_unsaved.clear();_sleep_fast_forward=false;_activity_clock_error=""
 	player = loaded_player
 	npcs.assign(loaded_npcs)
+	peer_actors.assign(loaded_peers);coop_accounts=loaded_accounts
+	_coop_controlled_actor_id="";_coop_dispatch_actor_id=""
 	_rebuild_actor_index()
 	guilds.assign(data.get("guilds", []))
 	parties.assign(data.get("parties", []))
@@ -2807,7 +2945,7 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 	time_min = float(data.get("time_min", 0.0))
 	clock_origin_min = float(data.get("clock_origin_min", 0.0))
 	time_scale = int(data.get("time_scale", 1))
-	if not time_scale in SPEEDS:
+	if not time_scale in coop_speed_choices():
 		time_scale = 1
 	events.assign(data.get("events", []))
 	chat.assign(data.get("chat", []))
@@ -2830,6 +2968,8 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 	_apply_manual_journal()
 	if activity_scheduler_enabled():
 		ActivityScheduler.recover_computations(self)
+		for a in peer_actors:
+			if activity_physiology_enabled():ActivityScheduler.transition_presence(self,str(a["id"]),false)
 		var player_job := ActivityScheduler.job(self, ActivityScheduler.busy_job(self,"player"))
 		player_resting = str(player_job.get("kind","")) in ["rest","sleep"]
 		if not manual_pending.is_empty() and not manual_pending.has("activity_job_id"):
@@ -2838,7 +2978,7 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 			var adopted := ActivityScheduler.adopt_legacy_manual(self, str(ctx.get("kind", "")), ctx, old_session)
 			if bool(adopted.get("ok", false)):
 				manual_pending["activity_job_id"] = str(adopted["job_id"])
-				if time_scale != 0: time_scale = 1
+				if not _coop_v5 and time_scale != 0: time_scale = 1
 			else: push_warning("Ожидающий старый бой пока не перенесён: %s"%adopted.get("error", ""))
 	save_load_error = ""
 	if apply_offline:
@@ -2964,10 +3104,15 @@ func _finish_offline() -> void:
 		manual_updated.emit(manual_state())
 
 func reset_game(confirmation: String = "") -> void:
+	var coop:Node=get_node_or_null("/root/CoopSession")
+	if coop!=null and coop.has_method("world_replacement_allowed") and not coop.world_replacement_allowed():
+		notice.emit("Сначала завершите сетевую сессию и сохраните действия гостя.");return
 	if offline_catchup_active:
 		return
 	var destination:=_save_absolute()
-	if destination in [SaveLease.canonical(DEFAULT_SAVE),SaveLease.canonical("user://rubezh_beta_v4.save")] and (not player.is_empty() or FileAccess.file_exists(destination)) and confirmation != server_name:
+	if _coop_v5 and not coop_accounts.is_empty():
+		notice.emit("Совместный мир содержит героя другого игрока. Его данные защищены от сброса.");return
+	if (_coop_v5 or destination in [SaveLease.canonical(DEFAULT_SAVE),SaveLease.canonical("user://rubezh_beta_v4.save")]) and (not player.is_empty() or FileAccess.file_exists(destination)) and confirmation != server_name:
 		notice.emit("Для удаления единственного сервера введите его точное название.")
 		return
 	# UI owns explicit typed confirmation. No unrelated files are touched.
@@ -2995,6 +3140,7 @@ func reset_game(confirmation: String = "") -> void:
 	_activity_unsaved.clear();_sleep_fast_forward=false;_activity_clock_error=""
 	player = {}
 	npcs.clear()
+	peer_actors.clear();coop_accounts.clear();_coop_controlled_actor_id="";_coop_dispatch_actor_id=""
 	_actor_index.clear()
 	guilds.clear()
 	parties.clear()

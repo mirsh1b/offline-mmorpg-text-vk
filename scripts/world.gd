@@ -550,7 +550,9 @@ static func _tick_timed(game,minutes:float)->void:
 	for i in game.npcs.size():
 		var a:Dictionary=game.npcs[i]
 		var at:float=float(a.get("next_action",INF))
-		if is_finite(at):
+		# A connected guest makes its own explicit decisions. Actual finance
+		# remains in the same canonical queue; do not modify NPC stats/schedule.
+		if is_finite(at) and not (game.has_method("coop_controls_actor") and game.coop_controls_actor(str(a.get("id","")))):
 			var due:int=maxi(start,ceili(at*60000.0-0.00001))
 			if due<=end:queue.append([due,i,a,1])
 		if Finance.due(a,Scheduler.to_minutes(end)):
@@ -571,8 +573,9 @@ static func _tick_timed(game,minutes:float)->void:
 				var payday:int=maxi(at+1,ceili(float(a["next_income_min"])*60000.0-0.00001))
 				queue.append([payday,entry[1],a,0])
 		else:
-			if float(a.get("next_action",INF))<=Scheduler.to_minutes(at)+0.0000001:_process_actor(game,a)
-			var next_time:float=float(a.get("next_action",INF))
+			var controlled:bool=game.has_method("coop_controls_actor") and game.coop_controls_actor(str(a.get("id","")))
+			if not controlled and float(a.get("next_action",INF))<=Scheduler.to_minutes(at)+0.0000001:_process_actor(game,a)
+			var next_time:float=INF if controlled else float(a.get("next_action",INF))
 			if is_finite(next_time):
 				var next:int=maxi(at+1,ceili(next_time*60000.0-0.00001))
 				if next<=end:queue.append([next,entry[1],a,1])
@@ -763,6 +766,7 @@ static func _due_order(x: Array, y: Array) -> bool:
 	return int(x[3])>int(y[3])
 
 static func _process_actor(game, a: Dictionary) -> void:
+	if game.has_method("coop_controls_actor") and game.coop_controls_actor(str(a.get("id",""))):return
 	var now = float(game.time_min)
 	var rng: RandomNumberGenerator = game.rng
 	var sch: Dictionary = a["schedule"]
@@ -1727,6 +1731,7 @@ static func _all_actors(game) -> Array:
 	if not game.player.is_empty():
 		all.append(game.player)
 	all.append_array(game.npcs)
+	if game.has_method("coop_real_human"):all.append_array(game.peer_actors)
 	return all
 
 static func leaderboard(game, by: String = "rating", limit: int = 20) -> Array:
@@ -1758,6 +1763,9 @@ static func online_count(game) -> int:
 	for actor in game.npcs:
 		if bool(actor.get("online", false)):
 			count += 1
+	if game.has_method("coop_real_human"):
+		for actor in game.peer_actors:
+			if bool(actor.get("online",false)):count+=1
 	return count
 
 static func _league_index(rating: int) -> int:

@@ -32,6 +32,10 @@ static func _text(v:Variant)->bool:return v is String and not v.is_empty() and v
 static func _actor_map(game)->Dictionary:
 	var actors:Dictionary={"player":game.player}
 	for actor in game.npcs:actors[str(actor["id"])]=actor
+	# Co-op physical peers are part of global custody, not extra viewers.
+	# Existing host-only origin/dialogue visibility remains unchanged.
+	if game.has_method("coop_real_human"):
+		for actor in game.peer_actors:actors[str(actor["id"])]=actor
 	return actors
 
 static func _item_origin(item:Dictionary)->Dictionary:

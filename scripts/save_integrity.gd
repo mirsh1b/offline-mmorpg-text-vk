@@ -53,9 +53,21 @@ static func validate(data:Dictionary)->String:
 		if not npc is Dictionary:return "Повреждён виртуальный игрок."
 		error=_actor(npc,seen)
 		if not error.is_empty():return error
-	if not TacticExperience.valid_receipt_links([hero]+npcs,data.get("activity_data",{})):return "Квитанции опыта тактики не соответствуют завершённым боям."
+	var peers:Array=[]
+	if int(data.get("version",0))==5:
+		var loaded_peers:Variant=data.get("peer_actors")
+		if not loaded_peers is Array:return "Повреждён список реальных героев совместного мира."
+		peers=loaded_peers
+		for peer in peers:
+			if not peer is Dictionary:return "Повреждён герой совместного мира."
+			error=_actor(peer,seen)
+			if not error.is_empty():return error
+			for item in peer.get("inventory",[])+peer.get("equipment",{}).values():
+				if item is Dictionary and not item.is_empty() and (item.get("owner_id")!=peer.get("id") or not item.get("ownership_assigned",false)):return "Предмет совместного героя имеет неверного владельца."
+	var all_actors:Array=[hero]+npcs+peers
+	if not TacticExperience.valid_receipt_links(all_actors,data.get("activity_data",{})):return "Квитанции опыта тактики не соответствуют завершённым боям."
 	var actors_by_id:Dictionary={}
-	for a in [hero]+npcs:actors_by_id[a.get("id","")]=a
+	for a in all_actors:actors_by_id[a.get("id","")]=a
 	for guild:Dictionary in data.get("guilds",[]):
 		if not GuildTactics.valid_state(guild,actors_by_id):return "Повреждено назначение командира (%s)."%guild.get("id","")
 		error=_inventory(guild.get("bank",[]),str(guild.get("id",""))+"/bank",seen)

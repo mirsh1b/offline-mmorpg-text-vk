@@ -237,6 +237,7 @@ static func reserve_combat(game,kind:String,context:Dictionary,left:Array,right:
 	var defense=_passive_contract(kind,context,lanes,opts)
 	if not defense["ok"]:return defense
 	var passive:Array=defense["ids"]
+	if game.has_method("coop_allows_reservation") and not game.coop_allows_reservation(participants,passive):return _bad("Этот герой находится под управлением гостя.")
 	if not passive.is_empty():
 		for aid in participants:
 			if not aid in passive and costs.get(aid)!=10:return _bad("Активный вызов арены требует ровно 10 энергии участника.")
@@ -249,7 +250,8 @@ static func reserve_combat(game,kind:String,context:Dictionary,left:Array,right:
 		for existing in data["jobs"].values():
 			if bool(existing.get("manual",false)):return _bad("Ручной бой уже начат.")
 	var previous_speed:int=int(opts.get("previous_speed",game.get("time_scale") if game.get("time_scale")!=null else 1))
-	if not previous_speed in [0,1,5,20]:return _bad("Недопустимая скорость мира.")
+	var speeds:Array=game.coop_speed_choices() if game.has_method("coop_speed_choices") else [0,1,5,20]
+	if not previous_speed in speeds:return _bad("Недопустимая скорость мира.")
 	var j=_make_job(data,kind,context,participants,charge,now_ms(game),null,passive)
 	j["left"]=lanes["left"];j["right"]=lanes["right"];j["manual"]=not controlled.is_empty();j["previous_speed"]=previous_speed
 	j["options"]={"controlled_ids":controlled.duplicate(),"detailed":opts.get("detailed",true),"rule":opts.get("rule","normal"),"starting_hp":opts.get("starting_hp",[]).duplicate()}
@@ -259,6 +261,7 @@ static func reserve_activity(game,kind:String,context:Dictionary,participants:Ar
 	# Non-combat adapter validates/reserves gold/items/etc in the SAME start
 	# transaction. The scheduler owns only energy, occupation and completion.
 	if not kind in NONCOMBAT or not _plain_context(context) or not Tactics.valid_mode_context(kind,context,false,false):return _bad("Некорректное действие.")
+	if game.has_method("coop_allows_reservation") and not game.coop_allows_reservation(participants):return _bad("Этот герой находится под управлением гостя.")
 	var data=ensure_data(game);var charge=_prepare_costs(game,data,participants,costs,kind)
 	if not charge["ok"]:return charge
 	var duration=noncombat_duration_ms(kind,units)
@@ -682,12 +685,12 @@ static func _valid_job_physiology(j:Dictionary,data:Dictionary)->bool:
 		if record["mode"]!=expected or current["mode"]!=expected:return false
 	if not bool(j["legacy"]) and after.size()!=j["real_ids"].size()-_passives(j).size():return false
 	return true
-static func _valid_job(j:Variant,id:Variant,data:Dictionary,actor_ids:Dictionary)->bool:
+static func _valid_job(j:Variant,id:Variant,data:Dictionary,actor_ids:Dictionary,coop_speed:bool=false)->bool:
 	if not j is Dictionary or not id is String or j.get("id")!=id:return false
 	for k in ["seq","start_ms","due_ms","end_ms","duration_ms","combat_seed","reward_seed","rng_before","rng_after","initiative_base_ms","manual_wait_ms","turn_ms","deadline_ms","previous_speed"]:
 		if not j.get(k) is int:return false
 	if int(j["seq"])<1 or int(j["seq"])>int(data["seq"]) or id!="activity_job:%d"%int(j["seq"]) or int(j["start_ms"])<0 or int(j["due_ms"])<int(j["start_ms"]):return false
-	if int(j["initiative_base_ms"])<0 or int(j["manual_wait_ms"])<0 or int(j["previous_speed"]) not in [0,1,5,20]:return false
+	if int(j["initiative_base_ms"])<0 or int(j["manual_wait_ms"])<0 or int(j["previous_speed"]) not in ([0,1,3,5,20] if coop_speed else [0,1,5,20]):return false
 	if not j.get("manual") is bool or not j.get("legacy") is bool or not j.get("context") is Dictionary or not j.get("status") is String or str(j["status"]) not in STATUSES or not j.get("category") is String:return false
 	if not j.get("real_ids") is Array or j["real_ids"].is_empty() or not _unique(j["real_ids"]):return false
 	for aid in j["real_ids"]:
@@ -740,7 +743,7 @@ static func _valid_job(j:Variant,id:Variant,data:Dictionary,actor_ids:Dictionary
 		"timed":
 			return j["session"].is_empty() and _result_matches(j,j["result"]) and j["digest"]==Worker.digest(j["result"]) and int(j["duration_ms"])==duration_ms(j["result"]) and int(j["end_ms"])==_boundary(j,int(j["duration_ms"])) and j["due_ms"]==j["end_ms"]
 	return false
-static func validate_loaded(value:Variant,actor_ids:Dictionary,manual:Dictionary={},clock_ms:int=-1) ->bool:
+static func validate_loaded(value:Variant,actor_ids:Dictionary,manual:Dictionary={},clock_ms:int=-1,coop_speed:bool=false) ->bool:
 	# Old v4 saves have no activity_data field. Legacy manual journal remains
 	# authoritative and is adopted once by the Game adapter after load; this
 	# validator never touches actors, timers, rewards, RNG, or the save itself.
@@ -768,7 +771,7 @@ static func validate_loaded(value:Variant,actor_ids:Dictionary,manual:Dictionary
 	var derived:Dictionary={};var defensive:Dictionary={};var manual_id:String=""
 	for id in data["jobs"]:
 		var j:Variant=data["jobs"][id]
-		if not _valid_job(j,id,data,actor_ids) or (clock_ms>=0 and int(j["start_ms"])>clock_ms):return false
+		if not _valid_job(j,id,data,actor_ids,coop_speed) or (clock_ms>=0 and int(j["start_ms"])>clock_ms):return false
 		for aid in j["real_ids"]:
 			if aid in _passives(j):
 				if defensive.has(aid):return false

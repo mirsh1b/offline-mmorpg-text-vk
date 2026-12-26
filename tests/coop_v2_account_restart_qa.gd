@@ -92,25 +92,58 @@ func run_host()->void:
 	var m:=read_mark("v2_dungeon_reserved")
 	if not v5_pending(m,"dungeon",id):stop();return
 	var guest_job:String=str(m["job_id"])
-	if not await click(ui.header_labels.get("speed_3") as Button,"actual host x3 global speed control"):stop();return
-	if not check(int(game.time_scale)==3 and int(state()["world"]["speed"])==3,"actual shared host x3 canonical speed"):stop();return
 	var own:=await host_dungeon()
 	if own.is_empty():stop();return
-	if not check(own!=guest_job and S.job(game,own).get("real_ids",[])==["player"] and S.job(game,guest_job).get("real_ids",[])==[id] and int(game.time_scale)==3,"actual host can enter own battle while peer battles; no world speed reset"):stop();return
-	if not mark("v2_x3",{"now_ms":S.now_ms(game)}) or not await await_mark("v2_guest_saw_x3",12000):stop();return
-	if not check(not S.job(game,own).is_empty() and not S.job(game,guest_job).is_empty() and int(game.time_scale)==3,"both actual jobs remain live while guest sees same host clock, battle entry does not stop world"):stop();return
-	if not await click(ui.header_labels.get("speed_20") as Button,"actual host x20 shared advance"):stop();return
+	var both_disk:=host_disk()
+	if not check(own!=guest_job and S.job(game,own).get("real_ids",[])==["player"] and S.job(game,guest_job).get("real_ids",[])==[id] and both_disk.get("activity_data",{}).get("jobs",{}).get(own)==S.job(game,own) and both_disk.get("activity_data",{}).get("jobs",{}).get(guest_job)==S.job(game,guest_job) and int(game.time_scale)==0,"two actual independent battle jobs simultaneously booked and durable while globally paused"):stop();return
+	var x3_start:int=S.now_ms(game)
+	if not await click(ui.header_labels.get("speed_3") as Button,"actual host x3 global speed control"):stop();return
+	if not check(int(game.time_scale)==3 and int(state()["world"]["speed"])==3,"actual shared host x3 canonical speed"):stop();return
+	if not mark("v2_x3",{"now_ms":x3_start,"job_id":guest_job}) or not await await_mark("v2_guest_saw_x3",12000):stop();return
+	if not check((not S.job(game,own).is_empty() or not ring_row(own,game.activity_data["receipts"]).is_empty()) and (not S.job(game,guest_job).is_empty() or not ring_row(guest_job,game.activity_data["receipts"]).is_empty()) and int(game.time_scale)==3,"both actual jobs remain canonically accounted for while host x3 advances (short battles may already settle)"):stop();return
 	if not await wait_for(func():return not ring_row(own,game.activity_data["receipts"]).is_empty(),"actual independent host dungeon completed",45000):stop();return
 	if not await host_confirm(guest_job,id,"dungeon","v2_dungeon_done"):stop();return
 	if not check(ring_row(own,host_disk().get("activity_data",{}).get("receipts",[]))==ring_row(own,game.activity_data["receipts"]),"host's own separate receipt actually durable too"):stop();return
 	if not await await_mark("v2_guest_first_confirmed") or not await await_mark("v2_rest_reserved"):stop();return
 	var rest_m:=read_mark("v2_rest_reserved");var rest_id:String=str(rest_m.get("job_id",""))
 	if not v5_pending(rest_m,"rest",id) or not check(int(S.job(game,rest_id).get("duration_ms",-1))==300000 and int(game.time_scale)==0,"actual five-minute rest durably pending under global pause"):stop();return
+	# A second host battle starts while the long real peer rest is active.
+	# This specifically proves entering battle does not reset x3, without
+	# artificially lengthening the prior 1.9s natural dungeon.
+	var skip_button:=text_button(ui,"Пропустить")
+	if is_instance_valid(skip_button) and ui.current_tab=="battle":
+		if not await click(skip_button,"actual skip of completed host replay"):stop();return
+	if not await wait_for(func():
+		var nav:Button=ui.nav_buttons.get("dungeon") as Button
+		return is_instance_valid(nav) and not nav.disabled,"actual host dungeon navigation after earlier result"):stop();return
+	var rest_start:int=S.now_ms(game)
+	if not await click(ui.header_labels.get("speed_3") as Button,"actual shared x3 while peer rests") or not mark("v2_rest_x3",{"now_ms":rest_start,"job_id":rest_id}):stop();return
+	var own_second:=await host_dungeon()
+	if own_second.is_empty():stop();return
+	if not check(own_second!=own and int(game.time_scale)==3 and not S.job(game,rest_id).is_empty() and (S.job(game,own_second).get("real_ids",[])==["player"] or not ring_row(own_second,game.activity_data["receipts"]).is_empty()),"actual host begins another battle at x3 while peer still performs real long rest; no speed reset"):stop();return
+	if not await await_mark("v2_guest_rest_x3") or not await wait_for(func():return not ring_row(own_second,game.activity_data["receipts"]).is_empty(),"second actual host dungeon settles while peer rest remains active",45000):stop();return
+	if not check(int(game.time_scale)==3 and not S.job(game,rest_id).is_empty() and ring_row(own_second,host_disk().get("activity_data",{}).get("receipts",[]))==ring_row(own_second,game.activity_data["receipts"]),"host real second receipt durable, peer's independent long rest and x3 unchanged"):stop();return
+	if not host_speed(0) or not check(game.save_game(),"actual host explicitly saves paused shared clock and pending rest before restart"):stop();return
 	disk=host_disk()
+	if not check(int(disk.get("time_scale",-1))==0 and disk.get("activity_data",{}).get("jobs",{}).get(rest_id)==S.job(game,rest_id) and account(disk,id).get("jobs",{}).has(rest_id),"exact physical v5 save retains shared pause and genuine active peer rest"):stop();return
 	if not mark("v2_restart_expected",{"rest_job":S.job(game,rest_id),"nonce":game.world_nonce,"account":account(disk,id),"identity":identity(saved_actor(disk,id)),"old_receipt":state()["last_receipt"],"old_code_hash":str(state()["invite_code"]).sha256_text(),"solo_unwritten":not FileAccess.file_exists(solo_path)}):stop();return
 	session.disconnect_session()
 	if not check(not state().get("listening",false) and state().get("mode")=="host","actual host stops listening before process exit"):stop();return
 	stop()
+
+func guest_reserve_short(control_id:String,kind:String,actor_id:String,name:String,prior_id:String)->bool:
+	# At nonzero global speed a genuine combat can settle before the first
+	# separate snapshot, so require actual durable ACK plus exact active job
+	# or its real already-confirmed receipt, never fabricate a longer timer.
+	if not await wait_for(func():
+		var b:=control(ui,"coop_control",control_id) as Button
+		return is_instance_valid(b) and not b.disabled,"actual supported short guest control "+kind):return false
+	if not await press(control_id):return false
+	if not await wait_for(func():
+		var st:=state();var ack:Dictionary=st.get("last_ack",{});var active:Dictionary=st.get("activity",{}).get("active",{});var result:Dictionary=st.get("last_receipt",{});var jid:String=str(ack.get("job_id",""))
+		return ack.get("ok",false) and ack.get("durable_reservation",false) and not jid.is_empty() and jid!=prior_id and (active.get("job_id")==jid or (result.get("id")==jid and result.get("durable",false) and result.get("kind")==kind)),"actual durable short combat reservation ACK plus matching active/settled canonical ID",30000):return false
+	var ack:Dictionary=state()["last_ack"]
+	return check(local_empty(),"no guest local world or reward") and mark(name,{"job_id":ack["job_id"],"actor_id":actor_id,"request_seq":ack["request_seq"]})
 
 func run_host_restart()->void:
 	if not await await_mark("v2_restart_expected"):stop();return
@@ -131,7 +164,13 @@ func run_host_restart()->void:
 	if not await click(ui.header_labels.get("speed_3") as Button,"actual host shared x3 after restored rest"):stop();return
 	if not mark("v2_tower_x3",{"now_ms":S.now_ms(game)}) or not await await_mark("v2_tower_reserved"):stop();return
 	var m:=read_mark("v2_tower_reserved")
-	if not v5_pending(m,"tower",id) or not check(int(game.time_scale)==3,"actual peer enters tower at host x3 without stopping/resetting host clock") or not host_speed(20) or not await host_confirm(str(m["job_id"]),id,"tower","v2_tower_done"):stop();return
+	var tid:String=str(m.get("job_id",""));var tower_live:Dictionary=S.job(game,tid)
+	if not tower_live.is_empty():
+		if not v5_pending(m,"tower",id):stop();return
+	else:
+		var rr:Dictionary=ring_row(tid,host_disk().get("activity_data",{}).get("receipts",[]));var rr_account:=account(host_disk(),id)
+		if not check(not rr.is_empty() and rr.get("kind")=="tower" and canonical(rr_account.get("receipt",{}))==rr and rr_account.get("receipt",{}).get("request_seq")==m.get("request_seq") and rr_account.get("receipt",{}).get("actor_id")==id,"short tower already genuinely settled and account/canonical ring matches actual ACK"):stop();return
+	if not check(int(game.time_scale)==3,"actual peer enters tower at host x3 without stopping/resetting host clock") or not await host_confirm(tid,id,"tower","v2_tower_done"):stop();return
 	if not await await_mark("v2_guest_finished"):stop();return
 	var final_disk:=host_disk()
 	check(account_shape(account(final_disk,id),id) and peers(final_disk).size()==1 and canonical(account(final_disk,id)["receipt"])!=canonical(e["old_receipt"]) and ring_row(str(e["old_receipt"]["id"]),final_disk.get("activity_data",{}).get("receipts",[]))==canonical(e["old_receipt"]),"new actual receipt after reconnect; prior result not paid/reissued, same account")
@@ -179,10 +218,16 @@ func run_guest()->void:
 	var start:int=int(read_mark("v2_x3").get("now_ms",-1))
 	if not await wait_for(func():
 		var w:Dictionary=state().get("world",{})
-		return int(w.get("speed",-1))==3 and int(w.get("now_ms",-1))>start and state().get("activity",{}).get("active",{}).get("kind")=="dungeon","guest real advancing host x3 clock during actual active battle",10000):stop();return
+		var st:=state();var active:Dictionary=st.get("activity",{}).get("active",{});var done:Dictionary=st.get("last_receipt",{});var job_id:String=str(read_mark("v2_x3").get("job_id",""))
+		return int(w.get("speed",-1))==3 and int(w.get("now_ms",-1))>start and (active.get("job_id")==job_id or (done.get("id")==job_id and done.get("durable",false) and done.get("kind")=="dungeon")),"guest real advancing host x3 clock with exact reserved dungeon or its already durable natural result",10000):stop();return
 	if not mark("v2_guest_saw_x3",{}) or not await guest_confirm("v2_dungeon_done",id,"dungeon"):stop();return
 	first_receipt=state()["last_receipt"].duplicate(true)
-	if not mark("v2_guest_first_confirmed",{}) or not await guest_reserve("rest5","rest",id,"v2_rest_reserved",str(first_receipt["id"])) or not await wait_for(func():return state().get("mode")=="choose" and not state().get("connected",false),"actual host process disconnect",30000):stop();return
+	if not mark("v2_guest_first_confirmed",{}) or not await guest_reserve("rest5","rest",id,"v2_rest_reserved",str(first_receipt["id"])) or not await await_mark("v2_rest_x3"):stop();return
+	var rest_clock:=read_mark("v2_rest_x3")
+	if not await wait_for(func():
+		var st:=state();var world:Dictionary=st.get("world",{})
+		return int(world.get("speed",-1))==3 and int(world.get("now_ms",-1))>int(rest_clock.get("now_ms",-1)) and st.get("activity",{}).get("active",{}).get("job_id")==rest_clock.get("job_id"),"guest actual x3 advances its genuine long rest while host is free to battle",15000):stop();return
+	if not mark("v2_guest_rest_x3",{}) or not await wait_for(func():return state().get("mode")=="choose" and not state().get("connected",false),"actual host process disconnect",30000):stop();return
 	if not check(token_pair(state())==cred and local_empty(),"same local private account credential survives host loss, no local simulation"):stop();return
 	if not await await_mark("v2_reopened",60000):stop();return
 	var again:=read_mark("v2_reopened");var fresh_code:String=str(again["code"])
@@ -202,7 +247,7 @@ func run_guest()->void:
 	if not mark("v2_reconnected_receipt_checked",{}) or not await guest_confirm("v2_rest_done",id,"rest"):stop();return
 	var prior_rest:String=str(state()["last_receipt"]["id"])
 	if not mark("v2_rest_confirmed",{}) or not await await_mark("v2_tower_x3") or not await wait_for(func():return int(state().get("world",{}).get("speed",-1))==3,"guest sees host x3 before tower entry"):stop();return
-	if not await guest_reserve("tower","tower",id,"v2_tower_reserved",prior_rest) or not await guest_confirm("v2_tower_done",id,"tower"):stop();return
+	if not await guest_reserve_short("tower","tower",id,"v2_tower_reserved",prior_rest) or not await guest_confirm("v2_tower_done",id,"tower"):stop();return
 	if not mark("v2_guest_finished",{}):stop();return
 	stop()
 

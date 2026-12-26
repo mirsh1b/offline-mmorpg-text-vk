@@ -108,6 +108,14 @@ func _run_main()->void:
 	var messages:Array=game.dialogue_messages()
 	check(messages.size()==2 and messages[0]["channel"]=="Личное" and messages[1]["channel"]=="Личное" and messages[0]["dialogue_receipt"]==id and messages[1]["dialogue_receipt"]==id,"one private conversation after actual durable receipt")
 	check(completions.size()==1 and completions[0]["durable"] and not game.activity_busy("player"),"actual durable completion unlocks actor")
+	var dialogue_module=load("res://scripts/world_dialogue.gd")
+	var private_state:Dictionary=game._provenance.archive_for_save()["dialogue"]
+	check(dialogue_module.visible(game,private_state,lot["seller"]).size()==1 and dialogue_module.visible(game,private_state,str(game.npcs[1]["id"])).is_empty(),"actual source and observer audience: direct seller sees, unrelated real NPC cannot read")
+	var globally_copied:bool=false
+	for msg in game.chat:
+		var metadata:Variant=msg.get("context")
+		if msg.get("dialogue_receipt")==id or (metadata is Dictionary and metadata.get("kind")=="typed_dialogue"):globally_copied=true
+	check(not globally_copied,"private real reply is never copied into global legacy chat")
 	check(not game.contextual_dialogue(lot["seller"],"ask_lot",lot["lot_id"],"trade").get("ok",false),"scope change cannot repeat same factual remark")
 	check(game.save_game() and game.load_game(false) and game.dialogue_messages()==messages,"typed dialogue saves/reloads exactly once")
 	# Actually settle the old public offer with existing auction code and gold.
@@ -123,10 +131,15 @@ func _run_main()->void:
 	check(t.get("ok",false),"second actual typed option")
 	if not t.get("ok",false):return
 	id=t["job_id"];end=_end(t)
+	var stale_job:Dictionary=S.job(game,id)
+	var prior_receipts:int=game.activity_data["receipts"].size()
+	check(end-int(stale_job["start_ms"])==1000,"actual typed interaction consumes one canonical second")
 	game.get_actor(another["seller"])["online"]=false
 	completions.clear()
 	check(_advance(end) and not game.activity_busy("player") and completions.size()==1 and not completions[0]["result"]["ok"],"stale source produces durable domain refusal, not blocked Scheduler")
 	check(game.dialogue_messages()==messages,"refusal has no fabricated response or global spam")
+	check(game.activity_data["receipts"].size()==prior_receipts+1 and game.activity_data["receipts"].back()["id"]==id and S.job(game,id).is_empty() and S.now_ms(game)==end,"one real committed stale refusal receipt, actor released at due")
+	check(_advance(end) and game.activity_data["receipts"].size()==prior_receipts+1 and completions.size()==1,"repeated due cannot add duplicate stale receipt")
 	var data:Dictionary=game._read_save_data(real_path)
 	check(data["provenance"]["dialogue"]["entries"].size()==2 and data["provenance"]["materials"]["entries"].is_empty(),"actual saved private receipt+refusal; no materials")
 	var old:Dictionary=data.duplicate();old.erase("provenance")

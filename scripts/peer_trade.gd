@@ -109,14 +109,14 @@ static func _valid_receipt(row:Variant,registered:Array)->bool:
 ## Call in the v5 staged loader, before installing actors/ledger. Supply the
 ## exact registered human actor IDs (including offline accounts). The optional
 ## empty list is structural validation only, not a host identity gate.
-static func valid_state(value:Variant,registered:Array=[])->bool:
+static func valid_state(value:Variant,registered:Array=[],world_ms:int=-1)->bool:
 	if not _exact(value,["version","next_seq","receipts"]) or not value.version is int or value.version!=1:return false
 	if not value.next_seq is int or value.next_seq<1 or value.next_seq>MAX_SEQ or not value.receipts is Array:return false
 	if value.receipts.size()!=mini(value.next_seq-1,MAX_RECEIPTS):return false
-	var seen:Dictionary={};var expected:int=value.next_seq-value.receipts.size()
+	var seen:Dictionary={};var expected:int=value.next_seq-value.receipts.size();var last_ms:int=-1
 	for row in value.receipts:
-		if not _valid_receipt(row,registered) or row.seq!=expected or seen.has(row.offer_id):return false
-		seen[row.offer_id]=true;expected+=1
+		if not _valid_receipt(row,registered) or row.seq!=expected or seen.has(row.offer_id) or row.world_ms<last_ms or (world_ms>=0 and row.world_ms>world_ms):return false
+		seen[row.offer_id]=true;expected+=1;last_ms=row.world_ms
 	return true
 
 ## Trusted adapter only. epoch is a fresh independent 32 lowercase hex
@@ -142,7 +142,7 @@ func bind(state:Dictionary,epoch:String,context:Callable,resolve:Callable,durabl
 		if row.offer_id.begins_with("peer_offer:"+epoch+":"):return false
 	_state=state;_epoch=epoch;_context=context;_resolve=resolve;_durable_commit=durable_commit
 	var ctx:Dictionary=_live()
-	if ctx.is_empty() or not valid_state(state,ctx.registered):
+	if ctx.is_empty() or not valid_state(state,ctx.registered,ctx.world_ms):
 		_state={};_epoch="";_context=Callable();_resolve=Callable();_durable_commit=Callable();return false
 	return true
 
@@ -191,11 +191,12 @@ func _prune(ctx:Dictionary)->void:
 func _member(offer:Dictionary,id:String)->bool:
 	return offer.actor_a==id or offer.actor_b==id
 
-func _public(offer:Dictionary)->Dictionary:
+func _public(offer:Dictionary,assets_current:bool=true,can_accept:bool=false)->Dictionary:
 	var out:Dictionary=_wire(offer)
 	out["digest"]=_offer_digest(offer);out["expires_at"]=offer.expires_at
 	out["accepted_a"]=offer.consent.get(offer.actor_a,"")==out.digest
 	out["accepted_b"]=offer.consent.get(offer.actor_b,"")==out.digest
+	out["assets_current"]=assets_current;out["can_accept"]=can_accept
 	out["items_a"]=offer.display_a.duplicate(true);out["items_b"]=offer.display_b.duplicate(true)
 	return {"ok":true,"offer":out}
 
@@ -222,8 +223,15 @@ func view_offer(auth_actor_id:String,offer_id:Variant)->Dictionary:
 	if ctx.is_empty():return _bad("unavailable")
 	_prune(ctx)
 	var offer:Dictionary=_offers.get(offer_id,{})
-	if offer.is_empty() or not _member(offer,auth_actor_id) or _pair(ctx,offer,false).is_empty():return _bad("unavailable")
-	return _public(offer)
+	if offer.is_empty() or not _member(offer,auth_actor_id):return _bad("unavailable")
+	var pair:Array=_pair(ctx,offer,false)
+	if pair.is_empty():return _bad("unavailable")
+	# Show pinned terms honestly if real inventory changed since editing;
+	# don't leave accepted badges on a stale item or unavailable wallet.
+	var current:bool=not _check_sides(ctx,offer,pair).is_empty()
+	if not current and not offer.consent.is_empty():
+		if not _bump(offer):return _bad("trade_limit")
+	return _public(offer,current,current and _unique_sides(offer.give_a,offer.give_b) and _ready(ctx,pair[0]) and _ready(ctx,pair[1]))
 
 static func _tradeable(item:Dictionary,owner:String)->bool:
 	# Current authored actual item ownership. A legacy raw/unregistered item
@@ -260,46 +268,40 @@ static func _build_side(actor:Dictionary,ids:Variant,gold:Variant)->Dictionary:
 		display.append(actual.duplicate(true));refs[id]=actual
 	return {"side":{"items":rows,"gold":gold},"display":display,"refs":refs}
 
-static func _origin(row:Dictionary)->String:
-	var owner:Variant=row.get("origin_owner");var raw:Variant=row.get("origin_raw_id")
-	if not _id(owner) or not _id(raw):return ""
-	return "%d:%s:%s"%[owner.length(),owner,raw]
-
-static func _count_item(item:Variant,counts:Dictionary,origins:Dictionary,empty_ok:bool=false)->bool:
+static func _count_item(item:Variant,counts:Dictionary,empty_ok:bool=false)->bool:
 	if not item is Dictionary:return false
 	if item.is_empty() and empty_ok:return true
 	if not _id(item.get("id")):return false
 	if counts.has(item.id):counts[item.id]+=1
-	# Same physical origin under a different forged ID is not a second item.
-	var key:String=_origin(item)
-	if origins.has(key):origins[key]+=1
 	return true
 
 static func _custody(ctx:Dictionary,side_a:Dictionary,side_b:Dictionary)->bool:
-	var counts:Dictionary={};var origins:Dictionary={}
+	# Full canonical owner:serial:raw ID is physical identity. Distinct
+	# legitimate serials can share an RNG-derived raw origin; don't conflate
+	# them. Every selected ID must appear once across all real containers.
+	var counts:Dictionary={}
 	for side in [side_a,side_b]:
 		for row in side.items:
-			var key:String=_origin(row)
-			if counts.has(row.id) or key.is_empty() or origins.has(key):return false
-			counts[row.id]=0;origins[key]=0
+			if counts.has(row.id):return false
+			counts[row.id]=0
+	if counts.is_empty():return true
 	for actor in ctx.actors:
 		if not actor is Dictionary or not actor.get("inventory") is Array or not actor.get("equipment") is Dictionary:return false
 		for item in actor.inventory:
-			if not _count_item(item,counts,origins):return false
+			if not _count_item(item,counts):return false
 		for item in actor.equipment.values():
-			if not _count_item(item,counts,origins,true):return false
+			if not _count_item(item,counts,true):return false
 	for guild in ctx.guilds:
 		if not guild is Dictionary or not guild.get("bank",[]) is Array:return false
 		for item in guild.get("bank",[]):
-			if not _count_item(item,counts,origins):return false
+			if not _count_item(item,counts):return false
 	var listings:Variant=ctx.auction.get("listings",[])
 	if not listings is Array:return false
 	for lot in listings:
-		if not lot is Dictionary:return false
-		if lot.get("status","active")=="active" and not _count_item(lot.get("item"),counts,origins):return false
+		# Auction.tick can retain blocked listings with actual physical
+		# escrow. Both active and blocked count; history is not a container.
+		if not lot is Dictionary or not lot.get("status","active") in ["active","blocked"] or not _count_item(lot.get("item"),counts):return false
 	for count in counts.values():
-		if count!=1:return false
-	for count in origins.values():
 		if count!=1:return false
 	return true
 
@@ -321,20 +323,22 @@ func set_offer(auth_actor_id:String,offer_id:Variant,revision:Variant,item_ids:V
 	var built:Dictionary=_build_side(pair[0] if side_a else pair[1],item_ids,gold)
 	if built.is_empty():return _bad("invalid_assets")
 	var key:String="give_a" if side_a else "give_b"
-	var other:Dictionary=offer.give_b if side_a else offer.give_a
-	if not _custody(ctx,built.side,other):return _bad("invalid_custody")
+	if not _custody(ctx,built.side,_empty_side()):return _bad("invalid_custody")
 	if offer[key]!=built.side:
 		if not _bump(offer):return _bad("trade_limit")
 		offer[key]=built.side;offer["display_a" if side_a else "display_b"]=built.display
-	return _public(offer)
+	var current:bool=not _check_sides(ctx,offer,pair).is_empty()
+	if not current and not offer.consent.is_empty():
+		if not _bump(offer):return _bad("trade_limit")
+	return _public(offer,current,current and _unique_sides(offer.give_a,offer.give_b))
 
 static func _ids(side:Dictionary)->Array:
 	var out:Array=[]
 	for row in side.items:out.append(row.id)
 	return out
 
-static func _preflight(ctx:Dictionary,offer:Dictionary,pair:Array)->Dictionary:
-	if not _valid_side(offer.give_a) or not _valid_side(offer.give_b) or not _unique_sides(offer.give_a,offer.give_b):return {}
+static func _check_sides(ctx:Dictionary,offer:Dictionary,pair:Array)->Dictionary:
+	if not _valid_side(offer.give_a) or not _valid_side(offer.give_b):return {}
 	var a:Dictionary=pair[0];var b:Dictionary=pair[1]
 	var own_a:Dictionary=_build_side(a,_ids(offer.give_a),offer.give_a.gold)
 	var own_b:Dictionary=_build_side(b,_ids(offer.give_b),offer.give_b.gold)
@@ -343,6 +347,10 @@ static func _preflight(ctx:Dictionary,offer:Dictionary,pair:Array)->Dictionary:
 	var next_b:int=b.gold-offer.give_b.gold+offer.give_a.gold
 	if not _money(next_a) or not _money(next_b):return {}
 	return {"a":a,"b":b,"own_a":own_a,"own_b":own_b,"gold_a":next_a,"gold_b":next_b}
+
+static func _preflight(ctx:Dictionary,offer:Dictionary,pair:Array)->Dictionary:
+	if not _unique_sides(offer.give_a,offer.give_b):return {}
+	return _check_sides(ctx,offer,pair)
 
 func cancel(auth_actor_id:String,offer_id:Variant,revision:Variant)->Dictionary:
 	if _locked or not _offer_id(offer_id) or not revision is int:return _bad("invalid_offer")
@@ -399,7 +407,7 @@ func consent(auth_actor_id:String,offer_id:Variant,revision:Variant,digest:Varia
 	if plan.is_empty():
 		_bump(offer);return _bad("assets_changed")
 	offer.consent[auth_actor_id]=digest
-	if offer.consent.get(offer.actor_a)!=digest or offer.consent.get(offer.actor_b)!=digest:return _public(offer)
+	if offer.consent.get(offer.actor_a)!=digest or offer.consent.get(offer.actor_b)!=digest:return _public(offer,true,true)
 	return _settle(ctx,offer,plan,auth_actor_id)
 
 static func _move(a:Dictionary,b:Dictionary,offer:Dictionary,gold_a:int,gold_b:int)->bool:
@@ -430,7 +438,7 @@ static func _restore(record:Dictionary)->void:
 	target["inventory"]=bag;target["equipment"]=record.gear
 
 func _settle(ctx:Dictionary,offer:Dictionary,plan:Dictionary,auth_actor_id:String)->Dictionary:
-	if _locked or not valid_state(_state,ctx.registered) or _state.next_seq>=MAX_SEQ:
+	if _locked or not valid_state(_state,ctx.registered,ctx.world_ms) or _state.next_seq>=MAX_SEQ:
 		_bump(offer);return _bad("trade_unavailable")
 	var a:Dictionary=plan.a;var b:Dictionary=plan.b
 	# Dry-run on detached copies before touching real custody; counters and
@@ -468,7 +476,7 @@ func _settle(ctx:Dictionary,offer:Dictionary,plan:Dictionary,auth_actor_id:Strin
 	if applied:
 		_state.receipts.append(receipt);_state.next_seq=seq+1
 		while _state.receipts.size()>MAX_RECEIPTS:_state.receipts.pop_front()
-		applied=valid_state(_state,ctx.registered)
+		applied=valid_state(_state,ctx.registered,ctx.world_ms)
 	var committed:Variant=false
 	if applied:committed=_durable_commit.call()
 	if not committed is bool or not committed:

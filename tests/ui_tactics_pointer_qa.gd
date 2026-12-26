@@ -25,6 +25,7 @@ func frames(n:int=3)->void:
 	for i in n:await process_frame
 func descendants(n:Node)->Array:
 	var out:Array=[]
+	if not is_instance_valid(n):return out
 	for c in n.get_children():out.append(c);out.append_array(descendants(c))
 	return out
 func meta(n:Node,key:String,wanted:Variant=null)->Node:
@@ -91,16 +92,30 @@ func willing(a:Dictionary)->bool:
 	return float(p.get("sociability",0.5))*0.40+float(p.get("builds",0.5))*0.20+float(identity.get("ambition",0.5))*0.40>=0.43 and float(p.get("sociability",0.5))*0.60+float(p.get("builds",0.5))*0.20>=0.32
 func reload()->bool:
 	return check(game.save_game() and game.load_game(false),"actual isolated durable save/reload")
-func show_guild()->void:
-	if ui.current_tab!="guilds":await press(ui.nav_buttons.get("guilds"),"actual guild navigation")
+func show_guild()->bool:
+	# Production battle replay intentionally owns the full screen and disables
+	# main navigation. Native evidence c91bf02f shows the visible skip/return
+	# controls at turn zero. Use those real controls before attempting nav.
+	if ui.current_tab=="battle":
+		var skip:BaseButton=button(ui,"Пропустить")
+		if is_instance_valid(skip) and not skip.disabled:
+			if not await press(skip,"actual replay skip"):return false
+			await frames(5)
+		var back:BaseButton=button(ui,"‹ Вернуться")
+		if not await press(back,"actual visible replay return"):return false
+		await frames(5)
+		if not check(ui.current_tab!="battle","actual replay exited via visible control",ui.current_tab):return false
+	if ui.current_tab!="guilds":
+		if not await press(ui.nav_buttons.get("guilds"),"actual guild navigation"):return false
 	ui.guild_ui.public_guild_id="";ui.guild_ui.browse_mode=false
 	if ui.guild_ui.section!="members":
-		await press(button(ui.center,"Состав"),"actual members tab")
+		if not await press(button(ui.center,"Состав"),"actual members tab"):return false
 	await frames()
+	return check(ui.current_tab=="guilds" and meta(ui.center,"tactics_role_card")!=null,"actual guild member role card visible")
 func scenario(gid:String,ids:Array,commander:String)->void:
 	for id in ["player"]+ids:ready(str(id))
 	var guild:Dictionary=Guild.get_guild(game,gid);guild["next_raid_at"]=game.time_min
-	await show_guild()
+	if not await show_guild():return
 	var card=meta(ui.center,"tactics_role_card")
 	if not check(card!=null,"real compact commander card"):return
 	await capture("01_role_empty")
@@ -119,7 +134,8 @@ func scenario(gid:String,ids:Array,commander:String)->void:
 	check(Guild.tactics_status(game,game.player)["offer"].get("npc_id")==commander,"pointer offer durable")
 	ready(commander)
 	check(Guild.actor_action(game,game.get_actor(commander)) and Role_active(guild)==commander,"NPC's own actual decision accepts offer")
-	await show_guild();ui._render_center();await frames()
+	if not await show_guild():return
+	ui._render_center();await frames()
 	card=meta(ui.center,"tactics_role_card")
 	await capture("03_appointed")
 	if not await press(meta(card,"tactics_role_portfolio"),"actual current commander portfolio"):return
@@ -156,7 +172,8 @@ func scenario(gid:String,ids:Array,commander:String)->void:
 	var summary:Dictionary=guild.get("last_raid",{}).get("tactic_command",{})
 	check(summary.get("issuer_id")==commander and summary.get("seal")==seal and summary.get("receipt_id")==job_id,"actual command portfolio evidence after settlement")
 	var progress:Dictionary=Experience.view(game.get_actor(commander))
-	await show_guild();ui._render_center();await frames()
+	if not await show_guild():return
+	ui._render_center();await frames()
 	card=meta(ui.center,"tactics_role_card")
 	await capture("06_role_receipt")
 	if not await press(meta(card,"tactics_role_portfolio"),"open actual postbattle portfolio"):return
@@ -175,7 +192,8 @@ func scenario(gid:String,ids:Array,commander:String)->void:
 	check(Role_active(Guild.get_guild(game,gid)).is_empty(),"pointer revocation removes future role")
 	if not reload():return
 	check(Role_active(Guild.get_guild(game,gid)).is_empty() and Experience.view(game.get_actor(commander))==progress,"role revocation and portfolio durable")
-	await show_guild();ui._render_center();await frames()
+	if not await show_guild():return
+	ui._render_center();await frames()
 	await capture("09_revoked")
 	await press(ui.nav_buttons.get("hero"),"actual own hero navigation")
 	var progress_card=meta(ui.center,"tactics_progress_card")

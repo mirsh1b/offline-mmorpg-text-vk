@@ -1762,15 +1762,20 @@ static func prepare_scheduled(game,actor:Dictionary,kind:String,parameters:Dicti
 	var human:bool=bool(parameters.get("attend_human",false)) or str(actor["id"])=="player"
 	var tournament:Variant=parameters.get("tournament")
 	var exact_enemy:Variant=parameters.get("tournament_enemy_ids")
+	var approved:Dictionary={}
 	if tournament!=null or exact_enemy!=null:
 		if kind=="guild_raid" or manual or not tournament is Dictionary or not tournament.get("epoch") is String or not tournament.get("match_id") is String or not exact_enemy is Array:return _bad("Некорректный турнирный состав.")
 		var size:int=30 if kind=="guild_mass_war" else 5
 		if member_ids.size()!=size or exact_enemy.size()!=size:return _bad("В турнире нужны два полных состава.")
+		if not game.has_method("tournament_authorize_reservation"):return _bad("Нет разрешённого турнира.")
+		approved=game.tournament_authorize_reservation(actor,kind,parameters)
+		if not approved.get("ok",false):return approved
 	var plan:Dictionary=_prepare_raid(game,actor,int(parameters.get("raid_id",-1)),member_ids,human,true) if kind=="guild_raid" else _prepare_war(game,actor,str(parameters.get("target_guild_id","")),member_ids,kind=="guild_mass_war",human,true,exact_enemy)
 	if not plan.get("ok",false):return plan
 	var ctx:Dictionary=plan["context"];var rollback:Dictionary={}
 	if tournament!=null:
 		ctx["tournament"]=tournament.duplicate(true)
+		ctx["tournament_joined_ms"]=approved["joined_ms"].duplicate(true)
 		if ctx["left_ids"]!=member_ids or ctx["right_ids"]!=exact_enemy:return _bad("Реальный состав турнира изменился.")
 	for gid in _combat_guild_ids(ctx):
 		var g:Dictionary=get_guild(game,gid)
@@ -1800,6 +1805,10 @@ static func start_scheduled(game,actor:Dictionary,kind:String,parameters:Diction
 		var g:Dictionary=get_guild(game,gid)
 		g[_combat_pending_key(kind)]=ctx["nonce"];g["pending_activity"]=result["job_id"];g["pending_activity_digest"]=Worker.digest(ctx)
 		g[_combat_cooldown_key(kind)]=float(game.time_min)+cooldown
+	if ctx.has("tournament"):
+		if not game.has_method("tournament_bind_reservation") or not game.tournament_bind_reservation(str(result["job_id"])):
+			if not rollback_scheduled_start(game,str(result["job_id"])):push_error("Не удалось безопасно отменить неподтверждённый турнирный резерв.")
+			return _bad("Резерв турнира не подтверждён сеткой.")
 	result["pending"]=true;result["scheduled"]=true;result["title"]=ctx["title"]
 	return result
 
@@ -1807,6 +1816,7 @@ static func rollback_scheduled_start(game,job_id:String)->bool:
 	var job:Dictionary=Scheduler.job(game,job_id)
 	var kind:String=str(job.get("kind",""));var ctx:Dictionary=job.get("context",{})
 	if not kind in COMBAT_KINDS or bool(job.get("legacy",false)) or job.get("status")!="reserved":return false
+	if ctx.has("tournament") and (not game.has_method("tournament_can_unbind_reservation") or not game.tournament_can_unbind_reservation(job_id,ctx)):return false
 	for gid in _combat_guild_ids(ctx):
 		var g:Dictionary=get_guild(game,gid)
 		if g.is_empty() or g.get("pending_activity")!=job_id or g.get("pending_activity_digest")!=Worker.digest(ctx) or g.get(_combat_pending_key(kind))!=ctx.get("nonce") or not ctx.get("rollback_guilds",{}).has(gid):return false
@@ -1817,6 +1827,7 @@ static func rollback_scheduled_start(game,job_id:String)->bool:
 		if old["pending_activity_present"]:g["pending_activity"]=old["pending_activity"]
 		else:g.erase("pending_activity")
 		g.erase("pending_activity_digest")
+	if ctx.has("tournament") and not game.tournament_unbind_reservation(job_id,ctx):return false
 	return true
 
 static func settle_scheduled(game,packet:Dictionary)->Dictionary:

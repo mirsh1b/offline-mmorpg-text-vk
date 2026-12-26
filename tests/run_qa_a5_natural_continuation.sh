@@ -77,7 +77,7 @@ PYRUN
 rc=$?
 set -e
 printf 'exit=%s\nend_utc=%s\n' "$rc" "$(date -u +%FT%TZ)" >"$run_dir/run-exit.txt"
-sha256sum -- "$source_save" "$working" >"$run_dir/final-save-hashes.txt"
+{ sha256sum -- "$source_save"; if [ -f "$working" ]; then sha256sum -- "$working"; else echo "working save missing (partial)"; fi; } >"$run_dir/final-save-hashes.txt"
 if [ "$(sha256sum -- "$source_save" | cut -d' ' -f1)" != "$SYNTHETIC_SHA" ]; then echo 'Protected synthetic source hash changed!'; exit 6; fi
 # Package exact raw evidence even on partial/failure, but only a verified
 # completed manifest can be used as continuation input. Upload it to the

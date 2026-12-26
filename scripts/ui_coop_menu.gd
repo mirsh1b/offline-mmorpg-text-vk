@@ -19,6 +19,7 @@ var port_text:String="7000"
 var invite_text:String=""
 var guest_account_id:String=""
 var guest_token:String=""
+var guest_credential_confirmed:bool=false
 var guest_nick:String="Гость"
 var guest_class:String="warrior"
 var guest_avatar:int=0
@@ -48,6 +49,7 @@ var action_buttons:Dictionary={}
 
 func _init(owner,coop)->void:
 	ui=owner;session=coop
+	if _custom_guest():bind_address="";join_address=""
 
 func _status()->Dictionary:
 	var s:Variant=session.status()
@@ -62,7 +64,8 @@ func _pull_credential(s:Dictionary)->void:
 	var credential:Variant=s.get("credential",{})
 	if not credential is Dictionary:return
 	var id:String=str(credential.get("account_id",""));var token:String=str(credential.get("reconnect_token",""))
-	if not id.is_empty() and not token.is_empty():guest_account_id=id;guest_token=token
+	if not id.is_empty() and not token.is_empty():
+		guest_account_id=id;guest_token=token;guest_credential_confirmed=bool(credential.get("confirmed",false))
 func _on(v:Variant)->bool:
 	if v is bool:return v
 	if v is Dictionary or v is Array or v is String:return not v.is_empty()
@@ -203,6 +206,7 @@ func _show_join()->void:
 		_field(account_row,"ЛИЧНЫЙ ID (ПОВТОРНЫЙ ВХОД)","account_id",guest_account_id,func(v):guest_account_id=v,128)
 		_field(account_row,"ЛИЧНЫЙ КЛЮЧ","reconnect_token",guest_token,func(v):guest_token=v,128,true)
 		ui._text(body,"Новый герой: оставьте оба личных поля пустыми. Повторный вход: введите ваш ID и личный ключ вместе с актуальным кодом хозяина. Личный ключ не передавайте другим.",17,MUTED,true)
+		if not guest_account_id.is_empty() and not guest_token.is_empty() and not guest_credential_confirmed:ui._text(body,"Создание героя не подтверждено. Если соединение прервалось, попробуйте повторный вход с этими данными. Если герой не был создан, очистите оба личных поля.",16,GOLD,true)
 	else:ui._text(body,"Гость управляет назначенным живым героем. Игровое время, действия и результаты определяет хозяин.",17,MUTED,true)
 	ui._text(body,"Локальное одиночное сохранение не используется для гостя.",17,MUTED,true)
 	_button(body,"Подключиться","join_start",_join_start,0,52,GOLD)
@@ -330,11 +334,11 @@ func _show_guest()->void:
 		credential_label=ui._text(credential_row,"",16,MUTED,true);credential_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		_button(credential_row,"Копировать ID","copy_account_id",func():
 			_pull_credential(_status())
-			if not guest_account_id.is_empty():DisplayServer.clipboard_set(guest_account_id)
+			if guest_credential_confirmed and not guest_account_id.is_empty():DisplayServer.clipboard_set(guest_account_id)
 		,142,36,MUTED)
 		_button(credential_row,"Копировать личный ключ","copy_reconnect_token",func():
 			_pull_credential(_status())
-			if not guest_token.is_empty():DisplayServer.clipboard_set(guest_token)
+			if guest_credential_confirmed and not guest_token.is_empty():DisplayServer.clipboard_set(guest_token)
 		,208,36,MUTED)
 	activity_label=ui._text(body,"",17,MUTED,true);activity_label.set_meta("coop_activity",true)
 	var actions:HBoxContainer=ui._h(body,8)
@@ -380,7 +384,7 @@ func _refresh_guest(s:Dictionary)->void:
 	var world:Dictionary=s.get("world",{})
 	var activity:Dictionary=s.get("activity",{})
 	var connected:bool=_on(s.get("connected",false))
-	world_label.text="Ожидаем состояние мира хозяина." if world.is_empty() else "%s · %s онлайн · %s NPC\nВремя симуляции: %.2f мин · скорость хозяина ×%s"%[world.get("server_name","Мир хозяина"),world.get("online","—"),world.get("npc_count","—"),float(world.get("time_min",0.0)),world.get("speed","—")]
+	world_label.text="Ожидаем состояние мира хозяина." if world.is_empty() else "%s · %s / %s онлайн · %s NPC\nВремя симуляции: %.2f мин · скорость хозяина ×%s"%[world.get("server_name","Мир хозяина"),world.get("online","—"),world.get("actor_count","—"),world.get("npc_count","—"),float(world.get("time_min",0.0)),world.get("speed","—")]
 	actor_label.text="Ожидаем подтверждённое состояние героя." if actor.is_empty() else "%s · %s · ур. %s\n%s золота · энергия %.0f/%.0f · рейтинг %s\nID героя: %s"%[actor.get("nick","Герой"),ui._class(actor),actor.get("level","—"),actor.get("gold","—"),float(actor.get("energy",0.0)),float(actor.get("max_energy",100.0)),actor.get("rating","—"),s.get("actor_id","—")]
 	if _custom_guest() and not actor.is_empty() and actor.has("budget_mode"):
 		actor_label.text+="\n"+str(ui.MODE_NAMES.get(str(actor["budget_mode"]),""))
@@ -393,7 +397,7 @@ func _refresh_guest(s:Dictionary)->void:
 		actual_portrait.visible=has_actual and actual_portrait.texture!=null
 	var active:Dictionary=activity.get("active",{})
 	_pull_credential(s)
-	if is_instance_valid(credential_label):credential_label.text="Личный ID: "+guest_account_id+" · сохраните ключ подключения отдельно" if not guest_account_id.is_empty() and not guest_token.is_empty() else "Ожидаем личные данные для повторного входа."
+	if is_instance_valid(credential_label):credential_label.text="Подтверждённый личный ID: "+guest_account_id+" · сохраните ключ подключения отдельно" if guest_credential_confirmed and not guest_account_id.is_empty() and not guest_token.is_empty() else "Ожидаем подтверждение личных данных для повторного входа."
 	var clock_error:String=str(activity.get("clock_error",""))
 	var busy:bool=not clock_error.is_empty() or _on(s.get("pending_save",false)) or _on(s.get("pending_command",false)) or _on(activity.get("busy",false)) or not active.is_empty()
 	activity_label.text="Часы хозяина остановлены: "+clock_error if not clock_error.is_empty() else ("Ожидаем подтверждение сохранения хозяина." if _on(s.get("pending_save",false)) else ("Действие: %s · %s"%[active.get("kind","запрос"),active.get("status","ожидание")] if not active.is_empty() else ("Запрос ожидает ответа хозяина." if _on(s.get("pending_command",false)) else "Нет незавершённых запросов.")))

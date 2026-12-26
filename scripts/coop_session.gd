@@ -30,6 +30,9 @@ var _pending_command:bool=false
 var _revision:int=0
 var _elapsed:float=0.0
 var _join_elapsed:float=0.0
+var _command_elapsed:float=0.0
+var _unverified_peer:int=0
+var _unverified_elapsed:float=0.0
 var _message:String=""
 var _host_world_nonce:String=""
 var _game:Node
@@ -69,6 +72,12 @@ func _authority()->bool:return mode=="host" and _peer!=null and multiplayer.is_s
 func _game_ready()->bool:
 	var game:Node=_g()
 	return is_instance_valid(game) and not game.player.is_empty() and not game.offline_catchup_active and game.activity_scheduler_enabled()
+func _bind_real_world()->bool:
+	if not _game_ready():return false
+	var nonce:String=str(_g().world_nonce)
+	if nonce.is_empty():return false
+	if _host_world_nonce.is_empty():_host_world_nonce=nonce
+	return _host_world_nonce==nonce
 func start_solo()->Dictionary:
 	var game:Node=_g()
 	if mode!="choose" or game==null or not game.player.is_empty():return _fail("Режим уже выбран. Для смены мира перезапустите игру.")
@@ -98,6 +107,7 @@ func host(port:int=7000,bind_address:String="127.0.0.1")->Dictionary:
 	if not game.player.is_empty() and _host_world_nonce!=str(game.world_nonce):
 		_guest_actor_id="";_guest_jobs.clear();_pending_receipts.clear();_last_receipt.clear();_guest_cache.clear()
 	_host_world_nonce=str(game.world_nonce)
+	_unverified_peer=0;_unverified_elapsed=0.0
 	_message="Локальный хост запущен. Приглашайте только доверенного гостя."
 	status_changed.emit()
 	return {"ok":true,"needs_character":game.player.is_empty()}
@@ -133,9 +143,12 @@ func disconnect_session()->void:
 	status_changed.emit()
 func _peer_connected(id:int)->void:
 	# Connection alone conveys no actor or world access.
-	if _authority() and id!=1:_message="Ожидается код приглашения."
+	if _authority() and id!=1:
+		_unverified_peer=id;_unverified_elapsed=0.0;_message="Ожидается код приглашения."
 func _peer_disconnected(id:int)->void:
-	if not _authority() or id!=_guest_peer_id:return
+	if not _authority():return
+	if id==_unverified_peer:_unverified_peer=0
+	if id!=_guest_peer_id:return
 	_guest_peer_id=0;_epoch="";_last_seq=0
 	var game:Node=_g()
 	if game!=null:game.coop_set_controlled_actor("")
@@ -178,12 +191,17 @@ func _rpc_hello(version:int,code:String)->void:
 	var sender:int=multiplayer.get_remote_sender_id()
 	if not _authority() or sender<=1:return
 	var game:Node=_g()
-	if version!=PROTOCOL or code!=_invite_code or not _game_ready() or bool(game.activity_status().get("pending_save",false)) or (_guest_peer_id!=0 and _guest_peer_id!=sender):
+	# An already authenticated peer cannot reset authority/sequence by
+	# replaying a hello. A new peer gets no state before exact validation.
+	if sender==_guest_peer_id:return
+	if version!=PROTOCOL or code!=_invite_code or not _bind_real_world() or bool(game.activity_status().get("pending_save",false)) or not _pending_receipts.is_empty() or _guest_peer_id!=0:
 		_peer.disconnect_peer(sender);return
 	var a:Dictionary=_choose_guest()
 	if a.is_empty():
 		_peer.disconnect_peer(sender);_message="Нет доступного героя для подключения.";status_changed.emit();return
-	_guest_actor_id=str(a["id"]);_guest_peer_id=sender;_last_seq=0;_last_ack.clear();_epoch=_token()
+	_guest_actor_id=str(a["id"]);_guest_peer_id=sender;_unverified_peer=0;_last_seq=0;_last_ack.clear();_epoch=_token()
+	if _epoch.length()!=32:
+		_guest_peer_id=0;_peer.disconnect_peer(sender);return
 	game.coop_set_controlled_actor(_guest_actor_id)
 	_guest_cache=_actor_view(a)
 	_message="Гость управляет реальным героем "+str(a.get("nick",""))+"."
@@ -207,7 +225,11 @@ func _pending_save()->bool:
 	var game:Node=_g()
 	return _game_ready() and bool(game.activity_status().get("pending_save",false))
 func _send_snapshot()->void:
-	if not _authority() or _guest_peer_id<=1 or not _game_ready():return
+	if not _authority() or _guest_peer_id<=1:return
+	if not _bind_real_world():
+		# An unexpectedly replaced world cannot be exposed under the old
+		# authentication/session identity.
+		disconnect_session();_message="Мир хоста изменён. Нужна новая сессия.";status_changed.emit();return
 	var game:Node=_g();var pending:bool=_pending_save() or not _pending_receipts.is_empty()
 	var a:Dictionary=game.get_actor(_guest_actor_id)
 	if a.is_empty():return
@@ -229,7 +251,7 @@ func submit(action:String,args:Dictionary={})->Dictionary:
 	if mode!="guest" or _peer==null or _pending_command or _epoch.is_empty() or _mirror.is_empty():return _fail("Нет готового подключения к хосту.")
 	if not _valid_action(action,args):return _fail("Эта команда не поддерживается гостем.")
 	if bool(_mirror.get("pending_save",false)):return _fail("Хост сохраняет результат.")
-	_next_seq+=1;_pending_command=true
+	_next_seq+=1;_pending_command=true;_command_elapsed=0.0
 	_rpc_command.rpc_id(1,_session_id,_epoch,_next_seq,action,args)
 	status_changed.emit()
 	return {"ok":true,"pending":true,"request_seq":_next_seq}
@@ -245,7 +267,7 @@ func _rpc_command(session:String,epoch:String,seq:int,action:String,args:Diction
 	# previous acknowledgment, never a new reservation/reward.
 	if seq==_last_seq and not _last_ack.is_empty():
 		_rpc_ack.rpc_id(sender,_session_id,_epoch,_last_ack);return
-	if seq!=_last_seq+1:return
+	if seq<1 or seq>1000000000 or seq!=_last_seq+1:return
 	_last_seq=seq
 	var game:Node=_g()
 	if not _valid_action(action,args):_ack(seq,false,"Недопустимая команда гостя.");return
@@ -265,7 +287,8 @@ func _rpc_command(session:String,epoch:String,seq:int,action:String,args:Diction
 		_ack(seq,false,str(started.get("error","Действие недоступно.")));return
 	var id:String=started["job_id"];var job:Dictionary=Scheduler.job(game,id)
 	if job.is_empty() or job.get("context",{}).get("actor_id")!=_guest_actor_id or job.get("real_ids",[])!=[_guest_actor_id]:
-		Scheduler.rollback_start(game,id);_ack(seq,false,"Не удалось подтвердить реальный резерв.");return
+		if not Scheduler.rollback_start(game,id):game._activity_clock_error="Не удалось вернуть неверный резерв гостя."
+		_ack(seq,false,"Не удалось подтвердить реальный резерв.");return
 	# Only host writes. Publish reservation acknowledgment AFTER real save;
 	# unpublished reservation is rollbackable in this exact same transaction.
 	if not game.save_enabled or not game.save_game():
@@ -295,7 +318,11 @@ func observe_guest_completion(completion:Dictionary)->bool:
 	var game:Node=_g();var held:Dictionary=_guest_jobs[id];var outcome:Dictionary=completion.get("outcome",{})
 	var ring:Array=game.activity_data.get("receipts",[])
 	if ring.is_empty() or ring[-1].get("id")!=id or ring[-1].get("kind")!=held["kind"] or ring[-1].get("end_ms")!=completion.get("ended_ms") or outcome.get("actor_id")!=held["actor_id"]:
-		_message="Не удалось подтвердить квитанцию гостя.";return true
+		_message="Не удалось подтвердить квитанцию гостя."
+		game._activity_clock_error="Нарушена каноническая квитанция гостя."
+		# Never expose a mutable guest state or permit another command after
+		# failed receipt custody. Keep the actual canonical world for recovery.
+		return true
 	var receipt:Dictionary=ring[-1].duplicate(true)
 	var actual:Dictionary=outcome.get("result",{})
 	var projected:Dictionary={}
@@ -343,7 +370,15 @@ func _process(delta:float)->void:
 	if mode=="joining":
 		_join_elapsed+=delta
 		if _join_elapsed>10.0:disconnect_session();_message="Не получено подтверждение хоста.";status_changed.emit()
+	elif mode=="guest" and _pending_command:
+		_command_elapsed+=delta
+		if _command_elapsed>12.0:
+			_pending_command=false;_message="Ответ не подтверждён. Проверьте текущее действие; команда не повторена.";status_changed.emit()
 	elif _authority():
+		if _unverified_peer>1:
+			_unverified_elapsed+=delta
+			if _unverified_elapsed>5.0:
+				var id:int=_unverified_peer;_unverified_peer=0;_peer.disconnect_peer(id)
 		_elapsed+=delta
 		if _elapsed>=0.25:
 			_elapsed=0.0

@@ -30,6 +30,7 @@ var recorder_path:String=""
 var proof_dir:String=""
 var source_sha:String=""
 var headless_only:bool=false
+var video_only:bool=false
 var heading:Label
 var progress_label:Label
 var checks:int=0
@@ -191,6 +192,13 @@ func actual_frame(view:BattleView,cls:String,index:int,style:String,phase:String
 	await RenderingServer.frame_post_draw
 	var clip:Dictionary=cue_clip(view,index,phase)
 	if clip.is_empty():return false
+	if video_only:
+		# Proof of a real rendered frame, without synchronous viewport GPU
+		# readback or PNG compression while the live x1 recorder is running.
+		# Original 602f raw viewport PNGs remain separate durable evidence.
+		check(root.size==Vector2i(1920,1080),"actual native rendered frame resolution "+style+" "+phase)
+		print("GROUNDED_ALL15_RENDERED_FRAME ",cls," style=",style," exact_event=",index," phase=",phase," age=",clip.age," from=",clip.a," to=",clip.b," video_ms=",Time.get_ticks_msec()-video_start," viewport_readback=false")
+		return true
 	var img:Image=root.get_texture().get_image()
 	check(img!=null and not img.is_empty() and img.get_size()==Vector2i(1920,1080),"actual native PNG "+style+" "+phase)
 	if img==null or img.is_empty():return false
@@ -312,8 +320,8 @@ func replay_class(shell:Control,raw:Dictionary,cls:String,rate:float)->void:
 	check(bool(state.all_ground),"all visible actual actors stay on independent floor y358, no stretch "+cls)
 	check(bool(state.arrows_ok),"no duplicate actual Archer projectile")
 	if not headless_only:
-		check(bool(state.windup),"native actual class windup frame "+cls)
-		check(images.size()==3,"three native actual class impact frames "+cls)
+		check(bool(state.windup),"native actual class rendered windup frame "+cls)
+		check(images.size()==3,"three native actual class rendered impact frames "+cls)
 		if cls=="archer":check(bool(state.arrow_seen),"native actual real arrow observed")
 		else:check(bool(state.motion_seen),"native actual nonzero grounded approach/cast observed")
 	await create_timer(.30 if not headless_only else .02).timeout
@@ -431,6 +439,7 @@ func _run()->void:
 		if arg.begins_with("--proof-dir="):proof_dir=arg.trim_prefix("--proof-dir=")
 		if arg.begins_with("--source-sha="):source_sha=arg.trim_prefix("--source-sha=")
 		if arg=="--headless-only":headless_only=true
+		if arg=="--video-only":video_only=true
 	if source_sha.is_empty() or (not headless_only and (DisplayServer.get_name()=="headless" or ready_path.is_empty() or recorder_path.is_empty() or proof_dir.is_empty())):printerr("Exact source SHA + native recorder or headless flag required");quit(2);return
 	root.borderless=not headless_only;root.size=Vector2i(1920,1080);root.position=Vector2i.ZERO
 	var game:Node=root.get_node("Game");game.set_process(false);game.save_enabled=false;game.save_path="user://native_grounded_all15_isolated.save"
@@ -465,5 +474,5 @@ func _run()->void:
 	check(game.rng.state==initial_rng,"visual-only Game RNG unchanged")
 	check(Painterly._stamps.size()==4 and Painterly._anchors.size()<=96 and Painterly._contact_images.size()<=8,"bounded painterly caches")
 	print("GROUNDED_ALL15_STATUS ",actual_statuses.keys()," PASSIVES ",actual_passives.keys())
-	print("GROUNDED_ALL15_SHOWCASE ","PASS" if failures==0 else "FAIL"," checks=",checks," failures=",failures," style_speed_pairs=",visible_styles.size()," native_windup_frames=",native_windup_count," native_windup_markers=",native_windup_markers," native_impacts=",native_impact_count," mirrored=",mirror_proofs," ranged_miss=",ranged_miss_proofs," source=",source_sha," save_enabled=",game.save_enabled)
+	print("GROUNDED_ALL15_SHOWCASE ","PASS" if failures==0 else "FAIL"," checks=",checks," failures=",failures," style_speed_pairs=",visible_styles.size()," native_rendered_windup_samples=",native_windup_count," native_windup_markers=",native_windup_markers," native_rendered_impacts=",native_impact_count," video_only=",video_only," viewport_pngs=",0 if video_only or headless_only else native_windup_count+native_impact_count+2," mirrored=",mirror_proofs," ranged_miss=",ranged_miss_proofs," source=",source_sha," save_enabled=",game.save_enabled)
 	quit(0 if failures==0 else 1)

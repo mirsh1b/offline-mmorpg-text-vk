@@ -129,7 +129,7 @@ func render()->void:
 		var b=ui._button(nav,label,func():selected_day=i;ui._render_center(true),0,40,TEAL)
 		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL;ui._nav_skin(b);b.toggle_mode=true;b.set_pressed_no_signal(i==selected_day)
 		b.add_theme_font_size_override("font_size",18);b.set_meta("weekly_day",i)
-		b.tooltip_text="День %d · %d фактических записей/повторяющихся окон"%(int(d["day"])+1,d["ids"].size())
+		b.tooltip_text="День %d · %d фактических записей/повторяющихся окон"%[int(d["day"])+1,d["ids"].size()]
 	var day:Dictionary=days[selected_day]
 	var title=ui._h(ui.center,8)
 	ui._text(title,"День %d · %d записей"%[int(day["day"])+1,day["ids"].size()],22,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL

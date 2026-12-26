@@ -16,6 +16,15 @@ static func digest(value:Variant)->String:
 	h.update(var_to_bytes(value))
 	return h.finish().hex_encode()
 
+static func profile(actor:Dictionary)->Dictionary:
+	var identity:String=str(actor.get("id",""))+"|"+str(actor.get("nick",actor.get("name","")))
+	var hash_bytes:PackedByteArray=("rubezh/tactics/v1/"+identity).sha256_buffer()
+	var quality:float=float(hash_bytes.decode_u16(0))/65535.0
+	var tempo:float=float(hash_bytes.decode_u16(10))/65535.0
+	return {"skill":quality,"decision_speed":tempo,
+		"skill_label":"Опытный тактик" if quality>=0.72 else ("Непостоянные решения" if quality<0.30 else "Уверенные решения"),
+		"decision_label":"Быстрый анализ" if tempo>=0.72 else ("Ограниченный анализ" if tempo<0.30 else "Размеренный анализ")}
+
 static func threshold(level:int,scale:float=XP_SCALE,exponent:float=XP_EXPONENT)->int:
 	return roundi(scale*pow(float(clampi(level,1,MAX_LEVEL)-1),exponent))
 
@@ -24,7 +33,7 @@ static func view(actor:Dictionary)->Dictionary:
 	var xp:int=clampi(int(state.get("xp",0)),0,MAX_XP)
 	var level:int=1
 	while level<MAX_LEVEL and xp>=threshold(level+1):level+=1
-	return {"level":level,"xp":xp,"next_xp":threshold(level+1),"since_level":xp-threshold(level),"level_span":threshold(level+1)-threshold(level),"qualified_battles":int(state.get("battles",0)),"recent":state.get("receipts",[]).duplicate(true)}
+	return {"level":level,"xp":xp,"next_xp":MAX_XP if level>=MAX_LEVEL else threshold(level+1),"since_level":xp-threshold(level),"level_span":threshold(level+1)-threshold(level),"qualified_battles":int(state.get("battles",0)),"recent":state.get("receipts",[]).duplicate(true)}
 
 static func _ids(rows:Array)->Array:
 	var ids:Array=[]
@@ -42,37 +51,56 @@ static func binding(context:Dictionary,left:Array,right:Array,manual:bool)->Stri
 		if context.has(k):fields[k]=context[k]
 	return digest([fields,left,right,manual])
 
-static func seal(context:Dictionary,left:Array,right:Array,manual:bool,issuer:String,mode:String,revision:int,consents:Dictionary,profile:Dictionary)->Dictionary:
-	var plan:Dictionary={"version":VERSION,"binding":binding(context,left,right,manual),"snapshot":digest([left,right]),"left_ids":_ids(left),"right_ids":_ids(right),"issuer_id":issuer,"mode":mode,"revision":revision,"consents":consents.duplicate(true),"profile":profile.duplicate(true),"manual":manual}
+static func seal(context:Dictionary,left:Array,right:Array,manual:bool,issuer:String,mode:String,revision:int,consents:Dictionary,profile:Dictionary,authorization:Dictionary={})->Dictionary:
+	if mode=="human":authorization={"source":"human_explicit","guild_id":context.get("guild_id",""),"authorized_by":issuer}
+	var plan:Dictionary={"version":VERSION,"binding":binding(context,left,right,manual),"snapshot":digest([left,right]),"left_ids":_ids(left),"right_ids":_ids(right),"issuer_id":issuer,"mode":mode,"revision":revision,"consents":consents.duplicate(true),"profile":profile.duplicate(true),"manual":manual,"authorization":authorization.duplicate(true)}
 	plan["seal"]=digest(plan)
 	return plan
 
 static func valid(plan:Variant,left:Array,right:Array)->bool:
 	if not plan is Dictionary:return false
 	if plan.is_empty():return true
+	var fields:Array=["version","binding","snapshot","left_ids","right_ids","issuer_id","mode","revision","consents","profile","manual","authorization","seal"]
+	if plan.size()!=fields.size():return false
+	for field in fields:
+		if not plan.has(field):return false
+	if not plan.get("authorization") is Dictionary or not plan.get("mode") is String or not plan.get("left_ids") is Array or not plan.get("right_ids") is Array:return false
 	if plan.get("version")!=VERSION or not plan.get("seal") is String or not plan.get("binding") is String or not plan.get("manual") is bool:return false
 	if not plan.get("issuer_id") is String or not plan.get("revision") is int or not plan.get("consents") is Dictionary or not plan.get("profile") is Dictionary:return false
 	var body:Dictionary=plan.duplicate(true);body.erase("seal")
 	if digest(body)!=plan["seal"] or plan.get("snapshot")!=digest([left,right]) or plan.get("left_ids")!=_ids(left) or plan.get("right_ids")!=_ids(right):return false
-	var ids:Array=plan["left_ids"]
+	var ids:Array=plan["left_ids"];var auth:Dictionary=plan["authorization"]
+	if not auth.get("guild_id") is String or str(auth["guild_id"]).is_empty() or not auth.get("authorized_by") is String or not auth["authorized_by"] in ids:return false
 	if ids.size()<2 or not plan["issuer_id"] in ids:return false
 	if plan["mode"]=="human":
-		if plan["issuer_id"]!="player" or not plan["manual"] or plan["consents"]!={"player":true} or not plan["profile"].is_empty():return false
+		if plan["issuer_id"]!="player" or not plan["manual"] or plan["consents"]!={"player":true} or not plan["profile"].is_empty() or auth.size()!=3 or auth.get("source")!="human_explicit" or auth["authorized_by"]!="player" or int(plan["revision"])!=0:return false
 	elif plan["mode"]=="npc":
 		if plan["issuer_id"]=="player" or int(plan["revision"])<1 or plan["consents"].size()!=ids.size() or plan["consents"].get(plan["issuer_id"])!=true:return false
 		for id in ids:
 			if not plan["consents"].get(id) is bool:return false
-		# The player explicitly approves joining an auto command, but manual
-		# control always prevails. Other members may independently decline.
-		if "player" in ids and plan["consents"]["player"]==bool(plan["manual"]):return false
-		for k in ["skill","decision_speed"]:
-			var n:Variant=plan["profile"].get(k)
-			if not (n is float or n is int) or not is_finite(float(n)) or float(n)<0.0 or float(n)>1.0:return false
+		if auth.size()!=4 or not auth.get("source") in ["player_confirmation","npc_leader"] or (auth["source"]=="player_confirmation")!=(auth["authorized_by"]=="player") or not auth.get("appointment") is Dictionary:return false
+		var appointment:Dictionary=auth["appointment"]
+		if appointment.get("npc_id")!=plan["issuer_id"] or appointment.get("leader_id")!=auth["authorized_by"] or appointment.get("revision")!=plan["revision"]:return false
+		for k in ["joined_at","time","accepted_at"]:
+			if not (appointment.get(k) is float or appointment.get(k) is int) or not is_finite(float(appointment[k])):return false
+		if float(appointment["accepted_at"])<float(appointment["time"]):return false
+		# A NPC leader cannot accept on behalf of the actual player.
+		if "player" in ids and plan["consents"]["player"]!=(auth["source"]=="player_confirmation" and not plan["manual"]):return false
+		var commander:Dictionary=left[ids.find(plan["issuer_id"])]
+		if plan["profile"]!=profile(commander):return false
 	else:return false
 	return true
 
 static func valid_bound(plan:Variant,context:Dictionary,left:Array,right:Array,manual:bool)->bool:
-	return valid(plan,left,right) and (plan.is_empty() or (plan["manual"]==manual and plan["binding"]==binding(context,left,right,manual)))
+	if not valid(plan,left,right):return false
+	if plan.is_empty():return true
+	if not context.get("kind") in ["guild_raid","guild_war","guild_mass_war"] or context.get("left_ids")!=_ids(left) or context.get("right_ids")!=_ids(right):return false
+	if context.get("guild_id")!=plan["authorization"]["guild_id"] or context.get("actor_id")!=plan["authorization"]["authorized_by"]:return false
+	if context["kind"]=="guild_raid":
+		if not context.get("raid_id") is int or context["right_ids"]!=["raid_%d"%context["raid_id"]]:return false
+	elif not context.get("enemy_guild_id") is String or str(context["enemy_guild_id"]).is_empty() or context["enemy_guild_id"]==context["guild_id"]:return false
+	if plan["mode"]=="npc" and context.has("started_at") and float(plan["authorization"]["appointment"]["accepted_at"])>float(context["started_at"]):return false
+	return plan["manual"]==manual and plan["binding"]==binding(context,left,right,manual)
 
 static func valid_evidence(plan:Dictionary,events:Variant)->bool:
 	if not events is Array:return false
@@ -85,9 +113,8 @@ static func valid_evidence(plan:Dictionary,events:Variant)->bool:
 		seen[e["round"]]=true
 		if not e.get("fighter") in plan["left_ids"] or plan["consents"].get(e["fighter"])!=true or not e.get("target") in plan["right_ids"]:return false
 		if not e.get("skill") in ["basic","primary","utility"] or not e.get("ordinary_skill") in ["basic","primary","utility"] or not e.get("ordinary_target") in plan["right_ids"]:return false
-		if e.get("skill")==e.get("ordinary_skill") and e.get("target")==e.get("ordinary_target"):return false
-		if not e.get("options") is int or int(e["options"])<2 or not e.get("target_max_hp") is int or int(e["target_max_hp"])<1:return false
-		for k in ["damage","healing","shield","control"]:
+		if not e.get("options") is int or int(e["options"])<1 or not e.get("target_max_hp") is int or int(e["target_max_hp"])<1:return false
+		for k in ["damage","healing","shield_granted","control"]:
 			if not e.get(k) is int or int(e[k])<0:return false
 	return true
 
@@ -95,7 +122,7 @@ static func qualified(plan:Dictionary,result:Dictionary)->Dictionary:
 	if plan.is_empty() or bool(result.get("forfeit",false)) or not valid_evidence(plan,result.get("tactic_events",[])):return {}
 	var rows:Dictionary=result.get("contributions",{})
 	var issuer:Dictionary=rows.get(plan["issuer_id"],{})
-	if int(issuer.get("actions",0))<2:return {}
+	if int(issuer.get("actions",0))<2 or int(issuer.get("damage",0))+int(issuer.get("healing",0))+int(issuer.get("cc_applied",0))<=0:return {}
 	# Require genuine opposition and multiple contributing allies. A sweep
 	# of a helpless weak roster brings no experience even if legal commands.
 	var opposition:int=0;var contributors:int=0
@@ -107,9 +134,11 @@ static func qualified(plan:Dictionary,result:Dictionary)->Dictionary:
 	var distinct:Dictionary={};var awards:Array=[];var xp:int=0
 	for e in result["tactic_events"]:
 		if xp>=BATTLE_CAP:break
+		if int(e["options"])<2 or (e["skill"]==e["ordinary_skill"] and e["target"]==e["ordinary_target"]):continue
 		var r:Dictionary=rows.get(e["fighter"],{})
 		if int(r.get("actions",0))<1:continue
-		var score:int=int(e["damage"])+int(e["healing"])+int(e["shield"])
+		var score:int=int(e["damage"])+int(e["healing"])
+		# Grants are recorded but not credited without per-cast absorption provenance.
 		var target_hp:int=int(e["target_max_hp"])
 		if score<maxi(1,ceili(float(target_hp)*0.01)) and int(e["control"])==0:continue
 		var key:String=digest([e["fighter"],e["target"],e["skill"]])
@@ -135,9 +164,57 @@ static func award(actor:Dictionary,plan:Dictionary,result:Dictionary,receipt:Str
 		if r.get("target_key")==target_key and ended_min-float(r.get("time",0.0))<REPEAT_MINUTES:return {}
 	var xp:int=mini(int(qualified_battle["xp"]),MAX_XP-int(state.get("xp",0)))
 	if xp<=0:return {}
-	var record:Dictionary={"id":receipt,"time":ended_min,"target_key":target_key,"seal":plan["seal"],"source":plan["mode"],"xp":xp,"awards":qualified_battle["awards"]}
+	var awards:Array=[];var remaining:int=xp
+	for row in qualified_battle["awards"]:
+		if remaining<=0:break
+		row["xp"]=mini(remaining,int(row["xp"]));remaining-=row["xp"];awards.append(row)
+	var record:Dictionary={"id":receipt,"time":ended_min,"target_key":target_key,"seal":plan["seal"],"source":plan["mode"],"issuer_id":actor["id"],"result_digest":digest(result),"xp":xp,"awards":awards}
 	records.append(record)
 	while records.size()>RECEIPT_LIMIT:records.pop_front()
 	state["receipts"]=records;state["xp"]=int(state.get("xp",0))+xp;state["battles"]=int(state.get("battles",0))+1
 	actor["tactics_experience"]=state
 	return record
+
+static func valid_state(actor:Dictionary)->bool:
+	var v:Variant=actor.get("tactics_experience",{})
+	if not v is Dictionary:return false
+	if v.is_empty():return true
+	if not v.get("xp") is int or not v.get("battles") is int or not v.get("receipts") is Array:return false
+	var xp:int=v["xp"];var battles:int=v["battles"];var records:Array=v["receipts"]
+	if xp<1 or xp>MAX_XP or battles<1 or records.size()!=mini(battles,RECEIPT_LIMIT):return false
+	var seen:Dictionary={};var total:int=0;var last:float=-INF
+	for r in records:
+		if not r is Dictionary or not r.get("id") is String or str(r["id"]).is_empty() or seen.has(r["id"]):return false
+		if r.get("issuer_id")!=actor.get("id") or not r.get("source") in ["npc","human"] or ((r["source"]=="human")!=(actor.get("id")=="player")):return false
+		if not r.get("seal") is String or str(r["seal"]).length()!=64 or not r.get("result_digest") is String or str(r["result_digest"]).length()!=64 or not r.get("target_key") is String:return false
+		if not (r.get("time") is float or r.get("time") is int) or not is_finite(float(r["time"])) or float(r["time"])<last:return false
+		if not r.get("xp") is int or int(r["xp"])<1 or int(r["xp"])>BATTLE_CAP or not r.get("awards") is Array:return false
+		var sum:int=0;var rounds:Dictionary={}
+		for e in r["awards"]:
+			if not e is Dictionary or not e.get("round") is int or rounds.has(e["round"]) or not e.get("fighter") is String or not e.get("target") is String or not e.get("skill") in ["basic","primary","utility"] or not e.get("xp") is int or not int(e["xp"]) in [1,2,3]:return false
+			rounds[e["round"]]=true;sum+=int(e["xp"])
+		if sum!=int(r["xp"]):return false
+		last=float(r["time"]);seen[r["id"]]=true;total+=sum
+	return total<=xp and (battles>RECEIPT_LIMIT or total==xp)
+
+static func valid_receipt_links(actors:Array,activity:Variant)->bool:
+	if not activity is Dictionary:return false
+	var ring:Variant=activity.get("receipts",[])
+	if not ring is Array:return false
+	var by_id:Dictionary={}
+	for r in ring:
+		if not r is Dictionary or not r.get("id") is String or not r.get("end_ms") is int:return false
+		by_id[r["id"]]=r
+	var oldest:int=int(ring[0]["end_ms"]) if not ring.is_empty() else 0
+	var seen:Dictionary={}
+	for a in actors:
+		for r in a.get("tactics_experience",{}).get("receipts",[]):
+			if seen.has(r["id"]):return false
+			seen[r["id"]]=true
+			var stamp:int=roundi(float(r["time"])*60000.0)
+			var existing:Dictionary=by_id.get(r["id"],{})
+			if existing.is_empty():
+				if ring.size()<1024 or stamp>oldest:return false
+			else:
+				if existing.get("digest")!=r["result_digest"] or existing["end_ms"]!=stamp or not str(r["target_key"]).begins_with(str(existing.get("kind",""))+":"):return false
+	return true

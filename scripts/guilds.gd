@@ -433,6 +433,7 @@ static func set_rank(game, actor: Dictionary, target_id: String, rank: String,se
 	if target.is_empty() or str(target.get("guild_id",""))!=str(guild["id"]) or not rank in RANKS or target_id==str(actor["id"]):
 		return _bad("Неверное назначение.")
 	if rank=="leader":
+		Tactics.member_departed(guild,str(actor["id"]),float(game.time_min))
 		actor["guild_rank"]="officer"
 		guild["leader_id"]=target_id
 	target["guild_rank"]=rank
@@ -473,6 +474,7 @@ static func leave(game, actor: Dictionary,settling_job_id:String="") -> Dictiona
 		guild["leader_id"]=str(successor["id"])
 		successor["guild_rank"]="leader"
 		_log(game,guild,"Ранги","%s становится главой после ухода %s." % [_nick(successor),_nick(actor)])
+	Tactics.member_departed(guild,id,float(game.time_min))
 	guild["members"].erase(id)
 	_membership(actor,"","",0.0)
 	_log(game,guild,"Состав","%s покинул «%s»." % [_nick(actor),guild["name"]])
@@ -492,6 +494,7 @@ static func kick(game,actor: Dictionary,target_id: String,settling_job_id:String
 		return _bad("Офицер может исключить только новичка или участника.")
 	if not str(guild.get("pending_war","")).is_empty() or not str(guild.get("pending_raid","")).is_empty():
 		return _bad("Групповой бой ещё не завершён.")
+	Tactics.member_departed(guild,target_id,float(game.time_min))
 	guild["members"].erase(target_id)
 	_membership(target,"","",0.0)
 	_log(game,guild,"Состав","%s исключил %s из «%s»." % [_nick(actor),_nick(target),guild["name"]])
@@ -1379,8 +1382,9 @@ static func actor_action(game, actor: Dictionary) -> bool:
 	var profile: Dictionary=actor.get("profile",{})
 	var guild: Dictionary=guild_of(game,actor)
 	var id: String=str(actor["id"])
-	if not guild.is_empty() and Tactics.consider_offer(game,guild,actor):
-		return true
+	if _timed(game) and not guild.is_empty():
+		if Tactics.consider_offer(game,guild,actor) or Tactics.consider_resignation(game,guild,actor) or Tactics.consider_leader_offer(game,guild,actor):
+			return true
 	var offer:Dictionary=_choose_offer(game,actor,guild)
 	if not offer.is_empty():
 		var accept_chance:float=0.45+0.45*float(profile.get("sociability",0.5))
@@ -1686,6 +1690,13 @@ static func _plan_team(game,guild:Dictionary,manager:Dictionary,plan:Dictionary,
 		var a:Dictionary=_actor(game,str(id))
 		if str(id) in chosen_ids or a.is_empty() or guild_of(game,a)!=guild or not _available(game,a,min_level,energy,true):continue
 		chosen.append(a);chosen_ids.append(str(id))
+	# A ready commander may fill an unreserved automatic slot; never
+	# displace an explicit RSVP or override a refusal.
+	if _timed(game) and _is_leader(guild,manager) and chosen.size()<maximum:
+		var appointed:Dictionary=Tactics.active(game,guild)
+		var commander:Dictionary=_actor(game,str(appointed.get("npc_id","")))
+		if not commander.is_empty() and not commander["id"] in chosen_ids and _available(game,commander,min_level,energy,false) and (str(commander.get("last_guild_rsvp_decision",""))!=str(plan["id"]) or commander["id"] in plan.get("reserved_ids",[])):
+			chosen.append(commander);chosen_ids.append(str(commander["id"]))
 	var automatic:Array=_team(game,guild,manager,[],1,maximum,min_level,energy,false)
 	for a in automatic:
 		if chosen.size()>=maximum:break
@@ -1719,10 +1730,22 @@ static func _execute_plan(game,guild:Dictionary,manager:Dictionary)->bool:
 	if chosen.is_empty():return true
 	var ids:Array=_ids(chosen);var human:bool="player" in ids
 	var result:Dictionary={}
-	match kind:
-		"raid":result=raid(game,manager,int(plan["raid_id"]),ids,human)
-		"war":result=war(game,manager,str(plan["enemy_id"]),ids,human)
-		"mass_war":result=mass_war(game,manager,str(plan["enemy_id"]),ids,human)
+	if _timed(game) and _is_leader(guild,manager) and manager["id"]!="player" and not Tactics.active(game,guild).is_empty():
+		var battle_kind:String="guild_"+kind
+		var params:Dictionary={"member_ids":ids,"attend_human":human}
+		if kind=="raid":params["raid_id"]=int(plan["raid_id"])
+		else:params["target_guild_id"]=str(plan["enemy_id"])
+		var quote:Dictionary=tactics_preview(game,manager,battle_kind,params,false)
+		if quote.get("ok",false):
+			params["tactic_seal"]=quote["plan"]["seal"]
+			result=start_scheduled(game,manager,battle_kind,params,false)
+	# If assent or the exact roster does not hold, ordinary battle remains
+	# available without commander credit.
+	if not result.get("ok",false):
+		match kind:
+			"raid":result=raid(game,manager,int(plan["raid_id"]),ids,human)
+			"war":result=war(game,manager,str(plan["enemy_id"]),ids,human)
+			"mass_war":result=mass_war(game,manager,str(plan["enemy_id"]),ids,human)
 	if bool(result.get("ok",false)):
 		manager["activity"]=_plan_title(plan)
 		if _timed(game):

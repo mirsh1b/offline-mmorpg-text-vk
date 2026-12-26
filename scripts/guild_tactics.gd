@@ -47,12 +47,13 @@ static func offer(game,g:Dictionary,leader:Dictionary,id:String)->Dictionary:
 	return _ok()
 
 static func respond(game,g:Dictionary,npc:Dictionary,accept:bool)->Dictionary:
-	if not _eligible(game,g,npc):return _bad("Ответ даёт сам приглашённый NPC.")
+	if not _eligible(game,g,npc) or not bool(npc.get("online",false)):return _bad("Ответ даёт сам приглашённый NPC, когда он в сети.")
 	var state:Dictionary=_state(g);var pending:Dictionary=state.get("offer",{})
 	if not _matching(game,g,pending) or pending.get("npc_id")!=npc.get("id"):return _bad("Нет действительного личного предложения.")
 	if accept:
 		state["active"]=pending.duplicate(true)
 		state["active"]["revision"]=int(state.get("revision",0))+1
+		state["active"]["accepted_at"]=float(game.time_min)
 	state.erase("offer")
 	_change(g,state,"accepted" if accept else "declined",str(npc["id"]),float(game.time_min))
 	return _ok()
@@ -78,6 +79,25 @@ static func consider_offer(game,g:Dictionary,npc:Dictionary)->bool:
 	# forced acceptance; personality and interest in group activity matter.
 	var willingness:float=float(p.get("sociability",0.5))*0.40+float(p.get("builds",0.5))*0.20+float(identity.get("ambition",0.5))*0.40
 	return respond(game,g,npc,willingness>=0.43)["ok"]
+
+# A canonical NPC leader considers the same role between genuine activities.
+static func consider_leader_offer(game,g:Dictionary,leader:Dictionary)->bool:
+	if not _leader(game,g,leader) or leader["id"]=="player" or not bool(leader.get("online",false)) or g["members"].size()<3:return false
+	if not active(game,g).is_empty() or not status(game,g)["offer"].is_empty():return false
+	var now:float=float(game.time_min)
+	if now<float(g.get("next_tactics_offer",float(g.get("created_min",0.0))+45.0)):return false
+	g["next_tactics_offer"]=now+180.0
+	for candidate in candidates(game,g):
+		if not candidate["online"]:continue
+		return offer(game,g,leader,str(candidate["id"])).get("ok",false)
+	return false
+
+static func consider_resignation(game,g:Dictionary,npc:Dictionary)->bool:
+	if active(game,g).get("npc_id")!=npc.get("id"):return false
+	var relation:Dictionary=npc.get("relations",{}).get(str(g.get("leader_id","")),{})
+	if float(relation.get("trust",0.0))<=-0.65 or float(npc.get("burnout",0.0))>0.90:
+		return resign(game,g,npc).get("ok",false)
+	return false
 
 static func candidates(game,g:Dictionary)->Array:
 	var rows:Array=[]
@@ -107,7 +127,7 @@ static func preview(game,g:Dictionary,leader:Dictionary,prepared:Dictionary,manu
 		var a:Dictionary=game.get_actor(str(id))
 		if not _member(game,g,a):return _bad("Изменился состав.")
 		if id=="player":
-			answers[id]=not manual # confirmation is separately required at booking
+			answers[id]=leader["id"]=="player" and not manual # player must separately confirm; NPC leader cannot grant consent
 		elif id==issuer:
 			# Appointment grants the right to decide, not consent to every
 			# target. The NPC separately considers this prepared battle.
@@ -121,7 +141,33 @@ static func preview(game,g:Dictionary,leader:Dictionary,prepared:Dictionary,manu
 			var willingness:float=float(p.get("sociability",0.5))*0.60+float(relation.get("trust",0.0))*0.20+float(p.get("builds",0.5))*0.20
 			answers[id]=willingness>=0.32
 	if answers.get(issuer)!=true:return _bad("Командир отказался от этой конкретной битвы.")
-	var plan:Dictionary=Experience.seal(context,left,right,manual,issuer,"npc",int(appointment["revision"]),answers,Combat.tactical_profile(npc))
+	var auth:Dictionary={"source":"player_confirmation" if leader["id"]=="player" else "npc_leader","guild_id":g["id"],"authorized_by":leader["id"],"appointment":appointment.duplicate(true)}
+	var plan:Dictionary=Experience.seal(context,left,right,manual,issuer,"npc",int(appointment["revision"]),answers,Combat.tactical_profile(npc),auth)
 	if not Experience.valid_bound(plan,context,left,right,manual):return _bad("Не удалось запечатать точный план.")
 	if answers.values().count(true)<2:return _bad("Нужен хотя бы ещё один согласившийся боец; обычный бой доступен.")
 	return _ok({"plan":plan,"title":context["title"],"commander":str(npc.get("nick",issuer))})
+
+static func member_departed(g:Dictionary,id:String,now:float)->void:
+	var state:Dictionary=_state(g)
+	var removed:bool=false
+	for key in ["active","offer"]:
+		var r:Dictionary=state.get(key,{})
+		if r.get("npc_id")==id or r.get("leader_id")==id:
+			state.erase(key);removed=true
+	if removed:_change(g,state,"revoked",id,now)
+
+static func valid_state(g:Dictionary)->bool:
+	var v:Variant=g.get("tactics_appointment",{})
+	if not v is Dictionary:return false
+	if v.is_empty():return true
+	if not v.get("revision") is int or int(v["revision"])<1 or not v.get("last") is Dictionary:return false
+	var last:Dictionary=v["last"]
+	if not last.get("kind") in ["offered","accepted","declined","resigned","revoked"] or not last.get("npc_id") is String or not (last.get("time") is int or last.get("time") is float) or not is_finite(float(last["time"])):return false
+	for key in ["active","offer"]:
+		if not v.has(key):continue
+		var r:Variant=v[key]
+		if not r is Dictionary or not r.get("npc_id") is String or r["npc_id"]=="player" or not r.get("leader_id") is String or not r.get("revision") is int or int(r["revision"])<1 or int(r["revision"])>int(v["revision"]):return false
+		if r["leader_id"]!=g.get("leader_id") or not r["npc_id"] in g.get("members",[]):return false
+		for field in (["joined_at","time","accepted_at"] if key=="active" else ["joined_at","time"]):
+			if not (r.get(field) is int or r.get(field) is float) or not is_finite(float(r[field])):return false
+	return true

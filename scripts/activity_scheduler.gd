@@ -383,6 +383,7 @@ static func finish_compute(game,bundle:Dictionary,wait:bool=false)->Dictionary:
 			if j.is_empty() or j["status"]!="computing" or row.get("id")!=ids[i] or not _session_matches(j,session):valid=false;break
 			if bool(session.get("finished",false)):
 				if not _result_matches(j,result) or result["initial_units"]!=session["initial_units"] or result["winner"]!=session.get("winner") or duration_ms(result)!=duration_ms(session):valid=false;break
+				if session.has("tactic_plan") and (result.get("tactic_events")!=session.get("tactic_events") or result.get("tactic_ended_by")!=session.get("tactic_ended_by","")):valid=false;break
 			elif not bool(j["manual"]) or not result.is_empty() or not bool(Combat.battle_choice(session).get("waiting",false)):valid=false;break
 	if not valid:
 		for id in ids:
@@ -448,7 +449,7 @@ static func manual_auto(game,id:String,timeout:bool=false)->Dictionary:
 	if j.is_empty() or j["status"]!="manual_wait" or at<int(j["turn_ms"]):return _bad("Нет ожидающего ручного хода.")
 	if timeout and at!=int(j["deadline_ms"]):return _bad("Авторасчёт должен начинаться в точное время истечения решения.")
 	if not timeout and at>=int(j["deadline_ms"]):return _bad("Время решения истекло; действует авторасчёт.")
-	var session:Dictionary=j["session"].duplicate(true);var result=Combat.battle_auto(session)
+	var session:Dictionary=j["session"].duplicate(true);var result=Combat.battle_auto(session,"timeout" if timeout else "auto")
 	if not _session_matches(j,session) or not _result_matches(j,result):return _bad("Не удалось законно завершить бой автоматически.")
 	var advanced=_manual_advance(j,session,at,result);advanced["timeout"]=timeout;return advanced
 static func manual_forfeit(game,id:String)->Dictionary:

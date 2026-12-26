@@ -180,6 +180,13 @@ func _profile_identity(a:Dictionary)->void:
 			ui._text(cv,"Выбор действий: "+str(tactic.get("skill_label","—")),16,ui.TEAL,true)
 			ui._text(cv,"Манера принятия решений: "+str(tactic.get("decision_label","—")),16,ui.IVORY,true)
 			ui._text(cv,"Поведенческие склонности при автоматическом выборе способностей и целей. Не боевой параметр, не бонус от доната и не навык человека.",14,ui.MUTED,true)
+	var experience:Dictionary=Tactics.view(a)
+	ui._line(cv)
+	ui._text(cv,"Тактика · подтверждённый опыт",20,ui.GOLD)
+	ui._text(cv,"Уровень %d · %d/%d XP · учтено боёв %d"%[experience["level"],experience["xp"],experience["next_xp"],experience["qualified_battles"]],16,ui.TEAL,true)
+	ui._text(cv,"Только значимые реальные командные решения. Обычный автобой, тайм-аут, донат и ГС не дают опыта.",14,ui.MUTED,true)
+	for r in experience["recent"].slice(maxi(0,experience["recent"].size()-5)):
+		ui._text(cv,"+%d XP · %s · %d решений · %s"%[r["xp"],"Командир" if r["source"]=="npc" else "Ручной выбор",r["awards"].size(),r["id"]],14,ui.IVORY,true)
 	var relation=a.get("relations",{}).get(str(ui._actor().get("id","")),{})
 	if not relation.is_empty():
 		ui._line(cv)

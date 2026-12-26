@@ -110,11 +110,44 @@ func _run()->void:
 	if not check(game.save_game() and not game.activity_status().get("pending_save",false) and FileAccess.get_sha256(good)!=saved2 and game.activity_data["receipts"].size()==receipts2+1 and leave_presentations.size()==presented_before+1 and leave_presentations[-1]["id"]==leave2_id and leave_presentations[-1]["durable"],"actual second exact receipt confirmed once after retry"):quit(1);return
 	if not _settle(game.guild_apply(gid)):quit(1);return
 	check(float(game.player["guild_joined_at"])>second_tenure and not game.chat_entry_visible(fresh,"Гильдия") and not contains_text(ui.center,fresh["text"]) and game.dialogue_messages().is_empty(),"actual second newer tenure does not regain prior full-only source")
+	# Separate collapsed compact-only mounted case in the same actual world.
+	# Another real ordinary line after its unchanged cooldown, no forced
+	# presence. Explicit refresh before collapsing, none after failure;
+	# the first real Chat ▾ pointer must redact BEFORE revealing anything.
+	if not _advance(S.now_ms(game)+13*60000):quit(1);return
+	own=G.get_guild(game,gid);speaker=game.get_actor(speaker_id)
+	if not check(not own.is_empty() and speaker.get("guild_id")==gid and bool(speaker.get("online",false)) and game.time_min-float(speaker.get("last_chat",-10000.0))>=12.0,"actual next-tenure member and lawful unchanged fresh source cooldown"):quit(1);return
+	var collapsed_row:Dictionary=_row(own,speaker_id)
+	if collapsed_row.is_empty() or not check(game.chat_entry_visible(collapsed_row,"Гильдия") and game.save_game(),"actual fresh collapsed-case private row persisted"):quit(1);return
+	ui._refresh_live();await frames(2)
+	if not await press(ui.nav_buttons.get("guilds"),"actual guild workspace with compact chat"):quit(1);return
+	if not ui.chat_expanded:
+		if not await press(ui.chat_toggle,"normal compact open before collapse"):quit(1);return
+	if not check(ui.current_tab=="guilds" and ui.chat_expanded and ui.chat_ui.rich.is_visible_in_tree() and str(ui.chat_ui.rich.text).contains(collapsed_row["text"]) and ui.chat_ui.last_private_entries.has(collapsed_row),"actual fresh private body visibly mounted in compact chat before collapse"):quit(1);return
+	if not await press(ui.chat_toggle,"real compact collapse while private body mounted"):quit(1);return
+	if not check(not ui.chat_expanded and not ui.chat_ui.rich.is_visible_in_tree() and str(ui.chat_ui.rich.text).contains(collapsed_row["text"]) and ui.chat_ui.last_private_entries.has(collapsed_row) and not ui.chat_ui.context_refs.is_empty() and ui.refresh_timer.is_stopped(),"collapsed compact retains actual hidden private cache; no full chat mounted"):quit(1);return
+	var third_tenure:float=float(game.player["guild_joined_at"]);var presented3:int=leave_presentations.size()
+	var leave3:Dictionary=game.guild_leave()
+	if not check(leave3.get("ok",false) and leave3.get("pending",false),"actual third canonical leave reserved from guild workspace"):quit(1);return
+	var leave3_id:String=leave3["job_id"];var leave3_job:Dictionary=S.job(game,leave3_id)
+	var saved3:String=FileAccess.get_sha256(good);var receipts3:int=game.activity_data["receipts"].size()
+	game.save_path=fail_path
+	if not _advance(int(leave3_job["end_ms"])):quit(1);return
+	if not check(game.activity_status().get("pending_save",false) and game.player.get("guild_id","")=="" and S.job(game,leave3_id).is_empty() and game.activity_data["receipts"].size()==receipts3+1 and game.activity_data["receipts"].back()["id"]==leave3_id and FileAccess.get_sha256(good)==saved3 and leave_presentations.size()==presented3 and not game.chat_entry_visible(collapsed_row,"Гильдия") and not ui.chat_expanded and not ui.chat_ui.rich.is_visible_in_tree() and str(ui.chat_ui.rich.text).contains(collapsed_row["text"]) and ui.chat_ui.last_private_entries.has(collapsed_row) and not ui.chat_ui.context_refs.is_empty() and ui.current_tab=="guilds" and ui.refresh_timer.is_stopped(),"actual failed leave; revoked body still hidden in compact cache BEFORE first toggle or timer"):quit(1);return
+	var untouched_guild_control:Node=ui.center.get_child(0) if ui.center.get_child_count()>0 else null
+	if not await press(ui.chat_toggle,"first pending Chat ▾ toggle before any refresh"):quit(1);return
+	check(not ui.chat_expanded and not ui.chat_ui.rich.is_visible_in_tree() and ui.chat_ui.channel=="Гильдия" and not str(ui.chat_ui.rich.text).contains(collapsed_row["text"]) and ui.chat_ui.last_private_entries.is_empty() and ui.chat_ui.context_refs.is_empty() and ui.chat_ui.selected_context.is_empty() and ui.chat_ui.quick.get_child_count()==0 and ui.current_tab=="guilds" and is_instance_valid(untouched_guild_control) and untouched_guild_control.get_parent()==ui.center,"actual first pending compact reveal refused and original private cache redacted; guild workspace untouched")
+	game.save_path=good
+	if not check(game.save_game() and not game.activity_status().get("pending_save",false) and FileAccess.get_sha256(good)!=saved3 and game.activity_data["receipts"].size()==receipts3+1 and leave_presentations.size()==presented3+1 and leave_presentations[-1]["id"]==leave3_id and leave_presentations[-1]["durable"],"actual third exact receipt confirmed once after retry"):quit(1);return
+	if not await press(ui.chat_toggle,"normal compact open after newest durable retry"):quit(1);return
+	check(ui.chat_expanded and ui.chat_ui.rich.is_visible_in_tree() and not str(ui.chat_ui.rich.text).contains(collapsed_row["text"]) and ui.chat_ui.selected_context.is_empty(),"normal reveal after confirmation has no revoked private source")
+	if not _settle(game.guild_apply(gid)):quit(1);return
+	check(float(game.player["guild_joined_at"])>third_tenure and not game.chat_entry_visible(collapsed_row,"Гильдия") and not game.chat_entry_visible(fresh,"Гильдия") and game.dialogue_messages().is_empty(),"actual third new tenure cannot read any revoked source")
 	if not await press(ui.nav_buttons.get("city"),"navigate to compact after retry"):quit(1);return
 	if not ui.chat_expanded:
 		if not await press(ui.chat_toggle,"open actual compact after retry"):quit(1);return
-	check(ui.chat_ui.rich.is_visible_in_tree() and not str(ui.chat_ui.rich.text).contains(typed_text) and ui.chat_ui.selected_context.is_empty() and ui.chat_ui._options().is_empty(),"compact after retry/new tenure has no revoked private context")
-	check(game.save_game() and game.load_game(false) and game.dialogue_messages().is_empty() and not game.chat_entry_visible(fresh,"Гильдия"),"actual persisted failed-write recovery and rejoin reload preserve privacy")
+	check(ui.chat_ui.rich.is_visible_in_tree() and not str(ui.chat_ui.rich.text).contains(typed_text) and not str(ui.chat_ui.rich.text).contains(collapsed_row["text"]) and ui.chat_ui.selected_context.is_empty() and ui.chat_ui._options().is_empty(),"compact after retry/new tenure has no revoked private context")
+	check(game.save_game() and game.load_game(false) and game.dialogue_messages().is_empty() and not game.chat_entry_visible(fresh,"Гильдия") and not game.chat_entry_visible(collapsed_row,"Гильдия"),"actual persisted failed-write recovery and rejoin reload preserve privacy")
 	game.save_enabled=false
-	print("POST_BETA_GUILD_CHAT_PENDING_REVOKE ",checks-failures,"/",checks," checks; pointer dispatches=",clicks," typed_receipt=",typed_id," leave_receipt=",leave_id," full_only_leave_receipt=",leave2_id," failures=",failures)
+	print("POST_BETA_GUILD_CHAT_PENDING_REVOKE ",checks-failures,"/",checks," checks; pointer dispatches=",clicks," typed_receipt=",typed_id," leave_receipt=",leave_id," full_only_leave_receipt=",leave2_id," collapsed_leave_receipt=",leave3_id," failures=",failures)
 	quit(failures)

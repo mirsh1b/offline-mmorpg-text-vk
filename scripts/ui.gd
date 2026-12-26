@@ -406,6 +406,12 @@ func _save_ui_preferences()->void:
 	if cfg.save(UI_PREFS_PATH)!=OK:push_warning("Не удалось сохранить настройку интерфейса.")
 
 func _toggle_compact_chat()->void:
+	# A collapsed panel can still hold old private rows. Pending means
+	# freeze presentation; redact the ORIGINAL channel/caches before any
+	# hidden-to-visible toggle, not after a timer or Guild rerender.
+	if ActivityUI.flag(_timing_status().get("pending_save",false)):
+		if chat_ui!=null and chat_ui.has_method("redact_private_pending"):chat_ui.redact_private_pending()
+		return
 	chat_expanded=not chat_expanded
 	_save_ui_preferences()
 	_sync_compact_chat()

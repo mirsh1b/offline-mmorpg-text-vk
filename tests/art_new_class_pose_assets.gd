@@ -1,5 +1,5 @@
 extends SceneTree
-# Original owner-supplied new-class attack assets. Default strict release
+# Actual authored new-class attack assets (12 owner poses, 2 manual beta drafts). Default strict release
 # gate requires every exact same-tier attack and its exact visible weapon mask.
 # --available-only tests existing originals at checkpoints; absence is reported.
 const Art=preload("res://scripts/art.gd")
@@ -48,7 +48,8 @@ func _initialize()->void:
 				_require(absf(float(layout.feet_y)-float(layout.baseline))<=.55,key+" attack feet baseline mismatch")
 				_require(absf(float(layout.scale)*float(layout.reference_height)-float(size)*Art.HERO_BODY_HEIGHT_RATIO)<=.1,key+" physical attack scale changed")
 				var canvas:Vector2i=layout.canvas_size
-				_require(canvas.y==size and canvas.x>=size and canvas.x<=size*2,key+" attack canvas unbounded")
+				_require(canvas==Vector2i(size,size)+layout.canvas_padding*2 and canvas.x>=size and canvas.x<=size*2 and canvas.y>=size and canvas.y<=size*2,key+" attack canvas unbounded")
+				_require(absf(float(layout.feet_y)-float(layout.canvas_padding.y)-float(layout.nominal_baseline))<=.55,key+" true world foot anchor drift")
 				_require(absf(float(layout.body_x_canvas)-float(canvas.x)*.5)<=.55,key+" centered attack body_x drift")
 				var sprite:Texture2D=Art.sprite_pose(a,"attack",size,0)
 				var fitted:Texture2D=Art.weapon_mask(a,size,0,"attack")
@@ -62,5 +63,5 @@ func _initialize()->void:
 							_require(bi.get_pixel(x,y).a>.12,key+" fitted attack glow outside visible source")
 				_require(count>0,key+" fitted attack mask empty at "+str(size))
 			tested+=1
-	print("ORIGINAL ATTACK ART QA: ",tested," exact attack sources, ",absent," absent idle/attack/mask slots; strict=",strict,"; failures=",failures.size())
+	print("AUTHORED ATTACK ART QA: ",tested," exact attack sources, ",absent," absent idle/attack/mask slots; strict=",strict,"; failures=",failures.size())
 	quit(0 if failures.is_empty() else 1)

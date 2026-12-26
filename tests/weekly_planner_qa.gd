@@ -1,0 +1,242 @@
+extends SceneTree
+# Actual canonical game actions + actual Godot Control input at three sizes.
+# QA-only clock/readiness/work/plan fixtures; no invented production schedule.
+const Team=preload("res://scripts/team_arena.gd")
+const Guild=preload("res://scripts/guilds.gd")
+const Party=preload("res://scripts/parties.gd")
+const Scheduler=preload("res://scripts/activity_scheduler.gd")
+const Worker=preload("res://scripts/activity_combat_worker.gd")
+const Bracket=preload("res://scripts/season_tournament.gd")
+const T=preload("res://scripts/season_tournament_adapter.gd")
+var game:Node
+var ui
+var checks:=0
+var failures:=0
+var clicks:=0
+var capture_dir:String=""
+func _initialize()->void:_run.call_deferred()
+func check(ok:bool,msg:String,detail:Variant="")->bool:
+	checks+=1
+	if not ok:failures+=1;push_error("FAIL "+msg+" | "+str(detail))
+	return ok
+func frames(n:int=3)->void:
+	for i in n:await process_frame
+func step(at:int)->bool:
+	var r:Dictionary=game.activity_process_due_until(at)
+	return check(r.get("ok",false),"actual canonical event "+str(at),r.get("error",""))
+func action(r:Dictionary,label:String)->bool:
+	if not check(r.get("ok",false) and r.has("job_id"),label+" canonical pending",r):return false
+	var j:=Scheduler.job(game,str(r["job_id"]))
+	return check(j.get("status")=="timed",label+" canonical duration") and step(int(j["end_ms"]))
+func fixture(a:Dictionary)->void:
+	a["online"]=true;a["break_until"]=0.0;a["energy"]=100.0;a["energy_time"]=game.time_min;a["session_end"]=game.time_min+1000
+	a["schedule"]={"windows":[{"start":1320.0,"duration":240.0}],"week_mask":127,"week_version":2,"active_days":7}
+	game.activity_data["physiology"].erase(a["id"])
+	Scheduler.transition_presence(game,str(a["id"]),true)
+func digest()->String:
+	return Worker.digest([game.player,game.npcs,game.team_arena_data,game.guilds,game.parties,game.activity_data,game.season_tournaments,game.time_min,game.rng.state])
+func rows(kind:String)->Array:
+	return game.weekly_planner()["rows"].filter(func(r):return r["kind"]==kind)
+func row_by_id(id:String)->Dictionary:
+	for r in game.weekly_planner()["rows"]:
+		if r["id"]==id:return r
+	return {}
+func find_meta(node:Node,key:String,value:Variant)->Button:
+	if node is Button and node.is_visible_in_tree() and node.has_meta(key) and node.get_meta(key)==value:return node
+	for child in node.get_children():
+		var found:=find_meta(child,key,value)
+		if found!=null:return found
+	return null
+func find_action(node:Node,method:String)->Button:
+	if node is Button and node.is_visible_in_tree() and node.has_meta("weekly_action") and node.get_meta("weekly_action").get("method")==method:return node
+	for child in node.get_children():
+		var found:=find_action(child,method)
+		if found!=null:return found
+	return null
+func text_of(node:Node)->String:
+	var s:String=str(node.get("text"))+"\n" if node is Label or node is Button else ""
+	for c in node.get_children():s+=text_of(c)
+	return s
+func click(b:Button,label:String)->bool:
+	if not check(is_instance_valid(b) and b.is_visible_in_tree() and not b.disabled,"actual enabled control "+label):return false
+	ui.center_scroll.ensure_control_visible(b);await frames(2)
+	var rect:Rect2=b.get_global_rect()
+	if not check(ui.center_scroll.get_global_rect().encloses(rect),"control visible inside viewport "+label,rect):return false
+	var count:=[0]
+	b.pressed.connect(func():count[0]+=1,CONNECT_ONE_SHOT)
+	var at:Vector2=rect.get_center()
+	var movement:=InputEventMouseMotion.new();movement.position=at;movement.global_position=at
+	root.push_input(movement,true)
+	for down in [true,false]:
+		var ev:=InputEventMouseButton.new()
+		ev.button_index=MOUSE_BUTTON_LEFT;ev.pressed=down;ev.position=at;ev.global_position=at
+		root.push_input(ev,true);await process_frame
+	await frames(2)
+	if count[0]==1:clicks+=1
+	return check(count[0]==1,"one actual GUI pointer input "+label,count[0])
+func capture(name:String)->void:
+	if capture_dir.is_empty() or DisplayServer.get_name()=="headless":return
+	await RenderingServer.frame_post_draw
+	var img:=root.get_texture().get_image()
+	check(img!=null and not img.is_empty() and img.save_png(capture_dir.path_join(name+".png"))==OK,"actual native screenshot "+name)
+func _run()->void:
+	Engine.max_fps=120
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--capture-dir="):capture_dir=arg.trim_prefix("--capture-dir=")
+	game=root.get_node("Game");game.set_process(false);game.save_enabled=false;game.activity_worker_count=1
+	game.save_path="user://weekly_planner_qa_%d.save"%OS.get_process_id()
+	if not check(game.create_character("Недельный план QA",0,"warrior","QA","f2p",549813).get("ok",false),"fresh real 1000 NPC world"):quit(1);return
+	game.set_speed(0);fixture(game.player)
+	for i in 12:fixture(game.npcs[i])
+	check(not game.weekly_planner()["work_known"] and rows("work").is_empty(),"unknown player work does not generate shifts")
+	if not action(game.team_arena_create(5,"QA Команда"),"actual team creation"):quit(1);return
+	for i in 4:
+		if not action(game.team_arena_recruit(5,str(game.npcs[i]["id"])),"actual team recruit"):quit(1);return
+	var team_id:String=game.team_arena_data["membership"]["5"]["player"]
+	var team:Dictionary=game.team_arena_data["teams"]["5"][team_id]
+	check(team["members"].size()==5,"actual full team roster")
+	if not action(game.team_arena_schedule(5,22,2),"captain proposes overnight window"):quit(1);return
+	check(not team["schedule"]["approved"] and rows("team_arena_5v5").is_empty(),"partial approval never appears in weekly planner")
+	for id in team["members"]:
+		if id!="player" and not action(Team.schedule(game,game.get_actor(id),5,22,2),"independent actual NPC agreement"):quit(1);return
+	check(team["schedule"]["approved"] and team["schedule"]["approved_by"].size()==5,"actual full independent approval")
+	var snapshot:=digest()
+	var all:Dictionary=game.weekly_planner()
+	check(digest()==snapshot and all["days"].size()==7,"read-only seven calendar days exact Game state")
+	var recurring:Array=rows("team_arena_5v5")
+	check(recurring.size()>=6,"actual seven-day recurring spans")
+	var key_by_span:Dictionary={}
+	for r in Team.attendance_windows(game,"player",1440.0):
+		key_by_span["%d:%d"%[int(r["start_slot"]),int(r["end_slot"])]]=r["window_key"]
+	var first:Dictionary={};var future:=0;var crossing:=0
+	for r in recurring:
+		var token:String="%d:%d"%[roundi(float(r["start"])/30.0),roundi(float(r["end"])/30.0)]
+		if float(r["start"])<=float(all["now"])+1440.0:
+			check(key_by_span.get(token,"")==r["action"].get("args",[""])[0],"exact concrete 24h action key from real TeamArena API")
+			if first.is_empty():first=r
+		else:
+			future+=1;check(r["action"].is_empty() and r["state"]=="recurring","future recurring span strictly no action")
+		if floori(float(r["start"])/1440.0)!=floori(float(r["end"]-1)/1440.0):crossing+=1
+	check(future>=5 and crossing>=5 and not first.is_empty(),"overnight continuity, future read-only")
+	if first.is_empty():quit(1);return
+	# Explicit test-only stored work schedule; legacy inferred profile is not factual.
+	var profile:Dictionary={"version":1,"free_time":0.5,"flexibility":0.5,"work_kind":"night","work_start_min":1380,"work_duration_min":120,"work_week_mask":127,"sleep_minutes":420}
+	game.player["time_profile"]=profile.duplicate();game.player["time_profile"]["legacy_schedule"]=true
+	check(not game.weekly_planner()["work_known"] and rows("work").is_empty(),"legacy inferred profile cannot manufacture work")
+	game.player["time_profile"]=profile.duplicate()
+	check(game.weekly_planner()["work_known"] and not rows("work").is_empty(),"actual stored work projected")
+	check(row_by_id(first["id"])["conflicts"].has("Пересечение с сохранённой рабочей сменой."),"actual stored work overlap across midnight")
+	# Fixture makes an actual guild roster and a real existing plan row; no
+	# automatic event or result generated by reading planner.
+	var g:Dictionary=game.guilds[0]
+	g["open"]=true;g["recruit_target"]=5
+	if not action(game.guild_apply(str(g["id"])),"actual player joins guild"):quit(1);return
+	var chief:Dictionary=game.get_actor(str(g["leader_id"]));fixture(chief)
+	for a in game.npcs:
+		if g["members"].size()>=5:break
+		if str(a.get("guild_id","")).is_empty():fixture(a);Guild._join(game,a,g)
+	for a in Guild.members(game,str(g["id"])):a["level"]=2;fixture(a)
+	var npcs:Array=Guild.members(game,str(g["id"])).filter(func(a):return a["id"]!="player")
+	var plan:Dictionary=Guild._plan_row(game,g,chief,"raid",float(game.time_min)+45.0,npcs,3,5,2,20,0)
+	g["activity_plan"]=plan
+	var gr:=row_by_id(str(plan["id"]))
+	check(gr.get("state")=="guild_plan" and gr["action"].get("args",[])[0]==plan["id"] and is_equal_approx(float(gr["end"]),float(game.clock_origin_min)+float(plan["expires"])),"real stored guild raid window exact time and legal RSVP")
+	if not action(Guild.set_rank(game,chief,"player","officer"),"actual officer assignment"):quit(1);return
+	if not action(game.party_create("QA Группа",true,3),"actual party created"):quit(1);return
+	var party:Dictionary=Party.party_of(game,game.player)
+	check(not game.weekly_planner()["party"].is_empty() and not game.weekly_planner()["party"]["scheduled"],"party actual goal, no promised trip time")
+	# Actual GUI navigation & measured physical root at 1280/1920/2560.
+	ui=load("res://scenes/main.tscn").instantiate();root.add_child(ui);await frames()
+	ui._go("calendar");await frames()
+	snapshot=digest()
+	for size in [Vector2i(1280,720),Vector2i(1920,1080),Vector2i(2560,1440)]:
+		root.size=size;await frames(4)
+		check(root.size==size,"actual physical window resolution",root.size)
+		if not await click(find_meta(ui.center,"calendar_period",10080),"7-day calendar "+str(size)):quit(1);return
+		var prev:=Rect2()
+		for i in 7:
+			var b:=find_meta(ui.center,"weekly_day",i)
+			if not check(is_instance_valid(b),"actual weekday selector "+str(i)):continue
+			var rect:Rect2=b.get_global_rect()
+			check(ui.center_scroll.get_global_rect().encloses(rect),"weekday inside actual viewport",rect)
+			check(prev.size==Vector2.ZERO or rect.position.x>=prev.end.x-0.1,"weekday controls do not overlap")
+			prev=rect
+		if not await click(find_meta(ui.center,"weekly_day",6),"future day "+str(size)):quit(1);return
+		check(find_action(ui.center,"team_arena_set_attendance")==null,"future day no concrete RSVP button")
+		if not await click(find_meta(ui.center,"weekly_day",0),"today "+str(size)):quit(1);return
+		check(find_action(ui.center,"team_arena_set_attendance")!=null,"today actual exact RSVP control")
+		check(digest()==snapshot,"navigation and read model never change actual Game state")
+		print("WEEKLY_GEOMETRY window=",root.size," logical=",ui.size," clip=",ui.center_scroll.get_global_rect())
+		await capture("weekly-"+str(size.x))
+	# UI exact action with intentionally failed durable reservation.
+	game.save_enabled=true;var good_path:String=game.save_path
+	game.save_path="user://missing_weekly_%d/fail.save"%OS.get_process_id()
+	snapshot=digest()
+	if not await click(find_action(ui.center,"team_arena_set_attendance"),"fault RSVP"):quit(1);return
+	check(digest()==snapshot and not row_by_id(first["id"])["reserved"],"actual durable failure no optimistic booking")
+	game.save_path=good_path
+	if not await click(find_action(ui.center,"team_arena_set_attendance"),"accept exact arena window"):quit(1);return
+	var active:Dictionary=game.activity_status("player")["active"]
+	check(active.get("kind")=="team_attendance" and not row_by_id(first["id"])["reserved"],"accepted request not yet committed")
+	if active.is_empty() or not step(int(active["due_ms"])):quit(1);return
+	ui._render_center(true);await frames()
+	check(row_by_id(first["id"])["reserved"] and team["rsvp"].get("player",{}).get("window_key")==key_by_span["%d:%d"%[roundi(float(first["start"])/30.0),roundi(float(first["end"])/30.0)]],"canonical actual RSVP after due")
+	if not await click(find_action(ui.center,"team_arena_set_attendance"),"withdraw exact arena window"):quit(1);return
+	active=game.activity_status("player")["active"]
+	check(row_by_id(first["id"])["reserved"],"withdrawal also pending until real second")
+	if active.is_empty() or not step(int(active["due_ms"])):quit(1);return
+	ui._render_center(true);await frames()
+	check(not row_by_id(first["id"])["reserved"],"actual attendance withdrawal completed")
+	if not await click(find_action(ui.center,"guild_set_attendance"),"actual guild window RSVP"):quit(1);return
+	active=game.activity_status("player")["active"]
+	check(active.get("kind")=="guild_attendance" and not row_by_id(plan["id"])["reserved"],"guild RSVP pending not committed")
+	if active.is_empty() or not step(int(active["due_ms"])):quit(1);return
+	check(row_by_id(plan["id"])["reserved"],"guild existing RSVP after canonical due")
+	# Real pending sleep only, work shift already stored. Planner must not
+	# reserve another action or create future sleep pattern.
+	var sleep:Dictionary=game.sleep_player(360,false)
+	if not check(sleep.get("ok",false),"actual sleep reserved"):quit(1);return
+	var job:=Scheduler.job(game,str(sleep["job_id"]))
+	var sleep_row:=row_by_id(str(sleep["job_id"]))
+	check(sleep_row.get("blocks_active",false) and is_equal_approx(float(sleep_row["end"]),float(game.clock_origin_min)+float(job["end_ms"])/60000.0),"actual sleep end, no guessed time")
+	check(not game.weekly_planner()["action_available"] and row_by_id(first["id"])["action"].is_empty(),"sleeping player cannot reserve from plan")
+	check(row_by_id(first["id"])["conflicts"].any(func(x):return str(x).contains("фактически начатым")),"actual sleep conflict on existing window")
+	if not step(int(job["end_ms"])):quit(1);return
+	check(rows("sleep").is_empty(),"completed sleep not projected as recurring habit")
+	# Real raid pending, compute boundary and actual due (not forecast).
+	game.save_enabled=false
+	for a in Guild.members(game,str(g["id"])):fixture(a);a["level"]=2
+	var participants:Array=["player",str(npcs[0]["id"]),str(npcs[1]["id"])]
+	var raid:Dictionary=game.guild_raid(0,participants,false)
+	if check(raid.get("ok",false),"actual RAID reservation"):
+		var rid:String=raid["job_id"]
+		check(game.weekly_planner()["unscheduled"].any(func(r):return r["id"]==rid and r["state"]=="calculating" and float(r["end"])<0.0),"pending raid calculation no fake end")
+		if step(Scheduler.now_ms(game)):
+			var raid_job:=Scheduler.job(game,rid)
+			check(row_by_id(rid).get("state")=="active" and is_equal_approx(float(row_by_id(rid)["end"]),float(game.clock_origin_min)+float(raid_job["end_ms"])/60000.0),"actual raid due only after canonical compute")
+			step(int(raid_job["end_ms"]))
+		check(row_by_id(rid).is_empty(),"completed raid no false future appointment")
+	# A real 5x5 bracket, no auto booking from weekly view.
+	for a in Guild.members(game,str(g["id"])):fixture(a)
+	check(game.tournament_register("guild_war").get("ok",false),"actual tournament manager registration")
+	var rival:Dictionary={}
+	for q in game.guilds:
+		if q["id"]!=g["id"]:rival=q;break
+	rival["recruit_target"]=5
+	for a in game.npcs:
+		if rival["members"].size()>=5:break
+		if str(a.get("guild_id","")).is_empty():fixture(a);Guild._join(game,a,rival)
+	for a in Guild.members(game,str(rival["id"])):fixture(a)
+	var cycle:=T._cycle(game)
+	check(T._register(game,cycle,game.get_actor(str(rival["leader_id"])),"guild_war"),"actual rival tournament registration")
+	if step(B.registration_end(cycle)):
+		B.advance(cycle,Scheduler.now_ms(game))
+		var brd:Dictionary=cycle["modes"]["guild_war"]
+		check(not brd["rounds"].is_empty(),"actual bracket after registration close")
+		if not brd["rounds"].is_empty():
+			var match_row:Dictionary=brd["rounds"][0][0]
+			var projected:=row_by_id(match_row["id"])
+			check(projected.get("state")=="tournament_window" and is_equal_approx(float(projected["start"]),float(game.clock_origin_min)+float(match_row["open_ms"])/60000.0) and not projected["reserved"] and projected["action"].get("method")=="tournament_rsvp","actual existing tournament fixture within next24h, not guaranteed match")
+			snapshot=digest();game.weekly_planner();check(digest()==snapshot and match_row["winner"]=="","planner does not invent winner or reserve fixture")
+	print("WEEKLY PLANNER QA checks=",checks," failures=",failures," pointer_clicks=",clicks)
+	quit(failures)

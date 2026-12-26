@@ -35,6 +35,8 @@ func _run()->void:
 	var gids:Array=[str(game.guilds[0]["id"]),str(game.guilds[1]["id"])]
 	for gid in gids:
 		var g:Dictionary=Guild.get_guild(game,gid)
+		# Fixture permits five members (some generated guilds start with cap 3).
+		g["recruit_target"]=5
 		for a in game.npcs:
 			if g["members"].size()>=5:break
 			if str(a.get("guild_id","")).is_empty():Guild._join(game,a,g)
@@ -49,6 +51,7 @@ func _run()->void:
 	if not step(B.registration_end(c)):quit(1);return
 	B.advance(c,Scheduler.now_ms(game))
 	check(board["closed"] and board["seeded"].size()==2 and board["rounds"].size()==1,"deterministic actual-guild final")
+	if board["rounds"].is_empty():quit(1);return
 	var row:Dictionary=board["rounds"][0][0]
 	if not step(int(row["open_ms"])):quit(1);return
 	for gid in gids:

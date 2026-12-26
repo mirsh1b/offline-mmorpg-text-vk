@@ -82,6 +82,7 @@ CANONICAL_TESTS = [
     "tests/ui_battle_meter_qa.gd",
     "tests/game_battle_report_integration_qa.gd",
     "tests/ui_live_meter_integration_qa.gd",
+    "tests/ability_fx_integration_qa.gd",
     "tests/replay_speed_qa.gd",
 ]
 # Updater and UI owners provide these independent, non-network regression

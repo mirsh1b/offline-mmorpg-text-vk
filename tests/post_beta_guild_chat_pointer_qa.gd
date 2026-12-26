@@ -143,9 +143,26 @@ func _run()->void:
 	check(ui.chat_ui.selected_context==source and contains_text(ui.center,source["text"]),"exact current selected private source displayed")
 	var before_gold:int=game.player["gold"];var before_xp:int=game.player["xp"];var prior_chat:int=game.chat.size();var preview:Dictionary=game.contextual_dialogue_preview(speaker_id,"ask_guild_plan",plan["id"],"guild")
 	if not check(preview.get("ok",false),"actual typed guild plan source and current audience"):quit(1);return
+	# QA-only controlled canonical clock error, not an actual user/world fault.
+	# A blocked NEW typed action cannot reserve, pay, consume RNG or publish.
+	var old_error:String=game._activity_clock_error;game._activity_clock_error="QA: stopped canonical clock"
+	var stopped_hash:String=W.digest([game.player,game.guilds,game.activity_data,game.rng.state,game.time_min,game.chat,game._provenance.archive_for_save()])
+	var blocked_preview:Dictionary=game.contextual_dialogue_preview(speaker_id,"ask_guild_plan",plan["id"],"guild")
+	var blocked_option:bool=false;var generic_raid:bool=false
+	for option in game.chat_replies("Гильдия",speaker_id,source):
+		if option["id"]=="typed:ask_guild_plan" and not option["enabled"] and str(option.get("error","")).contains("Игровые часы остановлены"):blocked_option=true
+		if option["id"]=="raid":generic_raid=true
+	check(not blocked_preview.get("ok",false) and str(blocked_preview.get("error","")).contains("Игровые часы остановлены") and blocked_option and not generic_raid,"actual stopped clock disables exact typed preview/option and suppresses generic fallback")
+	check(not game.contextual_dialogue(speaker_id,"ask_guild_plan",plan["id"],"guild",preview["context"]).get("ok",false) and not game.chat_reply("typed:ask_guild_plan",speaker_id,"Гильдия",preview["context"]).get("ok",false) and not game.activity_start_simple(game.player,"chat_reply",preview["context"]).get("ok",false),"all typed entry points reject stopped-clock new reservation")
+	check(W.digest([game.player,game.guilds,game.activity_data,game.rng.state,game.time_min,game.chat,game._provenance.archive_for_save()])==stopped_hash,"actual blocked typed attempts leave canonical state/clock/receipt exact")
+	game._activity_clock_error=old_error;ui._refresh_live();await frames(3)
 	if not await press(find_button(ui.center,"Есть ли уже окно гильдии?"),"typed actual guild reply"):quit(1);return
 	var job_id:String=game.activity_data["busy"].get("player","");var job:Dictionary=S.job(game,job_id)
 	if not check(job.get("kind")=="chat_reply" and job.get("context")==preview["context"] and int(job["end_ms"])-int(job["start_ms"])==1000 and game.dialogue_messages().is_empty(),"one exact real typed guild reservation, no premature messages"):quit(1);return
+	game._activity_clock_error="QA: stopped with frozen booking"
+	var booked_hash:String=W.digest([game.activity_data,game.player,game.rng.state,game.time_min,game._provenance.archive_for_save()])
+	check(not game.contextual_dialogue(speaker_id,"ask_guild_plan",plan["id"],"guild",preview["context"]).get("ok",false) and S.job(game,job_id)==job and W.digest([game.activity_data,game.player,game.rng.state,game.time_min,game._provenance.archive_for_save()])==booked_hash,"stopped-clock new attempt cannot disturb already booked exact typed action")
+	game._activity_clock_error=old_error
 	if not check(game.load_game(false) and S.job(game,job_id).get("context")==preview["context"],"pending actual typed guild action reloads exact context"):quit(1);return
 	if not _advance(job["end_ms"]):quit(1);return
 	var messages:Array=game.dialogue_messages()

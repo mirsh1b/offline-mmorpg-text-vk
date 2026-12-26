@@ -461,11 +461,13 @@ func chat_replies(channel: String = "Мир", target_id: String = "", context: D
 func contextual_dialogue_preview(target_id: String, intent_id: String, source_id: String, scope: String = "direct") -> Dictionary:
 	# Exact read-only current legal option. This is not a reservation or
 	# automatic consent; UI can show cooldown/stale source honestly.
+	if not _activity_clock_error.is_empty():return {"ok":false,"error":"Игровые часы остановлены из-за ошибки."}
 	if not activity_scheduler_enabled() or player.is_empty() or offline_catchup_active or not _activity_unsaved.is_empty() or activity_busy("player"):
 		return {"ok":false,"error":"Реплика пока недоступна."}
 	return _provenance.prepare_dialogue(self,target_id,intent_id,source_id,scope)
 
 func contextual_dialogue(target_id: String, intent_id: String, source_id: String, scope: String = "direct", expected: Dictionary = {}) -> Dictionary:
+	if not _activity_clock_error.is_empty():return _reject("Игровые часы остановлены из-за ошибки.")
 	if not activity_scheduler_enabled() or player.is_empty() or offline_catchup_active or not _activity_unsaved.is_empty():return _reject("Реплика пока недоступна.")
 	var prepared: Dictionary = _provenance.prepare_dialogue(self,target_id,intent_id,source_id,scope)
 	if not prepared.get("ok",false):return _reject(str(prepared.get("error","Реплика недоступна.")))
@@ -1697,6 +1699,7 @@ func group_start_scheduled(actor: Dictionary,kind: String,args: Dictionary) -> D
 
 func activity_start_simple(actor: Dictionary,kind: String,ctx: Dictionary) -> Dictionary:
 	if not activity_scheduler_enabled() or actor.is_empty() or not kind in ["formation","chat_reply"]: return _actor_error(actor,"Действие недоступно.")
+	if ctx.get("adapter")=="world_dialogue_v1" and not _activity_clock_error.is_empty():return _actor_error(actor,"Игровые часы остановлены из-за ошибки.")
 	var id := str(actor.get("id",""))
 	if id == "player" and (offline_catchup_active or not _activity_unsaved.is_empty()): return _reject("Сначала завершите сохранение или загрузку.")
 	if activity_busy(id) or not is_same(actor,get_actor(id)): return _actor_error(actor,"Герой уже занят другим действием.")

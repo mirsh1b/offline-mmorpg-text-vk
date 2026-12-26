@@ -194,7 +194,10 @@ func dialogue_options(game,channel:String,target:String,entry:Dictionary)->Array
 				if _text(plan.get("id")):intents.append(["ask_guild_plan",plan["id"],"guild"])
 				break
 	for spec in intents:
-		var prepared:Dictionary=prepare_dialogue(game,target,spec[0],spec[1],spec[2])
+		# Keep the disabled exact typed option (and therefore suppress its old
+		# generic equivalent), rather than bypassing a stopped canonical clock.
+		var clock_error:Variant=game.get("_activity_clock_error")
+		var prepared:Dictionary=_bad("Игровые часы остановлены из-за ошибки.") if clock_error is String and not clock_error.is_empty() else prepare_dialogue(game,target,spec[0],spec[1],spec[2])
 		var typed_id:String="typed:"+str(spec[0])
 		if prepared.get("ok",false):
 			out.append({"id":typed_id,"label":prepared["label"],"target_id":target,"channel":channel,"context":prepared["context"],"enabled":true,"cooldown_remaining":0.0})

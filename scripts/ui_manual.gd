@@ -238,9 +238,13 @@ func render(owner,snapshot:Dictionary)->void:
 		ui._text(v,str(skill.get("description","")),14,MUTED,true)
 	var commands=ui._h(body,6)
 	if timed:
-		speed_control=ui._button(commands,"",func():ui._action("set_speed",[1 if int(ui.game.time_scale)==0 else 0],false);refresh_timing(),145,39,TEAL)
-		speed_control.set_meta("manual_world_speed",true)
-		speed_control.tooltip_text="Весь мир замедлен до ×1 на время ручного боя; после него прежний темп восстановится. Пауза останавливает все часы."
+		if ui.has_method("_coop_host_v2") and ui._coop_host_v2():
+			speed_control=null
+			ui._text(commands,"Общие часы — в верхней панели",15,TEAL,true)
+		else:
+			speed_control=ui._button(commands,"",func():ui._action("set_speed",[1 if int(ui.game.time_scale)==0 else 0],false);refresh_timing(),145,39,TEAL)
+			speed_control.set_meta("manual_world_speed",true)
+			speed_control.tooltip_text="Весь мир замедлен до ×1 на время ручного боя; после него прежний темп восстановится. Пауза останавливает все часы."
 	else:
 		var toggle=CheckButton.new();toggle.text="Авто по ходам";toggle.button_pressed=ui.manual_auto_play;toggle.disabled=ui._catching_up();toggle.toggled.connect(ui._set_manual_auto);commands.add_child(toggle)
 		for speed in [1,2,4]:
@@ -274,6 +278,7 @@ func refresh_timing()->void:
 			"timed":timer_label.text="Итог через "+remaining
 			_:timer_label.text="Бой рассчитывается"
 		if paused:timer_label.text+=" · пауза"
+		elif ui.has_method("_coop_host_v2") and ui._coop_host_v2():timer_label.text+=" · ×%d"%int(ui.game.time_scale)
 	timer_label.tooltip_text=timer_label.text+" · только каноническое время."
 	timer_bar.visible=waiting
 	if waiting:timer_bar.value=float(job.get("remaining_ms",0))/1000.0

@@ -167,6 +167,9 @@ func _run()->void:
 	check(not trade.open_offer(A_ID,NPC_ID).get("ok",false),"NPC is not registered human")
 	check(not trade.open_offer(A_ID,A_ID).get("ok",false),"self trade rejected")
 	check(not trade.open_offer(A_ID,{"id":B_ID}).get("ok",false),"client actor object payload rejected")
+	var b_gear:Dictionary=b.equipment;b["equipment"]=a.equipment
+	check(not trade.open_offer(A_ID,B_ID).get("ok",false),"shared physical equipment dictionary alias rejected")
+	b["equipment"]=b_gear
 	check(state_hash()==initial and attempts==0,"invalid open no canonical mutation/write")
 	var offer:Dictionary=open_pair()
 	if offer.is_empty():quit(2);return

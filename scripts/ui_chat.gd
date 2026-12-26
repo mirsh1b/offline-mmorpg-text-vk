@@ -6,7 +6,7 @@ const MUTED=Color("adb8bd")
 const TEAL=Color("7dc5c8")
 const GREEN=Color("9cd09b")
 const RED=Color("ea9b8a")
-const CHANNELS=["Мир","Торговля","Гильдия","Система"]
+const CHANNELS=["Мир","Торговля","Гильдия","Личное","Система"]
 var ui
 var channel="Мир"
 var selected_context:Dictionary={}
@@ -17,17 +17,28 @@ var rich:RichTextLabel
 var quick:HBoxContainer
 var compact_context:Label
 var compact_tabs:Dictionary={}
+var full_tabs:Dictionary={}
 var context_refs:Dictionary={}
 var last_history_key=""
 var last_reply_key=""
+var last_private_entries:Array=[]
+var last_private_channel:String=""
+# Full history may render independently of compact refresh, including on an
+# older page. Track only actual mounted private raw rows, not display text.
+var last_full_private_entries:Array=[]
+var last_full_private_channel:String=""
 
 func build_compact(owner,parent:Control)->void:
 	ui=owner
 	var bar=ui._h(parent,4)
 	compact_tabs.clear()
+	full_tabs.clear()
+	last_private_entries.clear();last_private_channel=""
+	last_full_private_entries.clear();last_full_private_channel=""
+	context_refs.clear()
 	for key in CHANNELS:
 		var button=ui._button(bar,key,func():_switch(key),0,29,TEAL)
-		button.custom_minimum_size.x=85
+		button.custom_minimum_size.x=76
 		button.add_theme_font_size_override("font_size",14)
 		button.toggle_mode=true
 		button.set_pressed_no_signal(key==channel)
@@ -46,39 +57,86 @@ func build_compact(owner,parent:Control)->void:
 	last_reply_key=""
 	refresh(true)
 
+func _restore_channel_tabs()->void:
+	for tabs in [compact_tabs,full_tabs]:
+		for k in tabs:
+			if is_instance_valid(tabs[k]) and tabs[k].is_inside_tree():tabs[k].set_pressed_no_signal(k==channel)
+
+func _pending_freeze()->bool:
+	if not bool(ui._timing_status().get("pending_save",false)):return false
+	# Must redact while the ORIGINAL channel and rendered row caches still
+	# describe the mounted private body. Never retarget during a failed write.
+	redact_private_pending()
+	_restore_channel_tabs()
+	return true
+
 func _switch(key:String)->void:
+	if _pending_freeze():return
 	channel=key
 	history_page=0
 	selected_context.clear()
 	selected_target=""
-	for k in compact_tabs:
-		if is_instance_valid(compact_tabs[k]):compact_tabs[k].set_pressed_no_signal(k==channel)
+	_restore_channel_tabs()
 	refresh(true)
 	if ui.current_tab=="chat":ui._render_center()
 
 func select_context(entry:Dictionary)->void:
+	if _pending_freeze():return
 	selected_context=entry.duplicate(true)
 	selected_target=str(entry.get("actor_id",entry.get("target_id","")))
 	if selected_target==str(ui._actor().get("id","")):selected_target=""
 	var ch=str(entry.get("channel","Мир"))
 	if ch in CHANNELS:channel=ch
 	else:channel="Мир"
-	for k in compact_tabs:
-		if is_instance_valid(compact_tabs[k]):compact_tabs[k].set_pressed_no_signal(k==channel)
+	_revalidate_selection(_entries())
+	_restore_channel_tabs()
 	refresh(true)
 
-func _entries()->Array:
+func _private_channel(value:String)->bool:
+	return value in ["Гильдия","Личное"]
+
+func _revalidate_selection(entries:Array)->bool:
+	# A private selected row is a cached display value, not authority. Match
+	# the exact currently visible source (including a receipt-confirmed row),
+	# never just its time, actor, guild string or stable-looking text.
+	if selected_context.is_empty() or not (_private_channel(channel) or _private_channel(str(selected_context.get("channel","")))):return false
+	for row in entries:
+		if row==selected_context:return false
+	selected_context.clear();selected_target=""
+	return true
+
+func _entries()->Array:return _entries_for(channel)
+
+func _entries_for(requested_channel:String)->Array:
 	var entries:Array=[]
 	for msg in ui.game.chat:
 		var ch=str(msg.get("channel","Мир"))
-		if channel=="Система" and ch in ["Системные","Системный"]:ch="Система"
-		if ch==channel:
-			if channel=="Гильдия" and (str(ui._actor().get("guild_id","")).is_empty() or str(msg.get("guild_id",""))!=str(ui._actor().get("guild_id",""))):continue
+		if requested_channel=="Система" and ch in ["Системные","Системный"]:ch="Система"
+		if ch==requested_channel:
+			if ui.game.has_method("chat_entry_visible"):
+				if not ui.game.chat_entry_visible(msg,requested_channel):continue
+			elif requested_channel=="Гильдия" and (str(ui._actor().get("guild_id","")).is_empty() or str(msg.get("guild_id",""))!=str(ui._actor().get("guild_id",""))):continue
 			entries.append(msg)
-	return entries
+	# Receipt-confirmed typed messages are not copied into the global chat.
+	# The Game view already enforces both source and current private audience.
+	var appended:bool=false
+	if ui.game.has_method("dialogue_messages"):
+		for msg in ui.game.dialogue_messages():
+			if msg.get("channel")==requested_channel:entries.append(msg);appended=true
+	if not appended:return entries
+	# Stable chronology, preserving source row order for equal timestamps.
+	var ordered:Array=[]
+	for i in entries.size():ordered.append({"index":i,"entry":entries[i]})
+	ordered.sort_custom(func(a,b):
+		var x:float=float(a["entry"].get("time",0));var y:float=float(b["entry"].get("time",0))
+		return x<y if x!=y else int(a["index"])<int(b["index"]))
+	return ordered.map(func(row):return row["entry"])
 
-func _options()->Array:
+func _options(entries:Variant=null)->Array:
 	if not ui.game.has_method("chat_replies") or channel=="Система":return []
+	if _private_channel(channel):
+		_revalidate_selection(_entries() if entries==null else entries)
+		if selected_context.is_empty():return []
 	return ui.game.chat_replies(channel,selected_target,selected_context)
 
 func _context_label()->String:
@@ -87,9 +145,21 @@ func _context_label()->String:
 
 func refresh(force:bool=false)->void:
 	if not is_instance_valid(rich) or not is_instance_valid(quick):return
+	if bool(ui._timing_status().get("pending_save",false)):
+		redact_private_pending();return
 	var entries=_entries()
+	var invalidated:bool=_revalidate_selection(entries)
+	# Full comparison protects older pages too; same count/newest row does
+	# not establish that an earlier private row is still authorized.
+	var private_changed:bool=_private_channel(channel) and last_private_entries!=entries
+	if _private_channel(channel):
+		last_private_channel=channel
+		if private_changed:last_private_entries=entries.duplicate(true)
+	else:
+		last_private_entries.clear();last_private_channel=""
 	var key=str([channel,entries.size(),entries.back() if not entries.is_empty() else {},selected_target,selected_context.get("time",-1)])
-	var changed=key!=last_history_key
+	var changed:bool=key!=last_history_key or private_changed or invalidated
+	var refresh_center:bool=ui.current_tab=="chat" and not force and (invalidated or private_changed or (changed and history_page==0))
 	if changed or force:
 		last_history_key=key
 		context_refs.clear()
@@ -108,10 +178,10 @@ func refresh(force:bool=false)->void:
 		rich.text="\n".join(lines) if not lines.is_empty() else "[color=#a0b7c4]В этом канале пока тихо.[/color]"
 		rich.scroll_to_line(maxi(0,rich.get_line_count()-1))
 	if is_instance_valid(compact_context):compact_context.text=_context_label()
-	var options=_options()
+	var options=_options(entries)
 	var reply_key=str([channel,selected_target,selected_context,options])
 	if reply_key==last_reply_key and not force:
-		if changed and history_page==0 and ui.current_tab=="chat":ui._render_center(true)
+		if refresh_center:_refresh_center_private(invalidated or private_changed)
 		return
 	last_reply_key=reply_key
 	ui._clear(quick)
@@ -119,9 +189,56 @@ func refresh(force:bool=false)->void:
 		ui._button(quick,"Профиль",func():ui._profile(selected_target),86,34)
 	if options.is_empty():
 		ui._text(quick,"Выберите реплику" if channel!="Система" else "Системный канал · только сообщения мира",15,MUTED,true)
+	else:
+		for option in options.slice(0,4):_reply_button(quick,option,14)
+	if refresh_center:_refresh_center_private(invalidated or private_changed)
+
+func _refresh_center_private(privacy_changed:bool)->void:
+	# A failed save may freeze normal navigation. Removing stale private
+	# controls must not be blocked by that freeze, regardless of history page.
+	if bool(ui._timing_status().get("pending_save",false)):
+		if privacy_changed:redact_private_pending()
 		return
-	for option in options.slice(0,4):_reply_button(quick,option,14)
-	if changed and history_page==0 and ui.current_tab=="chat" and not force:ui._render_center(true)
+	ui._render_center(true)
+
+func redact_private_pending()->void:
+	# Persistence failure normally freezes presentation. Redact revoked
+	# private rows even then; do NOT render new, possibly unconfirmed chat.
+	var full_mounted:bool=ui.current_tab=="chat" and is_instance_valid(ui.center) and ui.center.get_child_count()>0
+	if not (_private_channel(channel) or _private_channel(last_private_channel) or (full_mounted and _private_channel(last_full_private_channel)) or _private_channel(str(selected_context.get("channel","")))):return
+	var entries:=_entries()
+	var revoke:bool=_revalidate_selection(entries)
+	if _private_channel(last_private_channel):
+		if last_private_channel!=channel:revoke=true
+		var compact_visible:Array=entries if last_private_channel==channel else _entries_for(last_private_channel)
+		for prior in last_private_entries:
+			if not prior in compact_visible:revoke=true;break
+	if full_mounted and _private_channel(last_full_private_channel):
+		if last_full_private_channel!=channel:revoke=true
+		var full_visible:Array=entries if last_full_private_channel==channel else _entries_for(last_full_private_channel)
+		for prior in last_full_private_entries:
+			if not prior in full_visible:revoke=true;break
+	if not revoke:return
+	history_page=0 # Invalidated older page must not keep the pending placeholder after a durable retry.
+	selected_context.clear();selected_target=""
+	last_private_entries.clear();last_private_channel=""
+	last_full_private_entries.clear();last_full_private_channel="";full_tabs.clear()
+	context_refs.clear();last_history_key="";last_reply_key=""
+	if is_instance_valid(rich):rich.text=""
+	if is_instance_valid(compact_context):compact_context.text="Личные сообщения обновятся после сохранения."
+	if is_instance_valid(quick):ui._clear(quick)
+	if ui.current_tab=="chat" and is_instance_valid(ui.center):
+		ui._clear(ui.center)
+		ui._text(ui.center,"Личные сообщения обновятся после сохранения.",18,MUTED,true)
+
+func _full_refresh()->void:
+	if _pending_freeze():return
+	ui._render_center()
+
+func _page_to(page:int)->void:
+	if _pending_freeze():return
+	history_page=page
+	ui._render_center()
 
 func _reply_button(parent:Control,option:Dictionary,font_size:int)->void:
 	var b=ui._button(parent,str(option.get("label","Ответить")),func():_reply(option),0,30,TEAL)
@@ -130,15 +247,23 @@ func _reply_button(parent:Control,option:Dictionary,font_size:int)->void:
 	b.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 	b.disabled=not bool(option.get("enabled",true)) or ui._catching_up()
 	var cooldown=float(option.get("cooldown_remaining",0))
-	b.tooltip_text=str(option.get("label",""))+(" · доступно через %d мин." % ceili(cooldown) if cooldown>0 else "")
+	b.tooltip_text=str(option.get("label",""))
+	if not str(option.get("error","")).is_empty():b.tooltip_text+=" · "+str(option["error"])
+	if int(option.get("cooldown_remaining_ms",0))>0:b.tooltip_text+=" · %d игровых сек."%ceili(float(option["cooldown_remaining_ms"])/1000.0)
+	elif cooldown>0:b.tooltip_text+=" · доступно через %d мин." % ceili(cooldown)
 
 func _reply(option:Dictionary)->void:
+	if _pending_freeze():return
 	if ui._catching_up():ui._show_notice("Дождитесь восстановления мира.");return
+	if _private_channel(channel) and (_revalidate_selection(_entries()) or selected_context.is_empty() or not option in _options()):
+		refresh(true)
+		if ui.current_tab=="chat":_refresh_center_private(true)
+		return
 	var result=ui.game.chat_reply(str(option.get("id","")),str(option.get("target_id",selected_target)),str(option.get("channel",channel)),option.get("context",selected_context))
 	if not result is Dictionary:return
 	if not result.get("ok",false):ui._show_notice(str(result.get("error","Ответ недоступен")))
 	else:
-		var feedback="Ответ отправлен."
+		var feedback="Реплика принята. Ответ после завершения и сохранения." if result.get("pending",false) else "Ответ отправлен."
 		if result.get("relation_changed",false):feedback+=" Доверие %+.2f · соперничество %+.2f" % [float(result.get("trust_delta",0)),float(result.get("rivalry_delta",0))]
 		ui._show_notice(feedback)
 		var target=str(result.get("target_id",selected_target))
@@ -151,12 +276,21 @@ func _reply(option:Dictionary)->void:
 
 func render(owner)->void:
 	ui=owner
+	if _pending_freeze():
+		# Even an initially empty mount must not render a new raw confirmed
+		# snapshot until Game clears its newest write barrier.
+		if is_instance_valid(ui.center) and ui.center.get_child_count()==0:ui._text(ui.center,"Сообщения обновятся после сохранения.",18,MUTED,true)
+		return
+	full_tabs.clear();last_full_private_entries.clear();last_full_private_channel=""
+	var entries=_entries()
+	_revalidate_selection(entries)
 	ui._heading(ui.center,"Общение сервера","Контекстные ответы направлены реальным NPC и отражают состоявшиеся события, сделки и отношения.")
 	var tabs=ui._h(ui.center,6)
 	for key in CHANNELS:
 		var b=ui._button(tabs,key,func():_switch(key),0,36,TEAL)
 		ui._nav_skin(b);b.size_flags_horizontal=Control.SIZE_EXPAND_FILL;b.toggle_mode=true;b.set_pressed_no_signal(channel==key)
-	ui._button(tabs,"Обновить",ui._render_center,114,34)
+		full_tabs[key]=b
+	ui._button(tabs,"Обновить",_full_refresh,114,34)
 	var body=ui._h(ui.center,10)
 	var timeline=ui._v(body,5);timeline.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var context=ui._panel(body,Color("1c2933"),Color("665b48"),8)
@@ -189,20 +323,24 @@ func render(owner)->void:
 				if str(board.get("receipt",""))==receipt:
 					ui._button(v,"Таблица боя",func():ui._show_scoreboard(board),134,34,GOLD);break
 	ui._line(v)
-	var options=_options()
+	var options=_options(entries)
 	if options.is_empty():ui._text(v,"Нет доступных ответов" if channel!="Система" else "Системный канал · только сообщения мира",16,MUTED,true)
 	for option in options:_reply_button(v,option,16)
-	ui._text(v,"Реплики учитывают характер и отношения виртуального игрока. Реакция зависит от текущего контекста.",14,MUTED,true)
-	var entries=_entries();var pages=maxi(1,ceili(float(entries.size())/HISTORY_PAGE_SIZE));history_page=clampi(history_page,0,pages-1)
+	ui._text(v,"Контекстная реплика не принимает заявку и не обещает участие. Личные сообщения видят только собеседники; ответ появляется после сохранения.",14,MUTED,true)
+	var pages=maxi(1,ceili(float(entries.size())/HISTORY_PAGE_SIZE));history_page=clampi(history_page,0,pages-1)
 	var nav=ui._h(timeline,6)
-	var newer=ui._button(nav,"‹ Новые",func():history_page=maxi(0,history_page-1);ui._render_center(),104,32);newer.disabled=history_page==0
+	var newer=ui._button(nav,"‹ Новые",func():_page_to(maxi(0,history_page-1)),104,32);newer.disabled=history_page==0
 	var page_label=ui._text(nav,"%s · %d/%d · %d сообщений" % [channel,history_page+1,pages,entries.size()],16,MUTED);page_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL;page_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	var older=ui._button(nav,"Старые ›",func():history_page=mini(pages-1,history_page+1);ui._render_center(),104,32);older.disabled=history_page>=pages-1
+	var older=ui._button(nav,"Старые ›",func():_page_to(mini(pages-1,history_page+1)),104,32);older.disabled=history_page>=pages-1
 	if entries.is_empty():ui._text(timeline,"Нет сообщений в этом канале.",19,MUTED)
 	var history_panel=ui._panel(timeline,Color("17222c"),Color("41505a"),0)
 	var list=ui._v(history_panel,0)
 	var end=maxi(0,entries.size()-history_page*HISTORY_PAGE_SIZE)
-	for msg in entries.slice(maxi(0,end-HISTORY_PAGE_SIZE),end):
+	var mounted_rows:Array=entries.slice(maxi(0,end-HISTORY_PAGE_SIZE),end)
+	if _private_channel(channel):
+		last_full_private_channel=channel
+		last_full_private_entries=mounted_rows.duplicate(true)
+	for msg in mounted_rows:
 		var actor_id=str(msg.get("actor_id",""));var selected=selected_context==msg
 		var card=PanelContainer.new();card.add_theme_stylebox_override("panel",ui._flat_box(Color("2d3b3d") if selected else Color("1b2932"),GOLD if selected else Color("39454b"),7,3,true));list.add_child(card)
 		var row=ui._h(card,7)

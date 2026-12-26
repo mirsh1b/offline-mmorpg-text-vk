@@ -40,6 +40,8 @@ var workshop_ui
 var auction_ui
 var party_ui
 var chat_ui
+var coop_ui
+var coop_network_button:Button
 var chronicle_ui
 var stats_ui
 var stats_actor_id=""
@@ -208,6 +210,9 @@ func _ready() -> void:
 		game.connect("manual_updated",_on_manual)
 		manual_ui=load("res://scripts/ui_manual.gd").new()
 	_refresh_scene()
+	# Only the actual Main scene gets the mode choice; existing programmatic
+	# UI fixtures and a build without the optional co-op core retain solo.
+	call_deferred("_coop_initial_menu")
 	if manual_ui!=null and _manual_active():call_deferred("_restore_manual")
 	refresh_timer = Timer.new()
 	refresh_timer.wait_time = 0.65
@@ -218,6 +223,18 @@ func _ready() -> void:
 	manual_timer.wait_time=1.0
 	manual_timer.timeout.connect(_manual_auto_tick)
 	add_child(manual_timer)
+
+func _coop_available()->bool:
+	var coop:Node=get_node_or_null("/root/CoopSession")
+	return get_tree().current_scene==self and coop!=null and coop.has_method("startup_requires_mode") and bool(coop.call("startup_requires_mode"))
+
+func _coop_initial_menu()->void:
+	if _coop_available():_coop_open_menu()
+
+func _coop_open_menu()->void:
+	if not _coop_available():return
+	if coop_ui==null:coop_ui=load("res://scripts/ui_coop_menu.gd").new(self,get_node("/root/CoopSession"))
+	coop_ui.open()
 
 func _session_created() -> void:
 	current_tab = "city"
@@ -250,6 +267,7 @@ func _refresh_scene() -> void:
 		_build_creation()
 	else:
 		_build_shell()
+	if coop_ui!=null and coop_ui.blocks_local_ui():shell.hide()
 
 func _actor() -> Dictionary:
 	return game.player if is_instance_valid(game) else {}
@@ -1190,8 +1208,12 @@ func _build_creation() -> void:
 	var right_plate=_panel(hub,Color(0.055,0.06,0.082,0.94),Color("9b8258"),24)
 	right_plate.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var body=_v(right_plate,9)
-	_text(body,"Создание героя",37,GOLD)
-	_text(body,"Выберите героя и судьбу своего мира.",18,MUTED,true)
+	var hosting:bool=false
+	if _coop_available():
+		var mode_info:Dictionary=get_node("/root/CoopSession").call("status")
+		hosting=str(mode_info.get("mode",""))=="host"
+	_text(body,"Создание героя хозяина" if hosting else "Создание героя",37,GOLD)
+	_text(body,"Отдельный совместный мир. Хозяин управляет временем и записью." if hosting else "Выберите героя и судьбу своего мира.",18,MUTED,true)
 	_line(body)
 	var fields=_h(body,13)
 	var names=_v(fields,5)
@@ -1233,7 +1255,13 @@ func _build_creation() -> void:
 	_text(body,"1000 постоянных соперников · настоящий лут · только виртуальные покупки",16,MUTED,true)
 	banner=_text(body,"",16,RED,true)
 	banner.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	var create=_button(body,"ВОЙТИ В МИР",_create_character,0,63,GOLD)
+	var create_parent:Control=body
+	if _coop_available():create_parent=_h(body,8)
+	var create=_button(create_parent,"ВОЙТИ В МИР",_create_character,0,63,GOLD)
+	if _coop_available():
+		create.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		coop_network_button=_button(create_parent,"Режим игры",_coop_open_menu,176,63,TEAL)
+		coop_network_button.set_meta("coop_mode_menu",true)
 	_button_skin(create,GOLD,true)
 	create.add_theme_font_size_override("font_size",25)
 	create.add_theme_font_override("font",display_font)
@@ -1299,7 +1327,13 @@ func _build_shell() -> void:
 	brand.custom_minimum_size.x=152
 	var logo=_text(brand,"РУБЕЖ",28,GOLD)
 	logo.tooltip_text="Одиночная MMORPG · живой локальный мир"
-	var server=_text(brand,game.server_name,13,MUTED)
+	var server_parent:Control=brand
+	if _coop_available():server_parent=_h(brand,4)
+	var server=_text(server_parent,game.server_name,13,MUTED)
+	if _coop_available():
+		server.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		coop_network_button=_button(server_parent,"Сеть",_coop_open_menu,62,25,TEAL)
+		coop_network_button.set_meta("coop_mode_menu",true)
 	server.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 	server.tooltip_text=game.server_name
 	for data in [["hero","ГЕРОЙ"],["gold","ЗОЛОТО"],["crystals","КРИСТАЛЛЫ"],["vip","VIP"],["power","МОЩЬ"],["energy","ЭНЕРГИЯ"],["online","ОНЛАЙН"],["clock","ИГРОВОЕ ВРЕМЯ"]]:
@@ -1453,6 +1487,9 @@ func _escape(s: String) -> String:
 	return s.replace("[","[lb]")
 
 func _refresh_live() -> void:
+	if coop_ui!=null:
+		coop_ui.refresh()
+		if coop_ui.blocks_local_ui():return
 	var p = _actor()
 	if p.is_empty() or not is_instance_valid(left) or not is_instance_valid(right_feed): return
 	if activity_ui!=null:activity_ui.refresh()

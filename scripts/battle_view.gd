@@ -17,6 +17,8 @@ const CosmeticRigScript=preload("res://scripts/cosmetic_rig.gd")
 const WeaponGlow=preload("res://scripts/weapon_glow.gd")
 const BowVFX=preload("res://scripts/bow_projectile_fx.gd")
 const HUD=preload("res://scripts/battle_hud_skin.gd")
+const AbilityPresentation=preload("res://scripts/ability_event_presentation.gd")
+var _manual_fx_cursor=AbilityPresentation.new()
 const W: float = 960.0
 const H: float = 476.0
 const GOLD = Color("#dcb773")
@@ -248,11 +250,15 @@ func _team_field() -> Control:
 	)
 	return team_view
 
-func show_snapshot(snapshot:Dictionary,session_token:String="") -> void:
+func show_snapshot(snapshot:Dictionary,session_token:String="",presentation_start:int=-1) -> void:
 	var camera:Dictionary=_manual_camera.advance(snapshot,session_token)
+	var fx_start:int=presentation_start
+	if fx_start<0:
+		var token:String=session_token if not session_token.is_empty() else "standalone-view:%d"%get_instance_id()
+		fx_start=_manual_fx_cursor.advance(snapshot,token,session_token.is_empty())
 	var view:Control=_team_field()
 	_camera_manual_mode=true
-	view.show_snapshot(snapshot)
+	view.show_snapshot(snapshot,fx_start)
 	restore_tactical_camera(camera)
 
 func restore_tactical_camera(camera:Dictionary)->void:
@@ -274,6 +280,7 @@ func set_target(index:int) -> void:
 	if is_instance_valid(team_view):team_view.set_target(index)
 
 func play(battle_result: Dictionary) -> void:
+	_manual_fx_cursor.reset()
 	_ensure_stage()
 	if bool(battle_result.get("team_mode",false)) or battle_result.get("initial_units",[]).size()>2:
 		_team_field().play(battle_result)

@@ -11,6 +11,12 @@ const WeaponGlow=preload("res://scripts/weapon_glow.gd")
 const BowVFX=preload("res://scripts/bow_projectile_fx.gd")
 const HUD=preload("res://scripts/battle_hud_skin.gd")
 const MassPresentation=preload("res://scripts/mass_actor_presentation.gd")
+const ArenaFloor=preload("res://scripts/arena_floor_projection.gd")
+const AbilityPresentation=preload("res://scripts/ability_event_presentation.gd")
+const AbilityFX=preload("res://scripts/ability_fx.gd")
+const Grounded=preload("res://scripts/grounded_actor_visual.gd")
+var _ability_layer:Node2D
+var _standalone_manual_cursor=AbilityPresentation.new()
 const W:float=960.0
 const H:float=476.0
 # Mass fights own a much larger tactical floor, not a squeezed 60-unit
@@ -47,6 +53,7 @@ var _t:Tween
 var _generation:int=0
 var _effects:Array[Node]=[]
 var _tweens:Array[Tween]=[]
+var _readable_label_tweens:Array[Tween]=[]
 var _valid_targets:Array[int]=[]
 var _manual:bool=false
 var mass_mode:bool=false
@@ -60,6 +67,7 @@ var _actor_presentation:Dictionary={}
 var _mass_stats_narrow:FontVariation
 var _mass_stats_tight:FontVariation
 var _mass_stats_tighter:FontVariation
+var _ground_scene:String="arena"
 
 class Field extends Node2D:
 	var host:TeamBattleView
@@ -78,13 +86,7 @@ class Field extends Node2D:
 			var row:Dictionary=host.rows[id]
 			var hp:float=float(row.get("hp",0))
 			host.shown_hp[id]=lerpf(float(host.shown_hp.get(id,hp)),hp,minf(delta*8.0*host.speed_multiplier,1.0))
-			if host.bodies.has(id) and is_instance_valid(host.bodies[id]):
-				var body:Node2D=host.bodies[id]
-				var sp:Sprite2D=body.get_node_or_null("BaseSprite")
-				if not is_instance_valid(sp):continue
-				var alive:bool=hp>0
-				if alive and not host.complete:
-					sp.position.y=float(sp.get_meta("base_y",0.0))+sin(elapsed*3.1+float(id)*1.3)*(1.1 if host.mass_mode else 2.1)
+			if host.bodies.has(id) and is_instance_valid(host.bodies[id]):host._sync_ground_shadow(int(id))
 		queue_redraw()
 	func _txt(s:String,x:float,y:float,px:int,c:Color,width:float=-1, align:HorizontalAlignment=HORIZONTAL_ALIGNMENT_LEFT)->void:
 		draw_string_outline(font,Vector2(x,y),s,align,width,px,2,Color("#101820"))
@@ -152,35 +154,10 @@ class Field extends Node2D:
 			var y:float=96+fmod(float(i)*41.31+sin(elapsed*.8+i)*8,280)
 			var col:Color=Color(.68,.91,.85,.13+.14*maxf(0.0,sin(elapsed*2+i)))
 			draw_circle(Vector2(x,y)*scale_factor,1.3+float(i%3)*.4,col)
-		if host.mass_mode:
-			# A subtle field center line gives scale and separation without
-			# assigning invented collision zones or abilities to the battle.
-			var cx:float=extent.x*.5
-			draw_line(Vector2(cx,218),Vector2(cx,978),Color(GOLD,.12),2.0,true)
-			for i in range(6):
-				var y:float=222+float(i)*145.0
-				draw_line(Vector2(cx-14,y),Vector2(cx+14,y),Color(GOLD,.22),1.6,true)
+		# The original painted medallion supplies the field center line.
 		if not host.mass_mode:_draw_summary()
-		# Ground marks plus independent health bars (one per global unit id).
-		for id in host.rows:
-			var row:Dictionary=host.rows[id]
-			if not host.positions.has(id):continue
-			var pos:Vector2=host.positions[id]
-			var sz:float=float(host.sizes[id])
-			var side:int=int(row.get("side",0))
-			var hp:int=int(row.get("hp",0))
-			var col:Color=ALLY if side==0 else FOE
-			var highlight:bool=id==host.active_index or id==host.target_index
-			draw_set_transform(pos,0,Vector2(1,.22))
-			draw_circle(Vector2.ZERO,sz*.30,Color(.02,.025,.04,.43))
-			# Every live or defeated real actor retains its own ground mark. The
-			# stronger outline is selection, not a fabricated position/attack.
-			var pad_color:Color=col.darkened(.62)
-			if host.mass_mode:pad_color=Color(col.darkened(.42),.8 if hp>0 else .30)
-			draw_arc(Vector2.ZERO,sz*.32,0,TAU,32,col if highlight and hp>0 else pad_color,2.6 if highlight else 1.2,true)
-			if int(row.get("shield",0))>0:
-				draw_arc(Vector2.ZERO,sz*.36,elapsed*1.1,elapsed*1.1+PI*1.8,28,Color("#9ae7ff"),3,true)
-			draw_set_transform(Vector2.ZERO)
+		# Each actor now owns its actual sole-bound contact shadow. Field
+		# draws only background/summary; interactive actor overlay remains.
 
 class Overlay extends Node2D:
 	var host:TeamBattleView
@@ -466,10 +443,12 @@ func camera_state()->Dictionary:
 
 func _clear()->void:
 	_generation+=1
+	if is_instance_valid(_ability_layer):_ability_layer.clear()
+	_ability_layer=null
 	if is_instance_valid(_t) and _t.is_valid():_t.kill()
 	for t in _tweens:
 		if is_instance_valid(t) and t.is_valid():t.kill()
-	_tweens.clear()
+	_tweens.clear();_readable_label_tweens.clear()
 	for node in stage.get_children():
 		stage.remove_child(node)
 		node.queue_free()
@@ -500,6 +479,14 @@ func _background(initial:Array)->String:
 		if art.contains("dragon") or art in ["drake","world_boss"]:return "boss"
 		if art=="tower_guard":return "tower"
 	return "arena"
+
+func _set_ground_backdrop(initial:Array)->void:
+	_ground_scene=_background(initial)
+	stage.background=ArenaFloor.reframe(Art.background(_ground_scene),_ground_scene,mass_mode)
+	_backfill.texture=stage.background
+
+func ground_contains(at:Vector2)->bool:
+	return ArenaFloor.contains(at,arena_dimensions(),_ground_scene,mass_mode)
 
 func _layout(initial:Array)->void:
 	var counts:Array[int]=[0,0]
@@ -532,7 +519,7 @@ func _layout(initial:Array)->void:
 			var lane:int=column/2
 			var file:int=column%2
 			var rank_x:float=[780.0,490.0,200.0][depth]
-			# Wider glyph-safe front/back files, strongly staggered vertically.
+			# Exact released c4e5 glyph-safe geometry, unchanged.
 			var diagonal:float=(float(lane)-2.0)*3.0+(float(file)-.5)*150.0
 			x=rank_x+diagonal if side==0 else MASS_W-rank_x-diagonal
 			y=256.0+float(lane)*158.0+float(file)*64.0+float(depth%2)*4.0
@@ -554,13 +541,13 @@ func _layout(initial:Array)->void:
 		var body:=Node2D.new()
 		body.position=positions[id]
 		body.z_index=int(y/60)+1
+		Grounded.attach_shadow(body,sp_size*.67,ALLY if side==0 else FOE,mass_mode)
 		var sprite:=Sprite2D.new()
 		sprite.name="BaseSprite"
 		sprite.texture=Art.base_sprite(row,roundi(sp_size*2),int(row.get("avatar",0)))
 		sprite.scale=Vector2(.5,.5)
 		sprite.flip_h=side==1
-		sprite.position=Vector2(0,-sp_size*.5)
-		sprite.set_meta("base_y",sprite.position.y)
+		Grounded.plant(sprite,row,roundi(sp_size*2),"idle",Vector2.ZERO)
 		sprite.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
 		body.add_child(sprite)
 		WeaponGlow.attach(sprite,row,roundi(sp_size*2),int(row.get("avatar",0)),"idle",not mass_mode)
@@ -574,6 +561,7 @@ func _layout(initial:Array)->void:
 		bodies[id]=body
 		if int(row.get("hp",0))<=0:
 			body.modulate=Color(.42,.42,.49,.35)
+		_sync_ground_shadow(id)
 	var overlay:=Overlay.new()
 	overlay.host=self
 	overlay.font=stage.font
@@ -581,14 +569,14 @@ func _layout(initial:Array)->void:
 	stage.add_child(overlay)
 
 func play(battle_result:Dictionary)->void:
+	_standalone_manual_cursor.reset()
 	_ensure()
 	_clear()
 	result=battle_result
 	var initial:Array=result.get("initial_units",result.get("units",[]))
 	if initial.is_empty():return
 	_layout(initial)
-	stage.background=Art.background(_background(initial))
-	_backfill.texture=stage.background
+	_set_ground_backdrop(initial)
 	events=result.get("events",[])
 	event_ndx=0
 	round_n=0
@@ -610,14 +598,13 @@ func play(battle_result:Dictionary)->void:
 		if _generation==g and running:_step()
 	)
 
-func show_snapshot(snapshot:Dictionary)->void:
+func show_snapshot(snapshot:Dictionary,presentation_start:int=-1)->void:
 	_ensure()
 	_clear()
 	var units:Array=snapshot.get("units",[])
 	if units.is_empty():return
 	_layout(units)
-	stage.background=Art.background(_background(units))
-	_backfill.texture=stage.background
+	_set_ground_backdrop(units)
 	round_n=int(snapshot.get("rounds",0))
 	total_rounds=round_n
 	active_index=int(snapshot.get("choice",{}).get("actor_index",-1))
@@ -632,31 +619,22 @@ func show_snapshot(snapshot:Dictionary)->void:
 	for target in snapshot.get("choice",{}).get("targets",[]):
 		_valid_targets.append(int(target.get("index",-1)))
 	_fit()
-	if not es.is_empty():
-		var ev:Dictionary=es.back()
-		var id:int=int(ev.get("target",-1))
-		if positions.has(id):
-			var kind:String=str(ev.get("kind","attack"))
-			var amount:int=int(ev.get("amount",0))
-			var crit:bool=bool(ev.get("crit",false))
-			var label:String=("+" if kind=="heal" else "−")+str(amount)
-			if kind=="miss":label="ПРОМАХ"
-			elif kind in ["status","stun","shield"]:label=str(ev.get("skill","ЭФФЕКТ"))
-			var at:Vector2=positions[id]-Vector2(0,float(sizes[id])*.48)
-			_damage(label,at,_color(kind,crit),crit)
-			_burst(at,_color(kind,crit),10)
-		# A strike can be followed by reflection, lifesteal or status events
-		# in the same actual action. Find its recorded attack, not a fictional
-		# swing inferred from the final damage label or a prior round.
-		var last_round:int=int(ev.get("round",-1))
-		if last_round>=0:
-			for i in range(es.size()-1,-1,-1):
-				var recent:Dictionary=es[i]
-				if int(recent.get("round",-1))!=last_round:break
-				var actor:int=int(recent.get("actor",-1))
-				if str(recent.get("kind","")) in ["attack","miss"] and rows.has(actor) and str(rows[actor].get("class_id",""))=="berserker":
-					_mass_actor_motion(recent)
-					break
+	# New actual suffix only, never repeat a redraw. Standalone views may
+	# display their newest genuine round once without a persisted session.
+	var start:int=presentation_start
+	if start<0:start=_standalone_manual_cursor.advance(snapshot,"team-view:%d"%get_instance_id(),true)
+	start=clampi(maxi(start,es.size()-6),0,es.size())
+	var recent:Array=AbilityPresentation.prefix_cues(snapshot,start)
+	var moved:Dictionary={};var highlighted:int=0
+	for i in range(recent.size()-1,-1,-1):
+		var item:Dictionary=recent[i];var ev:Dictionary=item.event;var cue:Dictionary=item.cue
+		var actor:int=int(ev.get("actor",-1))
+		if not moved.has(actor) and moved.size()<3 and str(ev.get("kind","")) in ["attack","miss"]:
+			moved[actor]=true;var flew:bool=_mass_actor_motion(ev,cue)
+			if not cue.is_empty():cue["external_arrow"]=flew
+		if highlighted<3:
+			_mass_effect(ev,cue);highlighted+=1
+		elif moved.has(actor):_ability_emit(cue,"windup")
 
 func set_target(index:int)->void:
 	if index in _valid_targets:
@@ -717,12 +695,13 @@ func _gui_input(event:InputEvent)->void:
 
 func set_speed(mult:float)->void:
 	speed_multiplier=clampf(mult,.25,16.0)
+	if is_instance_valid(_ability_layer):_ability_layer.set_speed(speed_multiplier)
 	for id in bodies:
 		var rig=bodies[id].get_node_or_null("EquippedCosmetics")
 		if is_instance_valid(rig):rig.set_speed(speed_multiplier)
 	if is_instance_valid(_t) and _t.is_valid():_t.set_speed_scale(speed_multiplier)
 	for t in _tweens:
-		if is_instance_valid(t) and t.is_valid():t.set_speed_scale(speed_multiplier)
+		if is_instance_valid(t) and t.is_valid():t.set_speed_scale(minf(speed_multiplier,4.0) if t in _readable_label_tweens else speed_multiplier)
 
 func skip()->void:
 	if not running or complete:return
@@ -738,6 +717,22 @@ func _track(t:Tween)->Tween:
 	_tweens.append(t)
 	return t
 
+func _sync_ground_shadow(id:int)->void:
+	if not rows.has(id) or not bodies.has(id) or not is_instance_valid(bodies[id]):return
+	var body:Node2D=bodies[id]
+	var sprite:Sprite2D=body.get_node_or_null("BaseSprite")
+	if not is_instance_valid(sprite):return
+	Grounded.sync_shadow(body,[sprite],int(rows[id].get("shield",0))>0,id==active_index or id==target_index or id==hover_index,int(rows[id].get("hp",0))>0)
+
+func _lean_actor(id:int,angle:float)->void:
+	if not bodies.has(id) or not is_instance_valid(bodies[id]):return
+	var body:Node2D=bodies[id]
+	var sprite:Sprite2D=body.get_node_or_null("BaseSprite")
+	if is_instance_valid(sprite):Grounded.set_lean(sprite,angle)
+	var rig:Node2D=body.get_node_or_null("EquippedCosmetics")
+	if is_instance_valid(rig):rig.rotation=angle
+	_sync_ground_shadow(id)
+
 func _berserker_pose(id:int,pose:String)->bool:
 	if not rows.has(id) or not bodies.has(id) or not str(rows[id].get("class_id","")) in ["berserker","archer"]:return false
 	var sprite:Sprite2D=bodies[id].get_node_or_null("BaseSprite")
@@ -747,12 +742,28 @@ func _berserker_pose(id:int,pose:String)->bool:
 	if pose!="idle" and not Art.has_pose(row,pose,skin):return false
 	var size:int=roundi(float(sizes[id])*2)
 	sprite.texture=Art.base_sprite(row,size,skin) if pose=="idle" else Art.sprite_pose(row,pose,size,skin)
+	Grounded.replant(sprite,row,size,pose)
 	WeaponGlow.attach(sprite,row,size,skin,pose,not mass_mode)
+	_sync_ground_shadow(id)
 	var rig:Node=bodies[id].get_node_or_null("EquippedCosmetics")
 	if is_instance_valid(rig):
 		var weapon:Variant=rig.get("weapon")
 		if is_instance_valid(weapon):weapon.visible=false
 	return true
+
+func _ability_cue(ev:Dictionary)->Dictionary:
+	var actor:int=int(ev.get("actor",-1));var target:int=int(ev.get("target",-1))
+	if not rows.has(actor) or not rows.has(target):return {}
+	return AbilityPresentation.describe(ev,rows[actor],rows[target])
+
+func _ability_emit(cue:Dictionary,phase:String)->void:
+	if cue.is_empty() or not positions.has(cue.actor) or not positions.has(cue.target):return
+	if not is_instance_valid(_ability_layer):
+		_ability_layer=AbilityFX.new();stage.add_child(_ability_layer)
+	_ability_layer.mass=mass_mode;_ability_layer.set_speed(speed_multiplier)
+	var a:Vector2=positions[cue.actor]-Vector2(0,float(sizes[cue.actor])*.50)
+	var b:Vector2=positions[cue.target]-Vector2(0,float(sizes[cue.target])*.48)
+	_ability_layer.add_cue(cue,a,b,phase,.60 if mass_mode else 1.0)
 
 func _step()->void:
 	if mass_mode:
@@ -782,25 +793,31 @@ func _step()->void:
 	var g:int=_generation
 	_t=create_tween().set_speed_scale(speed_multiplier)
 	var pose:String="cast" if caster else "attack"
+	var cue:Dictionary=_ability_cue(ev)
+	if not cue.is_empty():cue["external_arrow"]=archer
+	_ability_emit(cue,"windup")
 	var exact_pose:bool=str(rows[active_index].get("class_id","")) in ["berserker","archer"]
 	if kind in ["attack","miss"] and is_instance_valid(sprite):
 		if exact_pose:_berserker_pose(active_index,"attack")
 		elif Art.has_pose(rows[active_index],pose,int(rows[active_index].get("avatar",0))):
 			sprite.texture=Art.sprite_pose(rows[active_index],pose,roundi(float(sizes[active_index])*2),int(rows[active_index].get("avatar",0)))
+			Grounded.replant(sprite,rows[active_index],roundi(float(sizes[active_index])*2),pose)
 			WeaponGlow.attach(sprite,rows[active_index],roundi(float(sizes[active_index])*2),int(rows[active_index].get("avatar",0)),pose,true)
 	if kind in ["attack","miss"] and active_index!=target_index and not ranged:
+		var direction:float=signf(move.x)
+		var moving_id:int=active_index
 		_t.tween_property(actor,"position",start-move*9.0,.07)
-		_t.parallel().tween_property(actor,"scale",Vector2(.94,1.02),.07)
-		_t.tween_property(actor,"position",start+move*62.0,.105).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
-		_t.parallel().tween_property(actor,"scale",Vector2(1.07,.97),.105)
+		if not exact_pose:_t.parallel().tween_method(func(v:float):_lean_actor(moving_id,v),0.0,-direction*.065,.07)
+		_t.tween_property(actor,"position",start+move*62.0*float(cue.get("motion",1.0)),.105).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+		if not exact_pose:_t.parallel().tween_method(func(v:float):_lean_actor(moving_id,v),-direction*.065,direction*.10,.105)
 		_t.tween_callback(func():
 			if g==_generation and running:_impact(ev)
 		)
-		_t.tween_property(actor,"position",start,.15).set_trans(Tween.TRANS_QUAD)
-		_t.parallel().tween_property(actor,"scale",Vector2.ONE,.15)
+		_t.tween_property(actor,"position",start,.15).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		if not exact_pose:_t.parallel().tween_method(func(v:float):_lean_actor(moving_id,v),direction*.10,0.0,.15)
 	elif kind in ["attack","miss"] and active_index!=target_index:
 		if archer:_bow_projectile(active_index,target_index,bool(ev.get("crit",false)))
-		else:_projectile(start-Vector2(0,sizes[active_index]*.52),target_pos-Vector2(0,sizes[target_index]*.51),str(ev.get("skill","")).contains("Огн"))
+		elif str(cue.get("style","hit"))=="hit":_projectile(start-Vector2(0,sizes[active_index]*.52),target_pos-Vector2(0,sizes[target_index]*.51),false)
 		_t.tween_interval(.18)
 		_t.tween_callback(func():
 			if g==_generation and running:_impact(ev)
@@ -818,7 +835,9 @@ func _step()->void:
 			if exact_pose:_berserker_pose(active_index,"idle")
 			else:
 				sprite.texture=Art.base_sprite(rows[active_index],roundi(float(sizes[active_index])*2),int(rows[active_index].get("avatar",0)))
+				Grounded.replant(sprite,rows[active_index],roundi(float(sizes[active_index])*2),"idle")
 				WeaponGlow.attach(sprite,rows[active_index],roundi(float(sizes[active_index])*2),int(rows[active_index].get("avatar",0)),"idle",true)
+			_lean_actor(active_index,0.0)
 		_step()
 	)
 
@@ -835,7 +854,9 @@ func _mass_step()->void:
 		if int(ev.get("round",batch_round))!=batch_round:break
 		batch.append(ev)
 		event_ndx+=1
+	var cues:Array[Dictionary]=[]
 	for ev in batch:
+		cues.append(_ability_cue(ev))
 		_update_rows(ev.get("units",[]))
 		active_index=int(ev.get("actor",-1))
 		target_index=int(ev.get("target",-1))
@@ -844,18 +865,21 @@ func _mass_step()->void:
 	visible_events_changed.emit(event_ndx,false)
 	if rows.has(active_index):
 		title="%s · %s · %d/%d"%[rows[active_index].get("nick","Боец"),batch.back().get("skill","Удар"),event_ndx,events.size()]
-	var effects:Array[Dictionary]=[]
-	for e in batch:
-		if bool(e.get("crit",false)) and effects.size()<2:effects.append(e)
-	if not batch.back() in effects:effects.append(batch.back())
-	if effects.size()<2 and batch.size()>1 and not batch.front() in effects:effects.append(batch.front())
+	var effects:Array[int]=[]
+	for i in batch.size():
+		if bool(batch[i].get("crit",false)) and effects.size()<2:effects.append(i)
+	if not (batch.size()-1 in effects):effects.append(batch.size()-1)
+	if effects.size()<2 and batch.size()>1 and not 0 in effects:effects.append(0)
 	var moved:Dictionary={}
-	for ev in batch:
+	for i in batch.size():
+		var ev:Dictionary=batch[i];var cue:Dictionary=cues[i]
 		var actor:int=int(ev.get("actor",-1))
 		if not moved.has(actor) and str(ev.get("kind","")) in ["attack","miss"]:
 			moved[actor]=true
-			_mass_actor_motion(ev)
-	for ev in effects:_mass_effect(ev)
+			var flew:bool=_mass_actor_motion(ev,cue)
+			if not cue.is_empty():cue["external_arrow"]=flew
+		if not i in effects:_ability_emit(cue,"windup")
+	for i in effects:_mass_effect(batch[i],cues[i])
 	var g:int=_generation
 	_t=create_tween().set_speed_scale(speed_multiplier)
 	_t.tween_interval(.28)
@@ -863,27 +887,18 @@ func _mass_step()->void:
 		if g==_generation and running:_mass_step()
 	)
 
-func _mass_effect(ev:Dictionary)->void:
-	var target:int=int(ev.get("target",-1))
-	var actor:int=int(ev.get("actor",-1))
-	if not positions.has(target) or not positions.has(actor):return
-	var kind:String=str(ev.get("kind","attack"))
-	var crit:bool=bool(ev.get("crit",false))
-	var amount:int=int(ev.get("amount",0))
-	var at:Vector2=positions[target]-Vector2(0,float(sizes[target])*.47)
-	var label:String=("+" if kind=="heal" else "−")+str(amount)
-	if kind=="miss":label="ПРОМАХ"
-	elif kind in ["status","stun"]:label="ЭФФЕКТ"
-	elif kind=="shield":label="ЩИТ"
-	var col:Color=_color(kind,crit)
-	_damage(label,at,col,crit)
-	if crit:_burst(at,col,6)
-	if kind in ["shield","heal","stun","status"]:_ring(at+Vector2(0,15),col)
+func _mass_effect(ev:Dictionary,confirmed:Variant=null)->void:
+	var cue:Dictionary=_ability_cue(ev) if confirmed==null else confirmed
+	if cue.is_empty():return
+	var at:Vector2=positions[cue.target]-Vector2(0,float(sizes[cue.target])*.47)
+	_ability_emit(cue,"full")
+	if not str(cue.label).is_empty():_damage(cue.label,at,cue.label_color,cue.crit)
 
-func _mass_actor_motion(ev:Dictionary)->void:
+func _mass_actor_motion(ev:Dictionary,cue:Dictionary={})->bool:
+	if cue.is_empty():cue=_ability_cue(ev)
 	var actor:int=int(ev.get("actor",-1))
 	var target:int=int(ev.get("target",-1))
-	if actor==target or not positions.has(actor) or not positions.has(target) or int(rows[actor].get("hp",0))<=0:return
+	if actor==target or not positions.has(actor) or not positions.has(target) or int(rows[actor].get("hp",0))<=0:return false
 	var body:Node2D=bodies[actor]
 	var start:Vector2=positions[actor]
 	var dest:Vector2=positions[target]
@@ -897,22 +912,31 @@ func _mass_actor_motion(ev:Dictionary)->void:
 			t.tween_callback(func():
 				if g==_generation and is_instance_valid(body):_berserker_pose(actor,"idle")
 			)
+		return true
 	elif str(rows[actor].get("class_id",""))=="mage":
-		_projectile(start-Vector2(0,float(sizes[actor])*.52),dest-Vector2(0,float(sizes[target])*.47),str(ev.get("skill","")).contains("Огн"))
+		if str(cue.get("style","hit"))=="hit":_projectile(start-Vector2(0,float(sizes[actor])*.52),dest-Vector2(0,float(sizes[target])*.47),false)
+		var face:float=signf(dest.x-start.x)
+		var cast_t:Tween=_track(create_tween().set_speed_scale(speed_multiplier))
+		cast_t.tween_method(func(v:float):_lean_actor(actor,v),0.0,-face*.045,.07)
+		cast_t.tween_method(func(v:float):_lean_actor(actor,v),-face*.045,face*.05,.09)
+		cast_t.tween_method(func(v:float):_lean_actor(actor,v),face*.05,0.0,.11)
 	else:
 		var posed:bool=_berserker_pose(actor,"attack")
 		var move:Vector2=(dest-start).normalized()
-		var travel:float=17.0 if mass_mode else 45.0
+		var travel:float=(17.0 if mass_mode else 45.0)*float(cue.get("motion",1.0))
 		var g:int=_generation
 		var t:Tween=_track(create_tween().set_speed_scale(speed_multiplier))
 		t.tween_property(body,"position",start+move*travel,.09)
-		if posed:t.parallel().tween_property(body,"rotation",signf(move.x)*.075,.09)
-		t.tween_property(body,"position",start,.12)
-		if posed:
-			t.parallel().tween_property(body,"rotation",0.0,.12)
-			t.tween_callback(func():
-				if g==_generation and is_instance_valid(body):_berserker_pose(actor,"idle")
-			)
+		if not posed:t.parallel().tween_method(func(v:float):_lean_actor(actor,v),0.0,signf(move.x)*.065,.09)
+		t.tween_property(body,"position",start,.12).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		if not posed:t.parallel().tween_method(func(v:float):_lean_actor(actor,v),signf(move.x)*.065,0.0,.12)
+		t.tween_callback(func():
+			if g==_generation and is_instance_valid(body):
+				if posed:_berserker_pose(actor,"idle")
+				_lean_actor(actor,0.0)
+		)
+
+	return false
 
 func _update_rows(snap:Array,instant:bool=false)->void:
 	for row in snap:
@@ -946,49 +970,30 @@ func _color(kind:String,crit:bool)->Color:
 	return Color("#ffb18b")
 
 func _impact(ev:Dictionary)->void:
+	var cue:Dictionary=_ability_cue(ev)
 	var target:int=int(ev.get("target",-1))
-	var actor:int=int(ev.get("actor",-1))
-	var kind:String=str(ev.get("kind","attack"))
-	var amount:int=int(ev.get("amount",0))
-	var crit:bool=bool(ev.get("crit",false))
-	var at:Vector2=positions[target]-Vector2(0,float(sizes[target])*.48)
-	var text:String="−%d"%amount
-	match kind:
-		"miss":text="ПРОМАХ"
-		"heal":text="+%d"%amount
-		"shield":text="ЩИТ +%d"%amount
-		"status","stun":text=str(ev.get("skill","ЭФФЕКТ"))
-	if crit:text="КРИТ "+text
-	var col:Color=_color(kind,crit)
 	narration=str(ev.get("text",""))
 	_update_rows(ev.get("units",[]))
 	visible_events_changed.emit(event_ndx,false)
-	_damage(text,at,col,crit)
-	_burst(at,col,24 if crit else 11)
-	if kind in ["attack","dot","reflect"] and int(rows[target].get("hp",0))>0:
+	if cue.is_empty():return
+	var at:Vector2=positions[target]-Vector2(0,float(sizes[target])*.48)
+	_ability_emit(cue,"impact")
+	if not str(cue.label).is_empty():_damage(cue.label,at,cue.label_color,cue.crit)
+	if int(cue.damage)>0 and int(rows[target].get("hp",0))>0:
 		var target_body:Node2D=bodies[target]
 		var start:Vector2=positions[target]
 		var t:Tween=_track(create_tween().set_speed_scale(speed_multiplier))
-		t.tween_property(target_body,"position",start+Vector2(-7 if int(rows[target].get("side",0))==0 else 7,-4),.055)
+		t.tween_property(target_body,"position",start+Vector2(-7 if int(rows[target].get("side",0))==0 else 7,0),.055)
 		t.parallel().tween_property(target_body,"modulate",Color(1.0,.65,.6),.055)
 		t.tween_property(target_body,"position",start,.09)
 		t.parallel().tween_property(target_body,"modulate",Color.WHITE,.10)
-	var skill:String=str(ev.get("skill",""))
-	if kind in ["shield","heal","status","stun"]:
-		_ring(at+Vector2(0,22),col)
-		if kind=="shield" or skill.contains("Стальная") or skill.contains("Каменная"):
-			_sigil(at,Color("#9be6f5"))
-	elif kind=="attack" and actor!=target:
-		if skill.contains("Огн"):
-			_burst(at+Vector2(-20,0),Color("#f5a163"),14)
-			_burst(at+Vector2(20,0),Color("#ffce83"),14)
-			_sigil(at,Color("#f7b976"))
-		elif skill.contains("Маг") or skill.contains("Чарод"):
-			_sigil(at,col)
-		else:_slash(at,col)
 
 func _damage(value:String,at:Vector2,col:Color,critical:bool)->void:
-	var l:=Label.new()
+	_effects=_effects.filter(func(n):return is_instance_valid(n) and not n.is_queued_for_deletion())
+	var live:Array=_effects.filter(func(n):return n is Label and n.has_meta("combat_cue_label"))
+	if live.size()>=(12 if mass_mode else 8):
+		var oldest:Label=live.front();oldest.hide();oldest.queue_free()
+	var l:=Label.new();l.set_meta("combat_cue_label",true)
 	l.text=value
 	l.add_theme_font_override("font",stage.font)
 	l.add_theme_font_size_override("font_size",(15 if critical else 12) if mass_mode else (27 if critical else 21))
@@ -1002,7 +1007,8 @@ func _damage(value:String,at:Vector2,col:Color,critical:bool)->void:
 	l.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	stage.add_child(l)
 	_effects.append(l)
-	var t:Tween=_track(create_tween().set_speed_scale(speed_multiplier))
+	var t:Tween=_track(create_tween().set_speed_scale(minf(speed_multiplier,4.0)))
+	_readable_label_tweens=_readable_label_tweens.filter(func(x):return is_instance_valid(x) and x.is_valid());_readable_label_tweens.append(t)
 	t.tween_property(l,"position:y",l.position.y-(18 if mass_mode else 35),.5).set_ease(Tween.EASE_OUT)
 	t.parallel().tween_property(l,"modulate:a",0.0,.32).set_delay(.18)
 	t.tween_callback(l.queue_free)
@@ -1105,6 +1111,7 @@ func _projectile(from:Vector2,to:Vector2,fire:bool)->void:
 
 func _finish()->void:
 	if complete:return
+	if is_instance_valid(_ability_layer):_ability_layer.clear()
 	running=false
 	complete=true
 	_update_rows(result.get("units",[]),true)
@@ -1112,6 +1119,7 @@ func _finish()->void:
 		_berserker_pose(int(id),"idle")
 		bodies[id].position=positions[id]
 		bodies[id].scale=Vector2.ONE
+		_lean_actor(int(id),0.0)
 	active_index=-1
 	target_index=-1
 	round_n=int(result.get("rounds",round_n))

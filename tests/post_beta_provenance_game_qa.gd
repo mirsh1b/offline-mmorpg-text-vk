@@ -155,27 +155,46 @@ func _run_main()->void:
 	check(not game.load_game(false) and game.player==player_before and not game.save_game() and FileAccess.get_sha256(bad_path)==digest,"damaged provenance rejected before replacing live state or source bytes")
 	game.save_path=real_path
 	check(game.load_game(false) and game.dialogue_messages()==messages and game.item_provenance(item_id)==proof,"good actual source remains loadable")
+func _domains()->Dictionary:
+	# Compare the actual gameplay/save domains, not reports/provenance or
+	# real wall timestamps. Both old and new use the same legal purchase.
+	return {"player":game.player,"npcs":game.npcs,"guilds":game.guilds,"parties":game.parties,"auction_state":game.auction_state,"team_arena_data":game.team_arena_data,"activity_data":game.activity_data,"season_state":game.season_state,"time_min":game.time_min,"rng_seed":game.rng.seed,"rng_state":game.rng.state,"last_action":game.last_action,"events":game.events,"chat":game.chat,"rare_drops":game.rare_drops}
+func _stored_domains(data:Dictionary)->Dictionary:
+	var out:Dictionary={}
+	for key in _domains():out[key]=data.get(key)
+	return out
 func _write_old(path:String)->void:
-	check(not game.has_method("item_provenance"),"genuine source predates additive provenance")
+	check(not game.has_method("item_provenance") and not game.has_method("battle_report_archive"),"genuine released beta.1 source predates additive provenance/reports")
 	if not _new_world(path):return
 	game.save_enabled=true
 	var t:Dictionary=game.buy_gear("ring")
 	check(t.get("ok",false) and t.get("pending",false),"actual prior source pending purchase")
+	if not t.get("ok",false):return
 	var data:Dictionary=game._read_save_data(path)
-	check(not data.has("provenance") and data["npcs"].size()==1000 and data["activity_data"]["jobs"].has(t["job_id"]),"genuine previous source pending save has no new field")
+	check(not data.has("provenance") and not data.has("battle_reports") and data["npcs"].size()==1000 and data["activity_data"]["jobs"].has(t["job_id"]),"genuine previous source pending save has no new fields")
+	# Preserve the old durable pending checkpoint. Complete the same legal
+	# command in old source memory and save its actual gameplay domain baseline.
+	game.save_enabled=false
+	var end:int=_end(t)
+	check(_advance(end) and not game.activity_busy("player"),"actual beta1 legal command settles once")
+	check(_raw(path+".completion",_domains()),"actual old-source completion baseline")
 func _verify_old(path:String)->void:
 	var prior:Dictionary=game._read_save_data(path)
-	check(not prior.has("provenance"),"actual old checkpoint has no provenance")
+	check(not prior.has("provenance") and not prior.has("battle_reports"),"actual released beta.1 checkpoint has no new fields")
 	var copy_path:String="user://post_beta_genuine_old_%d.save"%OS.get_process_id()
 	check(DirAccess.copy_absolute(ProjectSettings.globalize_path(path),ProjectSettings.globalize_path(copy_path))==OK,"isolated old checkpoint copy")
 	game.save_path=copy_path;game.save_enabled=true
-	check(game.load_game(false) and game.player==prior["player"] and game.npcs==prior["npcs"] and game.activity_data==prior["activity_data"] and game.rng.state==int(prior["rng_state"]),"actual prior source exact player/1000 NPC/queue/RNG preserved")
-	check(game._provenance.archive_for_save()["reward_rows"].is_empty(),"no actual old reward backfill")
+	check(game.load_game(false) and _domains()==_stored_domains(prior),"actual old source exact player/1000 NPC/guild/party/auction/team/queue/RNG preserved")
+	check(game._provenance.archive_for_save()["reward_rows"].is_empty() and game.dialogue_messages().is_empty() and game.material_status()["ledger"]["lots"].is_empty(),"no old reward backfill, private historical dialogue or materials")
 	var id:String=game.activity_data["busy"].get("player","")
 	var pending:Dictionary=S.job(game,id)
 	check(pending.get("kind")=="buy_gear" and _advance(int(pending["end_ms"])),"original real pending purchase completes at actual due")
 	var item:Dictionary=game.player["inventory"].back()
-	check(game.item_provenance(item["id"]).get("receipt")==id and game.save_game() and game.load_game(false),"actual resumed old receipt observed exactly once")
+	var baseline:Variant=game._read_save_data(path+".completion")
+	check(baseline is Dictionary and _domains()==baseline,"old/new actual legal action exact XP/gold/items/NPC/RNG/receipt and world parity excluding additive archives")
+	var observed:Dictionary=game.item_provenance(item["id"])
+	check(observed.get("receipt")==id and game.save_game() and game.load_game(false) and game.item_provenance(item["id"])==observed,"actual resumed old receipt observed exactly once")
+	check(not game.activity_busy("player") and game.dialogue_messages().is_empty() and _domains()==baseline,"no extra old completion or private messages")
 func _run()->void:
 	game=root.get_node("Game");game.set_process(false);game.activity_worker_count=1
 	var mode:bool=false

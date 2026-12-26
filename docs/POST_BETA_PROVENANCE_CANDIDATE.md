@@ -16,11 +16,12 @@ Isolated branch based on recovered beta.2 2818d86. Do not release or merge into 
 
 ## QA commands and current status
 
-Godot 4.8, dedicated isolated XDG profile, no normal game save. `--check-only` for all changed source modules, launcher harness and scripts completed. Detached actual Economy/Timing/Auction/Combat/Scheduler fixture PASS 65/65 before runtime wiring; structural material movement fixture cannot be claimed as integrated Scheduler feature. Real 1000 NPC Game test `res://tests/post_beta_provenance_game_qa.gd` and genuine prior-source optional migration gate must run with resource coordination before integration readiness. UI needs actual compact/full 1080/1440/720 layout and repeated refresh checks.
+Godot 4.8, dedicated isolated XDG profile, no normal game save. `--check-only` for all changed source modules, launcher harness and scripts completed. Detached actual Economy/Timing/Auction/Combat/Scheduler fixture PASS 65/65 before runtime wiring; structural material movement fixture cannot be claimed as integrated Scheduler feature. Actual 1000 NPC Game test `res://tests/post_beta_provenance_game_qa.gd` PASS 57/57, exit 0, 12.5s, source b08293b9e2760b2db3d36713e71e0ac93c10961a, minimum available memory 8669 MiB. Intentional unwritable-save and damaged-copy warnings only. Raw actual transcript SHA256 621bf57a1fc50c5b94660bbd9a2f8387e4b096b9ad8d932375bae698d3ef62c6. Exact actual paid item source receipt, failed-save suppression/retry, private source/outsider denial, actual direct reply pending load/replay, real auction price, one-second stale refusal once and actor unlock, staged no-field and corrupt-copy rejection. Genuine released beta.1 source migration/parity and production viewport pointer QA are prepared but still await bounded resource coordination.
 
 ```sh
 godot --headless --path . --script res://tests/post_beta_economy_dialogue_qa.gd
 godot --headless --path . --script res://tests/post_beta_provenance_game_qa.gd
+godot --headless --path . --script res://tests/post_beta_provenance_pointer_qa.gd
 # On genuine prior source, copy only the QA script, not new production code:
 godot --headless --path OLD_SOURCE --script res://tests/post_beta_provenance_game_qa.gd -- --write-old=/isolated/old.save
 godot --headless --path . --script res://tests/post_beta_provenance_game_qa.gd -- --verify-old=/isolated/old.save

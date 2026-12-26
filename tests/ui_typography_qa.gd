@@ -55,7 +55,7 @@ func verify_text(c:Control,minimum:int,context:String,may_ellipsis:bool=false)->
 	check(float(m.em_px)>=minimum*expected-.10,context+" min physical em "+str(m))
 	check(float(m.height)+2>=float(m.line),context+" line height fits "+str(m))
 	if float(m.need)>float(m.width)+2.0:
-		check(may_ellipsis and not c.tooltip_text.is_empty(),context+" no hidden value "+str(c.text)+" "+str(m))
+		check(may_ellipsis and not c.tooltip_text.is_empty() and c.mouse_filter!=Control.MOUSE_FILTER_IGNORE,context+" no hidden value "+str(c.text)+" "+str(m))
 	print("TYPOGRAPHY_TEXT ",resolution," ",context," ",c.text," ",m)
 func check_shell(screen:String)->void:
 	var cap:Vector2=ui.center_scroll.size
@@ -187,7 +187,8 @@ func _run()->void:
 	check(ui._legible_accent(Color("e4c28a"),Color("202a32"))==Color("e4c28a"),"already-legible canonical accent unchanged")
 	for target in [Vector2i(1920,1080),Vector2i(2560,1440)]:
 		resolution=target;root.size=target;await frames(5)
-		verify_text(find_text(ui.shell_top,"ГЕРОЙ"),14,"global header role")
+		check(str(ui.header_labels["hero_caption"].text).begins_with("УР."),"actual live level/xp header label")
+		verify_text(ui.header_labels["hero_caption"],14,"global header role")
 		await directory(false);await directory(true);await public_roster();await ranking();await profile();await chat()
 	check(hash([game.player,game.npcs,game.guilds,game.chat,game.rng.state,game.time_min])==before,"read-only UI leaves actual canonical data and RNG intact")
 	print("TYPOGRAPHY_QA ","PASS" if failures==0 else "FAIL"," checks=",checks," failures=",failures," screens=",screens," renderer=",DisplayServer.get_name()," save_enabled=",game.save_enabled)

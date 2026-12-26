@@ -174,7 +174,7 @@ func _column(parent:Control,value:String,width:int,sz:int=16,color:Color=IVORY,e
 	var label=ui._text(parent,value,sz,color)
 	label.custom_minimum_size.x=width
 	label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
-	label.tooltip_text=value
+	label.tooltip_text=value;label.mouse_filter=Control.MOUSE_FILTER_PASS
 	label.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
 	if center:label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	if expand:label.size_flags_horizontal=Control.SIZE_EXPAND_FILL;label.size_flags_stretch_ratio=ratio
@@ -190,7 +190,7 @@ func _chip(parent:Control,value:String,width:int,accent:Color)->void:
 	var tint=Color("15232c").lerp(accent,.065)
 	var border=accent.darkened(.60)
 	var box=ui._flat_box(tint,border,4,0);box.set_corner_radius_all(4)
-	panel.add_theme_stylebox_override("panel",box);parent.add_child(panel)
+	panel.add_theme_stylebox_override("panel",box);panel.tooltip_text=value;parent.add_child(panel)
 	var label=ui._text(panel,value,16,ui._legible_accent(accent,tint));label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;label.vertical_alignment=VERTICAL_ALIGNMENT_CENTER;label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;label.tooltip_text=value
 
 func _space(parent:Control,width:int)->void:

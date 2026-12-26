@@ -213,7 +213,7 @@ func render(owner)->void:
 		var byline=ui._h(info,7)
 		var sender=ui._text(byline,str(msg.get("nick","Мир")),16,GOLD)
 		ui._reading_role(sender,"name")
-		sender.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;sender.tooltip_text=sender.text
+		sender.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;sender.tooltip_text=sender.text;sender.mouse_filter=Control.MOUSE_FILTER_PASS
 		sender.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		ui._text(byline,ui._short_time(float(msg.get("time",0))),14,MUTED)
 		ui._text(info,str(msg.get("text","")),16,IVORY,true)

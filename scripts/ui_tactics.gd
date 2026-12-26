@@ -197,9 +197,11 @@ func show_plan(kind:String,target:Variant,members:Array,manual:bool)->void:
 	if manual:ui._text(body,"Ваши ручные решения сохраняются. Командир выбирает действия только согласившихся союзников.",16,MUTED,true)
 	var roster=ui._v(body,4)
 	for id in plan["left_ids"]:
-		var a:Dictionary=ui._find_actor(str(id));var row=ui._h(roster,6)
-		var who=ui._text(row,str(a.get("nick",id)),17,IVORY,true);who.size_flags_horizontal=Control.SIZE_EXPAND_FILL;row.set_meta("tactics_consent_actor",id)
-		var state:String="Ваш ручной ход" if id=="player" and manual else ("Согласие при подтверждении" if id=="player" else ("Командир принял" if id==plan["issuer_id"] else ("Согласен" if plan["consents"][id] else "Отказался · обычный авто")))
-		ui._text(row,state,16,TEAL if plan["consents"][id] else MUTED,true)
+		var a:Dictionary=ui._find_actor(str(id));var row=ui._h(roster,6);row.custom_minimum_size.y=34;row.set_meta("tactics_consent_actor",id)
+		# 720p native showed wrapping HBox labels negotiating an excessive
+		# height/near-zero status width. Use two bounded, readable columns.
+		var who=ui._text(row,str(a.get("nick",id)),18,IVORY);who.size_flags_horizontal=Control.SIZE_EXPAND_FILL;who.clip_text=true;who.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;who.vertical_alignment=VERTICAL_ALIGNMENT_CENTER;who.tooltip_text=who.text;who.set_meta("tactics_consent_name",id)
+		var state:String="Ваш ручной ход" if id=="player" and manual else ("Ваше подтверждение" if id=="player" else ("Командир согласен" if id==plan["issuer_id"] else ("Согласен" if plan["consents"][id] else "Отказ · обычный авто")))
+		var caption=ui._text(row,state,17,TEAL if plan["consents"][id] else MUTED);caption.custom_minimum_size.x=270;caption.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT;caption.vertical_alignment=VERTICAL_ALIGNMENT_CENTER;caption.clip_text=true;caption.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;caption.tooltip_text=state;caption.set_meta("tactics_consent_status",id)
 	ui._text(body,"Изменение состава, цели или подготовки требует нового плана. Отказавшийся продолжает обычные действия.",15,MUTED,true).tooltip_text="Печать плана: "+str(plan["seal"])
 	modal["ok"].pressed.connect(func():ui._action("guild_tactics_book",[kind,target,members,manual,plan["seal"]],false);modal["overlay"].queue_free())

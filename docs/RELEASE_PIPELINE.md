@@ -38,8 +38,8 @@ Beta — отдельный **GitHub prerelease**, который не объя�
    совпадать с `[application]` в соответствующих Godot проектах:
    stable — `config/version`; beta game — `config/version.rubezh_qa`;
    beta launcher — `config/version.rubezh_launcher_beta`.
-   Текущее техническое предложение — game `0.2.0-beta.1`,
-   launcher `1.0.0-beta.1`. Не используйте тот же номер для другого EXE.
+   Подтверждён опубликованный beta.1: game `0.2.0-beta.1`,
+   launcher `1.0.0-beta.1`, точный исходный commit `8b5f7210a2a7921c356a6929792bfaa3fcbeec33`. Следующий кандидат меняет только game `0.2.0-beta.2`; launcher остаётся неизменным. Не используйте тот же номер для другого EXE.
    Стабильные версии имеют форму `X.Y.Z`, beta — `X.Y.Z-beta.N`.
    Номер одного компонента может оставаться прежним, если обновляется другой.
 2. Обновить честные русские записи changelog (title, body, дата ISO YYYY-MM-DD).

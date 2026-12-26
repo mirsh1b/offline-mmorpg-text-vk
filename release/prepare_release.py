@@ -16,6 +16,7 @@ import release_tool as rel
 
 BASELINE = "81daa8b3176cbf6083cc5a65e9420c24c4ae545f"
 BASELINE_FOUR = "e149a02d562099c38155da4ef9001937bce25663"
+BASELINE_BETA_REPORT = "8b5f7210a2a7921c356a6929792bfaa3fcbeec33"
 GAME_FEATURES = {"stable": "", "beta": "rubezh_qa"}
 LAUNCHER_FEATURES = {"stable": "rubezh_launcher", "beta": "rubezh_launcher_beta"}
 PRESETS = {
@@ -266,6 +267,21 @@ def game_qa(godot: Path, source: Path, project: Path, scratch: Path, env: dict, 
                      "--", "--write-legacy=" + str(fixture), f"--legacy-classes={count}", f"--legacy-player={player_class}"], cwd=old, env=old_env, log=logs / f"legacy-write-{count}.log")
         checked_run([str(godot), "--headless", "--path", str(project), "--script", "res://tests/prestige_save_compatibility.gd",
                      "--", "--legacy-dir=" + str(fixture)], cwd=project, env=new_env, log=logs / f"legacy-read-{count}.log")
+
+
+    # Genuine pre-report public beta.1 source with actual canonical pending
+    # manual job. This is separate from the pre-scheduler 3/4-class fixtures.
+    old_beta = scratch / "legacy-project-beta1"
+    old_beta.mkdir()
+    archive = subprocess.run(["git", "-C", str(source), "archive", BASELINE_BETA_REPORT], check=True, stdout=subprocess.PIPE).stdout
+    subprocess.run(["tar", "-xf", "-", "-C", str(old_beta)], input=archive, check=True)
+    shutil.copy2(project / "tests" / "beta_report_migration_qa.gd", old_beta / "tests" / "beta_report_migration_qa.gd")
+    fixture_path = scratch / "beta1-pending.save"
+    old_env = {**env, "XDG_DATA_HOME": str(scratch / "legacy-old-beta1-data")}
+    new_env = {**env, "XDG_DATA_HOME": str(scratch / "legacy-new-beta1-data")}
+    checked_run([str(godot), "--headless", "--path", str(old_beta), "--editor", "--import"], cwd=old_beta, env=old_env, log=logs / "legacy-beta1-import.log", timeout=600)
+    checked_run([str(godot), "--headless", "--path", str(old_beta), "--script", "res://tests/beta_report_migration_qa.gd", "--", "--write-old=" + str(fixture_path)], cwd=old_beta, env=old_env, log=logs / "legacy-beta1-write.log")
+    checked_run([str(godot), "--headless", "--path", str(project), "--script", "res://tests/beta_report_migration_qa.gd", "--", "--verify-new=" + str(fixture_path)], cwd=project, env=new_env, log=logs / "legacy-beta1-verify.log", timeout=900)
 
 
 def check_commit(source: Path, commit: str) -> None:

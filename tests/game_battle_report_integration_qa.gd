@@ -40,7 +40,11 @@ func click(button:Button,label:String)->void:
 		var event:=InputEventMouseButton.new();event.button_index=MOUSE_BUTTON_LEFT;event.pressed=press;event.position=pos;event.global_position=pos;root.push_input(event,true)
 		await process_frame
 	check(count[0]==1,"one real GUI input "+label)
-func show_own_report_ui(expected:Dictionary)->void:
+func report_browser(shell:Control)->Control:
+	for child in shell.center.get_children():
+		if child.has_method("configure") and child.get_script().resource_path=="res://scripts/ui_battle_report.gd":return child
+	return null
+func show_own_report_ui(expected:Dictionary,last_result:Dictionary)->void:
 	root.size=Vector2i(1920,1080)
 	var shell:Control=load("res://scenes/main.tscn").instantiate();root.add_child(shell)
 	for _i in 3:await process_frame
@@ -50,13 +54,38 @@ func show_own_report_ui(expected:Dictionary)->void:
 	await click(find_button(shell,"Отчёты и повторы"),"own statistics archive")
 	for _i in 3:await process_frame
 	check(shell.current_tab=="battle_reports","actual archive screen route")
-	var browser:Control=null
-	for child in shell.center.get_children():
-		if child.has_method("configure") and child.get_script().resource_path=="res://scripts/ui_battle_report.gd":browser=child;break
+	var browser:=report_browser(shell)
 	check(is_instance_valid(browser) and browser.get("_actor_id")=="player" and browser.get("_all_history").size()==expected["reports"].size(),"actual own durable archive browser")
+	await click(find_button(shell,"Закрыть  ×"),"archive close from stats")
+	for _i in 3:await process_frame
+	check(shell.current_tab=="stats" and shell.profile_detail_parent==origin,"actual archive close restores exact profile context")
+	await click(find_button(shell,"Отчёты и повторы"),"reopen own archive")
+	for _i in 3:await process_frame
 	await click(find_button(shell,"‹ Назад"),"report back")
 	for _i in 3:await process_frame
 	check(shell.current_tab=="stats" and shell.profile_detail_parent==origin,"exact originating profile context restored")
+	shell._open_battle_reports("activity_job:999999")
+	for _i in 3:await process_frame
+	browser=report_browser(shell)
+	check(is_instance_valid(browser) and browser.get("_selected_id")=="" and str(browser.result_meta.text).contains("Запрошенный бой не сохранён"),"explicit unavailable requested receipt, no substituted battle")
+	await click(find_button(shell,"Закрыть  ×"),"close unavailable report")
+	for _i in 3:await process_frame
+	if not last_result.is_empty():
+		shell._on_battle(last_result)
+		for _i in 3:await process_frame
+		var skip_button:=find_button(shell,"Пропустить")
+		if is_instance_valid(skip_button) and not skip_button.disabled:await click(skip_button,"actual completed replay skip")
+		for _i in 3:await process_frame
+		var open_report:=find_button(shell,"Подробный архив боя")
+		if is_instance_valid(open_report):shell.center_scroll.ensure_control_visible(open_report)
+		for _i in 3:await process_frame
+		await click(open_report,"actual result archive button")
+		for _i in 3:await process_frame
+		browser=report_browser(shell)
+		check(shell.current_tab=="battle_reports" and is_instance_valid(browser) and browser.get("_selected_id")==str(last_result.get("canonical_job_id","")),"result archive selects exact own receipt")
+		await click(find_button(shell,"Закрыть  ×"),"archive close from real result")
+		for _i in 3:await process_frame
+		check(shell.current_tab=="battle" and shell.battle_result.get("ui_replay_complete",false),"actual result origin restored without replay restart")
 	check(game.battle_report_archive()==expected,"UI reads but never changes durable archive")
 	root.remove_child(shell);shell.queue_free();await process_frame
 func _run()->void:
@@ -129,10 +158,35 @@ func _run()->void:
 	var manual_report:Dictionary=Report.report_for_receipt(game.battle_report_archive(),str(job["id"]))
 	check(manual_report.get("ok",false) and manual_report.get("report",{}).get("manual",false),"actual manual mode metadata")
 	var original:Dictionary=game.battle_report_archive()
+	var last_result:Dictionary=game.last_battle.duplicate(true)
 	game._drain_autosave(true)
 	check(game.battle_report_archive()==original,"older background save cannot replace confirmed newer report archive")
 	check(game.save_game() and game.load_game(false) and game.battle_report_archive()==original,"active/passive/manual real archive exact reload")
-	await show_own_report_ui(original)
+	await show_own_report_ui(original,last_result)
+	# One controlled actual Game world (no added real-time workload): force
+	# retention through genuine paid battle jobs, using explicit in-memory QA
+	# mode until a final verified atomic snapshot. Every result is engine-run.
+	game.save_enabled=false
+	for _attempt in 25:
+		job=prepare(game.player,"dungeon",{"dungeon_id":0,"stage":1})
+		if job.is_empty():quit(1);return
+		if not advance(int(job["end_ms"])):quit(1);return
+	var retained:Dictionary=game.battle_report_archive();var replays:=0
+	for row in retained["reports"]:
+		if row["timeline"]["status"]=="recorded":replays+=1
+	check(Report.validate_archive(retained) and retained["reports"].size()==24 and int(retained["evicted_reports"])>=5 and replays<=4,"actual more-than-24 player encounters retain bounded reports/replays")
+	check(not Report.report_for_receipt(retained,id).get("ok",false),"oldest actual player receipt report evicted")
+	# Existing global Scheduler receipt ring can age out older own reports.
+	# Reuse this exact world for one true hour; no synthetic receipt rows.
+	var retained_id:String=retained["reports"][12]["receipt"] # allow genuine newer passive reports to evict the oldest
+	game.advance_minutes(60,false)
+	var ledger_has:=false
+	for receipt in game.activity_data["receipts"]:
+		if receipt["id"]==retained_id:ledger_has=true;break
+	check(not ledger_has and Report.report_for_receipt(game.battle_report_archive(),retained_id).get("ok",false),"actual older report survives expired canonical receipt ring after real World tick")
+	var aged:Dictionary=game.battle_report_archive()
+	game.save_enabled=true
+	check(game.save_game() and game.load_game(false) and game.battle_report_archive()==aged,"actual bounded archive with older evicted global receipt saves/loads exactly")
 	# A new slot truly has no old-world reports; no fictitious backfill.
 	game.save_enabled=false;game.reset_game()
 	check(owned_count()==0,"world reset clears report archive")

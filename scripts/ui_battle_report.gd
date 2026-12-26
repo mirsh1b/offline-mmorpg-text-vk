@@ -253,7 +253,7 @@ func configure(archive:Dictionary,actor_id:String,preferred_receipt:String="")->
 	var evicted:int=int(history["evicted_reports"])
 	archive_note.text="Сохранённые записи, не вся карьера. %d старых отчётов удалено."%evicted if evicted>0 else "Только сохранённые состоявшиеся бои. Нет новых наград за просмотр."
 	_selected_id=""
-	_refilter(preferred_receipt)
+	_refilter(preferred_receipt,not preferred_receipt.is_empty())
 	return true
 func _receipt_seq(id:String)->int:return Report._receipt_id(id)
 func _mode_name(k:String)->String:return str(MODE_NAMES.get(k,k))
@@ -279,7 +279,7 @@ func set_role_filter(role:String)->bool:
 func set_mode_filter(mode:String)->bool:
 	if not mode in _mode_keys:return false
 	_mode_filter=mode;_suppress=true;mode_option.select(_mode_keys.find(mode));_suppress=false;_refilter(_selected_id);return true
-func _refilter(preferred:String="")->void:
+func _refilter(preferred:String="",strict_preferred:bool=false)->void:
 	_visible_history=[]
 	for row in _all_history:
 		if _role_filter!="all" and row["role"]!=_role_filter:continue
@@ -294,6 +294,8 @@ func _refilter(preferred:String="")->void:
 		history_list.set_item_tooltip(index,"%s · %s\n%s · %s\n%s"%[_mode_name(str(row["kind"])),_role_name(str(row["role"])),_clock(int(row["end_ms"])),_seconds(int(row["duration_ms"])),STATUS_NAMES.get(row["replay_status"],"Запись недоступна")])
 		history_list.set_item_metadata(index,row["receipt"])
 	history_count.text="%d из %d отчётов"%[_visible_history.size(),_all_history.size()];_suppress=false
+	if strict_preferred and not _can_select(preferred):
+		_render_empty("Запрошенный бой не сохранён. Выберите другой доступный отчёт.");return
 	if _visible_history.is_empty():_render_empty("Нет сохранённых боёв по этому фильтру.");return
 	var id:String=preferred if _can_select(preferred) else str(_visible_history[0]["receipt"])
 	select_receipt(id)

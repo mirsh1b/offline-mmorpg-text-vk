@@ -2257,6 +2257,7 @@ func _screen_battle_reports()->void:
 	view.custom_minimum_size.y=maxf(560,center_scroll.size.y-53)
 	view.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	center.add_child(view)
+	view.close_requested.connect(func():_go(report_return,report_return_detail))
 	view.configure(game.battle_report_archive(),"player",report_receipt)
 
 func _show_scoreboard(record:Dictionary)->void:

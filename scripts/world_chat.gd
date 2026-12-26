@@ -8,8 +8,11 @@ const CHANNELS=["Мир","Торговля","Гильдия","Система"]
 const REPLY_GAP=0.25
 const RELATION_GAP=12.0
 
+static func _peer_human(game,id:String)->bool:
+	return game.has_method("coop_real_human") and game.coop_real_human(id)
+
 static func _online(game,a:Dictionary,channel:String="Мир")->bool:
-	if a.is_empty() or str(a.get("id",""))=="player" or not bool(a.get("online",false)):return false
+	if a.is_empty() or str(a.get("id",""))=="player" or _peer_human(game,str(a.get("id",""))) or not bool(a.get("online",false)):return false
 	if channel=="Гильдия":
 		var own:Dictionary=_guild(game,game.player)
 		return not own.is_empty() and _guild(game,a)==own
@@ -43,7 +46,7 @@ static func _last_channel_time(game,channel:String,guild_id:String="")->float:
 	return -10000.0
 
 static func _can_speak(game,a:Dictionary,channel:String)->bool:
-	if not bool(a.get("online",false)):return false
+	if _peer_human(game,str(a.get("id",""))) or not bool(a.get("online",false)):return false
 	if channel=="Гильдия" and _guild(game,a).is_empty():return false
 	var style=str(a.get("identity",{}).get("chat_style","Спокойный"))
 	if game.time_min-float(a.get("last_chat",-10000.0))<(32.0 if style=="Молчаливый" else 12.0):return false
@@ -51,6 +54,7 @@ static func _can_speak(game,a:Dictionary,channel:String)->bool:
 	return game.time_min-_last_channel_time(game,channel,str(a.get("guild_id","")))>=gap
 
 static func _emit(game,a:Dictionary,text:String,channel:String,context:Dictionary,thread_id:String="")->void:
+	if _peer_human(game,str(a.get("id",""))):return # No automated speech on behalf of a real peer.
 	var meta={"actor_id":str(a.get("id","")),"context":context.duplicate(true),"guild_id":str(a.get("guild_id",""))}
 	if not thread_id.is_empty():meta["thread_id"]=thread_id
 	game.add_chat(str(a.get("nick","Герой")),text,channel,meta)
@@ -79,14 +83,14 @@ static func _dialogue(game,a:Dictionary,source:Dictionary,channel:String,thread:
 	var others:Array=[]
 	for id in a.get("relations",{}):
 		var b:Dictionary=game.get_actor(str(id))
-		if not b.is_empty() and str(b.get("id",""))!="player" and bool(b.get("online",false)):others.append(b)
+		if not b.is_empty() and str(b.get("id",""))!="player" and not _peer_human(game,str(b.get("id",""))) and bool(b.get("online",false)):others.append(b)
 	for i in range(10):
 		if not game.npcs.is_empty():
 			var b:Dictionary=game.npcs[game.rng.randi_range(0,game.npcs.size()-1)]
 			if str(b.get("id",""))!=str(a["id"]) and bool(b.get("online",false)):others.append(b)
 	var chosen:Dictionary={}
 	for b in others:
-		if str(b.get("id",""))==str(a["id"]) or game.time_min-float(b.get("last_chat",-10000.0))<12.0:continue
+		if str(b.get("id",""))==str(a["id"]) or _peer_human(game,str(b.get("id",""))) or game.time_min-float(b.get("last_chat",-10000.0))<12.0:continue
 		if game.has_method("actor_in_manual_battle") and game.actor_in_manual_battle(str(b["id"])):continue
 		if channel=="Гильдия" and (_guild(game,a).is_empty() or _guild(game,b)!=_guild(game,a)):continue
 		if float(b.get("profile",{}).get("sociability",0.0))<0.25:continue
@@ -282,6 +286,10 @@ static func replies(game,channel:String="Мир",target_id:String="",entry:Dicti
 	var resolved:Dictionary=_context(game,entry,channel)
 	if resolved["denied"]:return []
 	var actual:Dictionary=resolved["row"]
+	var payload:Variant=actual.get("context",{})
+	var nested_id:String=str(payload.get("actor_id","")) if payload is Dictionary else ""
+	var requested:String=target_id if not target_id.is_empty() else str(actual.get("actor_id",nested_id))
+	if _peer_human(game,requested):return []
 	var target=_target(game,channel,target_id,actual)
 	if target.is_empty():return [{"id":"none","label":"Игрок не в сети","target_id":"","channel":channel,"context":{},"enabled":false,"cooldown_remaining":0.0}]
 	var context_actor=str(actual.get("actor_id",""))

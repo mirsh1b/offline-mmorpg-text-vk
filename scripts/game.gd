@@ -20,6 +20,7 @@ const GroupTiming = preload("res://scripts/group_timing.gd")
 const ActiveCareer = preload("res://scripts/activity_career_history.gd")
 const GameBattleReports = preload("res://scripts/game_battle_reports.gd")
 const GameProvenance = preload("res://scripts/game_provenance.gd")
+const MarketCustody = preload("res://scripts/market_provenance.gd")
 const WorldChatPolicy = preload("res://scripts/world_chat.gd")
 const CoopAccounts = preload("res://scripts/coop_accounts.gd")
 # Integration branch only: all mode adapters and global chronology must pass
@@ -536,7 +537,23 @@ func add_chat(nick: String, message: String, channel: String = "Мир", details
 func chat_entry_visible(entry: Dictionary, channel: String) -> bool:
 	return WorldChatPolicy.legacy_visible(self,entry,"player",channel)
 
+func _coop_npc_reply_has_peer(context:Dictionary,accounts:Dictionary)->bool:
+	# A real peer is not an NPC dialogue target. This read-only guard also
+	# works on the staged v5 account map before replacing the live world.
+	if accounts.is_empty():return false
+	for field in ["actor_id","target_id","target","speaker"]:
+		if accounts.has(str(context.get(field,""))):return true
+	for field in ["intent","context"]:
+		var nested:Variant=context.get(field,{})
+		if not nested is Dictionary:continue
+		for key in ["actor_id","target_id","target","speaker"]:
+			if accounts.has(str(nested.get(key,""))):return true
+		var source:Variant=nested.get("context",{})
+		if source is Dictionary and accounts.has(str(source.get("actor_id",""))):return true
+	return false
+
 func chat_replies(channel: String = "Мир", target_id: String = "", context: Dictionary = {}) -> Array:
+	if coop_real_human(target_id) or _coop_npc_reply_has_peer(context,coop_accounts):return []
 	var module: Variant = World
 	if player.is_empty() or not module.has_method("chat_replies"):
 		return []
@@ -1848,6 +1865,7 @@ func group_start_scheduled(actor: Dictionary,kind: String,args: Dictionary) -> D
 func activity_start_simple(actor: Dictionary,kind: String,ctx: Dictionary) -> Dictionary:
 	if not activity_scheduler_enabled() or actor.is_empty() or not kind in ["formation","chat_reply"]: return _actor_error(actor,"Действие недоступно.")
 	if ctx.get("adapter")=="world_dialogue_v1" and not _activity_clock_error.is_empty():return _actor_error(actor,"Игровые часы остановлены из-за ошибки.")
+	if kind=="chat_reply" and _coop_npc_reply_has_peer(ctx,coop_accounts):return _actor_error(actor,"Реплики от имени реального игрока недоступны.")
 	var id := str(actor.get("id",""))
 	if id == "player" and (offline_catchup_active or not _activity_unsaved.is_empty()): return _reject("Сначала завершите сохранение или загрузку.")
 	if activity_busy(id) or not is_same(actor,get_actor(id)): return _actor_error(actor,"Герой уже занят другим действием.")
@@ -2876,6 +2894,11 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 		return false
 	var loaded_actor_map: Dictionary = {"player":loaded_player}
 	for a in loaded_npcs+loaded_peers: loaded_actor_map[str(a["id"])] = a
+	# V5 adds physical peer custody. The read-only market audit includes
+	# actual blocked escrow as well as actor bags/equipment and guild banks.
+	# Solo v4 keeps its historical validation contract unchanged.
+	if _coop_v5 and not MarketCustody.custody(loaded_actor_map,data.get("guilds",[]),data.get("auction_state",{})).get("ok",false):
+		return _save_problem("Некорректное владение предметами совместного мира.")
 	if not WorldChatPolicy.validate_guild_chat_rows(data.get("chat",[]),seen_ids,float(data.get("time_min",0.0)),loaded_actor_map):
 		return _save_problem("Некорректная аудитория личных записей гильдии.")
 	if not ActivityScheduler.validate_loaded(data.get("activity_data", {}), seen_ids, pending, ActivityScheduler.to_ms(float(data.get("time_min",0.0))),_coop_v5):
@@ -2890,6 +2913,15 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 	var loaded_provenance: Variant = data.get("provenance",GameProvenance.empty_state(loaded_world_id))
 	if not GameProvenance.validate_loaded(loaded_provenance,data.get("activity_data",{}),loaded_actor_map,data.get("guilds",[]),data.get("auction_state",{}),loaded_world_id):
 		return _save_problem("Некорректная запись происхождения или контекстных реплик в сохранении.")
+	if _coop_v5:
+		# This scoped co-op does not implement peer chat. No stored NPC
+		# dialogue may impersonate a registered real peer, even on reload.
+		for row in data.get("chat",[]):
+			if loaded_accounts.has(str(row.get("actor_id",""))):return _save_problem("Неподтверждённая реплика реального игрока.")
+		for row in loaded_provenance["dialogue"]["entries"]:
+			if _coop_npc_reply_has_peer(row["intent"],loaded_accounts):return _save_problem("Некорректная контекстная реплика реального игрока.")
+		for job in data.get("activity_data",{}).get("jobs",{}).values():
+			if job.get("kind")=="chat_reply" and _coop_npc_reply_has_peer(job["context"],loaded_accounts):return _save_problem("Некорректный резерв реплики реального игрока.")
 	if not ActivityGameClock.validate_loaded(data.get("activity_data",{}),ActivityScheduler.to_ms(float(data.get("time_min",0.0)))):
 		return false
 	if not GroupTiming.validate_loaded(data.get("activity_data",{}),data.get("parties",[]),data.get("team_arena_data",{}),seen_ids):

@@ -83,6 +83,9 @@ static func allowed(game,viewer:String,audience:Dictionary,speaker:String,target
 			return _number(recorded) and _number(actual) and float(recorded)==float(actual)
 		_:return true
 static func _source(game,intent_id:String,speaker:String,target:String,source_id:String,scope:Dictionary)->Dictionary:
+	# Actual peer actors are human, never automated contextual respondents.
+	# Both reservation preview and canonical settlement revalidate this.
+	if game.has_method("coop_real_human") and game.coop_real_human(target):return {}
 	var actor:Dictionary=_actor(game,target);var now:float=float(game.time_min)
 	if actor.is_empty() or not _text(source_id) or not bool(actor.get("online",false)):return {}
 	match intent_id:

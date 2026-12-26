@@ -176,7 +176,7 @@ func dialogue_messages(game)->Array:
 	return rows.duplicate(true)
 func dialogue_options(game,channel:String,target:String,entry:Dictionary)->Array:
 	var out:Array=[]
-	if target.is_empty() or target=="player":return out
+	if target.is_empty() or target=="player" or (game.has_method("coop_real_human") and game.coop_real_human(target)):return out
 	var context:Variant=entry.get("context",{})
 	var source:Dictionary=context if context is Dictionary else {"kind":str(context)}
 	var intents:Array=[]

@@ -45,7 +45,7 @@ func _run()->void:
 	var id:String=t["job_id"];var end:int=_end(id)
 	game.save_path="user://missing-pack-%d/fail.save"%OS.get_process_id();notes.clear();completions.clear()
 	check(_advance(end),"actual paid pack completion attempted")
-	print("PACK FAILED SAVE opened=",opened.size()," notices=",notes)
+	print("PACK EXPECTED UNWRITABLE SAVE opened=",opened.size()," notices=",notes)
 	check(opened.is_empty() and completions.is_empty() and not notes.is_empty() and str(notes[-1]).contains("сохран"),"no pack success or success notice before durable commit")
 	check(game.activity_status().get("pending_save",false) and not game.buy_gear("weapon").get("ok",false),"new active requests blocked until result is durable")
 	var final:Dictionary=game.player.duplicate(true)

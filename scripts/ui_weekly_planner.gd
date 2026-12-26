@@ -135,7 +135,7 @@ func render()->void:
 	for r in rows:
 		if r.get("state") in ["recurring","concrete","attending"]:count+=1
 		if r.get("reserved",false):accepted+=1
-	ui._text(body,"%d согласованных окна арены · %d отмеченных записей. Это не обещание боёв или наград."%[count,accepted],16,TEAL,true)
+	ui._text(body,"Окон арены: %d · Отмечено: %d. Это не обещание боёв или наград."%[count,accepted],16,TEAL,true)
 	ui._text(body,str(data["work_caption"]),17,MUTED,true)
 	if not bool(data["action_available"]):ui._text(body,"Сейчас просмотр: герой занят, идёт загрузка, либо запись/часы ещё не подтверждены.",15,RED,true)
 	var nav=ui._h(ui.center,5)
@@ -148,8 +148,13 @@ func render()->void:
 		b.tooltip_text="День %d · %d фактических записей/повторяющихся окон"%[int(d["day"])+1,d["ids"].size()]
 	var day:Dictionary=days[selected_day]
 	var title=ui._h(ui.center,8)
-	ui._text(title,"День %d · %d записей"%[int(day["day"])+1,day["ids"].size()],22,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	ui._text(title,"Отметка только в ближайшие 24 игровых часа",15,MUTED,true)
+	title.set_meta("weekly_day_heading",true)
+	# Both labels reserve horizontal width; wrapping a non-expanding HBox
+	# sibling can assign it almost zero width and push all rows below fold.
+	_short(title,"День %d · Записей: %d"%[int(day["day"])+1,day["ids"].size()],22,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var hint:=_short(title,"Отметка только в ближайшие 24 игровых часа",16,MUTED)
+	hint.custom_minimum_size.x=390
+	hint.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
 	if selected_day==0 and not data["unscheduled"].is_empty():
 		for r in data["unscheduled"]:_show_row(ui.center,r,day,float(data["now"]),true)
 	if day["ids"].is_empty():

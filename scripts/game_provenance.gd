@@ -15,6 +15,8 @@ const REWARD_ROWS:=96
 const REWARD_ITEMS_PER_ROW:=32
 var _state:Dictionary=empty_state("")
 var _confirmed:Dictionary=_state
+var _dialogue_cache_key:String=""
+var _dialogue_cache:Array=[]
 
 static func empty_state(world_id:String)->Dictionary:
 	return {"version":1,"world_nonce":world_id,"materials":MaterialLedger.new_state(),"dialogue":Dialogue.new_state(),"reward_rows":[],"evicted_reward_rows":0}
@@ -140,8 +142,21 @@ func append_dialogue(game,capture:Dictionary)->bool:
 	var next:Dictionary=_state.duplicate();next["dialogue"]=committed["state"];_state=next
 	return true
 func dialogue_messages(game)->Array:
+	var state:Dictionary=_visible_state(game)
+	var entries:Array=state["dialogue"]["entries"]
+	var guild_id:String=str(game.player.get("guild_id",""))
+	# Current membership is part of the read-cache key. Leaving or joining
+	# a guild invalidates visibility immediately, even without a new receipt.
+	var membership:Array=[]
+	for guild in game.guilds:
+		if guild.get("id")==guild_id:
+			for id in guild.get("members",[]):membership.append([id,game.get_actor(str(id)).get("guild_id","")])
+			break
+	var tip:String=str(entries.back()["seal"]) if not entries.is_empty() else ""
+	var key:String=Worker.digest([state["world_nonce"],tip,guild_id,membership])
+	if key==_dialogue_cache_key:return _dialogue_cache.duplicate(true)
 	var rows:Array=[]
-	var visible:Array=Dialogue.visible(game,_visible_state(game)["dialogue"],"player")
+	var visible:Array=Dialogue.visible(game,state["dialogue"],"player")
 	for row:Dictionary in visible:
 		var channel:String={"world":"Мир","trade":"Торговля","guild":"Гильдия","direct":"Личное"}[row["audience"]]
 		var at:float=Scheduler.to_minutes(row["ended_ms"])
@@ -149,7 +164,8 @@ func dialogue_messages(game)->Array:
 			var actor:Dictionary=game.get_actor(pair[0])
 			# No private audience or raw context is sent into the global chat.
 			rows.append({"time":at,"nick":str(actor.get("nick",pair[0])),"actor_id":pair[0],"text":row["message"][pair[1]],"channel":channel,"context":{"kind":"typed_dialogue"},"dialogue_receipt":row["receipt"]})
-	return rows
+	_dialogue_cache_key=key;_dialogue_cache=rows
+	return rows.duplicate(true)
 func dialogue_options(game,channel:String,target:String,entry:Dictionary)->Array:
 	var out:Array=[]
 	if target.is_empty() or target=="player":return out

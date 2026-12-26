@@ -22,6 +22,7 @@ var set_filter=""
 var equippable_only=false
 var page=0
 var mine_history=true
+var detailed_item_id=""
 
 func render(owner)->void:
 	ui=owner
@@ -116,7 +117,7 @@ func _buy(p:Dictionary)->void:
 	ui._button(more,"Применить фильтры",func():
 		min_level=mini(int(low.value),int(high.value));max_level=maxi(int(low.value),int(high.value));set_filter=set_values[sets.selected];equippable_only=compatibility.button_pressed;query=input.text.strip_edges();page=0;ui._render_center()
 	,180,37,TEAL)
-	var cap=ui._text(more,"Цена — только реальные сделки, не оценка рынка",14,MUTED,true);cap.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var cap=ui._text(more,"Сделки и заявки показаны отдельно; оценка — лишь ориентир",14,MUTED,true);cap.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var listings:Array=[]
 	for l in _catalog():
 		var item=l.get("item",{})
@@ -152,6 +153,28 @@ func _insight_text(item:Dictionary)->String:
 	if int(data.get("count",0))<=0:return "Базовая оценка: %s зол. · нет сопоставимых продаж" % ui._fmt(data.get("estimate",Auction.estimate_price(item,ui.game)))
 	return "Рынок: %d продаж за %d д. · медиана %s · диапазон %s–%s · последняя %s зол." % [data.get("count",0),data.get("sample_days",7),ui._fmt(data.get("median",0)),ui._fmt(data.get("low",0)),ui._fmt(data.get("high",0)),ui._fmt(data.get("last_price",0))]
 
+func _observations_text(item_id:String)->String:
+	if not ui.game.has_method("market_observation"):return "Фактические данные недоступны."
+	var data:Dictionary=ui.game.market_observation(item_id)
+	if not data.get("ok",false):return str(data.get("error","Наблюдений нет."))
+	var prices:Dictionary=data["completed_prices"]
+	var asks:Dictionary=data["ask_prices"]
+	var sold:String="%d сделок; нет сопоставимой выборки" % int(data["sale_count"])
+	if int(prices["count"])>0:
+		var median:float=float(prices["median"])
+		var median_text:String=ui._fmt(int(median))+(",5" if median-float(int(median))>0.0 else "")
+		sold="%d сделок; сравнение %d, медиана %s, %s–%s зол.; последняя %s." % [data["sale_count"],prices["count"],median_text,ui._fmt(prices["low"]),ui._fmt(prices["high"]),ui._fmt(prices["last_price"])]
+		if int(data["sample_excluded"])>0:sold+=" Повторные продажи отдельно: %d." % data["sample_excluded"]
+	var open:String="%d активных лотов; выкуп указан у %d" % [data["active_asks"].size(),asks["buy_now"]["count"]]
+	if int(asks["buy_now"]["count"])>0:open+=" (%s–%s зол.)" % [ui._fmt(asks["buy_now"]["low"]),ui._fmt(asks["buy_now"]["high"])]
+	var coverage:String="Только доступная история (до 7 игровых суток; %d строк)." % data["observed"]["history_rows"]
+	if data["observed"]["possibly_truncated"]:coverage+=" Старые записи могли быть вытеснены."
+	return "%s\n%s. Это заявки, не цены завершённых продаж.\n%s" % [sold,open,coverage]
+
+func _toggle_observations(item_id:String)->void:
+	detailed_item_id="" if detailed_item_id==item_id else item_id
+	ui._render_center()
+
 func _listing(parent:Control,l:Dictionary,p:Dictionary)->void:
 	var item=l.get("item",{});var id=str(l.get("id",""));var player_id=str(p.get("id",""))
 	var own=str(l.get("seller_id",""))==player_id
@@ -175,6 +198,14 @@ func _listing(parent:Control,l:Dictionary,p:Dictionary)->void:
 		var warning=ui._text(meta,"Нельзя надеть: "+rejection,14,RED,true)
 		warning.tooltip_text="Торговля предметом не ограничена."
 	ui._text(desc,_insight_text(item),14,TEAL,true)
+	if ui.game.has_method("market_observation"):
+		var item_id:String=str(item.get("id",""))
+		var extra=ui._h(desc,4)
+		ui._button(extra,"Скрыть факты" if detailed_item_id==item_id else "Факты рынка",func():_toggle_observations(item_id),100,29,TEAL)
+		if not own and ui.game.has_method("contextual_dialogue") and ui.game.activity_scheduler_enabled():
+			var ask=ui._timed_button("chat_reply",extra,"Спросить продавца",func():ui._action("contextual_dialogue",[seller_id,"ask_lot",id,"direct"]),128,29,TEAL)
+			ask.disabled=ask.disabled or not _available() or not bool(ui._find_actor(seller_id).get("online",false))
+		if detailed_item_id==item_id:ui._text(desc,_observations_text(item_id),14,MUTED,true)
 	var controls=ui._v(row,3);controls.custom_minimum_size.x=420
 	var bid=int(l.get("highest_bid",0));var current=int(l.get("start_price",1)) if bid<=0 else bid;var next_bid=int(l.get("next_bid",current));var buy_now=int(l.get("buy_now",0))
 	ui._text(controls,"%s: %s зол. · %s" % ["Старт" if bid==0 else "Ставка",ui._fmt(current),"Ваша ставка" if high else str(l.get("bidder_nick",""))],16,GOLD)
@@ -212,6 +243,7 @@ func _sell(p:Dictionary)->void:
 	var name=ui._text(desc,"",21,GOLD,true)
 	var estimate=ui._text(desc,"",16,TEAL,true)
 	var details=ui._text(item_view,"",16,IVORY,true)
+	var facts=ui._text(item_view,"",14,MUTED,true)
 	var box=ui._panel(split,Color("1f2c34"),EDGE,8);box.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var v=ui._v(box,7);ui._text(v,"Условия лота",23,GOLD)
 	var start_row=ui._h(v,7);ui._text(start_row,"Начальная цена, зол.",16,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -234,6 +266,10 @@ func _sell(p:Dictionary)->void:
 		item_art.texture=ui.Art.icon(item,ui.RARITY[ui._rarity(item)],160) if ui.Art!=null else null
 		name.text=str(item.get("name","Предмет"));name.add_theme_color_override("font_color",ui._rarity_color(ui._rarity(item)))
 		estimate.text=_insight_text(item);details.text=ui._item_details(item)
+		facts.text=_observations_text(str(item.get("id",""))) if ui.game.has_method("market_observation") else ""
+		if ui.game.has_method("item_provenance"):
+			var origin:Dictionary=ui.game.item_provenance(str(item.get("id","")))
+			if origin.get("status")=="confirmed_acquisition":facts.text+="\nПолучен: %s · %s." % [origin["item"].get("source",""),ui._short_time(float(origin["end_ms"])/60000.0)]
 		start.value=suggested;now.value=mini(10000000,ceili(suggested*1.35));update_fee.call()
 	select.item_selected.connect(update);start.value_changed.connect(func(_value):update_fee.call());now.value_changed.connect(func(_value):update_fee.call());update.call(0)
 

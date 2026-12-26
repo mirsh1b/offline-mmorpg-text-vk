@@ -6,7 +6,7 @@ const MUTED=Color("adb8bd")
 const TEAL=Color("7dc5c8")
 const GREEN=Color("9cd09b")
 const RED=Color("ea9b8a")
-const CHANNELS=["Мир","Торговля","Гильдия","Система"]
+const CHANNELS=["Мир","Торговля","Гильдия","Личное","Система"]
 var ui
 var channel="Мир"
 var selected_context:Dictionary={}
@@ -27,7 +27,7 @@ func build_compact(owner,parent:Control)->void:
 	compact_tabs.clear()
 	for key in CHANNELS:
 		var button=ui._button(bar,key,func():_switch(key),0,29,TEAL)
-		button.custom_minimum_size.x=85
+		button.custom_minimum_size.x=76
 		button.add_theme_font_size_override("font_size",14)
 		button.toggle_mode=true
 		button.set_pressed_no_signal(key==channel)
@@ -75,7 +75,20 @@ func _entries()->Array:
 		if ch==channel:
 			if channel=="Гильдия" and (str(ui._actor().get("guild_id","")).is_empty() or str(msg.get("guild_id",""))!=str(ui._actor().get("guild_id",""))):continue
 			entries.append(msg)
-	return entries
+	# Receipt-confirmed typed messages are not copied into the global chat.
+	# The Game view already enforces both source and current private audience.
+	var appended:bool=false
+	if ui.game.has_method("dialogue_messages"):
+		for msg in ui.game.dialogue_messages():
+			if msg.get("channel")==channel:entries.append(msg);appended=true
+	if not appended:return entries
+	# Stable chronology, preserving source row order for equal timestamps.
+	var ordered:Array=[]
+	for i in entries.size():ordered.append({"index":i,"entry":entries[i]})
+	ordered.sort_custom(func(a,b):
+		var x:float=float(a["entry"].get("time",0));var y:float=float(b["entry"].get("time",0))
+		return x<y if x!=y else int(a["index"])<int(b["index"]))
+	return ordered.map(func(row):return row["entry"])
 
 func _options()->Array:
 	if not ui.game.has_method("chat_replies") or channel=="Система":return []
@@ -138,7 +151,7 @@ func _reply(option:Dictionary)->void:
 	if not result is Dictionary:return
 	if not result.get("ok",false):ui._show_notice(str(result.get("error","Ответ недоступен")))
 	else:
-		var feedback="Ответ отправлен."
+		var feedback="Реплика принята. Ответ после завершения и сохранения." if result.get("pending",false) else "Ответ отправлен."
 		if result.get("relation_changed",false):feedback+=" Доверие %+.2f · соперничество %+.2f" % [float(result.get("trust_delta",0)),float(result.get("rivalry_delta",0))]
 		ui._show_notice(feedback)
 		var target=str(result.get("target_id",selected_target))
@@ -192,7 +205,7 @@ func render(owner)->void:
 	var options=_options()
 	if options.is_empty():ui._text(v,"Нет доступных ответов" if channel!="Система" else "Системный канал · только сообщения мира",16,MUTED,true)
 	for option in options:_reply_button(v,option,16)
-	ui._text(v,"Реплики учитывают характер и отношения виртуального игрока. Реакция зависит от текущего контекста.",14,MUTED,true)
+	ui._text(v,"Контекстная реплика не принимает заявку и не обещает участие. Личные сообщения видят только собеседники; ответ появляется после сохранения.",14,MUTED,true)
 	var entries=_entries();var pages=maxi(1,ceili(float(entries.size())/HISTORY_PAGE_SIZE));history_page=clampi(history_page,0,pages-1)
 	var nav=ui._h(timeline,6)
 	var newer=ui._button(nav,"‹ Новые",func():history_page=maxi(0,history_page-1);ui._render_center(),104,32);newer.disabled=history_page==0

@@ -93,10 +93,11 @@ func _run()->void:
 	check(T._ready(game,row,right_g,"guild_war").is_empty() and not Guild.start_scheduled(game,game.get_actor(left[0]),"guild_war",params).get("ok",false) and Worker.digest([game.guilds,game.npcs,game.activity_data,game.season_tournaments,game.rng.state])==snapshot,"stale prior membership consent cannot authorize direct Guild start")
 	check(T.rsvp_actor(game,row,"guild_war",str(right_g["id"]),member,true),"new explicit consent at new membership epoch")
 	# Even direct legal Guild invocation binds the actual row atomically.
+	var direct_before:String=Worker.digest([game.guilds,game.npcs,game.activity_data,game.season_tournaments,game.rng.state])
 	var direct:=Guild.start_scheduled(game,game.get_actor(left[0]),"guild_war",params)
 	check(direct.get("ok",false) and row["status"]=="running" and row["job_id"]==direct.get("job_id"),"direct valid reservation bound before return")
 	if not direct.get("ok",false):quit(1);return
-	check(Guild.rollback_scheduled_start(game,direct["job_id"]) and row["status"]=="waiting" and row["job_id"]=="","direct rollback unbinds exact bracket")
+	check(Guild.rollback_scheduled_start(game,direct["job_id"]) and row["status"]=="waiting" and row["job_id"]=="" and Worker.digest([game.guilds,game.npcs,game.activity_data,game.season_tournaments,game.rng.state])==direct_before,"direct rollback unbinds exact bracket, restores full state")
 	# Reservation must roll back currency/energy/locks/cooldown and bracket if durable write fails.
 	var pending_before:Dictionary=game.season_tournaments.duplicate(true)
 	var guild_before:Array=game.guilds.duplicate(true)

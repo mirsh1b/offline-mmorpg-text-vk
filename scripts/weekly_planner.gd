@@ -35,7 +35,7 @@ static func _work(game,now:float,stop:float)->Dictionary:
 	# a profile is absent. Only the player's already stored valid schedule
 	# is factual enough to label a real work shift/conflict.
 	var stored:Variant=game.player.get("time_profile")
-	if not Availability.valid(stored):return {"known":false,"caption":"Рабочий график героя не задан. Смены неизвестны.","rows":[]}
+	if not Availability.valid(stored) or bool(stored.get("legacy_schedule",false)):return {"known":false,"caption":"Рабочий график героя не задан. Смены неизвестны.","rows":[]}
 	var rows:Array=[]
 	if int(stored["work_duration_min"])>0 and int(stored["work_week_mask"])>0:
 		for day in range(floori(now/DAY)-1,ceili(stop/DAY)):
@@ -175,6 +175,21 @@ static func _pending(game,status:Dictionary,origin:float,now:float,stop:float)->
 		unscheduled.append(_row("rest_unknown","rest","Герой отдыхает",-1.0,-1.0,"unknown","Нет подтверждённого времени окончания."))
 	return {"rows":rows,"unscheduled":unscheduled}
 
+static func _decorate_tournament_pending(game,pending:Dictionary)->void:
+	# A live bracket fixture may be the very same canonical Guild job.
+	# Retain a single actual pending row and its personal/defense truth.
+	if not game.has_method("tournament_status"):return
+	for kind in ["guild_war","guild_mass_war"]:
+		var data:Dictionary=game.tournament_status(kind)
+		if not bool(data.get("current",false)):continue
+		for round_rows in data.get("rounds",[]):
+			for m in round_rows:
+				if not m.get("own",false) or m["status"]!="running" or str(m.get("job_id","")).is_empty():continue
+				for r in pending["rows"]+pending["unscheduled"]:
+					if r["id"]!=m["job_id"]:continue
+					r["tournament_kind"]=kind
+					r["title"]="Турнир %d×%d · %s / %s"%[data["size"],data["size"],m["names"][0],m["names"][1]]
+
 static func _party_summary(game,origin:float)->Dictionary:
 	var p:=Party.party_of(game,game.player)
 	if p.is_empty():return {}
@@ -209,6 +224,7 @@ static func view(game)->Dictionary:
 	rows.append_array(_guild_rows(game,origin,now,stop,allowed))
 	rows.append_array(_tournament_rows(game,origin,now,stop,allowed))
 	var pending:=_pending(game,status,origin,now,stop)
+	_decorate_tournament_pending(game,pending)
 	rows.append_array(pending["rows"])
 	var season:Dictionary=game.season_state
 	if not season.is_empty():

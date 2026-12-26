@@ -1097,6 +1097,69 @@ func _finish_economy(result: Dictionary, success_text: String = "", durable: boo
 		changed.emit()
 	return result
 
+# Durable player economy actions are synchronous. Capture only the state the
+# operation can mutate, not the whole NPC world. Keep canonical actor/guild
+# Dictionary identities (the actor index and live UI refer to those objects).
+func _economy_checkpoint(actor_ids: Array = [], affected_guilds: Array = [], include_guilds: bool = false, include_auction: bool = false) -> Dictionary:
+	if not save_enabled:
+		return {}
+	var actors: Array = []
+	var seen := {}
+	for id in ["player"] + actor_ids:
+		if seen.has(id):
+			continue
+		seen[id] = true
+		var actor := get_actor(str(id))
+		if not actor.is_empty():
+			actors.append({"target": actor, "state": actor.duplicate(true)})
+	var before := {"actors": actors, "rng_state": rng.state, "events": events.duplicate(), "chat": chat.duplicate(), "rare_drops": rare_drops.duplicate()}
+	if include_guilds:
+		before["guild_refs"] = guilds.duplicate()
+		var records: Array = []
+		for guild in affected_guilds:
+			if not guild.is_empty():
+				records.append({"target": guild, "state": guild.duplicate(true)})
+		before["guild_records"] = records
+	if include_auction:
+		before["auction"] = auction_state.duplicate(true)
+	return before
+
+func _rollback_economy(before: Dictionary) -> void:
+	for record in before["actors"]:
+		var actor: Dictionary = record["target"]
+		actor.clear()
+		actor.merge(record["state"], true)
+	if before.has("guild_refs"):
+		for record in before["guild_records"]:
+			var guild: Dictionary = record["target"]
+			guild.clear()
+			guild.merge(record["state"], true)
+		guilds.assign(before["guild_refs"])
+	if before.has("auction"):
+		auction_state.clear()
+		auction_state.merge(before["auction"], true)
+	# Log/reward helpers append/remove records, rather than editing old entries.
+	events.assign(before["events"])
+	chat.assign(before["chat"])
+	rare_drops.assign(before["rare_drops"])
+	rng.state = int(before["rng_state"])
+
+func _finish_durable_economy(result: Dictionary, before: Dictionary, success_text: String = "", reveal_pack: bool = false) -> Dictionary:
+	if not bool(result.get("ok", false)):
+		return _finish_economy(result)
+	if save_enabled and not save_game():
+		_rollback_economy(before)
+		changed.emit()
+		return _reject("Не удалось сохранить действие. Изменения отменены.")
+	# Publish the successful result only after the actual atomic commit. QA
+	# sessions with persistence explicitly disabled keep their previous behavior.
+	if reveal_pack:
+		pack_opened.emit(result.get("items", []))
+	if not success_text.is_empty():
+		notice.emit(success_text)
+	changed.emit()
+	return result
+
 func set_combat_formation(value: String) -> Dictionary:
 	if offline_catchup_active or player.is_empty() or not manual_pending.is_empty():
 		return _reject("Расстановку нельзя изменить в незавершённом бою или во время загрузки.")
@@ -1118,12 +1181,14 @@ func quick_equip() -> Dictionary:
 func sell(item_id: String) -> Dictionary:
 	if offline_catchup_active or player.is_empty() or not manual_pending.is_empty():
 		return _reject("Действие недоступно во время загрузки или ручного боя.")
-	return _finish_economy(Economy.sell(player, item_id), "Предмет продан.")
+	var before := _economy_checkpoint()
+	return _finish_durable_economy(Economy.sell(player, item_id), before, "Предмет продан.")
 
 func sell_rarity(rarity: int) -> Dictionary:
 	if offline_catchup_active or player.is_empty() or not manual_pending.is_empty():
 		return _reject("Действие недоступно во время загрузки или ручного боя.")
-	return _finish_economy(Economy.sell_rarity(player, rarity), "Продажа завершена.")
+	var before := _economy_checkpoint()
+	return _finish_durable_economy(Economy.sell_rarity(player, rarity), before, "Продажа завершена.")
 
 func upgrade(item_id: String) -> Dictionary:
 	if offline_catchup_active or player.is_empty() or not manual_pending.is_empty():
@@ -1151,22 +1216,23 @@ func upgrade(item_id: String) -> Dictionary:
 func open_pack(pack_id: String, count: int = 1) -> Dictionary:
 	if offline_catchup_active or player.is_empty() or not manual_pending.is_empty():
 		return _reject("Действие недоступно во время загрузки или ручного боя.")
+	var before := _economy_checkpoint()
 	var result: Dictionary = Economy.open_pack(player, pack_id, count, calendar_minutes(), rng)
 	if bool(result.get("ok", false)):
-		var items: Array = result.get("items", [])
 		notify_reward(player, result)
-		pack_opened.emit(items)
-	return _finish_economy(result)
+	return _finish_durable_economy(result, before, "", true)
 
 func buy_pack(pack_id: String, count: int = 1) -> Dictionary:
 	if offline_catchup_active or player.is_empty() or not manual_pending.is_empty():
 		return _reject("Действие недоступно во время загрузки или ручного боя.")
-	return _finish_economy(Economy.purchase_pack(player, pack_id, count), "Ключи приобретены.")
+	var before := _economy_checkpoint()
+	return _finish_durable_economy(Economy.purchase_pack(player, pack_id, count), before, "Ключи приобретены.")
 
 func buy_gear(slot: String) -> Dictionary:
 	if offline_catchup_active or player.is_empty() or not manual_pending.is_empty():
 		return _reject("Действие недоступно во время загрузки или ручного боя.")
-	return _finish_economy(Economy.buy_gear(player, slot, rng), "Предмет куплен.")
+	var before := _economy_checkpoint()
+	return _finish_durable_economy(Economy.buy_gear(player, slot, rng), before, "Предмет куплен.")
 
 func unequip(slot: String) -> Dictionary:
 	if offline_catchup_active or player.is_empty() or not manual_pending.is_empty():
@@ -1176,19 +1242,21 @@ func unequip(slot: String) -> Dictionary:
 func buy_crystals(offer_id: String, count: int = 1) -> Dictionary:
 	if offline_catchup_active or player.is_empty() or not manual_pending.is_empty():
 		return _reject("Действие недоступно во время загрузки или ручного боя.")
+	var before := _economy_checkpoint()
 	var old_vip := int(player.get("vip", 0))
 	var result: Dictionary = Economy.buy_crystals(player, offer_id, count)
 	if bool(result.get("ok", false)) and int(player.get("vip", 0)) > old_vip:
 		add_event("VIP", "%s повысил VIP до %d!" % [player.get("nick", ""), player.get("vip", 0)])
-	return _finish_economy(result, "Виртуальная покупка завершена. Реальных платежей нет.")
+	return _finish_durable_economy(result, before, "Виртуальная покупка завершена. Реальных платежей нет.")
 
 func claim_daily() -> Dictionary:
 	if offline_catchup_active or player.is_empty() or not manual_pending.is_empty():
 		return _reject("Действие недоступно во время загрузки или ручного боя.")
+	var before := _economy_checkpoint()
 	var reward: Dictionary = Economy.claim_daily(player, calendar_minutes())
 	if bool(reward.get("ok", false)):
 		notify_reward(player, reward)
-	return _finish_economy(reward, "Ежедневный подарок получен.")
+	return _finish_durable_economy(reward, before, "Ежедневный подарок получен.")
 
 func cosmetics_catalog() -> Array:
 	var module: Variant = Economy
@@ -1224,7 +1292,8 @@ func claim_tower_milestone(floor: int) -> Dictionary:
 	var module: Variant = Economy
 	if not module.has_method("award_tower_milestone"):
 		return _reject("Награды башни пока недоступны.")
-	return _finish_economy(module.award_tower_milestone(player, floor), "Награда этапа башни получена.")
+	var before := _economy_checkpoint()
+	return _finish_durable_economy(module.award_tower_milestone(player, floor), before, "Награда этапа башни получена.")
 
 func collection_catalog() -> Array:
 	var module: Variant = Economy
@@ -1238,10 +1307,11 @@ func claim_collection(collection_id: String) -> Dictionary:
 	var module: Variant = Economy
 	if not module.has_method("claim_collection"):
 		return _reject("Коллекции пока недоступны.")
+	var before := _economy_checkpoint()
 	var result: Dictionary = module.claim_collection(player, collection_id)
 	if bool(result.get("ok", false)):
 		notify_reward(player, result)
-	return _finish_economy(result, "Награда коллекции получена.")
+	return _finish_durable_economy(result, before, "Награда коллекции получена.")
 
 func _ensure_season() -> void:
 	var module: Variant = World
@@ -1259,6 +1329,15 @@ func _guild_action(method: String, args: Array, success: String = "") -> Diction
 		return _reject("Гильдии пока недоступны.")
 	var full_args: Array = [self, player]
 	full_args.append_array(args)
+	# Founding/dissolution, treasury and physical loot have immediate
+	# economic consequences. Founding also removes pending requests across
+	# guilds; grants/allocation/leave may change other members and relations.
+	if method in ["create", "leave", "contribute", "invest", "grant_treasury", "allocate_loot"]:
+		var own: Dictionary = Guild.guild_of(self, player)
+		var affected: Array = guilds if method == "create" else [own]
+		var actor_ids: Array = own.get("members", []) if method in ["leave", "grant_treasury", "allocate_loot"] else []
+		var before := _economy_checkpoint(actor_ids, affected, true)
+		return _finish_durable_economy(module.callv(method, full_args), before, success)
 	var result: Dictionary = module.callv(method, full_args)
 	return _finish_economy(result, success)
 
@@ -1457,8 +1536,19 @@ func _auction_action(method: String, args: Array, success: String = "") -> Dicti
 		return _reject("Аукцион пока недоступен.")
 	var full_args: Array = [self, player]
 	full_args.append_array(args)
+	# A bid/settlement may refund the old bidder and credit the seller;
+	# save their canonical wallets too, not just the initiating player.
+	var actor_ids: Array = []
+	if method in ["bid", "buy_now", "cancel"] and not args.is_empty():
+		var listings: Variant = auction_state.get("listings", [])
+		if listings is Array:
+			for listing in listings:
+				if listing is Dictionary and str(listing.get("id", "")) == str(args[0]):
+					actor_ids = [str(listing.get("seller_id", "")), str(listing.get("bidder_id", ""))]
+					break
+	var before := _economy_checkpoint(actor_ids, [], false, true)
 	var result: Dictionary = module.callv(method, full_args)
-	return _finish_economy(result, success)
+	return _finish_durable_economy(result, before, success)
 
 func auction_list(item_id: String, start_price: int, buy_now: int = 0, duration: int = 180) -> Dictionary:
 	return _auction_action("list_item", [item_id, start_price, buy_now, duration], "Лот выставлен.")

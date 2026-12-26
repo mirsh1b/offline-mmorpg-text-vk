@@ -136,6 +136,12 @@ static func _actor(game, id: String) -> Dictionary:
 		return {}
 	return game.get_actor(id)
 
+# The mutable economy belongs to the actual live actor, not a copied
+# dictionary with the same ID. Match the auction's canonical actor guard.
+static func _real_actor(game, actor: Dictionary) -> bool:
+	var id: String = str(actor.get("id", ""))
+	return not id.is_empty() and is_same(_actor(game, id), actor)
+
 static func guild_of(game, actor: Dictionary) -> Dictionary:
 	var guild: Dictionary = get_guild(game,str(actor.get("guild_id","")))
 	if not guild.is_empty() and str(actor.get("id","")) in guild.get("members",[]):
@@ -260,7 +266,7 @@ static func make_guilds(game) -> Array[Dictionary]:
 	return result
 
 static func create(game, actor: Dictionary, name: String, open_guild: bool = true) -> Dictionary:
-	if actor.is_empty():
+	if not _real_actor(game, actor):
 		return _bad("Герой не найден.")
 	if not guild_of(game,actor).is_empty():
 		return _bad("Сначала выйдите из своей гильдии.")
@@ -388,6 +394,8 @@ static func set_rank(game, actor: Dictionary, target_id: String, rank: String) -
 	return _ok({"message":"Ранг изменён."})
 
 static func leave(game, actor: Dictionary) -> Dictionary:
+	if not _real_actor(game, actor):
+		return _bad("Герой недоступен.")
 	var guild: Dictionary=guild_of(game,actor)
 	if guild.is_empty():
 		return _bad("Вы не состоите в гильдии.")
@@ -440,6 +448,8 @@ static func kick(game,actor: Dictionary,target_id: String)->Dictionary:
 	return _ok({"message":"Участник исключён."})
 
 static func contribute(game, actor: Dictionary, gold: int) -> Dictionary:
+	if not _real_actor(game, actor):
+		return _bad("Герой недоступен.")
 	var guild: Dictionary=guild_of(game,actor)
 	if guild.is_empty() or gold<=0 or int(actor.get("gold",0))<gold:
 		return _bad("Нет такой суммы или гильдии.")
@@ -456,6 +466,8 @@ static func contribute(game, actor: Dictionary, gold: int) -> Dictionary:
 	return _ok({"gold":gold,"message":"Вклад принят."})
 
 static func invest(game,actor: Dictionary,amount: int)->Dictionary:
+	if not _real_actor(game, actor):
+		return _bad("Герой недоступен.")
 	var guild: Dictionary=guild_of(game,actor)
 	if not _is_leader(guild,actor):
 		return _bad("Развитие гильдии оплачивает глава.")
@@ -475,6 +487,8 @@ static func invest(game,actor: Dictionary,amount: int)->Dictionary:
 	return _ok({"spent":amount,"guild_xp":earned,"message":"Гильдия получила опыт за реальное вложение."})
 
 static func grant_treasury(game, actor: Dictionary, target_id: String, gold: int) -> Dictionary:
+	if not _real_actor(game, actor):
+		return _bad("Герой недоступен.")
 	var guild: Dictionary=guild_of(game,actor)
 	var target: Dictionary=_actor(game,target_id)
 	if not _is_leader(guild,actor):
@@ -567,6 +581,8 @@ static func loot_candidates(game,guild_id:String,item_id:String)->Array:
 	return rows
 
 static func allocate_loot(game, actor: Dictionary, item_id: String, target_id: String) -> Dictionary:
+	if not _real_actor(game, actor):
+		return _bad("Герой недоступен.")
 	var guild: Dictionary=guild_of(game,actor)
 	var target: Dictionary=_actor(game,target_id)
 	if not _is_leader(guild,actor):

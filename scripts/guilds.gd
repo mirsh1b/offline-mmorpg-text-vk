@@ -1904,6 +1904,7 @@ static func settle_scheduled(game,packet:Dictionary)->Dictionary:
 	if not TacticExperience.valid_mode_context(kind,ctx,bool(j.get("manual",false)),bool(j.get("legacy",false)),j.get("options",{}).get("controlled_ids",[])) or (TacticExperience.has_tournament_metadata(ctx) and TacticExperience.has_mode_metadata(original)):return _bad("Турнирный и тактический результат нельзя объединять.")
 	var plan:Dictionary=ctx.get("tactic_plan",{})
 	var legacy:bool=bool(j.get("legacy",false))
+	if not TacticExperience.valid_result_metadata(plan,original):return _bad("Неверные поля происхождения боевого результата.")
 	if not legacy and (not TacticExperience.valid_bound(plan,ctx,j["left"],j["right"],bool(j["manual"])) or original.get("tactic_seal","")!=plan.get("seal","") or not TacticExperience.valid_evidence(plan,original.get("tactic_events",[]))):return _bad("Неверное происхождение тактических решений.")
 	var settled:Dictionary=_settle_combat(game,ctx,original.duplicate(true),id,int(j["reward_seed"]),legacy)
 	if settled.get("ok",false) and not legacy and not plan.is_empty():

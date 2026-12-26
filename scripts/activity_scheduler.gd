@@ -230,7 +230,7 @@ static func _commit_reservation(game,data:Dictionary,j:Dictionary)->Dictionary:
 	return _ok({"job_id":j["id"],"seq":j["seq"],"kind":j["kind"],"started_ms":j["start_ms"],"due_ms":j["due_ms"],"manual":j["manual"],"previous_speed":j["previous_speed"]})
 static func reserve_combat(game,kind:String,context:Dictionary,left:Array,right:Array,costs:Dictionary,opts:Dictionary={})->Dictionary:
 	if not kind in MODES or not _plain_context(context) or not Worker.plain(opts):return _bad("Неизвестное или непереносимое действие.")
-	if not Tactics.valid_mode_context(kind,context,false,false,opts.get("controlled_ids",[])) or (Tactics.has_tournament_metadata(context) and (opts.has("manual") or Tactics.has_mode_metadata(opts))):return _bad("Турнир и тактическое командование нельзя объединять.")
+	if not Tactics.valid_mode_context(kind,context,false,false,opts.get("controlled_ids",[])) or Tactics.has_mode_metadata(opts) or (Tactics.has_tournament_metadata(context) and opts.has("manual")):return _bad("Турнир и тактическое командование нельзя объединять.")
 	var data=ensure_data(game);var lanes=_snapshot_lanes(game,left,right)
 	if not lanes["ok"]:return lanes
 	var participants:Array=lanes["real_ids"]
@@ -344,9 +344,8 @@ static func _session_matches(j:Dictionary,session:Dictionary)->bool:
 	# Auto Worker completions also pass through this validator. Ordinary
 	# tournament sessions are valid; only mixed provenance is forbidden.
 	if not Tactics.valid_mode_context(str(j["kind"]),j["context"],j["manual"],j["legacy"],j["options"].get("controlled_ids",[])):return false
-	if Tactics.has_tournament_metadata(j["context"]) and Tactics.has_mode_metadata(session):return false
-	if bool(j.get("legacy",false)) and not Tactics.valid_legacy_manual(j["context"],session):return false
 	var plan:Dictionary=j["context"].get("tactic_plan",{})
+	if not Tactics.valid_session_metadata(plan,session):return false
 	if not j["legacy"] and not Tactics.valid_bound(plan,j["context"],j["left"],j["right"],j["manual"]):return false
 	if session.get("tactic_plan",{})!=plan or not Tactics.valid_evidence(plan,session.get("tactic_events",[])):return false
 	if not bool(session.get("ok",false)) or session.get("rng_seed")!=j["combat_seed"] or not session.get("initial_units") is Array or not session.get("fighters") is Array:return false
@@ -354,8 +353,9 @@ static func _session_matches(j:Dictionary,session:Dictionary)->bool:
 	if session["initial_units"].size()!=session["fighters"].size():return false
 	return _ids_from_units(session["initial_units"],0)==_ids_from_side(j["left"]) and _ids_from_units(session["initial_units"],1)==_ids_from_side(j["right"]) and duration_ms(session)>0
 static func _result_matches(j:Dictionary,result:Dictionary)->bool:
-	if not Tactics.valid_mode_context(str(j["kind"]),j["context"],j["manual"],j["legacy"],j["options"].get("controlled_ids",[])) or ((Tactics.has_tournament_metadata(j["context"]) or bool(j["legacy"])) and Tactics.has_mode_metadata(result)):return false
+	if not Tactics.valid_mode_context(str(j["kind"]),j["context"],j["manual"],j["legacy"],j["options"].get("controlled_ids",[])):return false
 	var plan:Dictionary=j["context"].get("tactic_plan",{})
+	if not Tactics.valid_result_metadata(plan,result):return false
 	if not j["legacy"] and not Tactics.valid_bound(plan,j["context"],j["left"],j["right"],j["manual"]):return false
 	if result.get("tactic_seal","")!=plan.get("seal","") or not Tactics.valid_evidence(plan,result.get("tactic_events",[])):return false
 	if not bool(result.get("ok",false)) or not result.get("winner") is int or not int(result["winner"]) in [0,1] or not result.get("initial_units") is Array or not result.get("contributions") is Dictionary:return false
@@ -703,8 +703,8 @@ static func _valid_job(j:Variant,id:Variant,data:Dictionary,actor_ids:Dictionary
 	for field in ["options","session","result"]:
 		if not j.get(field) is Dictionary:return false
 	if not j.get("digest") is String:return false
-	if not Tactics.valid_mode_context(str(j.get("kind","")),j["context"],j["manual"],j["legacy"],j["options"].get("controlled_ids",[])):return false
-	if Tactics.has_tournament_metadata(j["context"]) and (Tactics.has_mode_metadata(j["options"]) or j["options"].has("manual") or Tactics.has_mode_metadata(j["session"]) or Tactics.has_mode_metadata(j["result"])):return false
+	if not Tactics.valid_mode_context(str(j.get("kind","")),j["context"],j["manual"],j["legacy"],j["options"].get("controlled_ids",[])) or Tactics.has_mode_metadata(j["options"]):return false
+	if Tactics.has_tournament_metadata(j["context"]) and (j["options"].has("manual") or Tactics.has_mode_metadata(j["session"]) or Tactics.has_mode_metadata(j["result"])):return false
 	if j["category"]=="noncombat" and (Tactics.has_mode_metadata(j["session"]) or Tactics.has_mode_metadata(j["result"]) or Tactics.has_mode_metadata(j["options"])):return false
 	if j["category"]=="noncombat":
 		if str(j.get("kind","")) not in NONCOMBAT or j["status"]!="timed" or j["manual"] or j["legacy"] or not j["left"].is_empty() or not j["right"].is_empty() or not j["session"].is_empty() or not _passives(j).is_empty():return false

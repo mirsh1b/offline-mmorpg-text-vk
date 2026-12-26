@@ -13,6 +13,7 @@ const ActivityScheduler = preload("res://scripts/activity_scheduler.gd")
 const ActivityGameClock = preload("res://scripts/activity_game_clock.gd")
 const SeasonTournament=preload("res://scripts/season_tournament.gd")
 const TournamentAdapter=preload("res://scripts/season_tournament_adapter.gd")
+const WeeklyPlanner=preload("res://scripts/weekly_planner.gd")
 const RaidPresentation=preload("res://scripts/raid_presentation.gd")
 const TimedEconomy = preload("res://scripts/economy_timing.gd")
 const GroupTiming = preload("res://scripts/group_timing.gd")
@@ -1901,6 +1902,9 @@ func tournament_view()->Dictionary:
 
 func tournament_status(kind:String,epoch_id:String="")->Dictionary:
 	return TournamentAdapter.status(self,kind,epoch_id)
+
+func weekly_planner()->Dictionary:
+	return WeeklyPlanner.view(self)
 
 # Internal bridge invoked by Guild before any reservation and while the
 # exact canonical start/rollback owns all actors. No UI calls these methods.

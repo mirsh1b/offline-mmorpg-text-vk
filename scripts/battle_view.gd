@@ -20,6 +20,7 @@ const HUD=preload("res://scripts/battle_hud_skin.gd")
 const AbilityPresentation=preload("res://scripts/ability_event_presentation.gd")
 const AbilityFX=preload("res://scripts/ability_fx.gd")
 const Painterly=preload("res://scripts/ability_painterly_fx.gd")
+const Choreography=preload("res://scripts/ability_choreography.gd")
 const Grounded=preload("res://scripts/grounded_actor_visual.gd")
 var _prototype_active_actor:int=-1
 var _ability_layer:Node2D
@@ -428,6 +429,7 @@ func _berserker_pose(actor: int, pose: String) -> bool:
 		if not is_instance_valid(sp):continue
 		var size:int=int(sp.get_meta("pose_size",290))
 		sp.texture=Art.base_sprite(data,size,skin) if pose=="idle" else Art.sprite_pose(data,pose,size,skin)
+		sp.set_meta("visual_pose",pose)
 		Grounded.replant(sp,data,size,pose)
 		WeaponGlow.attach(sp,data,size,skin,pose,true)
 	_sync_contact_shadow(actor)
@@ -454,10 +456,15 @@ func _ability_cue(ev:Dictionary)->Dictionary:
 	var cue:Dictionary=AbilityPresentation.describe(ev,actor_row,target_row)
 	if not cue.is_empty():
 		cue["external_arrow"]=str(actor_row.get("class_id",""))=="archer"
-		# Explicitly limited to the approved three-skill solo prototype.
+		# Only solo actual direct cues and separately recorded statuses opt in.
+		# Team and manual never set these flags. No inference from outcomes.
+		cue["visual_event_index"]=index;cue["visual_facing"]=1.0 if actor==0 else -1.0
 		if cue.direct and cue.style in Painterly.STYLES:
-			cue["painterly"]=true;cue["visual_event_index"]=index
-			cue["visual_facing"]=1.0 if actor==0 else -1.0
+			cue["painterly"]=true
+			var profile:Dictionary=Choreography.profile(str(cue.style))
+			cue["visual_windup_span"]=float(profile.get("strike",.24))
+			cue["visual_scale"]=float(profile.get("fx_scale",1.0))
+		elif not cue.direct and cue.style in Painterly.STATUSES:cue["painterly_status"]=true
 	return cue
 
 func _prototype_sprite(actor:int)->Sprite2D:
@@ -472,12 +479,19 @@ func _prototype_origin(actor:int,cue:Dictionary)->Vector2:
 	if not is_instance_valid(sprite):return fallback
 	var data:Dictionary=result.get("a",{}) if actor==0 else result.get("b",{})
 	var size:int=int(sprite.get_meta("pose_size",290))
-	match str(cue.style):
-		"cleave":return Painterly.weapon_point(stage,sprite,data,size,"attack","blade",fallback)
-		"fire_wave":return Painterly.weapon_point(stage,sprite,data,size,"idle","staff",fallback)
-	# Warrior's existing shield is part of the actual body raster; do not
-	# pretend the sword-only emission mask describes the shield itself.
-	return Painterly.torso_point(stage,sprite,data,size,"idle",facing,fallback)
+	var pose:String=str(sprite.get_meta("visual_pose","idle"))
+	var style:String=str(cue.style);var hero:bool=not bool(data.get("is_enemy",false))
+	if style in Painterly.ARCHER and hero and pose=="attack":return BowVFX.origin(stage,sprite,data,size,fallback)
+	if style in Painterly.RANGED and not style in Painterly.ARCHER:
+		var hand:Dictionary=Painterly.casting_hand(stage,sprite,data,size,facing,fallback)
+		cue["visual_release_alpha"]=float(hand.alpha)
+		return Vector2(hand.point)+Vector2(facing*2.0,0)
+	if style in Painterly.BLADES and hero:return Painterly.weapon_point(stage,sprite,data,size,pose,"blade",fallback)
+	# Shield and genuine enemy rasters: opaque front of the actual sprite,
+	# never a hero mask on the enemy or a sword mask claimed as shield.
+	var torso:Vector2=Painterly.torso_point(stage,sprite,data,size,pose,facing,fallback)
+	var contour:Dictionary=Painterly.silhouette_contact(stage,sprite,torso,-facing)
+	return contour.point
 
 func _prototype_contact(target:int,cue:Dictionary)->Vector2:
 	var facing:float=float(cue.get("visual_facing",1.0))
@@ -486,18 +500,15 @@ func _prototype_contact(target:int,cue:Dictionary)->Vector2:
 	if not is_instance_valid(sprite):return fallback
 	var data:Dictionary=result.get("a",{}) if target==0 else result.get("b",{})
 	var size:int=int(sprite.get_meta("pose_size",290))
-	var contact:Vector2=Painterly.torso_point(stage,sprite,data,size,"idle",-facing*.7,fallback)
-	if str(cue.style)=="cleave":
-		# The real authored sweeping blade points low. Keep the impact on
-		# the target's visible lower silhouette at that blade height; no
-		# implied hit above it and no change to the actual Combat target.
+	var contact:Vector2=Painterly.torso_point(stage,sprite,data,size,str(sprite.get_meta("visual_pose","idle")),-facing*.7,fallback)
+	if str(cue.style) in Painterly.BLADES:
 		var foot:Vector2=stage.to_local(sprite.to_global(Vector2(sprite.get_meta("foot_offset",Vector2.ZERO))))
 		var height:float=float(size)*absf(sprite.scale.y)
 		var blade:Vector2=_prototype_origin(int(cue.actor),cue)
 		contact.y=clampf(blade.y,foot.y-height*.67,foot.y-maxf(5.0,height*.04))
-		var contour:Dictionary=Painterly.silhouette_contact(stage,sprite,contact,facing)
-		contact=contour.point;cue["visual_contact_alpha"]=float(contour.alpha)
-	return contact
+	var contour:Dictionary=Painterly.silhouette_contact(stage,sprite,contact,facing)
+	cue["visual_contact_alpha"]=float(contour.alpha)
+	return contour.point
 
 func _ability_emit(cue:Dictionary,phase:String)->void:
 	if cue.is_empty():return
@@ -506,11 +517,103 @@ func _ability_emit(cue:Dictionary,phase:String)->void:
 	_ability_layer.set_speed(speed_multiplier)
 	var a:Vector2=Vector2(305,265) if cue.actor==0 else Vector2(655,265)
 	var b:Vector2=Vector2(305,265) if cue.target==0 else Vector2(655,265)
-	var visual_body:Node2D=null
+	var visual_body:Node2D=null;var visual_sprite:Sprite2D=null
 	if Painterly.enabled(cue):
 		a=_prototype_origin(int(cue.actor),cue);b=_prototype_contact(int(cue.target),cue)
-		if str(cue.style)!="fire_wave" and phase=="windup":visual_body=fighters[int(cue.actor)]
-	_ability_layer.add_cue(cue,a,b,phase,1.0,visual_body)
+		if not str(cue.style) in Painterly.RANGED and phase=="windup":
+			visual_body=fighters[int(cue.actor)];visual_sprite=_prototype_sprite(int(cue.actor))
+	elif Painterly.status_enabled(cue):
+		a=fighters[int(cue.actor)].position+Vector2(0,-70)
+		b=fighters[int(cue.target)].position+Vector2(0,-70)
+	_ability_layer.add_cue(cue,a,b,phase,float(cue.get("visual_scale",1.0)),visual_body,visual_sprite)
+
+func _painted_melee(cue:Dictionary,ev:Dictionary,actor:int,target:int,start:Vector2,direction:float,g:int)->void:
+	var p:Dictionary=Choreography.profile(str(cue.style));var body:Node2D=fighters[actor]
+	var data:Dictionary=result.get("a",{}) if actor==0 else result.get("b",{})
+	var exact_pose:bool=not bool(data.get("is_enemy",false)) and str(data.get("class_id",""))=="berserker" and Art.has_pose(data,"attack",int(data.get("avatar",0)))
+	var key:Dictionary={"from":start,"to":start,"posed":false}
+	var back_lean:float=0.0 if exact_pose else -direction*float(p.lean_back)
+	var forward_lean:float=0.0 if exact_pose else direction*float(p.lean_forward)
+	_prototype_active_actor=actor
+	# Gather weight on the real floor. No floating/stretching or early hit.
+	event_tween.tween_property(body,"position",start-Vector2(direction*float(p.back),0),float(p.anticipation)).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	if not exact_pose:event_tween.parallel().tween_method(func(v:float):_lean_actor(actor,v),0.0,back_lean,float(p.anticipation))
+	event_tween.tween_callback(func():
+		if g!=_generation or not running:return
+		key.posed=_berserker_pose(actor,"attack") if exact_pose else false
+		# Synchronous final-lean pose measurement; restore anticipation
+		# before the next rendered frame. True contact is measured against
+		# the actual weapon/body front and actual opponent alpha silhouette.
+		if not exact_pose:_lean_actor(actor,forward_lean)
+		var origin:Vector2=_prototype_origin(actor,cue);var contact:Vector2=_prototype_contact(target,cue)
+		if not exact_pose:_lean_actor(actor,back_lean)
+		var distance:float=clampf((contact.x-origin.x)*direction-float(p.gap),18.0,295.0)
+		key.from=body.position;key.to=body.position+Vector2(direction*distance,0)
+		_ability_emit(cue,"windup")
+	)
+	# Weighted two-beat advance: accelerate to a planted weight transfer,
+	# then the last contact beat. It is still a cutout, not invented limbs.
+	# The real fitted Sprite2D anchor carries the brush during the lean.
+	event_tween.tween_method(func(u:float):
+		if g!=_generation or not is_instance_valid(body):return
+		var q:float=smoothstep(0.0,.62,u)*.72+smoothstep(.48,1.0,u)*.28
+		body.position=Vector2(key.from).lerp(Vector2(key.to),q)
+		if not exact_pose:_lean_actor(actor,lerpf(back_lean,forward_lean,q))
+	,0.0,1.0,float(p.strike)).set_trans(Tween.TRANS_LINEAR)
+	event_tween.tween_callback(func():
+		if g==_generation and running:_impact(ev)
+	)
+	event_tween.tween_interval(float(p.hold))
+	event_tween.tween_method(func(u:float):
+		if g!=_generation or not is_instance_valid(body):return
+		body.position=Vector2(key.to).lerp(start,u)
+		if not exact_pose:_lean_actor(actor,lerpf(forward_lean,0.0,u))
+	,0.0,1.0,float(p.recovery)).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	event_tween.tween_callback(func():
+		if g==_generation and running and bool(key.posed):_berserker_pose(actor,"idle")
+	)
+	event_tween.tween_interval(float(p.rest))
+
+func _painted_ranged(cue:Dictionary,ev:Dictionary,actor:int,target:int,start:Vector2,direction:float,g:int)->void:
+	var p:Dictionary=Choreography.profile(str(cue.style));var body:Node2D=fighters[actor]
+	var archer:bool=str(cue.style) in Painterly.ARCHER
+	var draw_pose:bool=_berserker_pose(actor,"attack") if archer else false
+	var back_lean:float=-direction*float(p.lean_back);var cast_lean:float=direction*float(p.lean_forward)
+	_prototype_active_actor=actor
+	if archer:event_tween.tween_interval(float(p.anticipation))
+	else:
+		event_tween.tween_property(body,"position",start-Vector2(direction*float(p.back),0),float(p.anticipation)).set_trans(Tween.TRANS_SINE)
+		event_tween.parallel().tween_method(func(v:float):_lean_actor(actor,v),0.0,back_lean,float(p.anticipation))
+	event_tween.tween_callback(func():
+		if g!=_generation or not running:return
+		if not archer:_lean_actor(actor,cast_lean*.42)
+		if archer:
+			var a:Vector2=_prototype_origin(actor,cue);var b:Vector2=_prototype_contact(target,cue)
+			# Exactly one real existing arrow per recorded direct event;
+			# same release/target/span as painted tail, no future crit color.
+			var arrow:Node2D=BowVFX.make(a,b,false)
+			stage.add_child(arrow);_impact_nodes.append(arrow)
+			var t:Tween=_track(create_tween().set_speed_scale(speed_multiplier))
+			t.tween_property(arrow,"position",b,float(p.strike));t.tween_callback(arrow.queue_free)
+		_ability_emit(cue,"windup")
+	)
+	if archer:event_tween.tween_interval(float(p.strike))
+	else:
+		event_tween.tween_property(body,"position",start+Vector2(direction*6,0),float(p.strike)).set_trans(Tween.TRANS_SINE)
+		event_tween.parallel().tween_method(func(v:float):_lean_actor(actor,v),cast_lean*.42,cast_lean,float(p.strike))
+	event_tween.tween_callback(func():
+		if g==_generation and running:_impact(ev)
+	)
+	event_tween.tween_interval(float(p.hold))
+	if archer:
+		event_tween.tween_interval(float(p.recovery))
+		event_tween.tween_callback(func():
+			if g==_generation and running and draw_pose:_berserker_pose(actor,"idle")
+		)
+	else:
+		event_tween.tween_property(body,"position",start,float(p.recovery)).set_trans(Tween.TRANS_SINE)
+		event_tween.parallel().tween_method(func(v:float):_lean_actor(actor,v),cast_lean,0.0,float(p.recovery))
+	event_tween.tween_interval(float(p.rest))
 
 func _step() -> void:
 	if not running or completed:
@@ -539,41 +642,8 @@ func _step() -> void:
 	var cue:Dictionary=_ability_cue(ev)
 	var prototype:bool=Painterly.enabled(cue)
 	if not prototype:_ability_emit(cue,"windup")
-	if prototype and not ranged:
-		# Grounded anticipation and weight. Measure the actual approved
-		# weapon pose or shield-side torso before approaching the target.
-		posed=_berserker_pose(actor,"attack")
-		_prototype_active_actor=actor
-		var origin:Vector2=_prototype_origin(actor,cue)
-		var contact:Vector2=_prototype_contact(target,cue)
-		var travel:float=clampf((contact.x-origin.x)*direction-5.0,38.0,278.0)
-		_ability_emit(cue,"windup")
-		event_tween.tween_property(fighters[actor],"position",start-Vector2(9.0*direction,0),.07).set_trans(Tween.TRANS_SINE)
-		if not posed:event_tween.parallel().tween_method(func(v:float):_lean_actor(actor,v),0.0,-direction*.075,.07)
-		event_tween.tween_property(fighters[actor],"position",start+Vector2(travel*direction,0),.17).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
-		if not posed:event_tween.parallel().tween_method(func(v:float):_lean_actor(actor,v),-direction*.075,direction*.115,.17)
-		event_tween.tween_callback(func():
-			if g==_generation and running:_impact(ev)
-		)
-		# A short grounded contact/recoil beat, then smooth recovery.
-		# Still presentation time only, no additional combat event.
-		event_tween.tween_interval(.11)
-		event_tween.tween_property(fighters[actor],"position",start,.24).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-		if not posed:event_tween.parallel().tween_method(func(v:float):_lean_actor(actor,v),direction*.115,0.0,.24)
-		event_tween.tween_interval(.08)
-	elif prototype and ranged:
-		_prototype_active_actor=actor
-		_ability_emit(cue,"windup")
-		# Spell release from the actual staff; feet remain on the ground.
-		event_tween.tween_property(fighters[actor],"position",start+Vector2(8*direction,0),.10).set_trans(Tween.TRANS_SINE)
-		event_tween.parallel().tween_method(func(v:float):_lean_actor(actor,v),0.0,-direction*.055,.10)
-		event_tween.tween_method(func(v:float):_lean_actor(actor,v),-direction*.055,direction*.060,.14)
-		event_tween.tween_callback(func():
-			if g==_generation and running:_impact(ev)
-		)
-		event_tween.tween_property(fighters[actor],"position",start,.16).set_trans(Tween.TRANS_QUAD)
-		event_tween.parallel().tween_method(func(v:float):_lean_actor(actor,v),direction*.060,0.0,.16)
-		event_tween.tween_interval(.10)
+	if prototype and not ranged:_painted_melee(cue,ev,actor,target,start,direction,g)
+	elif prototype and ranged:_painted_ranged(cue,ev,actor,target,start,direction,g)
 	elif kind in ["attack","miss"] and actor!=target and not ranged:
 		posed=_berserker_pose(actor,"attack")
 		event_tween.tween_property(fighters[actor],"position",start-Vector2(5*direction,0),.055).set_trans(Tween.TRANS_SINE)
@@ -665,7 +735,10 @@ func _impact(ev: Dictionary) -> void:
 	if int(cue.damage)>0 and stage.hp[target]>0:
 		var p:Vector2=fighters[target].position
 		var t:Tween=_track(create_tween().set_speed_scale(speed_multiplier))
-		if Painterly.enabled(cue):
+		if Painterly.status_enabled(cue) and str(cue.kind) in ["dot","reflect"]:
+			t.tween_property(fighters[target],"modulate",Color(1.0,.84,.80,1),.065)
+			t.tween_property(fighters[target],"modulate",Color.WHITE,.14)
+		elif Painterly.enabled(cue):
 			# Honest HP contact only. A compact horizontal recoil and weight
 			# shift replace airborne displacement; shield-only and miss skip.
 			var push:float=17.0 if cue.crit else 12.0

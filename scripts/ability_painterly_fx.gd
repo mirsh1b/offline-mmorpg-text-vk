@@ -2,17 +2,24 @@ extends RefCounted
 ## Original, deterministic brush-stamped presentation prototype. Uses only
 ## actual sprite transforms and existing weapon masks; never Game, Combat,
 ## RNG, future events, target prediction, damage or status computation.
-## Three styles are intentionally opt-in on the solo replay only. All other
-## styles and team/manual rendering stay on the already verified path.
+## Fifteen verified direct class styles, separately recorded statuses and
+## truthful passive accents. Solo opt-in only; team/manual unchanged.
 const Art=preload("res://scripts/art.gd")
-const STYLES=["shield_bash","fire_wave","cleave"]
+const BLADES=["steel_slice","guard_cut","quick_blade","hidden_blade","shadow_cut","great_swing","cleave","blood_rush"]
+const ARCHER=["arrow","aim_arrow","volley_arrow"]
+const RANGED=["arcane_orb","fire_wave","arcane_bolt","arrow","aim_arrow","volley_arrow"]
+const STYLES=["steel_slice","shield_bash","guard_cut","quick_blade","hidden_blade","shadow_cut","arcane_orb","fire_wave","arcane_bolt","great_swing","cleave","blood_rush","arrow","aim_arrow","volley_arrow"]
+const STATUSES=["guard_on","guard_off","shield_on","phase_shield","shield_off","shadow_on","shadow_off","rage_on","rage_off","mark","stun","bleed","burn","wither","fade","heal","reflect","forfeit","dot","status"]
 const TEX_SIZE=96
 static var _stamps:Dictionary={}
 static var _anchors:Dictionary={}
 static var _contact_images:Dictionary={}
 
 static func enabled(cue:Dictionary)->bool:
-	return bool(cue.get("painterly",false)) and str(cue.get("style","")) in STYLES
+	return bool(cue.get("painterly",false)) and bool(cue.get("direct",false)) and str(cue.get("style","")) in STYLES
+
+static func status_enabled(cue:Dictionary)->bool:
+	return bool(cue.get("painterly_status",false)) and not bool(cue.get("direct",false)) and str(cue.get("style","")) in STATUSES
 
 # Reusable textured brush masks. Smooth translucent edges and fixed irregular
 # grain are authored analytically; no SVG rings, external image assets or RNG.
@@ -189,7 +196,7 @@ static func silhouette_contact(stage:Node2D,sprite:Sprite2D,desired:Vector2,faci
 
 static func torso_point(stage:Node2D,sprite:Sprite2D,actor:Dictionary,size:int,pose:String,forward:float,fallback:Vector2)->Vector2:
 	if not is_instance_valid(sprite) or not is_instance_valid(stage) or sprite.texture==null:return fallback
-	var layout:Dictionary=Art.hero_render_layout(actor,size,int(actor.get("avatar",0)),pose)
+	var layout:Dictionary=Art.hero_render_layout(actor,size,int(actor.get("avatar",0)),pose) if not bool(actor.get("is_enemy",false)) else {}
 	if layout.is_empty() or Vector2(layout.get("canvas_size",Vector2i.ZERO))!=sprite.texture.get_size():return stage.to_local(sprite.to_global(Vector2.ZERO))+Vector2(forward*18.0,0.0)
 	var body_h:float=float(layout.get("visible_body_h",size*.78))
 	var local:=Vector2(float(layout.get("body_x_canvas",size*.5)),float(layout.get("head_y",size*.2))+body_h*.47)-sprite.texture.get_size()*.5
@@ -197,6 +204,29 @@ static func torso_point(stage:Node2D,sprite:Sprite2D,actor:Dictionary,size:int,p
 	if sprite.flip_v:local.y=-local.y
 	var at:Vector2=stage.to_local(sprite.to_global(local))
 	return at+Vector2(forward*body_h*.14*absf(sprite.scale.x),0.0)
+
+# The approved mage outfits have an outstretched free hand in front; the
+# staff may be behind the head. Search only the real forward alpha contour
+# near the arm height. This is a visible contour, not a fabricated skeletal
+# joint; the native proof must verify the release visually on the outfit.
+static func casting_hand(stage:Node2D,sprite:Sprite2D,actor:Dictionary,size:int,facing:float,fallback:Vector2)->Dictionary:
+	if not is_instance_valid(sprite) or not is_instance_valid(stage) or sprite.texture==null:return {"point":fallback,"alpha":0.0}
+	var layout:Dictionary=Art.hero_render_layout(actor,size,int(actor.get("avatar",0)),"idle") if not bool(actor.get("is_enemy",false)) else {}
+	if layout.is_empty() or Vector2(layout.get("canvas_size",Vector2i.ZERO))!=sprite.texture.get_size():return silhouette_contact(stage,sprite,fallback,-facing)
+	var h:float=float(layout.get("visible_body_h",size*.78))
+	var local:=Vector2(float(layout.get("body_x_canvas",size*.5))+h*.32,float(layout.get("head_y",size*.2))+h*.40)-sprite.texture.get_size()*.5
+	if sprite.flip_h:local.x=-local.x
+	if sprite.flip_v:local.y=-local.y
+	return silhouette_contact(stage,sprite,stage.to_local(sprite.to_global(local)),-facing)
+
+static func passive(layer:CanvasItem,cue:Dictionary,at:Vector2,t:float,s:float)->void:
+	var alpha:float=(1.0-t)*.62
+	match str(cue.get("style","")):
+		"cold_focus":stamp(layer,"brush",at-Vector2(0,8)*s,Vector2(29,9)*s,-.5,Color("c8a9ee"),alpha)
+		"arcane_pen":stamp(layer,"spark",at+Vector2(1,-8)*s,Vector2(24,7)*s,-.6,Color("94dbf4"),alpha)
+		"keen_eye":stamp(layer,"spark",at,Vector2(23,5)*s,0.0,Color("ffe9a8"),alpha)
+		"rage_gain":
+			for j in clampi(int(cue.get("rage",0)),0,3):stamp(layer,"brush",at+Vector2((j-1)*6,-18)*s,Vector2(10,4)*s,-PI*.5,Color("e88283"),alpha)
 
 # Short tapered irregular pigment ribbon, not a hollow vector arc.
 static func _ribbon(layer:CanvasItem,center:Vector2,dir:Vector2,t:float,s:float,palette:Array,alpha:float,broad:bool)->void:
@@ -228,8 +258,36 @@ static func _burst(layer:CanvasItem,at:Vector2,dir:Vector2,t:float,s:float,col:C
 		stamp(layer,"spark",p,Vector2(length,5.5*s),angle,hot if i%3==0 else col,alpha*(.70+.30*speed))
 		if i%3==0:stamp(layer,"smoke",p-d*7.0*s,Vector2(14,10)*s,angle,col.darkened(.42),alpha*.37)
 
+# Distinct weapon pigment profiles; afterimages are brush marks from ONE
+# actual weapon event, not additional weapons, attacks or phantom targets.
+static func _blade_style(layer:CanvasItem,style:String,at:Vector2,dir:Vector2,t:float,s:float,alpha:float,contact:bool)->void:
+	var n:Vector2=dir.orthogonal()
+	match style:
+		"steel_slice":
+			_ribbon(layer,at-dir*13*s,dir,t,s*.87,[Color("506976"),Color("a3bec8"),Color("fff0d4")],alpha,false)
+			if contact:stamp(layer,"brush",at,Vector2(49,12)*s,dir.angle()-.48,Color("f7eee0"),alpha)
+		"guard_cut":
+			stamp(layer,"brush",at-dir*5*s,Vector2(57,18)*s,dir.angle()-.36,Color("79cbd2"),alpha*.88)
+			stamp(layer,"brush",at,Vector2(40,8)*s,dir.angle()-.36,Color("e3faf0"),alpha)
+		"quick_blade":
+			for j in 2:stamp(layer,"brush",at-dir*(6+j*13)*s+n*(j*8-4)*s,Vector2(52.0-float(j)*13,9.0-float(j)*2)*s,dir.angle()+.27-float(j)*.34,Color("e4e6ff") if j==0 else Color("8b91c3"),alpha*(1.0-float(j)*.42))
+		"hidden_blade":
+			stamp(layer,"smoke",at-dir*12*s,Vector2(41,32)*s,dir.angle(),Color("743879"),alpha*.58)
+			stamp(layer,"brush",at,Vector2(63,12)*s,dir.angle()-.65,Color("d297ed"),alpha)
+			stamp(layer,"spark",at+dir*6*s,Vector2(30,8)*s,dir.angle()-.65,Color("fff0ff"),alpha*.95)
+		"shadow_cut":
+			for j in 3:stamp(layer,"smoke",at-dir*(12+j*12)*s+n*sin(t*5+float(j)*1.5)*16*s,Vector2(50,30)*s,dir.angle(),Color("534476"),alpha*(.64-float(j)*.13))
+			_ribbon(layer,at-dir*10*s,dir,t,s*.85,[Color("51446c"),Color("9178c1"),Color("e0d1ff")],alpha,false)
+		"great_swing":
+			_ribbon(layer,at-dir*15*s,dir,t,s*.94,[Color("86562f"),Color("e4ad55"),Color("fff2b0")],alpha,true)
+			if contact:stamp(layer,"smoke",at+Vector2(0,12)*s,Vector2(55,20)*s,dir.angle(),Color("8c7354"),alpha*.58)
+		"blood_rush":
+			# Burgundy energy, not graphic blood or fabricated lifesteal.
+			_ribbon(layer,at-dir*16*s,dir,t,s*1.04,[Color("702d47"),Color("ca5863"),Color("ffc2a2")],alpha,true)
+			stamp(layer,"brush",at-dir*9*s,Vector2(66,16)*s,dir.angle()+.35,Color("ffd6b0"),alpha)
+
 static func windup(layer:CanvasItem,cue:Dictionary,a:Vector2,b:Vector2,t:float,s:float)->void:
-	var dir:Vector2=(b-a).normalized() if str(cue.style)=="fire_wave" else Vector2(float(cue.get("visual_facing",1.0)),0)
+	var dir:Vector2=(b-a).normalized() if str(cue.style) in RANGED else Vector2(float(cue.get("visual_facing",1.0)),0)
 	if dir.is_zero_approx():return
 	var n:Vector2=dir.orthogonal()
 	var incoming:float=pow(maxf(0.0,sin(PI*clampf(t*.94+.06,0.0,1.0))),.67)
@@ -248,23 +306,52 @@ static func windup(layer:CanvasItem,cue:Dictionary,a:Vector2,b:Vector2,t:float,s
 			for i in 4:
 				var p:Vector2=a-dir*(9.0+float(i)*9.0)*s+n*sin(float(i)*2.4+t*PI)*17.0*s
 				stamp(layer,"smoke",p,Vector2(24,16)*s,dir.angle(),Color("b47241"),incoming*.35)
+		"steel_slice","guard_cut","quick_blade","hidden_blade","shadow_cut","great_swing","blood_rush":
+			_blade_style(layer,str(cue.style),a,dir,t,s,incoming,false)
+		"arcane_orb":
+			var p:Vector2=a.lerp(b,pow(clampf(t,0.0,1.0),.68))+Vector2(0,-9*s*sin(PI*t))
+			var k:float=s*lerpf(.18,1.0,smoothstep(.15,.37,t))
+			stamp(layer,"smoke",p-dir*16*k,Vector2(57,29)*k,dir.angle(),Color("3b7fa8"),incoming*.65)
+			stamp(layer,"flame",p-dir*4*k,Vector2(39,24)*k,dir.angle(),Color("79c9f3"),incoming*.92)
+			stamp(layer,"smoke",p,Vector2(23,21)*k,0.0,Color("d8f6ff"),incoming)
+			for j in 4:stamp(layer,"spark",p-dir*float(j)*10*k+n*sin(t*9+j*2)*8*k,Vector2(11,4)*k,dir.angle(),Color("d3f0ff"),incoming*.58)
+		"arcane_bolt":
+			var p:Vector2=a.lerp(b,pow(clampf(t,0.0,1.0),.70))
+			var k:float=s*lerpf(.18,1.0,smoothstep(.16,.35,t))
+			stamp(layer,"smoke",p-dir*24*k,Vector2(66,21)*k,dir.angle(),Color("388b91"),incoming*.63)
+			stamp(layer,"brush",p-dir*10*k,Vector2(53,12)*k,dir.angle(),Color("67e0d3"),incoming)
+			stamp(layer,"spark",p,Vector2(24,6)*k,dir.angle(),Color("e7fff0"),incoming)
+		"arrow","aim_arrow","volley_arrow":
+			# The real existing BowVFX shaft has the same a,b and duration.
+			# Pigment tail ONLY, no second shaft or unrecorded target.
+			var p:Vector2=a.lerp(b,t)
+			var length:float=56.0 if cue.style=="aim_arrow" else (39.0 if cue.style=="volley_arrow" else 30.0)
+			stamp(layer,"brush",p-dir*length*.58*s,Vector2(length,5 if cue.style=="arrow" else 8)*s,dir.angle(),cue.color,incoming*.85)
+			if cue.style=="aim_arrow":stamp(layer,"spark",p-dir*15*s,Vector2(30,4)*s,dir.angle(),Color("fff3bd"),incoming*.93)
+			if cue.style=="volley_arrow":
+				for j in 2:stamp(layer,"brush",p-dir*(13+j*11)*s+n*(j*2-1)*6*s,Vector2(24,4)*s,dir.angle(),Color("a9e3ce"),incoming*.60)
 		"fire_wave":
 			# A single continuous projectile for this exact attack event.
 			# Warm pigment plume with luminous inner flame, embers remain
 			# visual particles inside this one projectile, not extra strikes.
-			var p:Vector2=a.lerp(b,clampf(t,0.0,1.0))+Vector2(0,-11.0*s*sin(PI*t))
+			var p:Vector2=a.lerp(b,pow(clampf(t,0.0,1.0),.70))+Vector2(0,-9.0*s*sin(PI*t))
+			# Tiny at the real forward release and grows only after leaving
+			# the caster silhouette; no head-covering plume or screen wash.
+			var k:float=s*lerpf(.10,1.0,smoothstep(.20,.44,t))
 			for i in range(3,-1,-1):
-				var q:Vector2=p-dir*(17.0+float(i)*15.0)*s+n*sin(t*7.0+float(i)*1.6)*8.0*s
-				stamp(layer,"smoke",q,Vector2(56.0+float(i)*5.0,38.0+float(i)*5.0)*s,dir.angle(),Color("6e302b"),incoming*(.48-float(i)*.06))
-			# Red orange outer tongues, golden orange mantle, hot opaque
-			# cream core. Distinct smooth silhouette, not overlapping grid.
-			stamp(layer,"flame",p-dir*23*s,Vector2(133,76)*s,dir.angle(),Color("d93a17"),incoming*.97)
-			stamp(layer,"flame",p-dir*15*s+n*5*s,Vector2(112,60)*s,dir.angle()-.14,Color("ff7424"),incoming)
-			stamp(layer,"flame",p-dir*4*s,Vector2(91,44)*s,dir.angle(),Color("ffc54d"),incoming)
-			stamp(layer,"flame",p+dir*9*s,Vector2(59,25)*s,dir.angle(),Color("fff2b0"),incoming)
-			for i in 10:
-				var q:Vector2=p-dir*(15+float(i)*9)*s+n*sin(float(i)*2.7+t*8)*28*s
-				stamp(layer,"spark",q,Vector2(15,5.5)*s,dir.angle()+.20*sin(float(i)),Color("ffcf74"),incoming*.88)
+				var q:Vector2=p-dir*(17.0+float(i)*15.0)*k+n*sin(t*7.0+float(i)*1.6)*8.0*k
+				stamp(layer,"smoke",q,Vector2(49.0+float(i)*5.0,29.0+float(i)*5.0)*k,dir.angle(),Color("6e302b"),incoming*(.48-float(i)*.06))
+			stamp(layer,"flame",p-dir*20*k,Vector2(100,51)*k,dir.angle(),Color("d93a17"),incoming*.94)
+			stamp(layer,"flame",p-dir*12*k+n*5*k,Vector2(86,39)*k,dir.angle()-.14,Color("ff7424"),incoming)
+			stamp(layer,"flame",p-dir*4*k,Vector2(66,29)*k,dir.angle(),Color("ffc54d"),incoming)
+			stamp(layer,"flame",p+dir*8*k,Vector2(41,16)*k,dir.angle(),Color("fff2b0"),incoming)
+			for i in 8:
+				var q:Vector2=p-dir*(13+float(i)*9)*k+n*sin(float(i)*2.7+t*8)*24*k
+				stamp(layer,"spark",q,Vector2(13,4.5)*k,dir.angle()+.20*sin(float(i)),Color("ffcf74"),incoming*.82)
+			for j in 3:
+				var angle:float=dir.angle()+float(j-1)*.29+.10*sin(t*7+j)
+				var q:Vector2=p-dir*(20+j*8)*k+n*sin(j*2.7+t*5)*20*k
+				stamp(layer,"flame",q,Vector2(43.0-float(j)*7,13.0+float(j)*3)*k,angle,Color("ef6b2b") if j%2==0 else Color("ffc36e"),incoming*(.49-float(j)*.09))
 
 static func impact(layer:CanvasItem,cue:Dictionary,a:Vector2,b:Vector2,t:float,s:float)->void:
 	var dir:Vector2=Vector2(float(cue.get("visual_facing",1.0)),0)
@@ -290,15 +377,32 @@ static func impact(layer:CanvasItem,cue:Dictionary,a:Vector2,b:Vector2,t:float,s
 			for j in 3:stamp(layer,"spark",b+dir*10*s,Vector2(55,6)*s,dir.angle()+float(j-1)*.54,Color("ffdf9a"),fade*.92)
 			_burst(layer,b,dir,t,s,Color("9fc8d0"),Color("ffdf98"),fade,16,56.0)
 		"fire_wave":
-			stamp(layer,"smoke",b,Vector2(105,92)*s*(.68+t*.61),dir.angle(),Color("923523"),fade*.82)
-			stamp(layer,"flame",b-dir*6*s,Vector2(100,77)*s,dir.angle(),Color("e84b19"),fade)
+			stamp(layer,"smoke",b,Vector2(85,71)*s*(.68+t*.61),dir.angle(),Color("923523"),fade*.82)
+			stamp(layer,"flame",b-dir*6*s,Vector2(80,60)*s,dir.angle(),Color("e84b19"),fade)
 			# Localized contact burst, forked flame tongues curl away from
 			# the actual hit, with a bright core rather than a full-screen flash.
 			for j in 3:
 				var angle:float=dir.angle()+float(j-1)*.61
-				stamp(layer,"flame",b+Vector2.from_angle(angle)*(10.0+18.0*t)*s,Vector2(82,39)*s,angle,Color("ff9b36"),fade*.94)
-			stamp(layer,"flame",b+dir*4*s,Vector2(61,37)*s,dir.angle(),Color("fff0ac"),fade)
-			_burst(layer,b,dir,t,s,Color("ff8c35"),Color("ffe99e"),fade,18,61.0)
+				stamp(layer,"flame",b+Vector2.from_angle(angle)*(10.0+18.0*t)*s,Vector2(65,32)*s,angle,Color("ff9b36"),fade*.94)
+			stamp(layer,"flame",b+dir*4*s,Vector2(49,29)*s,dir.angle(),Color("fff0ac"),fade)
+			_burst(layer,b,dir,t,s,Color("ff8c35"),Color("ffe99e"),fade,14,49.0)
+		"steel_slice","guard_cut","quick_blade","hidden_blade","shadow_cut","great_swing","blood_rush":
+			_blade_style(layer,str(cue.style),b,dir,t,s,fade,true)
+			var count:int=7 if cue.style in ["quick_blade","hidden_blade","guard_cut"] else 11
+			_burst(layer,b,dir,t,s,cue.color,cue.color.lightened(.54),fade,count,39.0 if count==7 else 49.0)
+		"arcane_orb":
+			stamp(layer,"smoke",b,Vector2(59,50)*s,dir.angle(),Color("589fc8"),fade*.79)
+			stamp(layer,"flame",b-dir*4*s,Vector2(45,28)*s,dir.angle(),Color("9ed8fa"),fade)
+			stamp(layer,"smoke",b,Vector2(27,24)*s,0.0,Color("edfaff"),fade)
+			_burst(layer,b,dir,t,s,Color("72b7e5"),Color("ecf9ff"),fade,10,37.0)
+		"arcane_bolt":
+			stamp(layer,"smoke",b,Vector2(39,46)*s,dir.angle(),Color("459b9b"),fade*.74)
+			stamp(layer,"brush",b,Vector2(42,13)*s,dir.angle(),Color("b9fff0"),fade)
+			_burst(layer,b,dir,t,s,Color("68d5c9"),Color("e2fff0"),fade,8,31.0)
+		"arrow","aim_arrow","volley_arrow":
+			var w:float=34.0 if cue.style=="aim_arrow" else 24.0
+			stamp(layer,"spark",b,Vector2(w,10)*s,dir.angle(),cue.color.lightened(.48),fade)
+			_burst(layer,b,dir,t,s,cue.color,cue.color.lightened(.60),fade,9 if cue.style=="aim_arrow" else 6,36.0)
 		"cleave":
 			# Contact pigment continues the actual weapon's sweep, rather
 			# than inventing a second blade or drawing a target circle.
@@ -308,3 +412,43 @@ static func impact(layer:CanvasItem,cue:Dictionary,a:Vector2,b:Vector2,t:float,s
 			_burst(layer,b,dir,t,s,Color("e29b51"),Color("ffeeae"),fade,17,58.0)
 	if int(cue.get("absorbed",0))>0:stamp(layer,"smoke",b,Vector2(53,66)*s,dir.angle(),Color("86d3ec"),fade*.45)
 	if bool(cue.get("crit",false)):_burst(layer,b,dir,t,s,Color("d9ac67"),Color("fff0bd"),fade*.82,5,45.0)
+
+
+static func status(layer:CanvasItem,cue:Dictionary,at:Vector2,t:float,s:float)->void:
+	var style:String=str(cue.style);var fade:float=1.0-t;var col:Color=cue.color
+	if str(cue.kind) in ["dot","reflect"] and int(cue.get("damage",0))<=0:
+		if int(cue.get("absorbed",0))>0:
+			stamp(layer,"smoke",at,Vector2(42,56)*s,0.0,Color("86d3ec"),fade*.56)
+			_burst(layer,at,Vector2.UP,t,s,Color("8dcfe6"),Color("e0f9f4"),fade*.62,5,28.0)
+		return
+	match style:
+		"guard_on","shield_on","phase_shield":
+			for j in 5:
+				var angle:float=-1.05+float(j)*.48
+				stamp(layer,"brush",at+Vector2.from_angle(angle)*30*s,Vector2(28,9)*s,angle+PI*.5,col,fade*.77)
+			stamp(layer,"smoke",at,Vector2(58,74)*s,0.0,col,fade*.34)
+		"guard_off","shield_off","shadow_off","rage_off","fade":
+			for j in 4:stamp(layer,"smoke",at+Vector2((j-1.5)*12,-t*(16+j*4))*s,Vector2(23,22)*s,float(j)*.45,col,fade*.60)
+		"shadow_on","wither":
+			for j in 4:stamp(layer,"smoke",at+Vector2(sin(j*2.4+t*3)*22,-10+j*7)*s,Vector2(35,25)*s,j*.5,col,fade*.57)
+		"rage_on":
+			stamp(layer,"smoke",at,Vector2(62,53)*s,0.0,Color("b75862"),fade*.70)
+			_burst(layer,at,Vector2.UP,t,s,col,Color("ffc3a0"),fade*.68,7,30.0)
+		"mark":
+			for j in 4:
+				var d:Vector2=Vector2.from_angle(float(j)*PI*.5)
+				stamp(layer,"spark",at+d*23*s,Vector2(17,5)*s,d.angle()+PI*.5,col,fade*.86)
+		"stun":
+			for j in 3:
+				var pos:Vector2=at+Vector2.from_angle(t*TAU+float(j)*TAU/3)*Vector2(20,8)*s-Vector2(0,23*s)
+				stamp(layer,"spark",pos,Vector2(14,7)*s,t*4+j,col.lightened(.45),fade)
+		"bleed","burn","dot":
+			for j in 5:
+				var pos:Vector2=at+Vector2(float(j-2)*9,(26*t if style=="bleed" else -24*t)+sin(j*3.1+t*TAU)*7)*s
+				stamp(layer,"flame" if style=="burn" else "brush",pos,Vector2(16,12)*s,-PI*.5 if style!="bleed" else PI*.5,col,fade*.76)
+		"heal":
+			for j in 4:stamp(layer,"spark",at+Vector2((j-1.5)*13,-t*29)*s,Vector2(17,7)*s,-PI*.5,col.lightened(.30),fade*.88)
+		"reflect":_burst(layer,at,Vector2.UP,t,s,col,col.lightened(.55),fade*.84,8,37.0)
+		"forfeit":stamp(layer,"smoke",at+Vector2(0,-t*12*s),Vector2(41,30)*s,0.0,col,fade*.44)
+		"status":stamp(layer,"smoke",at,Vector2(40,42)*s,0.0,col,fade*.42)
+	if int(cue.get("absorbed",0))>0:stamp(layer,"smoke",at,Vector2(43,54)*s,0.0,Color("86d3ec"),fade*.42)

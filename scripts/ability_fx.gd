@@ -16,7 +16,7 @@ func _ready()->void:
 func set_speed(value:float)->void:speed=clampf(value,.25,16.0)
 func clear()->void:
 	clips.clear();set_process(false);queue_redraw()
-func add_cue(cue:Dictionary,from:Vector2,to:Vector2,phase:String,scale_factor:float=1.0,visual_body:Node2D=null)->void:
+func add_cue(cue:Dictionary,from:Vector2,to:Vector2,phase:String,scale_factor:float=1.0,visual_body:Node2D=null,visual_sprite:Sprite2D=null)->void:
 	if cue.is_empty() or phase not in ["windup","impact","full"] or not from.is_finite() or not to.is_finite():return
 	if phase=="windup" and not cue.get("direct",false):return
 	var painted:bool=Painterly.enabled(cue) and not mass and phase!="full"
@@ -31,10 +31,14 @@ func add_cue(cue:Dictionary,from:Vector2,to:Vector2,phase:String,scale_factor:fl
 	var cap:int=12 if mass else MAX_CLIPS
 	while clips.size()>=cap:clips.pop_front()
 	var span:float=.30 if phase=="windup" else (.48 if phase=="full" else .42)
-	if painted:span=.24 if phase=="windup" else .48
+	if painted:span=clampf(float(cue.get("visual_windup_span",.24)),.08,.38) if phase=="windup" else .48
+	elif Painterly.status_enabled(cue) and not mass:span=.48
 	var clip:Dictionary={"cue":cue.duplicate(true),"a":from,"b":to,"phase":phase,"age":0.0,"span":span,"size":clampf(scale_factor,.42,1.5)}
 	if painted and phase=="windup" and is_instance_valid(visual_body):
 		clip["body"]=weakref(visual_body);clip["body_origin"]=visual_body.position
+	if painted and phase=="windup" and is_instance_valid(visual_sprite):
+		clip["sprite_anchor"]=weakref(visual_sprite)
+		clip["sprite_local"]=visual_sprite.to_local(to_global(from))
 	clips.append(clip)
 	set_process(true);queue_redraw()
 func _process(delta:float)->void:
@@ -181,11 +185,19 @@ func _draw()->void:
 				var body_ref:WeakRef=clip.get("body")
 				var body:Node2D=body_ref.get_ref() if body_ref!=null else null
 				if is_instance_valid(body):a+=body.position-Vector2(clip.body_origin)
+				var anchor:WeakRef=clip.get("sprite_anchor")
+				var sprite:Sprite2D=anchor.get_ref() if anchor!=null else null
+				if is_instance_valid(sprite):a=to_local(sprite.to_global(Vector2(clip.sprite_local)))
 				Painterly.windup(self,cue,a,b,t,s)
 			else:
 				for passive in cue.get("passives",[]):
-					if passive is Dictionary:_draw_passive(passive,a if passive.get("at")=="actor" else b,t,s)
+					if passive is Dictionary:Painterly.passive(self,passive,a if passive.get("at")=="actor" else b,t,s)
 				Painterly.impact(self,cue,a,b,t,s)
+			continue
+		if Painterly.status_enabled(cue) and not mass and phase!="windup":
+			for passive in cue.get("passives",[]):
+				if passive is Dictionary:Painterly.passive(self,passive,a if passive.get("at")=="actor" else b,t,s)
+			Painterly.status(self,cue,b,t,s)
 			continue
 		# Windup never draws a future hit, block, crit, status or damage.
 		if phase=="windup" or (phase=="full" and direct and t<.44):

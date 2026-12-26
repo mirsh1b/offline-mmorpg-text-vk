@@ -12,6 +12,7 @@ const BowVFX=preload("res://scripts/bow_projectile_fx.gd")
 const HUD=preload("res://scripts/battle_hud_skin.gd")
 const AbilityPresentation=preload("res://scripts/ability_event_presentation.gd")
 const AbilityFX=preload("res://scripts/ability_fx.gd")
+const Grounded=preload("res://scripts/grounded_actor_visual.gd")
 var _ability_layer:Node2D
 var _standalone_manual_cursor=AbilityPresentation.new()
 const W:float=960.0
@@ -76,13 +77,7 @@ class Field extends Node2D:
 			var row:Dictionary=host.rows[id]
 			var hp:float=float(row.get("hp",0))
 			host.shown_hp[id]=lerpf(float(host.shown_hp.get(id,hp)),hp,minf(delta*8.0*host.speed_multiplier,1.0))
-			if host.bodies.has(id) and is_instance_valid(host.bodies[id]):
-				var body:Node2D=host.bodies[id]
-				var sp:Sprite2D=body.get_node_or_null("BaseSprite")
-				if not is_instance_valid(sp):continue
-				var alive:bool=hp>0
-				if alive and not host.complete:
-					sp.position.y=float(sp.get_meta("base_y",0.0))+sin(elapsed*3.1+float(id)*1.3)*(1.1 if host.mass_mode else 2.1)
+			if host.bodies.has(id) and is_instance_valid(host.bodies[id]):host._sync_ground_shadow(int(id))
 		queue_redraw()
 	func _txt(s:String,x:float,y:float,px:int,c:Color,width:float=-1, align:HorizontalAlignment=HORIZONTAL_ALIGNMENT_LEFT)->void:
 		draw_string_outline(font,Vector2(x,y),s,align,width,px,2,Color("#101820"))
@@ -149,26 +144,8 @@ class Field extends Node2D:
 				var y:float=222+float(i)*145.0
 				draw_line(Vector2(cx-14,y),Vector2(cx+14,y),Color(GOLD,.22),1.6,true)
 		if not host.mass_mode:_draw_summary()
-		# Ground marks plus independent health bars (one per global unit id).
-		for id in host.rows:
-			var row:Dictionary=host.rows[id]
-			if not host.positions.has(id):continue
-			var pos:Vector2=host.positions[id]
-			var sz:float=float(host.sizes[id])
-			var side:int=int(row.get("side",0))
-			var hp:int=int(row.get("hp",0))
-			var col:Color=ALLY if side==0 else FOE
-			var highlight:bool=id==host.active_index or id==host.target_index
-			draw_set_transform(pos,0,Vector2(1,.22))
-			draw_circle(Vector2.ZERO,sz*.30,Color(.02,.025,.04,.43))
-			# Every live or defeated real actor retains its own ground mark. The
-			# stronger outline is selection, not a fabricated position/attack.
-			var pad_color:Color=col.darkened(.62)
-			if host.mass_mode:pad_color=Color(col.darkened(.42),.8 if hp>0 else .30)
-			draw_arc(Vector2.ZERO,sz*.32,0,TAU,32,col if highlight and hp>0 else pad_color,2.6 if highlight else 1.2,true)
-			if int(row.get("shield",0))>0:
-				draw_arc(Vector2.ZERO,sz*.36,elapsed*1.1,elapsed*1.1+PI*1.8,28,Color("#9ae7ff"),3,true)
-			draw_set_transform(Vector2.ZERO)
+		# Each actor now owns its actual sole-bound contact shadow. Field
+		# draws only background/summary; interactive actor overlay remains.
 
 class Overlay extends Node2D:
 	var host:TeamBattleView
@@ -447,13 +424,13 @@ func _layout(initial:Array)->void:
 		var body:=Node2D.new()
 		body.position=positions[id]
 		body.z_index=int(y/60)+1
+		Grounded.attach_shadow(body,sp_size*.67,ALLY if side==0 else FOE,mass_mode)
 		var sprite:=Sprite2D.new()
 		sprite.name="BaseSprite"
 		sprite.texture=Art.base_sprite(row,roundi(sp_size*2),int(row.get("avatar",0)))
 		sprite.scale=Vector2(.5,.5)
 		sprite.flip_h=side==1
-		sprite.position=Vector2(0,-sp_size*.5)
-		sprite.set_meta("base_y",sprite.position.y)
+		Grounded.plant(sprite,row,roundi(sp_size*2),"idle",Vector2.ZERO)
 		sprite.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
 		body.add_child(sprite)
 		WeaponGlow.attach(sprite,row,roundi(sp_size*2),int(row.get("avatar",0)),"idle",not mass_mode)
@@ -467,6 +444,7 @@ func _layout(initial:Array)->void:
 		bodies[id]=body
 		if int(row.get("hp",0))<=0:
 			body.modulate=Color(.42,.42,.49,.35)
+		_sync_ground_shadow(id)
 	var overlay:=Overlay.new()
 	overlay.host=self
 	overlay.font=stage.font
@@ -622,6 +600,22 @@ func _track(t:Tween)->Tween:
 	_tweens.append(t)
 	return t
 
+func _sync_ground_shadow(id:int)->void:
+	if not rows.has(id) or not bodies.has(id) or not is_instance_valid(bodies[id]):return
+	var body:Node2D=bodies[id]
+	var sprite:Sprite2D=body.get_node_or_null("BaseSprite")
+	if not is_instance_valid(sprite):return
+	Grounded.sync_shadow(body,[sprite],int(rows[id].get("shield",0))>0,id==active_index or id==target_index or id==hover_index,int(rows[id].get("hp",0))>0)
+
+func _lean_actor(id:int,angle:float)->void:
+	if not bodies.has(id) or not is_instance_valid(bodies[id]):return
+	var body:Node2D=bodies[id]
+	var sprite:Sprite2D=body.get_node_or_null("BaseSprite")
+	if is_instance_valid(sprite):Grounded.set_lean(sprite,angle)
+	var rig:Node2D=body.get_node_or_null("EquippedCosmetics")
+	if is_instance_valid(rig):rig.rotation=angle
+	_sync_ground_shadow(id)
+
 func _berserker_pose(id:int,pose:String)->bool:
 	if not rows.has(id) or not bodies.has(id) or not str(rows[id].get("class_id","")) in ["berserker","archer"]:return false
 	var sprite:Sprite2D=bodies[id].get_node_or_null("BaseSprite")
@@ -631,7 +625,9 @@ func _berserker_pose(id:int,pose:String)->bool:
 	if pose!="idle" and not Art.has_pose(row,pose,skin):return false
 	var size:int=roundi(float(sizes[id])*2)
 	sprite.texture=Art.base_sprite(row,size,skin) if pose=="idle" else Art.sprite_pose(row,pose,size,skin)
+	Grounded.replant(sprite,row,size,pose)
 	WeaponGlow.attach(sprite,row,size,skin,pose,not mass_mode)
+	_sync_ground_shadow(id)
 	var rig:Node=bodies[id].get_node_or_null("EquippedCosmetics")
 	if is_instance_valid(rig):
 		var weapon:Variant=rig.get("weapon")
@@ -688,17 +684,20 @@ func _step()->void:
 		if exact_pose:_berserker_pose(active_index,"attack")
 		elif Art.has_pose(rows[active_index],pose,int(rows[active_index].get("avatar",0))):
 			sprite.texture=Art.sprite_pose(rows[active_index],pose,roundi(float(sizes[active_index])*2),int(rows[active_index].get("avatar",0)))
+			Grounded.replant(sprite,rows[active_index],roundi(float(sizes[active_index])*2),pose)
 			WeaponGlow.attach(sprite,rows[active_index],roundi(float(sizes[active_index])*2),int(rows[active_index].get("avatar",0)),pose,true)
 	if kind in ["attack","miss"] and active_index!=target_index and not ranged:
+		var direction:float=signf(move.x)
+		var moving_id:int=active_index
 		_t.tween_property(actor,"position",start-move*9.0,.07)
-		_t.parallel().tween_property(actor,"scale",Vector2(.94,1.02),.07)
-		_t.tween_property(actor,"position",start+move*62.0*float(cue.get("motion",1.0)),.105).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
-		_t.parallel().tween_property(actor,"scale",Vector2(1.07,.97),.105)
+		if not exact_pose:_t.parallel().tween_method(func(v:float):_lean_actor(moving_id,v),0.0,-direction*.065,.07)
+		_t.tween_property(actor,"position",start+move*62.0*float(cue.get("motion",1.0)),.105).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+		if not exact_pose:_t.parallel().tween_method(func(v:float):_lean_actor(moving_id,v),-direction*.065,direction*.10,.105)
 		_t.tween_callback(func():
 			if g==_generation and running:_impact(ev)
 		)
-		_t.tween_property(actor,"position",start,.15).set_trans(Tween.TRANS_QUAD)
-		_t.parallel().tween_property(actor,"scale",Vector2.ONE,.15)
+		_t.tween_property(actor,"position",start,.15).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		if not exact_pose:_t.parallel().tween_method(func(v:float):_lean_actor(moving_id,v),direction*.10,0.0,.15)
 	elif kind in ["attack","miss"] and active_index!=target_index:
 		if archer:_bow_projectile(active_index,target_index,bool(ev.get("crit",false)))
 		elif str(cue.get("style","hit"))=="hit":_projectile(start-Vector2(0,sizes[active_index]*.52),target_pos-Vector2(0,sizes[target_index]*.51),false)
@@ -719,7 +718,9 @@ func _step()->void:
 			if exact_pose:_berserker_pose(active_index,"idle")
 			else:
 				sprite.texture=Art.base_sprite(rows[active_index],roundi(float(sizes[active_index])*2),int(rows[active_index].get("avatar",0)))
+				Grounded.replant(sprite,rows[active_index],roundi(float(sizes[active_index])*2),"idle")
 				WeaponGlow.attach(sprite,rows[active_index],roundi(float(sizes[active_index])*2),int(rows[active_index].get("avatar",0)),"idle",true)
+			_lean_actor(active_index,0.0)
 		_step()
 	)
 
@@ -797,6 +798,11 @@ func _mass_actor_motion(ev:Dictionary,cue:Dictionary={})->bool:
 		return true
 	elif str(rows[actor].get("class_id",""))=="mage":
 		if str(cue.get("style","hit"))=="hit":_projectile(start-Vector2(0,float(sizes[actor])*.52),dest-Vector2(0,float(sizes[target])*.47),false)
+		var face:float=signf(dest.x-start.x)
+		var cast_t:Tween=_track(create_tween().set_speed_scale(speed_multiplier))
+		cast_t.tween_method(func(v:float):_lean_actor(actor,v),0.0,-face*.045,.07)
+		cast_t.tween_method(func(v:float):_lean_actor(actor,v),-face*.045,face*.05,.09)
+		cast_t.tween_method(func(v:float):_lean_actor(actor,v),face*.05,0.0,.11)
 	else:
 		var posed:bool=_berserker_pose(actor,"attack")
 		var move:Vector2=(dest-start).normalized()
@@ -804,13 +810,14 @@ func _mass_actor_motion(ev:Dictionary,cue:Dictionary={})->bool:
 		var g:int=_generation
 		var t:Tween=_track(create_tween().set_speed_scale(speed_multiplier))
 		t.tween_property(body,"position",start+move*travel,.09)
-		if posed:t.parallel().tween_property(body,"rotation",signf(move.x)*.075,.09)
-		t.tween_property(body,"position",start,.12)
-		if posed:
-			t.parallel().tween_property(body,"rotation",0.0,.12)
-			t.tween_callback(func():
-				if g==_generation and is_instance_valid(body):_berserker_pose(actor,"idle")
-			)
+		if not posed:t.parallel().tween_method(func(v:float):_lean_actor(actor,v),0.0,signf(move.x)*.065,.09)
+		t.tween_property(body,"position",start,.12).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		if not posed:t.parallel().tween_method(func(v:float):_lean_actor(actor,v),signf(move.x)*.065,0.0,.12)
+		t.tween_callback(func():
+			if g==_generation and is_instance_valid(body):
+				if posed:_berserker_pose(actor,"idle")
+				_lean_actor(actor,0.0)
+		)
 
 	return false
 
@@ -859,7 +866,7 @@ func _impact(ev:Dictionary)->void:
 		var target_body:Node2D=bodies[target]
 		var start:Vector2=positions[target]
 		var t:Tween=_track(create_tween().set_speed_scale(speed_multiplier))
-		t.tween_property(target_body,"position",start+Vector2(-7 if int(rows[target].get("side",0))==0 else 7,-4),.055)
+		t.tween_property(target_body,"position",start+Vector2(-7 if int(rows[target].get("side",0))==0 else 7,0),.055)
 		t.parallel().tween_property(target_body,"modulate",Color(1.0,.65,.6),.055)
 		t.tween_property(target_body,"position",start,.09)
 		t.parallel().tween_property(target_body,"modulate",Color.WHITE,.10)
@@ -995,6 +1002,7 @@ func _finish()->void:
 		_berserker_pose(int(id),"idle")
 		bodies[id].position=positions[id]
 		bodies[id].scale=Vector2.ONE
+		_lean_actor(int(id),0.0)
 	active_index=-1
 	target_index=-1
 	round_n=int(result.get("rounds",round_n))

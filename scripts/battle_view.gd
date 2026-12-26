@@ -18,6 +18,7 @@ const HUD=preload("res://scripts/battle_hud_skin.gd")
 const AbilityPresentation=preload("res://scripts/ability_event_presentation.gd")
 const AbilityFX=preload("res://scripts/ability_fx.gd")
 const Painterly=preload("res://scripts/ability_painterly_fx.gd")
+const Grounded=preload("res://scripts/grounded_actor_visual.gd")
 var _prototype_active_actor:int=-1
 var _ability_layer:Node2D
 var _manual_fx_cursor=AbilityPresentation.new()
@@ -48,19 +49,6 @@ var _generation: int = 0
 var _impact_nodes: Array[Node] = []
 var _background_key: String = "arena"
 
-# As an actual child of the combatant, the contact shadow inherits the
-# same animated transform in the renderer; no stage draw/tween frame lag.
-# Sprite-local foot offset is measured from the exact authored current pose.
-class GroundContactShadow extends Node2D:
-	var span:float=104.0
-	var shielded:bool=false
-	func set_shielded(on:bool)->void:
-		if shielded!=on:shielded=on;queue_redraw()
-	func _draw()->void:
-		Painterly.stamp(self,"smoke",Vector2(0,1),Vector2(span,span*.24),0.0,Color("17202b"),.82)
-		Painterly.stamp(self,"smoke",Vector2(0,.5),Vector2(span*.58,span*.115),0.0,Color("0c1016"),.88)
-		if shielded:Painterly.stamp(self,"smoke",Vector2(0,1),Vector2(span*1.03,span*.27),0.0,Color("9bd5df"),.20)
-
 class ArenaStage extends Node2D:
 	var host: BattleView
 	var backdrop: Texture2D
@@ -89,14 +77,10 @@ class ArenaStage extends Node2D:
 		for j in 2:
 			shown_hp[j] = lerpf(shown_hp[j],float(hp[j]),minf(delta*8.0*host.speed_multiplier,1.0))
 		energy = maxf(0.0,energy-delta*3.0)
-		if host.running:
-			for j in 2:
-				for n in host.group_sprites[j].size():
-					var sp:Sprite2D=host.group_sprites[j][n]
-					if is_instance_valid(sp) and sp.modulate.a>.5:
-						var base_y:float=float(sp.get_meta("base_y",sp.position.y))
-						sp.position.y=base_y if host._prototype_active_actor==j else base_y+sin(_run_time*2.7+j*1.3+n*.8)*1.8
-				host._sync_contact_shadow(j)
+		# Feet stay on their measured arena floor even during idle and
+		# enemy actions. Local lean is applied atomically by the Tween
+		# helper, not a vertical bob of the whole visible sprite.
+		for j in 2:host._sync_contact_shadow(j)
 		queue_redraw()
 	func _label(text: String,pos: Vector2,px: int,c: Color,width: float=-1, align: HorizontalAlignment=HORIZONTAL_ALIGNMENT_LEFT) -> void:
 		if font==null:
@@ -336,9 +320,7 @@ func play(battle_result: Dictionary) -> void:
 		container.z_index=1
 		stage.add_child(container)
 		fighters.append(container)
-		var shadow:=GroundContactShadow.new();shadow.name="GroundContactShadow" # first child, below the same-z sprite
-		shadow.span=126.0 if bool(actor.get("boss",false)) else 104.0
-		container.add_child(shadow)
+		Grounded.attach_shadow(container,119.0 if bool(actor.get("boss",false)) else 94.0,FRIEND if j==0 else ENEMY)
 		var groups: int = stage.groups[j]
 		for g in groups:
 			var sp := Sprite2D.new()
@@ -349,14 +331,14 @@ func play(battle_result: Dictionary) -> void:
 			sp.position=Vector2((g-(groups-1)*.5)*46.0,-(max_size*.5)+1.0+absf(g-(groups-1)*.5)*8)
 			sp.flip_h = j==1
 			sp.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
-			sp.set_meta("base_y",sp.position.y)
 			sp.set_meta("pose_size",max_size*2)
-			sp.set_meta("foot_offset",Painterly.foot_offset(sp,actor,max_size*2,"idle"))
+			var floor:=Vector2((g-(groups-1)*.5)*46.0,absf(g-(groups-1)*.5)*8.0)
+			Grounded.plant(sp,actor,max_size*2,"idle",floor)
 			if g>=stage.alive[j]:sp.modulate.a=.15
 			container.add_child(sp)
 			WeaponGlow.attach(sp,actor,max_size*2,int(actor.get("avatar",0)),"idle",true)
 			var rig=CosmeticRigScript.new()
-			rig.position=Vector2(sp.position.x,0)
+			rig.position=Vector2(sp.get_meta("ground_floor",Vector2.ZERO))
 			container.add_child(rig)
 			rig.configure(actor,max_size*2,j==1)
 			rig.scale=Vector2(.5,.5)
@@ -413,23 +395,16 @@ func _track(t: Tween) -> Tween:
 
 func _sync_contact_shadow(actor:int)->void:
 	if actor<0 or actor>=fighters.size() or not is_instance_valid(fighters[actor]):return
-	var body:Node2D=fighters[actor]
-	var shadow:GroundContactShadow=body.get_node_or_null("GroundContactShadow") as GroundContactShadow
-	if shadow==null:return
-	var anchors:Array[Vector2]=[]
+	Grounded.sync_shadow(fighters[actor],group_sprites[actor],stage.shields[actor]>0,false,stage.hp[actor]>0)
+
+func _lean_actor(actor:int,angle:float)->void:
+	if actor<0 or actor>=group_sprites.size():return
 	for sp in group_sprites[actor]:
-		if not is_instance_valid(sp) or not sp.has_meta("foot_offset") or sp.modulate.a<=.15:continue
-		# Local sprite pose/idle bob updates are read in this frame, while
-		# the shared parent handles simultaneous position tweens exactly.
-		anchors.append(sp.transform*Vector2(sp.get_meta("foot_offset")))
-	if anchors.is_empty():
-		var first:Sprite2D=_prototype_sprite(actor)
-		if is_instance_valid(first) and first.has_meta("foot_offset"):anchors.append(first.transform*Vector2(first.get_meta("foot_offset")))
-	if not anchors.is_empty():
-		var center:=Vector2.ZERO
-		for at in anchors:center+=at
-		shadow.position=center/float(anchors.size())+Vector2(0,1.8)
-	shadow.set_shielded(stage.shields[actor]>0 and stage.hp[actor]>0)
+		if is_instance_valid(sp) and sp.modulate.a>.15:Grounded.set_lean(sp,angle)
+	if actor<fighters.size() and is_instance_valid(fighters[actor]):
+		for child in fighters[actor].get_children():
+			if child is Node2D and child.has_method("set_speed"):child.rotation=angle
+	_sync_contact_shadow(actor)
 
 func _berserker_pose(actor: int, pose: String) -> bool:
 	if actor < 0 or actor >= fighters.size():return false
@@ -441,7 +416,7 @@ func _berserker_pose(actor: int, pose: String) -> bool:
 		if not is_instance_valid(sp):continue
 		var size:int=int(sp.get_meta("pose_size",290))
 		sp.texture=Art.base_sprite(data,size,skin) if pose=="idle" else Art.sprite_pose(data,pose,size,skin)
-		sp.set_meta("foot_offset",Painterly.foot_offset(sp,data,size,pose))
+		Grounded.replant(sp,data,size,pose)
 		WeaponGlow.attach(sp,data,size,skin,pose,true)
 	_sync_contact_shadow(actor)
 	# The static cosmetic weapon overlay must not resemble a second blade
@@ -562,7 +537,9 @@ func _step() -> void:
 		var travel:float=clampf((contact.x-origin.x)*direction-5.0,38.0,278.0)
 		_ability_emit(cue,"windup")
 		event_tween.tween_property(fighters[actor],"position",start-Vector2(9.0*direction,0),.07).set_trans(Tween.TRANS_SINE)
+		if not posed:event_tween.parallel().tween_method(func(v:float):_lean_actor(actor,v),0.0,-direction*.075,.07)
 		event_tween.tween_property(fighters[actor],"position",start+Vector2(travel*direction,0),.17).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+		if not posed:event_tween.parallel().tween_method(func(v:float):_lean_actor(actor,v),-direction*.075,direction*.115,.17)
 		event_tween.tween_callback(func():
 			if g==_generation and running:_impact(ev)
 		)
@@ -570,28 +547,33 @@ func _step() -> void:
 		# Still presentation time only, no additional combat event.
 		event_tween.tween_interval(.11)
 		event_tween.tween_property(fighters[actor],"position",start,.24).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		if not posed:event_tween.parallel().tween_method(func(v:float):_lean_actor(actor,v),direction*.115,0.0,.24)
 		event_tween.tween_interval(.08)
 	elif prototype and ranged:
 		_prototype_active_actor=actor
 		_ability_emit(cue,"windup")
 		# Spell release from the actual staff; feet remain on the ground.
 		event_tween.tween_property(fighters[actor],"position",start+Vector2(8*direction,0),.10).set_trans(Tween.TRANS_SINE)
-		event_tween.tween_interval(.14)
+		event_tween.parallel().tween_method(func(v:float):_lean_actor(actor,v),0.0,-direction*.055,.10)
+		event_tween.tween_method(func(v:float):_lean_actor(actor,v),-direction*.055,direction*.060,.14)
 		event_tween.tween_callback(func():
 			if g==_generation and running:_impact(ev)
 		)
 		event_tween.tween_property(fighters[actor],"position",start,.16).set_trans(Tween.TRANS_QUAD)
+		event_tween.parallel().tween_method(func(v:float):_lean_actor(actor,v),direction*.060,0.0,.16)
 		event_tween.tween_interval(.10)
 	elif kind in ["attack","miss"] and actor!=target and not ranged:
 		posed=_berserker_pose(actor,"attack")
-		event_tween.tween_property(fighters[actor],"position",start+Vector2(64*direction*float(cue.get("motion",1.0)),-10),.12).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
-		if posed:event_tween.parallel().tween_property(fighters[actor],"rotation",direction*.075,.12)
+		event_tween.tween_property(fighters[actor],"position",start-Vector2(5*direction,0),.055).set_trans(Tween.TRANS_SINE)
+		if not posed:event_tween.parallel().tween_method(func(v:float):_lean_actor(actor,v),0.0,-direction*.055,.055)
+		event_tween.tween_property(fighters[actor],"position",start+Vector2(64*direction*float(cue.get("motion",1.0)),0),.12).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+		if not posed:event_tween.parallel().tween_method(func(v:float):_lean_actor(actor,v),-direction*.055,direction*.095,.12)
 		event_tween.tween_callback(func(): 
 			if g==_generation and running:
 				_impact(ev)
 		)
-		event_tween.tween_property(fighters[actor],"position",start,.19).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-		if posed:event_tween.parallel().tween_property(fighters[actor],"rotation",0.0,.19)
+		event_tween.tween_property(fighters[actor],"position",start,.19).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		if not posed:event_tween.parallel().tween_method(func(v:float):_lean_actor(actor,v),direction*.095,0.0,.19)
 		event_tween.tween_interval(.16 if crit else .08)
 	elif kind in ["attack","miss"] and actor!=target and ranged:
 		if archer:posed=_berserker_pose(actor,"attack")
@@ -601,14 +583,18 @@ func _step() -> void:
 				elif str(cue.get("style","hit"))=="hit":_projectile(actor,target,crit)
 		)
 		if archer:event_tween.tween_interval(.14) # actual ranged stance, no melee dash
-		else:event_tween.tween_property(fighters[actor],"position",start+Vector2(10*direction,-15),.14).set_trans(Tween.TRANS_QUAD)
+		else:
+			event_tween.tween_property(fighters[actor],"position",start+Vector2(10*direction,0),.14).set_trans(Tween.TRANS_QUAD)
+			event_tween.parallel().tween_method(func(v:float):_lean_actor(actor,v),0.0,direction*.06,.14)
 		event_tween.tween_interval(.10)
 		event_tween.tween_callback(func(): 
 			if g==_generation and running:
 				_impact(ev)
 		)
 		if archer:event_tween.tween_interval(.14)
-		else:event_tween.tween_property(fighters[actor],"position",start,.14)
+		else:
+			event_tween.tween_property(fighters[actor],"position",start,.14)
+			event_tween.parallel().tween_method(func(v:float):_lean_actor(actor,v),direction*.06,0.0,.14)
 		event_tween.tween_interval(.1)
 	else:
 		event_tween.tween_callback(func(): 
@@ -619,6 +605,7 @@ func _step() -> void:
 	event_tween.tween_callback(func():
 		if g==_generation and running:
 			if posed:_berserker_pose(actor,"idle")
+			_lean_actor(actor,0.0)
 			_prototype_active_actor=-1
 			_step()
 	)
@@ -645,7 +632,7 @@ func _apply_snapshots(ev: Dictionary) -> void:
 			var sp: Sprite2D = group_sprites[j][n]
 			if n>=stage.alive[j] and sp.modulate.a>.5:
 				_track(create_tween().set_speed_scale(speed_multiplier)).tween_property(sp,"modulate:a",.14,.28)
-				_track(create_tween().set_speed_scale(speed_multiplier)).tween_property(sp,"rotation",-.60 if j==0 else .60,.24)
+				_track(create_tween().set_speed_scale(speed_multiplier)).tween_method(func(v:float):Grounded.set_lean(sp,v),sp.rotation,-.60 if j==0 else .60,.24)
 			elif n<stage.alive[j]:
 				sp.modulate.a=1.0
 
@@ -671,13 +658,13 @@ func _impact(ev: Dictionary) -> void:
 			# shift replace airborne displacement; shield-only and miss skip.
 			var push:float=17.0 if cue.crit else 12.0
 			t.tween_property(fighters[target],"position",p+Vector2(-push if target==0 else push,0),.055).set_trans(Tween.TRANS_EXPO)
-			t.parallel().tween_property(fighters[target],"scale",Vector2(.94,1.025),.055)
+			t.parallel().tween_method(func(v:float):_lean_actor(target,v),0.0,-.055 if target==0 else .055,.055)
 			t.parallel().tween_property(fighters[target],"modulate",Color(1.0,.78,.69,1),.055)
 			t.tween_property(fighters[target],"position",p,.15).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-			t.parallel().tween_property(fighters[target],"scale",Vector2.ONE,.15)
+			t.parallel().tween_method(func(v:float):_lean_actor(target,v),-.055 if target==0 else .055,0.0,.15)
 			t.parallel().tween_property(fighters[target],"modulate",Color.WHITE,.15)
 		else:
-			t.tween_property(fighters[target],"position",p+Vector2(-10 if target==0 else 10,-4),.065)
+			t.tween_property(fighters[target],"position",p+Vector2(-10 if target==0 else 10,0),.065)
 			t.parallel().tween_property(fighters[target],"modulate",Color(1.0,.55,.44,1),.065)
 			t.tween_property(fighters[target],"position",p,.13)
 			t.parallel().tween_property(fighters[target],"modulate",Color.WHITE,.14)
@@ -841,7 +828,7 @@ func _complete() -> void:
 		for n in group_sprites[j].size():
 			var sp: Sprite2D=group_sprites[j][n]
 			sp.modulate.a=1.0 if n<count else .15
-			sp.rotation=0 if n<count else -.60 if j==0 else .60
+			Grounded.set_lean(sp,0 if n<count else -.60 if j==0 else .60)
 		_sync_contact_shadow(j)
 	var champion: String=stage.names[stage.winner]
 	stage.skill_text="ПОБЕДА" if stage.win else "ПОРАЖЕНИЕ"

@@ -7,6 +7,7 @@ const Combat=preload("res://scripts/combat.gd")
 const Economy=preload("res://scripts/economy.gd")
 const Worker=preload("res://scripts/activity_combat_worker.gd")
 const Painterly=preload("res://scripts/ability_painterly_fx.gd")
+const Grounded=preload("res://scripts/grounded_actor_visual.gd")
 const Art=preload("res://scripts/art.gd")
 const CLASSES=["warrior","mage","berserker"]
 # Measured from the first actual native showcase log, not hand-authored HP.
@@ -88,10 +89,14 @@ func shadow_checks(view:BattleView,label:String)->void:
 		if not is_instance_valid(shadow) or not is_instance_valid(sprite):continue
 		check(sprite.has_meta("foot_offset"),label+" actor "+str(j)+" measured current pose foot")
 		if not sprite.has_meta("foot_offset"):continue
-		var local:Vector2=sprite.transform*Vector2(sprite.get_meta("foot_offset"))+Vector2(0,1.8)
+		var sole:Vector2=sprite.transform*Vector2(sprite.get_meta("foot_offset"))
+		var floor:Vector2=Vector2(sprite.get_meta("ground_floor",Vector2.ZERO))
+		var local:Vector2=sole+Vector2(0,.8)
 		var actual:Vector2=body.to_local(shadow.global_position)
 		check(actual.distance_to(local)<=.8,label+" actor "+str(j)+" shadow exact animated foot transform "+str([actual,local]))
-		print("PAINTERLY_SHADOW ",label," actor=",j," foot=",body.to_global(local)," shadow=",shadow.global_position)
+		check(float(sprite.get_meta("foot_alpha",0.0))>=.42,label+" actor "+str(j)+" real opaque sole")
+		check(Grounded.planted_error(sprite)<=.05,label+" actor "+str(j)+" actual sole planted on intended arena floor")
+		print("PAINTERLY_PLANTED ",label," actor=",j," sole=",body.to_global(sole)," arena_floor=",body.to_global(floor)," shadow=",shadow.global_position," alpha=",sprite.get_meta("foot_alpha",0.0)," source=",sprite.get_meta("foot_source","missing"))
 
 func cue_clip(view:BattleView,index:int,phase:String)->Dictionary:
 	if not is_instance_valid(view._ability_layer):return {}

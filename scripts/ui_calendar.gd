@@ -3,6 +3,7 @@ extends RefCounted
 # Unified world calendar. Planned rows are sourced only from authoritative
 # Guild/TeamArena APIs and the existing world cycle, never invented NPC dates.
 const Timing=preload("res://scripts/ui_group_timing.gd")
+const WeeklyUI=preload("res://scripts/ui_weekly_planner.gd")
 const GOLD=Color("e4c28a")
 const IVORY=Color("eee9df")
 const MUTED=Color("adb8bd")
@@ -15,17 +16,25 @@ var ui
 var filter="all"
 var horizon=360
 var page=0
+var weekly_ui
 
 func render(owner)->void:
 	ui=owner
 	ui._scene_banner("city","Календарь Рубежа","Игровое время, подтверждённые совместные окна и фактическая доступность событий мира.",94)
+	var period_bar=ui._h(ui.center,5)
+	for pair in [[360,"6 игровых часов"],[1440,"24 игровых часа"],[10080,"Личный план · 7 дней"]]:
+		var button=ui._button(period_bar,pair[1],func():horizon=int(pair[0]);page=0;ui._render_center(),0,39)
+		button.size_flags_horizontal=Control.SIZE_EXPAND_FILL;ui._nav_skin(button);button.toggle_mode=true;button.set_pressed_no_signal(horizon==pair[0]);button.set_meta("calendar_period",pair[0])
+	if horizon==10080 and ui.game.has_method("weekly_planner"):
+		Timing.mount(ui,ui.center)
+		if weekly_ui==null:weekly_ui=WeeklyUI.new(ui)
+		weekly_ui.render()
+		return
 	var toolbar=ui._h(ui.center,8)
 	ui._text(toolbar,ui._time_string(ui._display_time()),22,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	for pair in [["all","Все"],["guild","Гильдия"],["arena","Арена"],["world","Мир"],["personal","Герой"]]:
 		var button=ui._button(toolbar,pair[1],func():filter=pair[0];page=0;ui._render_center(),104,33,TEAL)
 		ui._nav_skin(button);button.toggle_mode=true;button.set_pressed_no_signal(filter==pair[0])
-	var period=OptionButton.new();period.add_item("6 игровых часов");period.add_item("24 игровых часа");period.select(0 if horizon==360 else 1);period.custom_minimum_size.x=170;toolbar.add_child(period)
-	period.item_selected.connect(func(idx):horizon=360 if idx==0 else 1440;page=0;ui._render_center())
 	ui._button(toolbar,"Обновить",ui._render_center,114,33,TEAL)
 	Timing.mount(ui,ui.center)
 	if filter in ["all","guild"]:_tournament_calendar()

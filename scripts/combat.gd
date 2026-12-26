@@ -2,6 +2,7 @@ extends RefCounted
 ## Pure, seeded combat. Actors and equipped items are input-only dictionaries.
 ## A single engine resolves player/NPC fights. Detailed event capture never uses RNG.
 
+const TacticExperience=preload("res://scripts/tactics_experience.gd")
 const Economy = preload("res://scripts/economy.gd")
 const WeaponUpgradeVisual = preload("res://scripts/weapon_upgrade_visual.gd")
 const STAT_KEYS = ["hp", "atk", "matk", "def", "speed", "crit", "crit_dmg", "dodge", "lifesteal"]
@@ -1043,14 +1044,15 @@ static func _legacy_action(ctx:Dictionary,actor_id:int)->Dictionary:
 	var selected:String=_auto_skill(ctx["fighters"][actor_id])
 	return {"skill":selected,"target":_ai_target(ctx,actor_id,selected),"reason":"Привычный приоритет готовых способностей и доступных целей.","options_count":1}
 
-static func _choose_action(ctx:Dictionary,actor_id:int)->Dictionary:
+static func _choose_action(ctx:Dictionary,actor_id:int,commander_profile:Dictionary={},issuer_id:String="")->Dictionary:
 	var a:Dictionary=ctx["fighters"][actor_id]
 	var legacy:Dictionary=_legacy_action(ctx,actor_id)
 	# Existing pending v4 manual journals have no policy version: completing
 	# their fights retains the exact former decision path. Scripted monster
 	# encounters keep their established AI and difficulty, not donor policy.
 	if int(ctx.get("tactics_version",0))!=TACTICS_VERSION or bool(a["summary"].get("is_enemy",false)):return legacy
-	var profile:Dictionary=a.get("tactics",{})
+	var profile:Dictionary=a.get("tactics",{}) if commander_profile.is_empty() else commander_profile
+	var decision_identity:String=str(a["summary"]["id"]) if issuer_id.is_empty() else issuer_id+"|"+str(a["summary"]["id"])
 	var quality:float=float(profile.get("skill",0.5));var tempo:float=float(profile.get("decision_speed",0.5))
 	var skills:Array=_ready_skill_ids(a);var enemies:Array=_enemy_indices(ctx,actor_id)
 	if enemies.is_empty():return legacy
@@ -1058,7 +1060,7 @@ static func _choose_action(ctx:Dictionary,actor_id:int)->Dictionary:
 	# Pure turn-key variate, never consumes the shared combat RNG or depends
 	# on pausing/click speed. Lower quality more often uses the established
 	# legal heuristic, never invalid attacks, skipped turns or weaker stats.
-	var decision_roll:float=float(posmod(hash([str(ctx.get("rng_seed",0)),str(a["summary"]["id"]),int(a["actions"]),int(ctx["round"])]),10000))/10000.0
+	var decision_roll:float=float(posmod(hash([str(ctx.get("rng_seed",0)),decision_identity,int(a["actions"]),int(ctx["round"])]),10000))/10000.0
 	# In a duel, consider the small fixed menu so low tactical quality can
 	# make a genuine timing mistake even when habitual priority is strong.
 	# In teams a bounded habitual focus remains a reasonable cheap fallback.
@@ -1093,7 +1095,7 @@ static func _choose_action(ctx:Dictionary,actor_id:int)->Dictionary:
 	# plausible alternative. Only a genuinely considered legal runner-up within
 	# bounded estimated utility regret can be picked. No artificial miss, damage
 	# penalty, wasted turn, gear handicap, or influence on the battle RNG.
-	var hesitation:float=float(posmod(hash([str(ctx.get("rng_seed",0)),str(a["summary"]["id"]),int(a["actions"]),int(ctx["round"]),"timing"]),10000))/10000.0
+	var hesitation:float=float(posmod(hash([str(ctx.get("rng_seed",0)),decision_identity,int(a["actions"]),int(ctx["round"]),"timing"]),10000))/10000.0
 	var regret:float=lerpf(0.42,0.10,quality)
 	if not second.is_empty() and best_score>0.0 and second_score>=best_score*(1.0-regret) and hesitation<lerpf(0.60,0.035,quality):
 		best=second;best["reason"]="Другой допустимый вариант: "+str(best["reason"])
@@ -1362,6 +1364,37 @@ static func _finish_if_needed(ctx: Dictionary, rng: RandomNumberGenerator) -> bo
 	ctx["finished"]=true
 	return true
 
+# Record only an actually executed, different, legal choice. Compact evidence
+# also works in non-detailed offline battles; no replay/log/RNG dependence.
+static func _commanded_act(ctx:Dictionary,actor_id:int,rng:RandomNumberGenerator,target_id:int,skill:String,ordinary:Dictionary,source:String,options:int)->void:
+	var plan:Dictionary=ctx.get("tactic_plan",{})
+	var f:Dictionary=ctx["fighters"][actor_id];var t:Dictionary=ctx["fighters"][target_id]
+	var eligible:bool=not plan.is_empty() and not bool(ctx.get("tactic_disabled",false)) and plan["mode"]==source and plan["consents"].get(str(f["summary"]["id"]))==true and int(f["side"])==0 and options>=2 and (ordinary["skill"]!=skill or ordinary["target"]!=target_id)
+	var before:Array=[int(f["damage_done"]),int(f["healing_done"]),int(f["shield_absorbed"]),int(f["cc_applied"])] if eligible else []
+	_act(ctx,actor_id,rng,target_id,skill)
+	if eligible:
+		ctx["tactic_events"].append({"seal":plan["seal"],"source":source,"issuer_id":plan["issuer_id"],"round":int(ctx["round"]),"fighter":str(f["summary"]["id"]),"target":str(t["summary"]["id"]),"skill":skill,"ordinary_skill":ordinary["skill"],"ordinary_target":str(ctx["fighters"][int(ordinary["target"])]["summary"]["id"]),"options":options,"target_max_hp":int(t["max_hp"]),"damage":maxi(0,int(f["damage_done"])-before[0]),"healing":maxi(0,int(f["healing_done"])-before[1]),"shield":maxi(0,int(f["shield_absorbed"])-before[2]),"control":maxi(0,int(f["cc_applied"])-before[3])})
+
+static func _auto_act(ctx:Dictionary,actor_id:int,rng:RandomNumberGenerator)->void:
+	var ordinary:Dictionary=_choose_action(ctx,actor_id)
+	var plan:Dictionary=ctx.get("tactic_plan",{});var f:Dictionary=ctx["fighters"][actor_id]
+	if not plan.is_empty() and not bool(ctx.get("tactic_disabled",false)) and plan["mode"]=="npc" and int(f["side"])==0 and plan["consents"].get(str(f["summary"]["id"]))==true:
+		var commander_alive:bool=false
+		for member in ctx["fighters"]:
+			if str(member["summary"]["id"])==plan["issuer_id"] and int(member["hp"])>0 and int(member["stun_turns"])==0:
+				commander_alive=true;break
+		if commander_alive:
+			# The appointed NPC makes the choice using the existing legal
+			# tactical policy and their own decision quality/speed, not the
+			# acting ally's ordinary automatic policy. No stat boosts.
+			var selected:Dictionary=_choose_action(ctx,actor_id,plan["profile"],str(plan["issuer_id"]))
+			var target:int=int(selected["target"]);var skill:String=str(selected["skill"])
+			if target in _legal_targets(ctx,actor_id,skill) and skill in _ready_skill_ids(f):
+				_commanded_act(ctx,actor_id,rng,target,skill,ordinary,"npc",int(selected["options_count"]))
+				return
+	var target:int=int(ordinary["target"])
+	if target>=0:_act(ctx,actor_id,rng,target,str(ordinary["skill"]))
+
 static func _advance_battle(ctx: Dictionary, rng: RandomNumberGenerator) -> void:
 	while not _finish_if_needed(ctx,rng):
 		if int(ctx.get("pending_actor",-1))>=0:
@@ -1386,13 +1419,11 @@ static func _advance_battle(ctx: Dictionary, rng: RandomNumberGenerator) -> void
 		if str(actor["summary"]["id"]) in ctx["controlled_ids"]:
 			ctx["pending_actor"]=actor_id
 			break
-		var decision:Dictionary=_choose_action(ctx,actor_id)
-		var target_id:int=int(decision["target"])
-		if target_id>=0:
-			_act(ctx,actor_id,rng,target_id,str(decision["skill"]))
+		_auto_act(ctx,actor_id,rng)
 	ctx["rng_state"]=rng.state
 
-static func begin_battle(left: Array, right: Array, rng: RandomNumberGenerator, controlled_ids: Array = [], detailed: bool = true, rule: String = "normal", starting_hp: Array = []) -> Dictionary:
+static func begin_battle(left: Array, right: Array, rng: RandomNumberGenerator, controlled_ids: Array = [], detailed: bool = true, rule: String = "normal", starting_hp: Array = [], tactic_plan: Dictionary = {}) -> Dictionary:
+	if not TacticExperience.valid(tactic_plan,left,right):return {"ok":false,"error":"Некорректный план командования.","finished":true}
 	if left.is_empty() or right.is_empty() or left.size()>30 or right.size()>30:
 		return {"ok":false,"error":"Нужны два отряда по 1–30 бойцов.","finished":true}
 	# Group scoreboards and settlements must refer to one real identity each;
@@ -1425,6 +1456,8 @@ static func begin_battle(left: Array, right: Array, rng: RandomNumberGenerator, 
 		"rng_state":rng.state,"rng_seed":rng.seed,
 		"tactics_version":TACTICS_VERSION,
 	}
+	if not tactic_plan.is_empty():
+		ctx["tactic_plan"]=tactic_plan.duplicate(true);ctx["tactic_events"]=[]
 	ctx["initial_units"]=_unit_rows(ctx,true)
 	_advance_battle(ctx,rng)
 	return ctx
@@ -1495,7 +1528,9 @@ static func battle_step(session: Dictionary, target_index: int, skill_id: String
 		return {"ok":false,"error":"Эта цель за защищённой линией. Выберите доступную цель или дальний навык.","finished":false}
 	var rng: RandomNumberGenerator=_restore_battle_rng(session)
 	session["pending_actor"]=-1
-	_act(session,actor_id,rng,target_index,skill_id)
+	var options:int=0
+	for skill in choice["skills"]:options+=skill["target_indices"].size()
+	_commanded_act(session,actor_id,rng,target_index,skill_id,{"skill":choice["recommended_skill"],"target":choice["recommended_target"]},"human",options)
 	_advance_battle(session,rng)
 	return {"ok":true,"error":"","finished":bool(session["finished"]),"choice":battle_choice(session)}
 
@@ -1504,6 +1539,7 @@ static func battle_auto(session: Dictionary) -> Dictionary:
 		return {"ok":false,"error":str(session.get("error","Нет боя."))}
 	var rng: RandomNumberGenerator=_restore_battle_rng(session)
 	session["controlled_ids"]=[]
+	if session.has("tactic_plan"):session["tactic_disabled"]=true
 	var actor_id: int=int(session.get("pending_actor",-1))
 	if actor_id>=0 and not bool(session.get("finished",false)):
 		var decision:Dictionary=_choose_action(session,actor_id)
@@ -1621,6 +1657,9 @@ static func battle_result(session: Dictionary) -> Dictionary:
 		else:start_b+=int(unit["hp"])
 	result["a_start_hp"]=start_a
 	result["b_start_hp"]=start_b
+	if session.has("tactic_plan"):
+		result["tactic_seal"]=session["tactic_plan"]["seal"]
+		result["tactic_events"]=session["tactic_events"].duplicate(true)
 	if str(session["rule"])=="raid":
 		result["boss_hp"]=b_stats["hp"]
 		result["boss_max_hp"]=b_stats["max_hp"]

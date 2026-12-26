@@ -1,4 +1,5 @@
 extends RefCounted
+const Tactics=preload("res://scripts/tactics_experience.gd")
 
 # Public hero profile and history presentation. The shell retains its shared
 # theme, navigation and selection state; actions still enter through Game.
@@ -51,6 +52,8 @@ func _profile_overview(a:Dictionary)->void:
 	var info=ui._v(identity_card,4)
 	ui._text(info,"%s · %s" % [ui._class(a),a.get("archetype","Житель")],23,ui.GOLD,true)
 	ui._text(info,"Активность: "+str(a.get("activity","Отдых")),17,ui.GREEN if a.get("online",false) else ui.MUTED,true)
+	var tactics:Dictionary=Tactics.view(a)
+	ui._text(info,"Тактика · ур. %d · %d/%d XP · опыт подтверждённых решений"%[tactics["level"],tactics["xp"],tactics["next_xp"]],16,ui.TEAL,true)
 	if not str(a.get("active_title","")).is_empty():ui._text(info,"Титул: "+str(a.get("active_title","")),17,ui.GOLD,true)
 	if ui.party_ui!=null and not str(a.get("party_id","")).is_empty():
 		var module=load("res://scripts/parties.gd");var party=module.party_of(ui.game,a)

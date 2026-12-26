@@ -2,6 +2,8 @@ extends RefCounted
 ## Persistent guilds. Membership is owned by actual actor IDs, the bank holds actual
 ## Economy items, and raid/war results are real gauntlets through Combat.
 const Combat = preload("res://scripts/combat.gd")
+const Tactics=preload("res://scripts/guild_tactics.gd")
+const TacticExperience=preload("res://scripts/tactics_experience.gd")
 const Economy = preload("res://scripts/economy.gd")
 const Seasons = preload("res://scripts/world_seasons.gd")
 const Relations = preload("res://scripts/world_relations.gd")
@@ -1356,12 +1358,29 @@ static func _dispute_exit_chance(game,actor:Dictionary,guild:Dictionary)->float:
 	var loyalty:int=int(_guild_fit(game,actor,guild)["components"]["loyalty"])
 	return 0.018+0.022*clampf(float(actor.get("profile",{}).get("aggression",0.5)),0.0,1.0) if loyalty<75 else 0.0
 
+static func tactics_status(game,actor:Dictionary)->Dictionary:
+	var g:Dictionary=guild_of(game,actor)
+	return Tactics.status(game,g) if _real_actor(game,actor) and not g.is_empty() else {}
+static func tactics_candidates(game,actor:Dictionary)->Array:
+	var g:Dictionary=guild_of(game,actor)
+	return Tactics.candidates(game,g) if _real_actor(game,actor) and _is_leader(g,actor) else []
+static func tactics_offer(game,actor:Dictionary,id:String)->Dictionary:
+	return Tactics.offer(game,guild_of(game,actor),actor,id)
+static func tactics_respond(game,actor:Dictionary,accept:bool)->Dictionary:
+	return Tactics.respond(game,guild_of(game,actor),actor,accept)
+static func tactics_revoke(game,actor:Dictionary)->Dictionary:
+	return Tactics.revoke(game,guild_of(game,actor),actor)
+static func tactics_resign(game,actor:Dictionary)->Dictionary:
+	return Tactics.resign(game,guild_of(game,actor),actor)
+
 static func actor_action(game, actor: Dictionary) -> bool:
 	if not _real_actor(game,actor) or game.guilds.is_empty() or actor["id"]=="player" or not bool(actor.get("online",false)) or _actor_busy(game,actor):
 		return false
 	var profile: Dictionary=actor.get("profile",{})
 	var guild: Dictionary=guild_of(game,actor)
 	var id: String=str(actor["id"])
+	if not guild.is_empty() and Tactics.consider_offer(game,guild,actor):
+		return true
 	var offer:Dictionary=_choose_offer(game,actor,guild)
 	if not offer.is_empty():
 		var accept_chance:float=0.45+0.45*float(profile.get("sociability",0.5))
@@ -1776,7 +1795,23 @@ static func prepare_scheduled(game,actor:Dictionary,kind:String,parameters:Dicti
 	plan["right"]=plan["right"].map(func(a):return Worker.project_actor(a))
 	plan["costs"]=costs
 	plan["options"]={"controlled_ids":[str(actor["id"])] if manual else [],"detailed":human,"rule":"raid" if kind=="guild_raid" else "normal","starting_hp":[]}
+	if parameters.has("tactic_seal"):
+		var quoted:Dictionary=Tactics.preview(game,guild_of(game,actor),actor,plan,manual)
+		if not quoted.get("ok",false):return quoted
+		if not parameters["tactic_seal"] is String or parameters["tactic_seal"]!=quoted["plan"]["seal"]:return _bad("Состав, цель, согласия или подготовка изменились. Запросите новый план.")
+		ctx["tactic_plan"]=quoted["plan"].duplicate(true)
+	elif manual and str(actor["id"])=="player":
+		# A human explicitly controls only their own turns; no claim to the
+		# other fighters' ordinary AI. The canonical booking seals that right.
+		ctx["tactic_plan"]=TacticExperience.seal(ctx,plan["left"],plan["right"],true,"player","human",0,{"player":true},{})
 	return plan
+
+static func tactics_preview(game,actor:Dictionary,kind:String,parameters:Dictionary={},manual:bool=false)->Dictionary:
+	if not _timed(game):return _bad("План командования доступен только в каноническом расписании боёв.")
+	if parameters.has("tactic_seal"):return _bad("Нужен новый предварительный план.")
+	var prepared:Dictionary=prepare_scheduled(game,actor,kind,parameters,manual)
+	if not prepared.get("ok",false):return prepared
+	return Tactics.preview(game,guild_of(game,actor),actor,prepared,manual)
 
 static func start_scheduled(game,actor:Dictionary,kind:String,parameters:Dictionary={},manual:bool=false)->Dictionary:
 	if not _real_actor(game,actor):return _bad("Герой недоступен.")
@@ -1818,7 +1853,22 @@ static func settle_scheduled(game,packet:Dictionary)->Dictionary:
 	if j.get("real_ids")!=expected:return _bad("Неверный резерв гильдии.")
 	for aid in expected:
 		if int(j.get("costs",{}).get(aid,-1))!=int(ctx.get("reserved_energy",-2)):return _bad("Неверная энергия участника.")
-	return _settle_combat(game,ctx,packet["result"].duplicate(true),id,int(j["reward_seed"]),bool(j.get("legacy",false)))
+	var original:Dictionary=packet["result"]
+	var plan:Dictionary=ctx.get("tactic_plan",{})
+	var legacy:bool=bool(j.get("legacy",false))
+	if not legacy and (not TacticExperience.valid_bound(plan,ctx,j["left"],j["right"],bool(j["manual"])) or original.get("tactic_seal","")!=plan.get("seal","") or not TacticExperience.valid_evidence(plan,original.get("tactic_events",[]))):return _bad("Неверное происхождение тактических решений.")
+	var settled:Dictionary=_settle_combat(game,ctx,original.duplicate(true),id,int(j["reward_seed"]),legacy)
+	if settled.get("ok",false) and not legacy and not plan.is_empty():
+		var issuer:Dictionary=_actor(game,str(plan["issuer_id"]))
+		if not issuer.is_empty():
+			var target_key:String=kind+":"+str(ctx.get("raid_id",ctx.get("enemy_guild_id","")))
+			var receipt:Dictionary=TacticExperience.award(issuer,plan,original,id,target_key,float(game.time_min))
+			if not receipt.is_empty():
+				settled["tactics_receipt"]=receipt
+				var g:Dictionary=get_guild(game,str(ctx["guild_id"]))
+				var record_key:String="last_raid" if kind=="guild_raid" else ("last_mass_war" if kind=="guild_mass_war" else "last_war")
+				g.get(record_key,{})["tactics_receipt"]=receipt.duplicate(true)
+	return settled
 
 # Strictly typed, immutable noncombat quotes. Actor and affected guild locks
 # hold the actual spend/custody inputs; no membership, currency, ledger, item

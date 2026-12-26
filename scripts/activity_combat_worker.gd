@@ -3,6 +3,7 @@ extends RefCounted
 ## reservations, seeds and completion ordering. Workers never call Game, World,
 ## SceneTree, resource loaders or reward/settlement functions.
 const Combat=preload("res://scripts/combat.gd")
+const Tactics=preload("res://scripts/tactics_experience.gd")
 const PROJECTED_FIELDS=["id","nick","name","class_id","level","avatar","art_variant","is_enemy","boss","group_size","traits","difficulty","combat_formation","equipment","equipped","base_stats","weapon_upgrade","cosmetic_equipped","cosmetic_achievements","season_history","donated","progress","tower","collections","collection_claimed"]
 
 static func plain(value:Variant,depth:int=0)->bool:
@@ -63,7 +64,7 @@ static func valid_request(request:Variant)->bool:
 	if request["starting_hp"].size()>identities.size():return false
 	for hp in request["starting_hp"]:
 		if not hp is int or int(hp)<-1:return false
-	return plain(request)
+	return plain(request) and Tactics.valid(request.get("tactic_plan",{}),request["left"],request["right"])
 
 # Only local immutable input and newly allocated local RNG/session here. The
 # Combat stage/raid/foe builders (and any resource caches) run on the main
@@ -71,7 +72,7 @@ static func valid_request(request:Variant)->bool:
 static func solve(request:Dictionary)->Dictionary:
 	if not valid_request(request):return {"ok":false,"id":str(request.get("id","")),"error":"Некорректный снимок боя."}
 	var rng=RandomNumberGenerator.new();rng.seed=int(request["seed"])
-	var session=Combat.begin_battle(request["left"],request["right"],rng,request["controlled_ids"],bool(request["detailed"]),str(request["rule"]),request["starting_hp"])
+	var session=Combat.begin_battle(request["left"],request["right"],rng,request["controlled_ids"],bool(request["detailed"]),str(request["rule"]),request["starting_hp"],request.get("tactic_plan",{}))
 	if not bool(session.get("ok",false)):return {"ok":false,"id":request["id"],"error":str(session.get("error","Движок отклонил бой."))}
 	var result:Dictionary=Combat.battle_result(session) if bool(session.get("finished",false)) else {}
 	if not plain(session) or not plain(result):return {"ok":false,"id":request["id"],"error":"Движок вернул непереносимое состояние."}

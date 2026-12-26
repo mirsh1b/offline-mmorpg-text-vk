@@ -1,4 +1,5 @@
 extends RefCounted
+const Tactics=preload("res://scripts/tactics_experience.gd")
 
 # Hero loadout, visual-tier gallery, item bag and sale confirmation.
 # Inventory selection, theme, item helpers and durable actions stay on the
@@ -33,6 +34,8 @@ func _screen_hero() -> void:
 	ui._timed_button("quick_equip",controls,"Лучшая экипировка",func():ui._action("quick_equip"),0,34).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	if ui.Economy!=null and ui.Economy.has_method("collection_catalog"):ui._button(controls,"Коллекции",func():ui._go("collection"),0,34,ui.TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	if ui._has_cosmetics():ui._button(controls,"Облик и ауры",func():ui._go("wardrobe"),0,34,ui.TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var tactics:Dictionary=Tactics.view(p)
+	ui._text(hv,"Тактика · ур. %d · %d/%d XP"%[tactics["level"],tactics["xp"],tactics["next_xp"]],16,ui.TEAL,true).tooltip_text="Опыт реально выполненных решений в командных боях. Без бонуса к боевым параметрам и наградам."
 	ui._button(hv,"Статистика боёв",func():ui._show_actor_stats(str(p.get("id","player"))),0,34,ui.TEAL)
 	var loadout=ui._v(main,10)
 	loadout.size_flags_horizontal=Control.SIZE_EXPAND_FILL

@@ -379,7 +379,67 @@ func _confirm_leave()->void:
 	ui.add_child(dialog)
 	dialog.popup_centered(Vector2i(530,200))
 
+func _command_role(parent:Control,actor:Dictionary)->void:
+	var status:Dictionary=Guild.tactics_status(ui.game,actor)
+	var active:Dictionary=status.get("active",{})
+	var pending:Dictionary=status.get("offer",{})
+	var bar=ui._h(parent,6)
+	var npc:Dictionary=ui._find_actor(str(active.get("npc_id","")))
+	var text:String="Командир тактики: "+str(npc.get("nick","не назначен"))
+	if not pending.is_empty():
+		var candidate:Dictionary=ui._find_actor(str(pending["npc_id"]))
+		text+=" · ожидается решение "+str(candidate.get("nick",pending["npc_id"]))
+	ui._text(bar,text,17,TEAL,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	if _is_leader(actor):
+		var choose=ui._button(bar,"Предложить роль",func():_choose_commander(actor),160,32,GOLD)
+		choose.disabled=not _available()
+		if not active.is_empty() or not pending.is_empty():
+			var revoke=ui._button(bar,"Отозвать",func():ui._action("guild_tactics_revoke"),100,32,RED)
+			revoke.disabled=not _available()
+	var last:Dictionary=status.get("last",{})
+	if not last.is_empty():
+		var names:Dictionary={"offered":"предложено","accepted":"принято","declined":"отклонено NPC","resigned":"командир отказался от должности","revoked":"отозвано"}
+		ui._text(parent,"Последнее решение: "+str(names.get(last["kind"],last["kind"]))+" · отдельная добровольная роль, без прав казны и набора.",14,MUTED,true)
+
+func _choose_commander(actor:Dictionary)->void:
+	var rows:Array=Guild.tactics_candidates(ui.game,actor)
+	if rows.is_empty():ui._show_notice("Нет подходящих участников-NPC.");return
+	var dialog=AcceptDialog.new();dialog.title="Предложение роли командира";dialog.ok_button_text="Отправить предложение"
+	var body=VBoxContainer.new();body.add_theme_constant_override("separation",8);dialog.add_child(body)
+	ui._text(body,"Кандидаты: реальный опыт тактики, готовность и качество решений; донат и ГС не определяют роль.",16,IVORY,true)
+	var select=OptionButton.new();select.size_flags_horizontal=Control.SIZE_EXPAND_FILL;body.add_child(select)
+	for row in rows:
+		select.add_item("%s · Тактика ур. %d (%d XP) · %s · %s"%[row["nick"],row["level"],row["xp"],row["decisions"],"В сети" if row["online"] else "Офлайн"])
+	ui._text(body,"NPC вправе принять или отклонить предложение. Назначение не меняет ранг, банк или право созывать бои.",15,MUTED,true)
+	ui.add_child(dialog)
+	dialog.confirmed.connect(func():ui._action("guild_tactics_offer",[rows[select.selected]["id"]]);dialog.queue_free())
+	dialog.canceled.connect(dialog.queue_free);dialog.popup_centered(Vector2i(700,260))
+
+func _delegated_preview(kind:String,target:Variant,members:Array)->void:
+	var manual:bool=bool(ui.manual_mode)
+	var preview:Dictionary=ui.game.guild_tactics_preview(kind,target,members,manual)
+	if not preview.get("ok",false):ui._show_notice(str(preview.get("error","План недоступен.")));return
+	var plan:Dictionary=preview["plan"]
+	var dialog=AcceptDialog.new();dialog.title="Подтверждение точного плана";dialog.ok_button_text="Согласен, забронировать бой"
+	var body=VBoxContainer.new();body.add_theme_constant_override("separation",6);dialog.add_child(body)
+	ui._text(body,str(preview["title"]),19,GOLD,true)
+	ui._text(body,"Командир: "+str(preview["commander"])+" · Согласие на этот состав и цель. Изменения потребуют нового плана.",16,IVORY,true)
+	var scroll=ScrollContainer.new();scroll.custom_minimum_size=Vector2(620,220);body.add_child(scroll)
+	var roster=VBoxContainer.new();roster.size_flags_horizontal=Control.SIZE_EXPAND_FILL;scroll.add_child(roster)
+	for id in plan["left_ids"]:
+		var a:Dictionary=ui._find_actor(str(id))
+		var state:String="Ваши ручные решения" if id=="player" and manual else ("Ваше согласие при подтверждении" if id=="player" else ("Принял командование" if id==plan["issuer_id"] else ("Согласен" if plan["consents"][id] else "Отказался: обычный автобой")))
+		ui._text(roster,str(a.get("nick",id))+" · "+state,15,TEAL if plan["consents"][id] else MUTED,true)
+	ui._text(body,"Соперников: %d · Отказ не лишает участника обычных действий. Запечатанный план действует только для этой битвы."%plan["right_ids"].size(),14,MUTED,true)
+	ui.add_child(dialog)
+	dialog.confirmed.connect(func():ui._action("guild_tactics_book",[kind,target,members,manual,plan["seal"]],false);dialog.queue_free())
+	dialog.canceled.connect(dialog.queue_free);dialog.popup_centered(Vector2i(700,410))
+
+func _delegation_ready(actor:Dictionary)->bool:
+	return _is_leader(actor) and not Guild.tactics_status(ui.game,actor).get("active",{}).is_empty()
+
 func _render_members(guild:Dictionary,actor:Dictionary)->void:
+	_command_role(ui.center,actor)
 	var tools=ui._h(ui.center,7)
 	ui._text(tools,"Состав братства",24,GOLD)
 	var q=LineEdit.new();q.placeholder_text="Поиск участника";q.text=member_query;q.custom_minimum_size=Vector2(210,32);q.size_flags_horizontal=Control.SIZE_EXPAND_FILL;tools.add_child(q)
@@ -744,6 +804,9 @@ func _render_raid(guild:Dictionary,actor:Dictionary)->void:
 		var run=ui._button(detail,"Начать ручной рейд" if ui.manual_mode else "Собрать отряд и начать рейд",func():ui._battle_action("guild_raid",[selected_raid,selected_members.duplicate()]),0,45,GREEN)
 		run.disabled=not _available() or Timing.pending_record(guild) or remaining>0 or not actor_ready or eligible.size()<int(raid.get("min_members",2)) or int(guild.get("level",1))<int(raid.get("min_guild_level",1))
 		if run.disabled:run.tooltip_text="Не все требования готовы: уровень гильдии, энергия, уровень участников и срок перезарядки."
+		if _delegation_ready(actor):
+			var command=ui._button(detail,"План командира · запросить согласия",func():_delegated_preview("guild_raid",selected_raid,selected_members.duplicate()),0,37,TEAL)
+			command.disabled=run.disabled
 	else:ui._text(detail,"Созвать рейд могут глава или офицеры. Вы сможете участвовать, когда вас включат в отряд.",17,MUTED,true)
 	_render_result(guild.get("last_raid",{}),"Последний рейд")
 
@@ -806,6 +869,9 @@ func _render_war(guild:Dictionary,actor:Dictionary)->void:
 		if _is_manager(actor):
 			var attack=ui._button(row,"Ручная война" if ui.manual_mode else "Объявить войну",func():ui._battle_action("guild_war",[id,selected_war_members.duplicate()]),172,32,RED)
 			attack.disabled=Timing.pending_record(guild) or Timing.pending_record(rival) or remaining>0 or not _available() or ui._energy(actor)<15 or cooldown>0
+			if _delegation_ready(actor):
+				var command=ui._button(row,"План командира",func():_delegated_preview("guild_war",id,selected_war_members.duplicate()),132,32,TEAL)
+				command.disabled=attack.disabled
 	if rivals.is_empty():_column(_table_row(table,0),"Нет соперников по этому запросу.",0,16,MUTED,true)
 	_pager(ui.center,war_page,pages,rivals.size(),limit,func(page):war_page=page;ui._render_center())
 	_render_result(guild.get("last_war",{}),"Последняя война")
@@ -876,6 +942,9 @@ func _render_mass_war(guild:Dictionary,actor:Dictionary)->void:
 			if _is_manager(actor):
 				var start=ui._button(row,"Ручная война" if ui.manual_mode else "Война 30×30",func():ui._battle_action("guild_mass_war",[id,mass_members.duplicate()]),190,45,RED)
 				start.disabled=Timing.pending_record(guild) or Timing.pending_record(rival) or not qualified or not entry.get("can_attack",false) or ready<30 or remaining>0 or rival_cooldown>0 or not _available() or (not mass_members.is_empty() and mass_members.size()!=29)
+				if _delegation_ready(actor):
+					var command=ui._button(row,"План командира",func():_delegated_preview("guild_mass_war",id,mass_members.duplicate()),150,37,TEAL)
+					command.disabled=start.disabled
 	_render_result(guild.get("last_mass_war",{}),"Последняя массовая война")
 
 func _render_treasury(guild:Dictionary,actor:Dictionary)->void:
@@ -1015,6 +1084,9 @@ func _render_result(result, title:String)->void:
 	var v=ui._v(card,4)
 	ui._text(v,title+" · "+("ПОБЕДА" if result.get("won",false) else "ПОРАЖЕНИЕ"),22,GREEN if result.get("won",false) else RED)
 	ui._text(v,str(result.get("summary",result.get("title",""))),16,IVORY,true)
+	var tactic:Dictionary=result.get("tactics_receipt",{})
+	if not tactic.is_empty():
+		ui._text(v,"Тактика: +%d XP · %d выполненных отличных от обычного автобоя решений · квитанция %s"%[tactic["xp"],tactic["awards"].size(),tactic["id"]],15,TEAL,true)
 	var participants=result.get("participants",[])
 	var contributions=result.get("contributions",{})
 	if ui._has_scoreboard(result):

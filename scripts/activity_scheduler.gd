@@ -2,6 +2,7 @@ extends RefCounted
 ## Canonical, serialized activity reservation and completion queue.
 ## Game owns the chronological clock, mode-specific validation/settlement,
 ## save transactions and UI. No actor state or reward is changed on a worker.
+const Tactics=preload("res://scripts/tactics_experience.gd")
 const Combat=preload("res://scripts/combat.gd")
 const Worker=preload("res://scripts/activity_combat_worker.gd")
 const Physiology=preload("res://scripts/rest_physiology.gd")
@@ -251,7 +252,7 @@ static func reserve_combat(game,kind:String,context:Dictionary,left:Array,right:
 	var j=_make_job(data,kind,context,participants,charge,now_ms(game),null,passive)
 	j["left"]=lanes["left"];j["right"]=lanes["right"];j["manual"]=not controlled.is_empty();j["previous_speed"]=previous_speed
 	j["options"]={"controlled_ids":controlled.duplicate(),"detailed":opts.get("detailed",true),"rule":opts.get("rule","normal"),"starting_hp":opts.get("starting_hp",[]).duplicate()}
-	if not Worker.valid_request(_worker_request(j)):return _bad("Не удалось подтвердить снимок боевого запроса.")
+	if not Tactics.valid_bound(context.get("tactic_plan",{}),context,j["left"],j["right"],j["manual"]) or not Worker.valid_request(_worker_request(j)):return _bad("Не удалось подтвердить снимок боевого запроса.")
 	return _commit_reservation(game,data,j)
 static func reserve_activity(game,kind:String,context:Dictionary,participants:Array,costs:Dictionary={},units:int=1)->Dictionary:
 	# Non-combat adapter validates/reserves gold/items/etc in the SAME start
@@ -303,7 +304,7 @@ static func rollback_start(game,id:String)->bool:
 	return true
 
 static func _worker_request(j:Dictionary)->Dictionary:
-	return {"id":j["id"],"seed":j["combat_seed"],"left":j["left"],"right":j["right"],"controlled_ids":j["options"]["controlled_ids"],"detailed":j["options"]["detailed"],"rule":j["options"]["rule"],"starting_hp":j["options"]["starting_hp"]}
+	return {"id":j["id"],"seed":j["combat_seed"],"left":j["left"],"right":j["right"],"controlled_ids":j["options"]["controlled_ids"],"detailed":j["options"]["detailed"],"rule":j["options"]["rule"],"starting_hp":j["options"]["starting_hp"],"tactic_plan":j["context"].get("tactic_plan",{})}
 static func start_compute(game,job_ids:Array,workers:int=0)->Dictionary:
 	var data=ensure_data(game)
 	if job_ids.is_empty() or not _unique(job_ids):return _bad("Некорректный пакет боёв.")
@@ -339,11 +340,17 @@ static func _ids_from_side(side:Array)->Array:
 		out.append(a["id"])
 	return out
 static func _session_matches(j:Dictionary,session:Dictionary)->bool:
+	var plan:Dictionary=j["context"].get("tactic_plan",{})
+	if not j["legacy"] and not Tactics.valid_bound(plan,j["context"],j["left"],j["right"],j["manual"]):return false
+	if session.get("tactic_plan",{})!=plan or not Tactics.valid_evidence(plan,session.get("tactic_events",[])):return false
 	if not bool(session.get("ok",false)) or session.get("rng_seed")!=j["combat_seed"] or not session.get("initial_units") is Array or not session.get("fighters") is Array:return false
 	if session.get("left_size")!=j["left"].size() or session.get("right_size")!=j["right"].size() or session["fighters"].size()!=j["left"].size()+j["right"].size():return false
 	if session["initial_units"].size()!=session["fighters"].size():return false
 	return _ids_from_units(session["initial_units"],0)==_ids_from_side(j["left"]) and _ids_from_units(session["initial_units"],1)==_ids_from_side(j["right"]) and duration_ms(session)>0
 static func _result_matches(j:Dictionary,result:Dictionary)->bool:
+	var plan:Dictionary=j["context"].get("tactic_plan",{})
+	if not j["legacy"] and not Tactics.valid_bound(plan,j["context"],j["left"],j["right"],j["manual"]):return false
+	if result.get("tactic_seal","")!=plan.get("seal","") or not Tactics.valid_evidence(plan,result.get("tactic_events",[])):return false
 	if not bool(result.get("ok",false)) or not result.get("winner") is int or not int(result["winner"]) in [0,1] or not result.get("initial_units") is Array or not result.get("contributions") is Dictionary:return false
 	if result.get("left_size")!=j["left"].size() or result.get("right_size")!=j["right"].size() or result["contributions"].size()!=j["left"].size()+j["right"].size() or duration_ms(result)<=0:return false
 	var left_ids=_ids_from_side(j["left"]);var right_ids=_ids_from_side(j["right"])
@@ -692,7 +699,7 @@ static func _valid_job(j:Variant,id:Variant,data:Dictionary,actor_ids:Dictionary
 				if not aid in _passives(j) and j["costs"].get(aid)!=10:return false
 	for key in ["controlled_ids","detailed","rule","starting_hp"]:
 		if not j["options"].has(key):return false
-	if not j["legacy"] and not Worker.valid_request(_worker_request(j)):return false
+	if not j["legacy"] and (not Worker.valid_request(_worker_request(j)) or not Tactics.valid_bound(j["context"].get("tactic_plan",{}),j["context"],j["left"],j["right"],j["manual"])):return false
 	if bool(j["manual"])!=(j["options"].get("controlled_ids")==["player"]) or (j["manual"] and not "player" in j["real_ids"]):return false
 	match str(j["status"]):
 		"reserved","computing":

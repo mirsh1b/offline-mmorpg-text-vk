@@ -1898,6 +1898,10 @@ func _guild_action(method: String, args: Array, success: String = "") -> Diction
 		var actor_ids: Array = own.get("members", []) if method in ["leave", "grant_treasury", "allocate_loot"] else []
 		var before := _economy_checkpoint(actor_ids, affected, true)
 		return _finish_durable_economy(module.callv(method, full_args), before, success)
+	if method in ["tactics_offer","tactics_revoke"]:
+		var own:Dictionary=Guild.guild_of(self,player)
+		var before:=_economy_checkpoint([],[own],true)
+		return _finish_durable_economy(module.callv(method,full_args),before,success)
 	var result: Dictionary = module.callv(method, full_args)
 	if activity_scheduler_enabled() and bool(result.get("pending",false)) and result.has("job_id"):
 		if save_enabled and not offline_catchup_active and not save_game():
@@ -1951,6 +1955,36 @@ func guild_set_attendance(plan_id: String, attend: bool) -> Dictionary:
 
 func guild_set_loot_policy(policy: String) -> Dictionary:
 	return _guild_action("set_loot_policy", [policy], "Правила распределения трофеев обновлены.")
+
+func guild_tactics_offer(target_id:String)->Dictionary:
+	return _guild_action("tactics_offer",[target_id],"Предложение командования отправлено NPC.")
+func guild_tactics_revoke()->Dictionary:
+	return _guild_action("tactics_revoke",[],"Назначение отозвано для будущих боёв.")
+func guild_tactics_preview(kind:String,target:Variant,member_ids:Array=[],manual:bool=false)->Dictionary:
+	var guard:=_guard_battle()
+	if not guard["ok"]:return guard
+	if not activity_scheduler_enabled() or not kind in Guild.COMBAT_KINDS:return _reject("Канонический план недоступен.")
+	var parameters:Dictionary={"member_ids":member_ids.duplicate(),"attend_human":true}
+	if kind=="guild_raid":
+		if not target is int:return _reject("Неизвестный рейд.")
+		parameters["raid_id"]=target
+	else:
+		if not target is String:return _reject("Неизвестная гильдия.")
+		parameters["target_guild_id"]=target
+	return Guild.tactics_preview(self,player,kind,parameters,manual)
+
+func guild_tactics_book(kind:String,target:Variant,member_ids:Array,manual:bool,seal:String)->Dictionary:
+	var guard:=_guard_battle()
+	if not guard["ok"]:return guard
+	if not activity_scheduler_enabled() or not kind in Guild.COMBAT_KINDS:return _reject("Канонический план недоступен.")
+	var parameters:Dictionary={"member_ids":member_ids.duplicate(),"attend_human":true,"tactic_seal":seal}
+	if kind=="guild_raid":
+		if not target is int:return _reject("Неизвестный рейд.")
+		parameters["raid_id"]=target
+	else:
+		if not target is String:return _reject("Неизвестная гильдия.")
+		parameters["target_guild_id"]=target
+	return _activity_accept_group(Guild,Guild.start_scheduled(self,player,kind,parameters,manual),manual)
 
 func _activity_accept_group(module: Variant, started: Dictionary, manual: bool) -> Dictionary:
 	if not bool(started.get("ok", false)): return _reject(str(started.get("error", "Действие недоступно.")))

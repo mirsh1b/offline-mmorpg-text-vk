@@ -108,13 +108,19 @@ static func preview(game,g:Dictionary,leader:Dictionary,prepared:Dictionary,manu
 		if not _member(game,g,a):return _bad("Изменился состав.")
 		if id=="player":
 			answers[id]=not manual # confirmation is separately required at booking
-		elif id==issuer:answers[id]=true # accepted role, still must be in this ready roster
+		elif id==issuer:
+			# Appointment grants the right to decide, not consent to every
+			# target. The NPC separately considers this prepared battle.
+			var p:Dictionary=a.get("profile",{})
+			var interest:Dictionary=a.get("identity",{})
+			answers[id]=float(p.get("sociability",0.5))*0.45+float(p.get("builds",0.5))*0.25+float(interest.get("ambition",0.5))*0.30>=0.35
 		else:
 			var p:Dictionary=a.get("profile",{});var relation:Dictionary=a.get("relations",{}).get(issuer,{})
 			# Per-fighter, per-prepared-battle assent. No payment, power or RNG
 			# influence. A declining fighter still plays their normal legal AI.
 			var willingness:float=float(p.get("sociability",0.5))*0.60+float(relation.get("trust",0.0))*0.20+float(p.get("builds",0.5))*0.20
 			answers[id]=willingness>=0.32
+	if answers.get(issuer)!=true:return _bad("Командир отказался от этой конкретной битвы.")
 	var plan:Dictionary=Experience.seal(context,left,right,manual,issuer,"npc",int(appointment["revision"]),answers,Combat.tactical_profile(npc))
 	if not Experience.valid_bound(plan,context,left,right,manual):return _bad("Не удалось запечатать точный план.")
 	if answers.values().count(true)<2:return _bad("Нужен хотя бы ещё один согласившийся боец; обычный бой доступен.")

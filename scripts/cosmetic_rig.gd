@@ -45,7 +45,7 @@ func _make(texture:Texture2D, flipped:bool, depth:int, additive:bool)->Sprite2D:
 	return sprite
 
 func set_speed(mult:float)->void:
-	speed=clampf(mult,.25,8.0)
+	speed=clampf(mult,.25,16.0)
 
 func _process(delta:float)->void:
 	clock+=delta*minf(speed,2.6)

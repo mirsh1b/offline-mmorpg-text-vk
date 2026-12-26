@@ -3,6 +3,11 @@ extends Control
 ## Animated deterministic replay: reads the authoritative Combat result, never rolls RNG or changes rewards.
 signal finished
 signal target_selected(index:int)
+signal visible_events_changed(count:int,terminal:bool)
+signal tactical_camera_changed(camera:Dictionary)
+const CameraMemory=preload("res://scripts/mass_camera_memory.gd")
+var _manual_camera=CameraMemory.new()
+var _camera_manual_mode:bool=false
 const TeamView=preload("res://scripts/team_battle_view.gd")
 var team_view: Control
 const Art = preload("res://scripts/art.gd")
@@ -216,6 +221,7 @@ func _clear_replay() -> void:
 	group_sprites=[[], []]
 
 func _team_field() -> Control:
+	_camera_manual_mode=false
 	_ensure_stage()
 	_clear_replay()
 	running=false
@@ -231,10 +237,26 @@ func _team_field() -> Control:
 	team_view.set_speed(speed_multiplier)
 	team_view.finished.connect(func():finished.emit())
 	team_view.target_selected.connect(func(index:int):target_selected.emit(index))
+	team_view.visible_events_changed.connect(func(count:int,terminal:bool):visible_events_changed.emit(count,terminal))
+	team_view.camera_changed.connect(func(camera:Dictionary):
+		if _camera_manual_mode:_manual_camera.remember(camera)
+		tactical_camera_changed.emit(camera)
+	)
 	return team_view
 
-func show_snapshot(snapshot:Dictionary) -> void:
-	_team_field().show_snapshot(snapshot)
+func show_snapshot(snapshot:Dictionary,session_token:String="") -> void:
+	var camera:Dictionary=_manual_camera.advance(snapshot,session_token)
+	var view:Control=_team_field()
+	_camera_manual_mode=true
+	view.show_snapshot(snapshot)
+	restore_tactical_camera(camera)
+
+func restore_tactical_camera(camera:Dictionary)->void:
+	if camera.has("zoom") and camera.has("focus") and is_instance_valid(team_view) and team_view.mass_mode:
+		team_view.set_zoom(float(camera["zoom"]),camera["focus"])
+
+func tactical_camera_state()->Dictionary:
+	return team_view.camera_state() if is_instance_valid(team_view) and team_view.mass_mode else {}
 
 func set_target(index:int) -> void:
 	if is_instance_valid(team_view):team_view.set_target(index)
@@ -308,6 +330,7 @@ func play(battle_result: Dictionary) -> void:
 			rig.set_speed(speed_multiplier)
 			group_sprites[j].append(sp)
 	_fit()
+	visible_events_changed.emit(0,false)
 	if events.is_empty():
 		_complete()
 	else:
@@ -320,7 +343,7 @@ func play(battle_result: Dictionary) -> void:
 		)
 
 func set_speed(mult: float) -> void:
-	speed_multiplier = clampf(mult,0.25,8.0)
+	speed_multiplier = clampf(mult,0.25,16.0)
 	if is_instance_valid(team_view):team_view.set_speed(speed_multiplier)
 	for node in fighters:
 		if is_instance_valid(node):
@@ -473,6 +496,7 @@ func _impact(ev: Dictionary) -> void:
 	stage.log_text=str(ev.get("text",""))
 	stage.energy=.9 if crit else .28
 	_apply_snapshots(ev)
+	visible_events_changed.emit(index,false)
 	var above: String = ""
 	match kind:
 		"miss": above="ПРОМАХ"
@@ -698,6 +722,7 @@ func _complete() -> void:
 	_track(create_tween().set_speed_scale(speed_multiplier)).tween_property(card,"modulate:a",1.0,.24)
 	if stage.win:
 		_particles(Vector2(480,195),GOLD,33)
+	visible_events_changed.emit(events.size(),true)
 	finished.emit()
 
 func _magic_sigil(at:Vector2,col:Color)->void:

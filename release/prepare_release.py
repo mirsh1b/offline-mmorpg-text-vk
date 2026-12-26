@@ -75,6 +75,13 @@ CANONICAL_TESTS = [
     "tests/activity_ui_group_timing_qa.gd",
     "scripts/ui_smoke_activity_economy.gd",
     "scripts/ui_smoke_art_scale.gd",
+    # Post-beta report / live meter / replay integration (actual defaults).
+    "tests/battle_report_qa.gd",
+    "tests/ui_battle_report_qa.gd",
+    "tests/ui_battle_meter_qa.gd",
+    "tests/game_battle_report_integration_qa.gd",
+    "tests/ui_live_meter_integration_qa.gd",
+    "tests/replay_speed_qa.gd",
 ]
 # Updater and UI owners provide these independent, non-network regression
 # entrypoints; a missing script blocks a release instead of skipping checks.
@@ -226,6 +233,7 @@ def game_qa(godot: Path, source: Path, project: Path, scratch: Path, env: dict, 
     # The legacy switch must never appear in these argument lists.
     for script in CANONICAL_TESTS:
         run_script(godot, project, script, env, logs)
+    run_script(godot, project, "tests/mass_arena_layout_qa.gd", env, logs, suffix=["--actual-ui"])
     # This one actual fixture explicitly checks the preserved direct legacy
     # receipt guard FIRST, then enables and exercises the canonical adapter.
     # The original World/Guild fixture uses immediate-only setup to earn

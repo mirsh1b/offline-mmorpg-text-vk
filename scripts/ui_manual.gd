@@ -2,6 +2,9 @@ extends RefCounted
 
 # Manual mode consumes only the live Combat snapshot and permitted choices.
 const Timing=preload("res://scripts/ui_group_timing.gd")
+const BattleMetrics=preload("res://scripts/ui_battle_metrics_bridge.gd")
+const CameraMemory=preload("res://scripts/mass_camera_memory.gd")
+var _tactical_camera=CameraMemory.new()
 const GOLD=Color("e4c28a")
 const IVORY=Color("eee9df")
 const MUTED=Color("adb8bd")
@@ -26,6 +29,8 @@ var visual:Control
 var catchup_label:Label
 var tactical_visible=true
 var hint_visible=false
+var meter_visible=false
+var battle_meter:Control
 var timer_label:Label
 var timer_bar:ProgressBar
 var speed_control:Button
@@ -36,11 +41,17 @@ var timing_job_id=""
 func render(owner,snapshot:Dictionary)->void:
 	ui=owner
 	state=snapshot
-	if state.is_empty():return
+	if state.is_empty():_tactical_camera.reset();return
 	var choice=state.get("choice",{})
 	var active:Dictionary=Timing.status(ui.game).get("active",{})
 	var timed=bool(active.get("manual",false))
 	timing_job_id=str(active.get("job_id","")) if timed else ""
+	# Pure presentation identity: the existing canonical job or real legacy
+	# nonce, never a new saved field, time estimate or guessed identity.
+	var session_token=timing_job_id
+	if session_token.is_empty() and ui.game.manual_pending is Dictionary:
+		session_token=str(ui.game.manual_pending.get("nonce",""))
+	var camera:Dictionary=_tactical_camera.advance(state,session_token)
 	var manual_wait=not timed or active.get("status","")=="manual_wait"
 	timer_label=null;timer_bar=null;speed_control=null;auto_control=null;forfeit_control=null
 	targets=choice.get("targets",[])
@@ -78,7 +89,11 @@ func render(owner,snapshot:Dictionary)->void:
 			hints.toggle_mode=true;hints.set_pressed_no_signal(hint_visible)
 	target_widgets.clear()
 	if tactical and tactical_visible:_turn_order(choice,valid,available)
-	var field=ui._panel(ui.center,Color("18242d"),Color("5a6156"),3)
+	var meter_button=ui._button(header,"Показатели",func():meter_visible=not meter_visible;ui._render_center(true),126,33,TEAL)
+	meter_button.toggle_mode=true;meter_button.set_pressed_no_signal(meter_visible)
+	var arena_row=ui._h(ui.center,7)
+	var field=ui._panel(arena_row,Color("18242d"),Color("5a6156"),3)
+	field.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	# Reserve room for the actual skill descriptions, target and action dock
 	# even when rage becomes available; keep every action visible in 1080p.
 	var logical_height=maxf(980.0,ui.center_scroll.size.y)
@@ -94,7 +109,10 @@ func render(owner,snapshot:Dictionary)->void:
 		visual.custom_minimum_size.y=field_height
 		visual.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		field.add_child(visual)
-		visual.show_snapshot(state)
+		visual.show_snapshot(state,session_token)
+		if mass:
+			visual.tactical_camera_changed.connect(func(moved:Dictionary):_tactical_camera.remember(moved))
+			visual.restore_tactical_camera(camera)
 		if visual.has_method("set_target"):visual.set_target(selected_target)
 		if visual.has_signal("target_selected"):visual.target_selected.connect(func(index):
 			if available and int(index) in valid:_select_target(int(index))
@@ -115,6 +133,10 @@ func render(owner,snapshot:Dictionary)->void:
 			else:right.append(unit)
 		_put_side(scene,left,0,valid,available,int(choice.get("actor_index",-1)))
 		_put_side(scene,right,1,valid,available,int(choice.get("actor_index",-1)))
+	battle_meter=null
+	if meter_visible:
+		battle_meter=BattleMetrics.make_dock(arena_row,ui.center,state,true)
+		if is_instance_valid(battle_meter):BattleMetrics.present_snapshot(battle_meter,state)
 	var choice_box=ui._panel(ui.center,Color("1b2932"),Color("5a6156"),5)
 	var body=ui._v(choice_box,4)
 	var acting={}

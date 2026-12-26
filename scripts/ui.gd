@@ -15,6 +15,8 @@ const SURFACE = Color("19232c")
 const BRONZE = Color("6b5b43")
 const Heraldry=preload("res://scripts/ui_heraldry.gd")
 const ActivityUI=preload("res://scripts/ui_activity.gd")
+const BattleMetrics=preload("res://scripts/ui_battle_metrics_bridge.gd")
+const BattleReportUI=preload("res://scripts/ui_battle_report.gd")
 const UI_PREFS_PATH = "user://rubezh_ui_layout.cfg"
 const RARITY = ["common", "uncommon", "rare", "epic", "legendary", "mythic"]
 const SLOT_KEYS = ["weapon", "helmet", "chest", "gloves", "boots", "ring", "amulet"]
@@ -116,6 +118,11 @@ var last_feed_key = ""
 var last_top_key = ""
 var last_chat_key = ""
 var active_battle: Control
+var active_battle_meter:Control
+var battle_meter_visible:=true
+var report_return:="hero"
+var report_return_detail:Dictionary={}
+var report_receipt:=""
 var battle_speed = 1
 var battle_result: Dictionary = {}
 var modal: Control
@@ -1700,6 +1707,8 @@ func _base_view_signature() -> String:
 	return ""
 
 func _view_signature()->String:
+	# Do not tear down the replay scrubber/search field on world ticks.
+	if current_tab=="battle_reports":return "battle_reports"
 	var base:=_base_view_signature()
 	if _timing_enabled() and current_tab not in ["manual","battle"]:
 		var group_signature=""
@@ -1770,6 +1779,7 @@ func _render_center(preserve_scroll: bool = false) -> void:
 			stats_ui.render_actor(self,_find_actor(stats_actor_id))
 		"scoreboard":
 			stats_ui.render_scoreboard(self,score_record)
+		"battle_reports":_screen_battle_reports()
 		"battle": _screen_battle()
 		"manual":
 			if manual_ui!=null:manual_ui.render(self,manual_snapshot)
@@ -2229,6 +2239,26 @@ func _has_scoreboard(record:Dictionary)->bool:
 			if row is Dictionary and row.has("damage"):return true
 	return false
 
+func _open_battle_reports(preferred_receipt:String="")->void:
+	if _manual_active() or ActivityUI.flag(_timing_status().get("pending_save",false)):
+		_show_notice("Отчёт доступен после подтверждённого завершения действия.");return
+	if current_tab!="battle_reports":
+		report_return=current_tab;report_return_detail=profile_detail_parent.duplicate(true)
+	report_receipt=preferred_receipt
+	_go("battle_reports")
+
+func _screen_battle_reports()->void:
+	var nav=_h(center,8)
+	_button(nav,"‹ Назад",func():_go(report_return,report_return_detail),118,37,TEAL)
+	_button(nav,"Обновить отчёты",func():_render_center(true),166,37)
+	if not game.has_method("battle_report_archive"):
+		_text(center,"Архив не поддерживается этой версией.",18,MUTED);return
+	var view=BattleReportUI.new()
+	view.custom_minimum_size.y=maxf(560,center_scroll.size.y-53)
+	view.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	center.add_child(view)
+	view.configure(game.battle_report_archive(),"player",report_receipt)
+
 func _show_scoreboard(record:Dictionary)->void:
 	score_record=record.duplicate(true)
 	score_return=current_tab if current_tab!="scoreboard" else score_return
@@ -2680,10 +2710,12 @@ func _screen_battle() -> void:
 	if battle_result.is_empty():
 		_go(battle_return)
 		return
+	active_battle_meter=null
 	_text(center,str(battle_result.get("title","Сражение")),27,GOLD,true)
 	var commands = _h(center,5)
 	var speed_buttons: Dictionary = {}
-	for speed in [1,2,4]:
+	# Completed, non-interactive replay only; never change the world clock.
+	for speed in [1,2,4,8,16]:
 		var b = _button(commands,"×%d" % speed,func():
 			battle_speed=speed
 			if is_instance_valid(active_battle) and active_battle.has_method("set_speed"): active_battle.set_speed(float(speed))
@@ -2705,18 +2737,39 @@ func _screen_battle() -> void:
 	if str(battle_result.get("kind",""))=="dungeon":commands.add_child(auto)
 	else:auto.queue_free()
 	_spacer(commands).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var meter_toggle = _button(commands,"Показатели",func():
+		battle_meter_visible=not battle_meter_visible
+		if is_instance_valid(active_battle_meter):active_battle_meter.visible=battle_meter_visible
+	,135,37,TEAL)
 	var back = _button(commands,"‹ Вернуться",func():_go(battle_return),128,37)
 	var sc = load("res://scripts/battle_view.gd") if ResourceLoader.exists("res://scripts/battle_view.gd") else null
 	if battle_result.get("manual_completed",false) or battle_result.get("ui_replay_complete",false):
 		_scene_banner("arena","Сражение завершено","Результат боя уже применён в мире.",250)
 		rep.disabled=_timing_blocked("repeat_battle")
 		skip.disabled=true
+		active_battle_meter=BattleMetrics.make(center,battle_result,not battle_result.get("events",[]).is_empty())
+		if is_instance_valid(active_battle_meter):
+			active_battle_meter.visible=battle_meter_visible
+			BattleMetrics.displayed(active_battle_meter,battle_result,battle_result.get("events",[]).size(),true)
+		else:meter_toggle.disabled=true
 		_render_battle_result()
 	elif sc!=null:
 		active_battle=sc.new()
 		active_battle.custom_minimum_size.y=680
 		active_battle.size_flags_vertical=Control.SIZE_EXPAND_FILL
-		center.add_child(active_battle)
+		active_battle.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		var replay_row=_h(center,7)
+		replay_row.size_flags_vertical=Control.SIZE_EXPAND_FILL
+		replay_row.add_child(active_battle)
+		active_battle_meter=BattleMetrics.make_dock(replay_row,center,battle_result,not battle_result.get("events",[]).is_empty())
+		if is_instance_valid(active_battle_meter):
+			active_battle_meter.visible=battle_meter_visible
+			var bound_meter=active_battle_meter
+			var bound_result=battle_result
+			active_battle.visible_events_changed.connect(func(count:int,terminal:bool):
+				if is_instance_valid(bound_meter) and bound_meter==active_battle_meter:BattleMetrics.displayed(bound_meter,bound_result,count,terminal)
+			)
+		else:meter_toggle.disabled=true
 		active_battle.set_speed(float(battle_speed))
 		var instance=active_battle
 		active_battle.finished.connect(func():
@@ -2759,6 +2812,7 @@ func _render_battle_result() -> void:
 	if battle_result.has("summary"):_text(v,str(battle_result.get("summary","")),17,IVORY,true)
 	if _has_scoreboard(battle_result):
 		_button(v,"ИТОГОВАЯ ТАБЛИЦА · урон, щиты, лечение, контроль и MVP",func():_show_scoreboard(battle_result),0,45,TEAL)
+	if game.has_method("battle_report_archive"):_button(v,"Подробный архив боя",func():_open_battle_reports(str(battle_result.get("canonical_job_id",""))),0,39,TEAL)
 	var individual=battle_result.get("individual_rewards",battle_result.get("fighter_rewards",{}))
 	if individual is Dictionary and not individual.is_empty():
 		_text(v,"Награды реальных участников",20,GOLD)

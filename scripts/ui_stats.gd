@@ -141,7 +141,9 @@ func render_actor(owner,actor:Dictionary)->void:
 	ui._heading(ui.center,"Статистика · "+str(actor.get("nick","?")),"Карьера, вклад в бою и подробности сохранённых сражений.")
 	var back=ui._h(ui.center,7)
 	ui._button(back,"‹ Профиль",func():ui._profile(str(actor.get("id","")),true),120,38,TEAL)
-	if str(actor.get("id",""))==str(ui._actor().get("id","")):ui._button(back,"‹ Герой",func():ui._go("hero"),100,38)
+	if str(actor.get("id",""))==str(ui._actor().get("id","")):
+		ui._button(back,"‹ Герой",func():ui._go("hero"),100,38)
+		if ui.game.has_method("battle_report_archive"):ui._button(back,"Отчёты и повторы",func():ui._open_battle_reports(),166,38,TEAL)
 	var totals=actor.get("combat_stats_totals",{})
 	var battles=int(totals.get("battles",0))
 	if battles>0:

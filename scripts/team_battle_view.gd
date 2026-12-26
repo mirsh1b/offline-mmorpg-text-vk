@@ -3,6 +3,8 @@ extends Control
 ## Real synchronized team replay. Unit indices are stable and each health bar is driven by the event snapshot.
 signal finished
 signal target_selected(index:int)
+signal visible_events_changed(count:int,terminal:bool)
+signal camera_changed(camera:Dictionary)
 const Art=preload("res://scripts/art.gd")
 const CosmeticRigScript=preload("res://scripts/cosmetic_rig.gd")
 const WeaponGlow=preload("res://scripts/weapon_glow.gd")
@@ -10,6 +12,12 @@ const BowVFX=preload("res://scripts/bow_projectile_fx.gd")
 const HUD=preload("res://scripts/battle_hud_skin.gd")
 const W:float=960.0
 const H:float=476.0
+# Mass fights own a much larger tactical floor, not a squeezed 60-unit
+# version of the 960×476 duel/team scene. Small fights keep their old canvas.
+const MASS_W:float=1920.0
+const MASS_H:float=1080.0
+const MASS_ZOOM_MAX:float=2.6
+const MASS_PLATE_SIZE:=Vector2(134,61)
 const ALLY=Color("#78d8cd")
 const FOE=Color("#e79b91")
 const GOLD=Color("#e5c783")
@@ -32,6 +40,7 @@ var complete:bool=false
 var title:String=""
 var narration:String=""
 var stage:Field
+var _mass_hud:Field
 var _backfill:TextureRect
 var _t:Tween
 var _generation:int=0
@@ -43,13 +52,19 @@ var mass_mode:bool=false
 var zoom_level:float=1.0
 var zoom_focus:Vector2=Vector2(W*.5,H*.5)
 var hover_index:int=-1
+var _camera_dragging:bool=false
 
 class Field extends Node2D:
 	var host:TeamBattleView
 	var background:Texture2D
 	var font:Font
 	var elapsed:float=0.0
+	var summary_only:bool=false
+	var summary_height:float=H
 	func _process(delta:float)->void:
+		if summary_only:
+			if is_instance_valid(host) and host.mass_mode:queue_redraw()
+			return
 		elapsed+=delta
 		if host==null:return
 		for id in host.rows:
@@ -71,18 +86,7 @@ class Field extends Node2D:
 		_txt(s,x-w*.5,y,px,c,w,HORIZONTAL_ALIGNMENT_CENTER)
 	func _short(s:String,max_n:int)->String:
 		return s if s.length()<=max_n else s.substr(0,max_n-1)+"…"
-	func _draw()->void:
-		if host==null:return
-		if background!=null:draw_texture_rect(background,Rect2(0,0,960,476),false)
-		else:draw_rect(Rect2(0,0,960,476),Color("#142b39"))
-		draw_rect(Rect2(0,0,960,476),Color(.02,.035,.055,.18))
-		draw_rect(Rect2(1,1,958,474),Color(.4,.49,.48,.78),false,1.0)
-		# Soft stage sigils and ambient motes. No outcome is invented here.
-		for i in range(24):
-			var x:float=fmod(float(i)*69.872+elapsed*(2.5+float(i%4)),950)+5
-			var y:float=96+fmod(float(i)*41.31+sin(elapsed*.8+i)*8,280)
-			var col:Color=Color(.68,.91,.85,.13+.14*maxf(0.0,sin(elapsed*2+i)))
-			draw_circle(Vector2(x,y),1.3+float(i%3)*.4,col)
+	func _draw_summary()->void:
 		var total:Array[int]=[0,0]
 		var alive:Array[int]=[0,0]
 		var hps:Array[int]=[0,0]
@@ -106,7 +110,40 @@ class Field extends Node2D:
 			_center("%d / %d HP"%[hps[side],maxs[side]],x+142,39,268,10,TEXT)
 		HUD.plate(self,Rect2(389,10,182,38),HUD.INK,GOLD.darkened(.18),true)
 		_center("ХОД  %02d / %02d"%[host.round_n,host.total_rounds],480,25,176,13,GOLD)
-		_center("МАССОВАЯ ВОЙНА" if host.mass_mode else "КОМАНДНЫЙ БОЙ",480,40,176,10,TEXT)
+		_center("МАССОВАЯ · %d%%"%roundi(host.zoom_level*100) if host.mass_mode else "КОМАНДНЫЙ БОЙ",480,40,176,10,TEXT)
+		var footer:float=summary_height-51.0 if host.mass_mode else 425.0
+		var r:=Rect2(18,footer,924,47 if host.mass_mode else 36)
+		HUD.plate(self,r,Color(.045,.065,.083,.94),GOLD.darkened(.25),true)
+		_center(_short(host.title,95),480,footer+14.0,906,14,GOLD)
+		_center(_short(host.narration,120),480,footer+30.0,906,11,TEXT)
+		if host.mass_mode:_center("Колесо: зум   •   СКМ: панорама   •   ПКМ: вся арена",480,footer+44.0,906,10,TEXT)
+
+	func _draw()->void:
+		if host==null:return
+		if summary_only:
+			if host.mass_mode:_draw_summary()
+			return
+		var extent:Vector2=host.arena_dimensions()
+		if background!=null:draw_texture_rect(background,Rect2(Vector2.ZERO,extent),false)
+		else:draw_rect(Rect2(Vector2.ZERO,extent),Color("#142b39"))
+		draw_rect(Rect2(Vector2.ZERO,extent),Color(.02,.035,.055,.18))
+		draw_rect(Rect2(Vector2.ONE,extent-Vector2(2,2)),Color(.4,.49,.48,.78),false,1.0)
+		# Soft atmospheric motes across the actual full tactical background.
+		var scale_factor:float=extent.x/W
+		for i in range(24):
+			var x:float=fmod(float(i)*69.872+elapsed*(2.5+float(i%4)),950)+5
+			var y:float=96+fmod(float(i)*41.31+sin(elapsed*.8+i)*8,280)
+			var col:Color=Color(.68,.91,.85,.13+.14*maxf(0.0,sin(elapsed*2+i)))
+			draw_circle(Vector2(x,y)*scale_factor,1.3+float(i%3)*.4,col)
+		if host.mass_mode:
+			# A subtle field center line gives scale and separation without
+			# assigning invented collision zones or abilities to the battle.
+			var cx:float=extent.x*.5
+			draw_line(Vector2(cx,218),Vector2(cx,978),Color(GOLD,.12),2.0,true)
+			for i in range(6):
+				var y:float=222+float(i)*145.0
+				draw_line(Vector2(cx-14,y),Vector2(cx+14,y),Color(GOLD,.22),1.6,true)
+		if not host.mass_mode:_draw_summary()
 		# Ground marks plus independent health bars (one per global unit id).
 		for id in host.rows:
 			var row:Dictionary=host.rows[id]
@@ -119,16 +156,14 @@ class Field extends Node2D:
 			var highlight:bool=id==host.active_index or id==host.target_index
 			draw_set_transform(pos,0,Vector2(1,.22))
 			draw_circle(Vector2.ZERO,sz*.30,Color(.02,.025,.04,.43))
-			if not host.mass_mode or highlight:
-				draw_arc(Vector2.ZERO,sz*.32,0,TAU,32,col if highlight and hp>0 else col.darkened(.62),2.6 if highlight else 1.2,true)
+			# Every live or defeated real actor retains its own ground mark. The
+			# stronger outline is selection, not a fabricated position/attack.
+			var pad_color:Color=col.darkened(.62)
+			if host.mass_mode:pad_color=Color(col.darkened(.42),.8 if hp>0 else .30)
+			draw_arc(Vector2.ZERO,sz*.32,0,TAU,32,col if highlight and hp>0 else pad_color,2.6 if highlight else 1.2,true)
 			if int(row.get("shield",0))>0:
 				draw_arc(Vector2.ZERO,sz*.36,elapsed*1.1,elapsed*1.1+PI*1.8,28,Color("#9ae7ff"),3,true)
 			draw_set_transform(Vector2.ZERO)
-		# The status overlays belong in front of sprites, rendered by independent Canvas layer.
-		var r:=Rect2(18,425,924,36)
-		HUD.plate(self,r,Color(.045,.065,.083,.90),GOLD.darkened(.25),true)
-		_center(_short(host.title,95),480,439,906,14,GOLD)
-		_center(_short(host.narration,120),480,455,906,11,TEXT)
 
 class Overlay extends Node2D:
 	var host:TeamBattleView
@@ -136,6 +171,13 @@ class Overlay extends Node2D:
 	func _process(_delta:float)->void:queue_redraw()
 	func _clip(s:String,max_n:int)->String:
 		return s if s.length()<=max_n else s.substr(0,max_n-1)+"…"
+	func _fit_px(value:String,width:float,ideal:int,minimum:int)->int:
+		var px:int=ideal
+		while px>minimum and font.get_string_size(value,HORIZONTAL_ALIGNMENT_LEFT,-1,px).x>width:px-=1
+		return px
+	func _mass_text(value:String,p:Vector2,px:int,width:float,col:Color)->void:
+		draw_string_outline(font,p,value,HORIZONTAL_ALIGNMENT_CENTER,width,px,2,Color("#081117"))
+		draw_string(font,p,value,HORIZONTAL_ALIGNMENT_CENTER,width,px,col)
 	func _draw()->void:
 		if host==null:return
 		for id in host.rows:
@@ -147,26 +189,32 @@ class Overlay extends Node2D:
 			var hp:int=int(r.get("hp",0))
 			var col:Color=ALLY if side==0 else FOE
 			if host.mass_mode:
+				# One real plate above every combatant, not only hovered rows.
+				var box:Rect2=host.mass_nameplate_rect(id)
+				var values:Dictionary=host.mass_nameplate_fields(id)
 				var ratio:float=clampf(float(host.shown_hp.get(id,hp))/maxf(1,int(r.get("max_hp",1))),0,1)
-				var w_small:float=clampf(s*.64,29,39)
-				var bar:=Rect2(pos.x-w_small*.5,pos.y-s-7,w_small,5.0)
-				var highlighted:bool=id in [host.active_index,host.target_index,host.hover_index]
-				var frame:Dictionary=r.get("cosmetic_visuals",{}).get("frame",{})
-				var edge:Color=GOLD if highlighted else Color.html(str(frame.get("color","d4b68f"))) if str(frame.get("style","none"))!="none" else col.darkened(.24)
-				draw_rect(bar.grow(1),Color(.015,.028,.05,.92))
-				draw_rect(bar,Color("#17242b"))
-				draw_rect(Rect2(bar.position,Vector2(bar.size.x*ratio,bar.size.y)),col)
-				draw_rect(bar.grow(1),edge,false,1)
-				if int(r.get("shield",0))>0:
-					draw_rect(Rect2(bar.position+Vector2(0,5),Vector2(bar.size.x*clampf(float(r.get("shield",0))/maxf(1,int(r.get("max_hp",1))),0,1),2)),Color("#8ce9ff"))
+				var active:bool=id in [host.active_index,host.target_index,host.hover_index]
+				var cosmetic_frame:Dictionary=r.get("cosmetic_visuals",{}).get("frame",{})
+				var edge:Color=GOLD if active else Color.html(str(cosmetic_frame.get("color","d4b68f"))) if str(cosmetic_frame.get("style","none"))!="none" else col.darkened(.12)
+				if hp<=0 and not active:edge=col.darkened(.56)
+				HUD.plate(self,box,Color(.025,.04,.06,.96),edge,active)
+				# Text remains in logical scene units and grows with the camera.
+				# Long names are shortened visually only; the tooltip keeps the exact nickname.
+				var w:float=box.size.x-12.0
+				var nick:String=str(values["nick"])
+				var name_px:int=_fit_px(nick,w,19,14)
+				while font.get_string_size(nick,HORIZONTAL_ALIGNMENT_LEFT,-1,name_px).x>w and nick.length()>1:
+					nick=nick.trim_suffix("…").substr(0,nick.trim_suffix("…").length()-1)+"…"
+				_mass_text(nick,box.position+Vector2(6,19),name_px,w,TEXT if hp>0 else Color("#abb8c0"))
+				var detail:String=str(values["detail"])
+				_mass_text(detail,box.position+Vector2(6,35),_fit_px(detail,w,16,12),w,Color("#b9d1da"))
+				var exact_hp:String=str(values["hp"])
+				_mass_text(exact_hp,box.position+Vector2(6,51),_fit_px(exact_hp,w,17,12),w,TEXT)
+				var bar:=Rect2(box.position+Vector2(6,54),Vector2(w,5))
+				HUD.health(self,bar,ratio,col,clampf(float(r.get("shield",0))/maxf(1,int(r.get("max_hp",1))),0,1))
 				var wing:Dictionary=r.get("cosmetic_visuals",{}).get("wing",{})
 				if str(wing.get("style","none"))!="none":
-					draw_circle(bar.end+Vector2(0,-5),2.6,Color.html(str(wing.get("color","a9f4f4"))))
-				if highlighted:
-					var box:=Rect2(clampf(pos.x-54,8.0,844.0),maxf(62.0,bar.position.y-36),108,31)
-					HUD.plate(self,box,HUD.INK,edge,true)
-					draw_string(font,box.position+Vector2(3,12),_clip(str(r.get("nick","Боец")),15),HORIZONTAL_ALIGNMENT_CENTER,102,11,TEXT)
-					draw_string(font,box.position+Vector2(3,24),"%d/%d"%[hp,r.get("max_hp",1)],HORIZONTAL_ALIGNMENT_CENTER,102,10,col)
+					draw_circle(box.position+Vector2(box.size.x-8,8),3.0,Color.html(str(wing.get("color","a9f4f4"))))
 				continue
 			var w:float=clampf(s*.72,70.0,128.0)
 			var y:float=pos.y-s-9.0
@@ -230,20 +278,78 @@ func _ensure()->void:
 	stage.font=Art.battle_font()
 	stage.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
 	add_child(stage)
+	_mass_hud=Field.new()
+	_mass_hud.host=self
+	_mass_hud.font=stage.font
+	_mass_hud.summary_only=true
+	_mass_hud.z_index=100
+	_mass_hud.hide()
+	add_child(_mass_hud)
 	_fit()
+
+func arena_dimensions()->Vector2:
+	return Vector2(MASS_W,MASS_H) if mass_mode else Vector2(W,H)
+
+func mass_nameplate_rect(index:int)->Rect2:
+	if not mass_mode or not positions.has(index):return Rect2()
+	var at:Vector2=positions[index]
+	return Rect2(at-Vector2(MASS_PLATE_SIZE.x*.5,float(sizes[index])+MASS_PLATE_SIZE.y+3.0),MASS_PLATE_SIZE)
+
+func mass_nameplate_fields(index:int)->Dictionary:
+	if not rows.has(index):return {}
+	var r:Dictionary=rows[index]
+	return {"nick":str(r.get("nick","—")),
+		"detail":"ур. %s · ГС %s"%[str(r.get("level","—")),str(r.get("gear_score","—"))],
+		"hp":"%s/%s HP"%[str(r.get("hp","—")),str(r.get("max_hp","—"))]}
 
 func _fit()->void:
 	if not is_instance_valid(stage):return
-	var f:float=maxf(.001,minf(size.x/W,size.y/H))
+	var extent:Vector2=arena_dimensions()
+	var f:float=maxf(.001,minf(size.x/extent.x,size.y/extent.y))
 	var scaled:float=f*zoom_level
 	stage.scale=Vector2(scaled,scaled)
-	var base:Vector2=(size-Vector2(W,H)*f)*.5
-	stage.position=base-zoom_focus*(scaled-f)
+	var visible_half:Vector2=extent/(2.0*zoom_level)
+	zoom_focus=zoom_focus.clamp(visible_half,extent-visible_half)
+	var base:Vector2=(size-extent*f)*.5
+	stage.position=base+extent*f*.5-zoom_focus*scaled
+	if is_instance_valid(_mass_hud):
+		# Summaries stay fixed and readable while the field and the actor
+		# nameplates zoom/pan together. No overlay can change game state.
+		var hud_fit:float=maxf(.001,minf(size.x/W,size.y/H))
+		_mass_hud.visible=mass_mode
+		_mass_hud.scale=Vector2.ONE*hud_fit
+		# Anchor summary to actual viewport edges, not the letterboxed
+		# 960×476 legacy center; first/last rows stay clear at 16:9 too.
+		_mass_hud.position=Vector2((size.x-W*hud_fit)*.5,0.0)
+		_mass_hud.summary_height=size.y/hud_fit
+		_mass_hud.queue_redraw()
 
-func set_zoom(mult:float,focus:Vector2=Vector2(W*.5,H*.5))->void:
-	zoom_level=clampf(mult,1.0,1.7) if mass_mode else 1.0
-	zoom_focus=Vector2(clampf(focus.x,140,W-140),clampf(focus.y,100,H-100))
+func set_zoom(mult:float,focus:Vector2=Vector2(-1,-1))->void:
+	var extent:Vector2=arena_dimensions()
+	zoom_level=clampf(mult,1.0,MASS_ZOOM_MAX) if mass_mode else 1.0
+	zoom_focus=extent*.5 if zoom_level<=1.0 or focus.x<0.0 or focus.y<0.0 else focus
 	_fit()
+	if mass_mode:camera_changed.emit(camera_state())
+
+func zoom_at(mult:float,screen_point:Vector2)->void:
+	if not mass_mode or not is_instance_valid(stage):return
+	var before:Vector2=(screen_point-stage.position)/stage.scale
+	var extent:Vector2=arena_dimensions()
+	var f:float=maxf(.001,minf(size.x/extent.x,size.y/extent.y))
+	zoom_level=clampf(mult,1.0,MASS_ZOOM_MAX)
+	# Pointer anchors the same world location until an arena edge is reached.
+	zoom_focus=before+(size*.5-screen_point)/(f*zoom_level)
+	_fit()
+	camera_changed.emit(camera_state())
+
+func pan_camera(screen_delta:Vector2)->void:
+	if not mass_mode or not is_instance_valid(stage):return
+	zoom_focus-=screen_delta/stage.scale
+	_fit()
+	camera_changed.emit(camera_state())
+
+func camera_state()->Dictionary:
+	return {"zoom":zoom_level,"focus":zoom_focus}
 
 func _clear()->void:
 	_generation+=1
@@ -254,6 +360,9 @@ func _clear()->void:
 	for node in stage.get_children():
 		stage.remove_child(node)
 		node.queue_free()
+	if is_instance_valid(_mass_hud):
+		for node in _mass_hud.get_children():
+			_mass_hud.remove_child(node);node.queue_free()
 	rows.clear()
 	bodies.clear()
 	positions.clear()
@@ -264,6 +373,7 @@ func _clear()->void:
 	zoom_level=1.0
 	zoom_focus=Vector2(W*.5,H*.5)
 	hover_index=-1
+	_camera_dragging=false
 	tooltip_text=""
 
 func _background(initial:Array)->String:
@@ -301,17 +411,18 @@ func _layout(initial:Array)->void:
 		var sp_size:float=188.0 if bool(row.get("boss",false)) else 132.0
 		var mirror:float=1.0 if side==0 else -1.0
 		if mass_mode:
-			# True 3x10 ranks face into the field. Rank 0 is closest to the enemy;
-			# two staggered files per rank and five depth lanes avoid a clone-like parade.
+			# Actual rank 0 faces the opponent. 3 ranks × 2 staggered files ×
+			# 5 depth lanes leave room for every sprite AND its own nameplate.
+			# Full world is ~2× each dimension; artwork itself is larger than before.
 			var depth:int=clampi(int(row.get("formation_row",ord/10)),0,2)
 			var column:int=clampi(int(row.get("formation_col",ord%10)),0,9)
 			var lane:int=column/2
 			var file:int=column%2
-			var rank_x:float=[368.0,263.0,158.0][depth]
-			var diagonal:float=(float(lane)-2.0)*9.0+(float(file)-.5)*39.0
-			x=rank_x+diagonal if side==0 else W-rank_x-diagonal
-			y=207.0+float(lane)*42.0+float(file)*8.0+float(depth%2)*5.0
-			sp_size=clampf(48.0+(y-207.0)*.112,48.0,68.0)
+			var rank_x:float=[760.0,485.0,210.0][depth]
+			var diagonal:float=(float(lane)-2.0)*5.0+(float(file)-.5)*137.0
+			x=rank_x+diagonal if side==0 else MASS_W-rank_x-diagonal
+			y=264.0+float(lane)*164.0+float(file)*29.0+float(depth%2)*7.0
+			sp_size=clampf(88.0+(y-264.0)*.014,88.0,98.0)
 		elif count>=2:
 			var depth:int=clampi(int(row.get("formation_row",0)),0,2)
 			var col:int=int(row.get("formation_col",0))
@@ -377,6 +488,7 @@ func play(battle_result:Dictionary)->void:
 	active_index=-1
 	target_index=-1
 	_fit()
+	visible_events_changed.emit(0,false)
 	var g:int=_generation
 	_t=create_tween().set_speed_scale(speed_multiplier)
 	_t.tween_interval(.30)
@@ -440,6 +552,9 @@ func _unit_at(local:Vector2,legal_only:bool=false)->int:
 	var best:int=-1
 	var distance:float=10000.0
 	var candidates:Array=Array(_valid_targets) if legal_only else rows.keys()
+	if mass_mode:
+		for id in candidates:
+			if mass_nameplate_rect(int(id)).has_point(local):return int(id)
 	for id in candidates:
 		if not positions.has(id):continue
 		var p:Vector2=positions[id]-Vector2(0,float(sizes[id])*.42)
@@ -452,21 +567,31 @@ func _unit_at(local:Vector2,legal_only:bool=false)->int:
 func _gui_input(event:InputEvent)->void:
 	if not is_instance_valid(stage):return
 	if event is InputEventMouseMotion:
+		if mass_mode and _camera_dragging:
+			pan_camera(event.relative)
+			hover_index=-1;tooltip_text=""
+			accept_event();return
 		var local:Vector2=(event.position-stage.position)/stage.scale
 		hover_index=_unit_at(local)
 		if hover_index>=0:
 			var row:Dictionary=rows[hover_index]
-			tooltip_text="%s · ур. %s\nHP %d/%d"%[row.get("nick","Боец"),row.get("level",1),row.get("hp",0),row.get("max_hp",1)]
+			tooltip_text="%s · ур. %s\nHP %d/%d"%[row.get("nick","Боец"),row.get("level","—"),row.get("hp",0),row.get("max_hp",1)]
 			if row.has("gear_score"):tooltip_text+="\nГС: %s"%row.gear_score
 			if row.has("power"):tooltip_text+=" · Сила: %s"%row.power
-		else:tooltip_text=""
+		else:tooltip_text="Колесо: зум · СКМ: панорама · ПКМ: вся арена" if mass_mode else ""
 		return
-	if event is InputEventMouseButton and event.pressed:
-		var local:Vector2=(event.position-stage.position)/stage.scale
+	if event is InputEventMouseButton:
+		if mass_mode and event.button_index==MOUSE_BUTTON_MIDDLE:
+			_camera_dragging=event.pressed
+			accept_event();return
+		if not event.pressed:return
 		if mass_mode and event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
-			set_zoom(zoom_level+(.18 if event.button_index==MOUSE_BUTTON_WHEEL_UP else -.18),local)
-			accept_event()
-			return
+			zoom_at(zoom_level*(1.18 if event.button_index==MOUSE_BUTTON_WHEEL_UP else 1.0/1.18),event.position)
+			accept_event();return
+		if mass_mode and event.button_index==MOUSE_BUTTON_RIGHT:
+			set_zoom(1.0)
+			accept_event();return
+		var local:Vector2=(event.position-stage.position)/stage.scale
 		if not _manual or _valid_targets.is_empty() or event.button_index!=MOUSE_BUTTON_LEFT:return
 		var best:int=_unit_at(local,true)
 		if best>=0:
@@ -475,7 +600,7 @@ func _gui_input(event:InputEvent)->void:
 			accept_event()
 
 func set_speed(mult:float)->void:
-	speed_multiplier=clampf(mult,.25,8)
+	speed_multiplier=clampf(mult,.25,16.0)
 	for id in bodies:
 		var rig=bodies[id].get_node_or_null("EquippedCosmetics")
 		if is_instance_valid(rig):rig.set_speed(speed_multiplier)
@@ -600,6 +725,7 @@ func _mass_step()->void:
 		target_index=int(ev.get("target",-1))
 		round_n=int(ev.get("round",round_n))
 		narration=str(ev.get("text",""))
+	visible_events_changed.emit(event_ndx,false)
 	if rows.has(active_index):
 		title="%s · %s · %d/%d"%[rows[active_index].get("nick","Боец"),batch.back().get("skill","Удар"),event_ndx,events.size()]
 	var effects:Array[Dictionary]=[]
@@ -720,6 +846,7 @@ func _impact(ev:Dictionary)->void:
 	var col:Color=_color(kind,crit)
 	narration=str(ev.get("text",""))
 	_update_rows(ev.get("units",[]))
+	visible_events_changed.emit(event_ndx,false)
 	_damage(text,at,col,crit)
 	_burst(at,col,24 if crit else 11)
 	if kind in ["attack","dot","reflect"] and int(rows[target].get("hp",0))>0:
@@ -895,8 +1022,14 @@ func _finish()->void:
 	sub.add_theme_font_size_override("font_size",13)
 	sub.add_theme_color_override("font_color",TEXT)
 	v.add_child(sub)
-	stage.add_child(card)
-	if won:_burst(Vector2(480,180),GOLD,35)
+	if mass_mode:
+		# Outcome is the unchanged real engine result; its card is screen-fixed
+		# so a previously panned camera cannot hide it.
+		card.position.y=(_mass_hud.summary_height-120.0)*.5
+		_mass_hud.add_child(card)
+	else:stage.add_child(card)
+	if won:_burst(arena_dimensions()*Vector2(.5,180.0/H),GOLD,35)
+	visible_events_changed.emit(events.size(),true)
 	finished.emit()
 
 func _sigil(at:Vector2,c:Color)->void:

@@ -14,6 +14,7 @@ const ActivityGameClock = preload("res://scripts/activity_game_clock.gd")
 const TimedEconomy = preload("res://scripts/economy_timing.gd")
 const GroupTiming = preload("res://scripts/group_timing.gd")
 const ActiveCareer = preload("res://scripts/activity_career_history.gd")
+const GameBattleReports = preload("res://scripts/game_battle_reports.gd")
 # Integration branch only: all mode adapters and global chronology must pass
 # before this constant becomes true in a user-facing build. Tests explicitly
 # enable the staged bridge; there is no production UI toggle for partial timing.
@@ -57,6 +58,7 @@ var season_days := 7
 var auction_state: Dictionary = {}
 var team_arena_data: Dictionary = {}
 var activity_data: Dictionary = {}
+var _battle_reports = GameBattleReports.new()
 var activity_worker_count: int = 0 # Auto: all available logical processors.
 var activity_timing_test_enabled := false
 # Only the source/editor headless regression harness may request the legacy
@@ -100,6 +102,7 @@ var _autosave_generation := 0
 var _autosave_temp := ""
 var _autosave_destination := ""
 var _autosave_queued := false
+var _autosave_report_snapshot: Dictionary = {}
 var _save_lease = SaveLease.new()
 # A missing file has a different identity from an unreadable one. These are
 # transient guards, not save format fields or gameplay RNG.
@@ -359,6 +362,7 @@ func create_character(nick: String, avatar: int, class_id: String, server: Strin
 	_ensure_auction()
 	team_arena_data = TeamArena.new_state(int(rng.seed))
 	activity_data = ActivityScheduler.new_state(int(rng.seed)) if activity_scheduler_enabled() else {}
+	_battle_reports.reset(world_nonce)
 	save_load_error = ""
 	add_event("Сервер", "Сервер «%s» открыт! В мир вступили %s и %d виртуальных игроков." % [server_name, clean_nick, npcs.size()])
 	add_chat("Система", "Добро пожаловать в Рубеж! Все игроки начинают с первого уровня.", "Система", {"context": "welcome"})
@@ -1089,6 +1093,7 @@ func _activity_settle(packet: Dictionary) -> Dictionary:
 		var inner: Dictionary = group_outcome.get("action",{})
 		return {"ok":true,"category":"action","actor_id":str(actor["id"]),"action":{"kind":kind,"args":ctx.get("args",{})},"result":inner}
 	if not bool(result.get("ok", false)) or not int(result.get("winner", -1)) in [0, 1]: return {"ok":false,"error":"Нет подтверждённого результата боя."}
+	var captured_report:Dictionary=_battle_reports.capture(self,packet)
 	var prior := {"level":int(actor.get("level",1)),"progress":actor.get("progress",{}).duplicate(true),"heroic_completion_announced":bool(actor.get("heroic_completion_announced",false))}
 	ctx["reward_seed"] = int(packet["reward_seed"])
 	ctx["activity_receipt_id"] = str(packet["receipt"]) + ":" + kind
@@ -1116,12 +1121,16 @@ func _activity_settle(packet: Dictionary) -> Dictionary:
 	result["kind"] = kind
 	result["canonical_job_id"] = str(packet["job_id"]);result["start_ms"] = int(packet["start_ms"]);result["ended_ms"] = int(packet["ended_ms"])
 	result["canonical_duration_ms"] = int(packet["duration_ms"]);result["manual_wait_ms"] = int(packet["manual_wait_ms"])
-	return {"ok":true,"category":"combat","result":result,"actor_id":str(actor["id"]),"action":ctx,"prior":prior}
+	return {"ok":true,"category":"combat","result":result,"actor_id":str(actor["id"]),"action":ctx,"prior":prior,"_report_capture":captured_report}
 
 func _activity_after_complete(completion: Dictionary) -> void:
 	# At this point job receipt committed and all actors released. Presentation
 	# must never change completion time, cost, result or reward.
 	var outcome: Dictionary = completion.get("outcome", {})
+	# Scheduler has committed the actual receipt; append before the same
+	# durable snapshot, then discard the temporary presentation evidence.
+	_battle_reports.append(self,outcome.get("_report_capture",{}))
+	outcome.erase("_report_capture")
 	var id := str(completion.get("job_id", ""))
 	if bool(completion.get("manual", false)):
 		_activity_sync_manual(id, false)
@@ -1193,6 +1202,10 @@ func _activity_present_outcome(outcome:Dictionary,durable:bool) -> void:
 		last_battle=result;battle_started.emit(result)
 	activity_completed.emit(outcome)
 	changed.emit()
+
+func battle_report_archive() -> Dictionary:
+	# No unrelated NPC archive or undurable settlement is visible.
+	return _battle_reports.view(not save_enabled)
 
 func actor_in_manual_battle(id: String) -> bool:
 	if id.is_empty() or manual_pending.is_empty():
@@ -2207,6 +2220,7 @@ func _capture_save_state(timestamp_override: float = -1.0) -> Dictionary:
 		"manual_pending": manual_pending, "manual_sequence": manual_sequence, "world_nonce": world_nonce,
 		"season_state": season_state, "season_days": season_days,
 		"auction_state": auction_state, "team_arena_data": team_arena_data, "activity_data": activity_data,
+		"battle_reports": _battle_reports.archive_for_save(),
 		"time_min": time_min, "time_scale": time_scale, "clock_origin_min": clock_origin_min,
 		"carry": _carry, "saved_at_unix": Time.get_unix_time_from_system() if timestamp_override < 0.0 else timestamp_override,
 		"events": events, "chat": chat, "rare_drops": rare_drops,
@@ -2215,7 +2229,7 @@ func _capture_save_state(timestamp_override: float = -1.0) -> Dictionary:
 		"last_boss_announced": _last_boss_announced, "last_boss_warning": _last_boss_warning
 	}
 
-func _commit_save_blob(temp_absolute: String, destination_absolute: String, generation: int, clear_journal: bool = false, verified_hash: String = "") -> bool:
+func _commit_save_blob(temp_absolute: String, destination_absolute: String, generation: int, clear_journal: bool = false, verified_hash: String = "", report_snapshot: Dictionary = {}) -> bool:
 	# Old background snapshots can never overwrite a newer synchronous save.
 	if generation <= _save_committed_generation or destination_absolute != _save_absolute():
 		if FileAccess.file_exists(temp_absolute):DirAccess.remove_absolute(temp_absolute)
@@ -2237,6 +2251,7 @@ func _commit_save_blob(temp_absolute: String, destination_absolute: String, gene
 	_save_committed_generation = generation
 	save_load_error="" # confirmed identity and successful atomic rename
 	if clear_journal:_clear_manual_journal()
+	if not report_snapshot.is_empty():_battle_reports.confirm(report_snapshot)
 	# Only after the verified atomic rename and matching journal cleanup may
 	# a previously failed canonical transaction publish its durable outcome.
 	_activity_flush_pending(generation)
@@ -2253,13 +2268,14 @@ func save_game(timestamp_override: float = -1.0) -> bool:
 	var generation := _save_generation
 	var destination := _save_absolute()
 	var temp := destination + ".sync_%s_%d.tmp" % [_save_lease.token,generation]
-	var result := SaveWorker.write_blob(_capture_save_state(timestamp_override), temp)
+	var captured := _capture_save_state(timestamp_override)
+	var result := SaveWorker.write_blob(captured, temp)
 	if not bool(result.get("ok", false)):
 		push_warning(str(result.get("error", "Не удалось сохранить игру.")))
 		if FileAccess.file_exists(temp):DirAccess.remove_absolute(temp)
 		return false
 	_autosave_queued = false
-	return _commit_save_blob(temp, destination, generation, manual_pending.is_empty(), str(result.get("sha256","")))
+	return _commit_save_blob(temp, destination, generation, manual_pending.is_empty(), str(result.get("sha256","")), captured["battle_reports"])
 
 func request_save() -> bool:
 	# Coalesced, non-critical autosave: one immutable snapshot per worker;
@@ -2283,6 +2299,7 @@ func _start_autosave() -> bool:
 	# Duplicate on the game thread: no background read of a changing actor,
 	# auction escrow, manual combat, or guild roster.
 	var frozen := _capture_save_state().duplicate(true)
+	_autosave_report_snapshot=frozen["battle_reports"]
 	var target := _autosave_temp
 	_autosave_queued = false
 	_autosave_thread = Thread.new()
@@ -2299,7 +2316,7 @@ func _poll_autosave() -> void:
 	var result: Variant = _autosave_thread.wait_to_finish()
 	_autosave_thread = null
 	if result is Dictionary and bool(result.get("ok", false)):
-		_commit_save_blob(_autosave_temp, _autosave_destination, _autosave_generation,false,str(result.get("sha256","")))
+		_commit_save_blob(_autosave_temp, _autosave_destination, _autosave_generation,false,str(result.get("sha256","")),_autosave_report_snapshot)
 	else:
 		push_warning("Фоновое сохранение не удалось.")
 		if FileAccess.file_exists(_autosave_temp):
@@ -2315,7 +2332,7 @@ func _drain_autosave(commit_latest: bool) -> void:
 	var result: Variant = _autosave_thread.wait_to_finish()
 	_autosave_thread = null
 	if commit_latest and result is Dictionary and bool(result.get("ok", false)):
-		_commit_save_blob(_autosave_temp, _autosave_destination, _autosave_generation,false,str(result.get("sha256","")))
+		_commit_save_blob(_autosave_temp, _autosave_destination, _autosave_generation,false,str(result.get("sha256","")),_autosave_report_snapshot)
 	elif FileAccess.file_exists(_autosave_temp):
 		DirAccess.remove_absolute(_autosave_temp)
 
@@ -2506,6 +2523,10 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 	for a in loaded_npcs: loaded_actor_map[str(a["id"])] = a
 	if not ActivityScheduler.validate_loaded(data.get("activity_data", {}), seen_ids, pending, ActivityScheduler.to_ms(float(data.get("time_min",0.0)))):
 		return false
+	var loaded_world_id:=str(data.get("world_nonce", "legacy_%s" % data.get("rng_seed", 0)))
+	var loaded_reports:Variant=data.get("battle_reports",GameBattleReports.empty_archive(loaded_world_id))
+	if not GameBattleReports.validate_loaded(loaded_reports,data.get("activity_data",{}),seen_ids,ActivityScheduler.to_ms(float(data.get("time_min",0.0))),loaded_world_id):
+		return _save_problem("Некорректный архив боёв в сохранении.")
 	if not ActivityGameClock.validate_loaded(data.get("activity_data",{}),ActivityScheduler.to_ms(float(data.get("time_min",0.0)))):
 		return false
 	if not GroupTiming.validate_loaded(data.get("activity_data",{}),data.get("parties",[]),data.get("team_arena_data",{}),seen_ids):
@@ -2543,6 +2564,7 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 	auction_state = data.get("auction_state", {})
 	team_arena_data = data.get("team_arena_data", {})
 	activity_data = data.get("activity_data", {})
+	_battle_reports.restore(loaded_reports)
 	server_name = str(data.get("server_name", "Рубеж"))
 	time_min = float(data.get("time_min", 0.0))
 	clock_origin_min = float(data.get("clock_origin_min", 0.0))
@@ -2748,6 +2770,7 @@ func reset_game(confirmation: String = "") -> void:
 	auction_state.clear()
 	team_arena_data.clear()
 	activity_data.clear()
+	_battle_reports.reset()
 	save_load_error = ""
 	events.clear()
 	chat.clear()

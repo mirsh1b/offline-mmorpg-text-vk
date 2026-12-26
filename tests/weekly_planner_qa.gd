@@ -63,9 +63,31 @@ func text_of(node:Node)->String:
 	var s:String=str(node.get("text"))+"\n" if node is Label or node is Button else ""
 	for c in node.get_children():s+=text_of(c)
 	return s
+func control_identity(b:Button)->Dictionary:
+	var out:Dictionary={}
+	for k in ["calendar_period","weekly_day","weekly_action","weekly_action_row","weekly_action_revision","weekly_action_epoch"]:
+		if b.has_meta(k):
+			var item:Variant=b.get_meta(k)
+			out[k]=item.duplicate(true) if item is Dictionary or item is Array else item
+	return out
+func collect_exact(node:Node,identity:Dictionary,out:Array)->void:
+	if node is Button and node.is_visible_in_tree() and control_identity(node)==identity:out.append(node)
+	for c in node.get_children():collect_exact(c,identity,out)
 func click(b:Button,label:String)->bool:
 	if not check(is_instance_valid(b) and b.is_visible_in_tree() and not b.disabled,"actual enabled control "+label):return false
+	var identity:=control_identity(b)
+	if not check(not identity.is_empty(),"exact pre-input Control identity "+label):return false
 	ui.center_scroll.ensure_control_visible(b);await frames(2)
+	if not is_instance_valid(b):
+		# A render may replace a Node before ANY input. Reacquire one exact
+		# current visible row/action/revision, never retry an actual click or
+		# substitute a changed action.
+		var candidates:Array=[]
+		collect_exact(ui.center,identity,candidates)
+		if not check(candidates.size()==1,"one exact replacement before first pointer "+label):return false
+		b=candidates[0]
+		ui.center_scroll.ensure_control_visible(b);await frames(1)
+	if not check(is_instance_valid(b) and b.is_visible_in_tree() and not b.disabled and control_identity(b)==identity,"exact current Control still verified "+label):return false
 	var rect:Rect2=b.get_global_rect()
 	if not check(ui.center_scroll.get_global_rect().encloses(rect),"control visible inside viewport "+label,rect):return false
 	var count:=[0]
@@ -195,6 +217,13 @@ func _run()->void:
 					if i==0:check(rr.position.y>=hr.end.y-0.1 and rr.position.y-hr.end.y<=18.0,"first agenda row directly beneath header",rr)
 			check(is_instance_valid(actual_action) and clip.encloses(actual_action.get_global_rect()),"real RSVP control visible in first-screen list")
 		check(digest()==snapshot,"navigation and read model never change actual Game state")
+		if size==Vector2i(1280,720):
+			var stable:=find_meta(ui.center,"weekly_day",0)
+			var signature:String=ui.calendar_ui.weekly_signature()
+			# Real elapsed wall time while Game is paused: no fabricated clock
+			# advancement and no periodic Control churn under a user pointer.
+			await create_timer(5.3).timeout
+			check(is_instance_valid(stable) and find_meta(ui.center,"weekly_day",0)==stable and ui.calendar_ui.weekly_signature()==signature and digest()==snapshot,"paused unchanged planner retains exact Control across >5s real time")
 		print("WEEKLY_GEOMETRY window=",root.size," logical=",ui.size," clip=",ui.center_scroll.get_global_rect())
 		await capture("weekly-"+str(size.x))
 	# UI exact action with intentionally failed durable reservation.

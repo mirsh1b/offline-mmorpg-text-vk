@@ -29,12 +29,13 @@ godot --headless --path . --script res://tests/post_beta_provenance_game_qa.gd -
 
 ## Actual independent source-launcher fixture
 
-A real beta.1 public-pointer source install completed previously with official bytes: game 177410808 / SHA256 698cd50388bb0a5a6a98f30d27da0fe565027dd51341e65c74be2d78e9a63c84, launcher 106633424 / SHA256 9c14c017b47ba137fbe5d5ee3756db711f5292120fee263ab1dc9f330f0c1b82. Both PE64 + embedded GDPC, actual TLS/storage, clean journal/stage/backup/lock, source Linux process guard; not native Windows UI/Play/helper. The disposable fixture was lost by executor reset. Only after beta.2 is genuinely public, restore exact beta.1 assets via their already observed immutable official release URLs and pinned exact SHA/size, then run beta2 against the actual public fixed pointer and independently verified expected beta.2 hash. This is a restored genuine old byte fixture, never a fake older/current version or test-network override.
+A real beta.1 public-pointer source install completed previously with official bytes: game 177410808 / SHA256 698cd50388bb0a5a6a98f30d27da0fe565027dd51341e65c74be2d78e9a63c84, launcher 106633424 / SHA256 9c14c017b47ba137fbe5d5ee3756db711f5292120fee263ab1dc9f330f0c1b82. Both PE64 + embedded GDPC, actual TLS/storage, clean journal/stage/backup/lock, source Linux process guard; not native Windows UI/Play/helper. The disposable fixture was lost by executor reset. After exact beta.2 CI run 52000499113/build 160779373951 began, approved low-memory restoration of the isolated beta.1 fixture completed with both original immutable official asset URLs through production TLS and Storage transactions. Read the actual old beta-channel manifest at immutable commit 15c4ec60e88e484a1c5c366ce6603ad5438071ef, raw manifest SHA256 5d4ba118a4a7fa0e5725513991bad069410ba894e32642cb70bf48d730d3611e, and confirmed both component pins. Source seed exit0 (45.7s, available memory minimum 8978 MiB), exact independent sha256sum of both retained actual EXEs, clean transaction/stage/backup/helper/lock; raw proof SHA256 bff0aded3c6c40ed9569cd7d6d425fb167a8880a2404b6c760a5ef1dcdf39273, transcript SHA256 854266c4bb6c393fd65fb91e0c3b4573970114978ee706b5d4ae881349a4ae53. This is a restored genuine old byte fixture, never a fake older/current version or test-network override. Only run beta2 after actual public fixed pointer and independently verified expected beta.2 hash; no native executables launched and no normal/user installation or save touched.
 
 ```sh
 mkdir -p "$XDG_DATA_HOME"
 touch "$XDG_DATA_HOME/RUBEZH_ISOLATED_LIVE_QA"
-# fresh disposable marked profile; only after public beta.2 and approval:
+# fresh disposable marked profile, immutable old seed only with approval:
+# Actual beta2 replacement only after real public publication:
 godot --headless --path launcher --script res://tests/updater_live_install.gd -- seed-beta1
 RUBEZH_QA_EXPECTED_BETA2_SHA=<actual-verified-published-sha256> godot --headless --path launcher --script res://tests/updater_live_install.gd -- beta2
 ```

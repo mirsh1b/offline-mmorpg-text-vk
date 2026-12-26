@@ -86,6 +86,8 @@ static func own_projection(actor:Dictionary,market:Dictionary)->Dictionary:
 	var view:Dictionary=_pick(actor,OWN_FIELDS)
 	view["actor_id"]=actor_id;view["inventory"]=items["inventory"];view["equipment"]=items["equipment"]
 	view["gear_score"]=Economy.gear_score(actor)
+	view["shop_gear_price"]=Economy.shop_gear_price(actor)
+	view["shop_catalog"]=Economy.shop_catalog(actor)
 	view["pending_gold"]=int(market.get("pending_gold",{}).get(actor_id,0))
 	return view if Worker.plain(view) else {}
 static func own_view(game,actor_id:String)->Dictionary:

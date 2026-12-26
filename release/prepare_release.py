@@ -219,7 +219,7 @@ def game_qa(godot: Path, source: Path, project: Path, scratch: Path, env: dict, 
     run_script(godot, project, "tests/world_berserker_qa.gd", env, logs, suffix=[*legacy, "progression"])
     run_script(godot, project, "tests/combat_archer.gd", env, logs, suffix=[*legacy, "world-only"])
     run_script(godot, project, "tests/combat_archer.gd", env, logs, suffix=[*legacy, "gear", "mass"])
-    run_script(godot, project, "scripts/ui_smoke_archer.gd", env, logs, suffix=[*legacy, "--size=2560x1440"])
+    run_script(godot, project, "scripts/ui_smoke_archer.gd", env, logs, suffix=[*legacy, "--1440"])
     # Both beta and stable user-ready builds require all exact real art.
     run_script(godot, project, "tests/art_prestige_assets.gd", env, logs, suffix=["--atlas=" + str(scratch / "art-atlas.png")])
     run_script(godot, project, "tests/art_new_class_pose_assets.gd", env, logs)

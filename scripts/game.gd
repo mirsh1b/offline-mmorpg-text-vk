@@ -433,6 +433,10 @@ func chat_replies(channel: String = "Мир", target_id: String = "", context: D
 	var module: Variant = World
 	if player.is_empty() or not module.has_method("chat_replies"):
 		return []
+	if channel=="Гильдия":
+		var own:Dictionary=Guild.guild_of(self,player)
+		if own.is_empty():return []
+		if not target_id.is_empty() and Guild.guild_of(self,get_actor(target_id))!=own:return []
 	if context.has("dialogue_receipt"):
 		var found:bool=false
 		for row in _provenance.dialogue_messages(self):
@@ -2564,6 +2568,7 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 		if not data.get(key, {}) is Dictionary:
 			return false
 	var seen_guilds := {}
+	var staged_guild_members:Dictionary={}
 	for record in data.get("guilds", []):
 		if not record is Dictionary:
 			return false
@@ -2572,10 +2577,15 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 			return false
 		if not seen_ids.has(str(record.get("leader_id", ""))) or not record.get("members", []) is Array:
 			return false
+		if not str(record["leader_id"]) in record["members"]:return _save_problem("Некорректный состав гильдии.")
 		for member_id in record.get("members", []):
-			if not seen_ids.has(str(member_id)):
+			if not member_id is String or not seen_ids.has(member_id) or staged_guild_members.has(member_id):
 				return false
+			staged_guild_members[member_id]=guild_id
 		seen_guilds[guild_id] = true
+	for actor_data in [loaded_player]+loaded_npcs:
+		if str(actor_data.get("guild_id",""))!=str(staged_guild_members.get(str(actor_data["id"]),"")):
+			return _save_problem("Некорректное членство в гильдии.")
 	var seen_parties := {}
 	var party_members := {}
 	for record in data.get("parties", []):
@@ -2611,7 +2621,7 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 		return false
 	var loaded_actor_map: Dictionary = {"player":loaded_player}
 	for a in loaded_npcs: loaded_actor_map[str(a["id"])] = a
-	if not WorldChatPolicy.validate_guild_chat_rows(data.get("chat",[]),seen_ids,float(data.get("time_min",0.0))):
+	if not WorldChatPolicy.validate_guild_chat_rows(data.get("chat",[]),seen_ids,float(data.get("time_min",0.0)),loaded_actor_map):
 		return _save_problem("Некорректная аудитория личных записей гильдии.")
 	if not ActivityScheduler.validate_loaded(data.get("activity_data", {}), seen_ids, pending, ActivityScheduler.to_ms(float(data.get("time_min",0.0)))):
 		return false

@@ -216,9 +216,26 @@ static func capture_settlement(game,state:Dictionary,packet:Dictionary)->Diction
 	if valid:valid=_source(game,intent["id"],"player",intent["target"],intent["source_id"],scope)==intent["source"]
 	var message:Dictionary=_render(intent["id"],intent["source"]) if valid else {}
 	return {"ok":true,"action_ok":valid,"error":"" if valid else "Контекст или доступность изменились.","capture":{"intent":intent.duplicate(true),"proof":captured["proof"],"outcome":"accepted" if valid else "refused","message":message}}
-static func validate_pending_context(ctx:Variant,actor_ids:Dictionary)->bool:
+static func _possible_audience(intent:Dictionary,actors:Dictionary,booked_ms:int)->bool:
+	# No self-sealed audience may invent a known participant or a future
+	# membership. When a current tenure strictly covers the booking, it must
+	# agree. Departed historical members cannot be independently reconstructed.
+	var a:Dictionary=intent["audience"]
+	for id in a["members"]+[intent["speaker"],intent["target"]]:
+		if not actors.has(id) or not actors[id] is Dictionary or actors[id].get("id")!=id:return false
+	if a["kind"]!="guild" or not a.has("tenures"):return true
+	if booked_ms<0:return false
+	for id in a["members"]:
+		var captured_ms:int=Scheduler.to_ms(float(a["tenures"][id]));var current:Dictionary=actors[id]
+		if captured_ms>booked_ms:return false
+		var joined:Variant=current.get("guild_joined_at")
+		if not str(current.get("guild_id","" )).is_empty() and _number(joined) and Scheduler.to_ms(float(joined))<booked_ms:
+			if current.get("guild_id")!=a["guild_id"] or float(joined)!=float(a["tenures"][id]):return false
+	return true
+
+static func validate_pending_context(ctx:Variant,actor_ids:Dictionary,booked_ms:int=-1)->bool:
 	if not ctx is Dictionary or not _intent_valid(ctx.get("intent")) or ctx!=_context(ctx["intent"]):return false
-	return actor_ids.has("player") and actor_ids.has(ctx["intent"]["target"])
+	return _possible_audience(ctx["intent"],actor_ids,booked_ms)
 static func preview_commit(state:Dictionary,capture:Dictionary)->Dictionary:
 	# Structural candidate validation BEFORE removing a real settling job.
 	# This returns no visible messages and is not an authoritative commit.
@@ -245,6 +262,5 @@ static func validate_loaded(state:Dictionary,activity:Dictionary,actors:Dictiona
 	if not _validate(state):return false
 	for entry in state["entries"]:
 		if not Proof.valid_retained(activity,entry["proof"]):return false
-		for id in [entry["intent"]["speaker"],entry["intent"]["target"]]:
-			if not actors.has(id) or not actors[id] is Dictionary or actors[id].get("id")!=id:return false
+		if not _possible_audience(entry["intent"],actors,int(entry["proof"]["ended_ms"])-1000):return false
 	return true

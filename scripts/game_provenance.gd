@@ -219,7 +219,7 @@ static func validate_loaded(state:Variant,activity:Dictionary,actors:Dictionary,
 	# settles as a refusal, while a corrupt typed reservation is rejected.
 	for job in activity.get("jobs",{}).values():
 		var ctx:Dictionary=job.get("context",{})
-		if ctx.get("adapter")=="world_dialogue_v1" and (job.get("kind")!="chat_reply" or job.get("real_ids")!=["player"] or not Dialogue.validate_pending_context(ctx,actors)):return false
+		if ctx.get("adapter")=="world_dialogue_v1" and (job.get("kind")!="chat_reply" or job.get("real_ids")!=["player"] or not Dialogue.validate_pending_context(ctx,actors,int(job.get("start_ms",-1)))):return false
 	if wanted.is_empty():return true
 	# Existing SaveIntegrity already checks global duplicate physical IDs.
 	# Here cross-check immutable origin for any retained item still in custody;

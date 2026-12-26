@@ -10,7 +10,9 @@ const RELATION_GAP=12.0
 
 static func _online(game,a:Dictionary,channel:String="Мир")->bool:
 	if a.is_empty() or str(a.get("id",""))=="player" or not bool(a.get("online",false)):return false
-	if channel=="Гильдия":return not str(game.player.get("guild_id"," ")).strip_edges().is_empty() and str(a.get("guild_id",""))==str(game.player.get("guild_id",""))
+	if channel=="Гильдия":
+		var own:Dictionary=_guild(game,game.player)
+		return not own.is_empty() and _guild(game,a)==own
 	return true
 
 static func _style(a:Dictionary,text:String)->String:
@@ -42,6 +44,7 @@ static func _last_channel_time(game,channel:String,guild_id:String="")->float:
 
 static func _can_speak(game,a:Dictionary,channel:String)->bool:
 	if not bool(a.get("online",false)):return false
+	if channel=="Гильдия" and _guild(game,a).is_empty():return false
 	var style=str(a.get("identity",{}).get("chat_style","Спокойный"))
 	if game.time_min-float(a.get("last_chat",-10000.0))<(32.0 if style=="Молчаливый" else 12.0):return false
 	var gap=0.14 if channel=="Мир" else (0.32 if channel=="Торговля" else 0.20)
@@ -85,7 +88,7 @@ static func _dialogue(game,a:Dictionary,source:Dictionary,channel:String,thread:
 	for b in others:
 		if str(b.get("id",""))==str(a["id"]) or game.time_min-float(b.get("last_chat",-10000.0))<12.0:continue
 		if game.has_method("actor_in_manual_battle") and game.actor_in_manual_battle(str(b["id"])):continue
-		if channel=="Гильдия" and str(b.get("guild_id",""))!=str(a.get("guild_id","")):continue
+		if channel=="Гильдия" and (_guild(game,a).is_empty() or _guild(game,b)!=_guild(game,a)):continue
 		if float(b.get("profile",{}).get("sociability",0.0))<0.25:continue
 		chosen=b
 		break
@@ -189,7 +192,7 @@ static func legacy_visible(game,entry:Dictionary,viewer_id:String,channel:String
 	var speaker_tenure:Variant=speaker.get("guild_joined_at")
 	return speaker.get("guild_id")==id and speaker_id in guild.get("members",[]) and _clock(speaker_tenure) and float(speaker_tenure)<float(at) and float(tenure)<float(at)
 
-static func validate_guild_chat_rows(rows:Array,actor_ids:Dictionary,clock:float)->bool:
+static func validate_guild_chat_rows(rows:Array,actor_ids:Dictionary,clock:float,actors:Dictionary={})->bool:
 	# Staged save load, before any live data replacement. Historical guilds
 	# may have disbanded; their old messages are simply inaccessible.
 	for row in rows:
@@ -199,6 +202,14 @@ static func validate_guild_chat_rows(rows:Array,actor_ids:Dictionary,clock:float
 		if row.get("channel")!="Гильдия" or not row.get("guild_id") is String or str(row["guild_id"]).is_empty() or not _clock(row.get("time")) or float(row["time"])>clock or not audience is Dictionary or audience.is_empty() or audience.size()>actor_ids.size() or not audience.has(row.get("actor_id","")):return false
 		for id in audience:
 			if not id is String or not actor_ids.has(id) or not _clock(audience[id]) or float(audience[id])>float(row["time"]):return false
+			if not actors.is_empty():
+				var current:Dictionary=actors.get(id,{})
+				var joined:Variant=current.get("guild_joined_at")
+				# An unbroken current membership at this source instant must
+				# agree with the captured guild and tenure. Departed historical
+				# members do not gain retroactive current authority.
+				if not str(current.get("guild_id","" )).is_empty() and _clock(joined) and float(joined)<float(row["time"]):
+					if current.get("guild_id")!=row["guild_id"] or float(joined)!=float(audience[id]):return false
 	return true
 
 static func _context(game,entry:Dictionary,channel:String)->Dictionary:
@@ -255,8 +266,10 @@ static func _last_arena(a:Dictionary)->Dictionary:
 
 static func _guild(game,a:Dictionary)->Dictionary:
 	var id=str(a.get("guild_id",""))
+	var actor_id:String=str(a.get("id",""))
+	if id.is_empty() or actor_id.is_empty() or not is_same(game.get_actor(actor_id),a):return {}
 	for g in game.guilds:
-		if str(g.get("id",""))==id:return g
+		if str(g.get("id",""))==id and actor_id in g.get("members",[]):return g
 	return {}
 
 static func _listing(game,a:Dictionary)->Dictionary:
@@ -300,7 +313,7 @@ static func replies(game,channel:String="Мир",target_id:String="",entry:Dicti
 		options.append(_option("trade","Спросить о лоте «%s»"%str(lot.get("item",{}).get("name","")) if not lot.is_empty() else "Обсудить реальные цены и лоты",target,channel,actual,cooldown))
 	var g=_guild(game,target)
 	if not g.is_empty():
-		if str(game.player.get("guild_id",""))==str(g["id"]):options.append(_option("raid","Предложить обсудить рейд",target,channel,actual,cooldown))
+		if _guild(game,game.player)==g:options.append(_option("raid","Предложить обсудить рейд",target,channel,actual,cooldown))
 		elif str(game.player.get("guild_id","" )).is_empty():options.append(_option("apply","Подать заявку в «%s»"%str(g["name"]),target,channel,actual,cooldown))
 	return options
 

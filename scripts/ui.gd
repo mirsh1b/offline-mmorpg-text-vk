@@ -1469,6 +1469,7 @@ func _refresh_live() -> void:
 	if _timing_enabled() and is_instance_valid(center):_timing_control_refresh(center)
 	if ActivityUI.flag(timing.get("pending_save",false)):
 		if current_tab=="manual" and manual_ui!=null and manual_ui.has_method("refresh_timing"):manual_ui.refresh_timing()
+		if chat_ui!=null and chat_ui.has_method("redact_private_pending"):chat_ui.redact_private_pending()
 		return # Keep the last confirmed presentation until Game confirms persistence.
 	var xp_need=maxi(1,int(Economy.xp_needed(int(p.get("level",1)))) if Economy!=null else 100)
 	var xp_pct=clampi(roundi(100.0*float(p.get("xp",0))/float(xp_need)),0,100)

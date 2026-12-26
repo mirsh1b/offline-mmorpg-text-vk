@@ -2,7 +2,7 @@ extends SceneTree
 # Isolated source-only capture harness; uses the unmodified game's canonical QA
 # fixture, main scene, actual replay and actual meter. Does not fabricate events,
 # change UI controls, alter stats, or open any user's save.
-const SHA = "07d0dea7f2ad3140f0dbfe08f9f568e515ea20d0"
+var source_sha:String=""
 var full_path := ""
 var close_path := ""
 func _initialize()->void:
@@ -12,23 +12,29 @@ func fail(reason:String)->void:
 	quit(1)
 func frames(n:int=3)->void:
 	for _i in range(n):await process_frame
-func capture(path:String,expected:Vector2i=Vector2i(2560,1440))->bool:
+func capture(path:String,expected:Vector2i=Vector2i(1920,1080))->bool:
 	await frames(2)
 	await RenderingServer.frame_post_draw
+	var arena:Control=current_scene.active_battle.team_view
+	var m:Dictionary=arena.mass_text_metrics();var overflow:int=0
+	for id in arena.rows:
+		if not arena.mass_stats_layout(id).get("fits",false):overflow+=1
+	print("NATIVE_SCREEN_TEXT physical_window=",root.size," physical_metrics=",m," stat_overflow=",overflow," screen_transform=",arena.stage.get_screen_transform().get_scale()," stretch=",root.get_stretch_transform().get_scale()," logical_stage=",arena.stage.scale)
 	var image:Image=root.get_texture().get_image()
 	if image==null or image.is_empty() or image.get_size()!=expected:
 		printerr("invalid native frame ",root.size," got ",image.get_size() if image!=null else Vector2i.ZERO)
 		return false
 	if image.save_png(path)!=OK:return false
-	print("NATIVE_RAW_FRAME ",path," size=",image.get_size()," renderer=",RenderingServer.get_video_adapter_name()," git=",SHA)
+	print("NATIVE_RAW_FRAME ",path," size=",image.get_size()," renderer=",RenderingServer.get_video_adapter_name()," git=",source_sha)
 	return true
 func _run()->void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--full="):full_path=arg.trim_prefix("--full=")
 		if arg.begins_with("--close="):close_path=arg.trim_prefix("--close=")
+		if arg.begins_with("--source-sha="):source_sha=arg.trim_prefix("--source-sha=")
 	if DisplayServer.get_name()=="headless" or full_path.is_empty():fail("live graphics display + output path required");return
 	root.borderless=true
-	root.size=Vector2i(2560,1440)
+	root.size=Vector2i(1920,1080)
 	root.position=Vector2i.ZERO
 	var game:Node=root.get_node("Game")
 	game.save_enabled=false
@@ -81,7 +87,7 @@ func _run()->void:
 	print("NATIVE_POLISH_META ids=",real_meta.size()," vip=",vip_count," guild=",guild_count," league=",league_count," compact_rect=",arena.mass_nameplate_rect(0).size, " detailed=",arena.mass_nameplates_detailed)
 	if not await capture(full_path):fail("PNG save failed");return
 	if not close_path.is_empty() and not ui.active_battle_meter.meter_snapshot().get("authoritative",false):
-		root.size=Vector2i(1920,1080)
+		root.size=Vector2i(2560,1440)
 		await frames(5)
-		if not await capture(close_path,Vector2i(1920,1080)):printerr("Optional 1920 capture unavailable")
+		if not await capture(close_path,Vector2i(2560,1440)):printerr("Optional 2560 capture unavailable")
 	quit(0)

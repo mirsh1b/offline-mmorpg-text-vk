@@ -57,6 +57,8 @@ func _geometry(team:Control,source:Array)->void:
 		var fields:Dictionary=team.mass_nameplate_fields(id)
 		_check(fields["nick"]==row["nick"] and fields["detail"]=="ур. %s · ГС %s"%[row["level"],row["gear_score"]] and fields["hp"]=="%s/%s HP"%[row["hp"],row["max_hp"]],"complete exact per-actor nameplate fields")
 		_check(bounds.encloses(rect) and bounds.encloses(body) and rect.end.y<body.position.y,"plate cleanly above actual full body, bounded in arena")
+		var stat:Dictionary=team.mass_stats_layout(id)
+		_check(stat.get("fits",false) and str(stat.get("text","")).contains("%s/%s"%[row["hp"],row["max_hp"]]),"two-line exact numeric stats fit without shrinking or ellipsis")
 		_check(not positions.has(team.positions[id]) and float(team.sizes[id])>=88.0,"unique enlarged source sprite, not halved")
 		positions[team.positions[id]]=true
 		for other in labels:
@@ -66,7 +68,7 @@ func _geometry(team:Control,source:Array)->void:
 		labels[id]=rect
 		var side:int=row["side"]
 		var logical_x:float=team.positions[id].x if side==0 else team.arena_dimensions().x-team.positions[id].x
-		_check(absf(logical_x-[760.0,485.0,210.0][row["formation_row"]])<85.0,"actual rank 0 faces opposite side")
+		_check(absf(logical_x-[780.0,490.0,200.0][row["formation_row"]])<85.0,"actual rank 0 faces opposite side")
 	_check(plate_overlaps==0 and sprite_overlaps==0 and label_body_overlaps==0,"no overlap among sixty nameplates or other body bounds")
 	print("MASS GEOMETRY labels=",labels.size()," plate_overlap=",plate_overlaps," body_overlap=",sprite_overlaps," label_body_overlap=",label_body_overlaps)
 
@@ -189,6 +191,8 @@ func _live_presentation(game:Node)->void:
 	view.set_mass_nameplates_detailed(true);await _frames()
 	_check(field.mass_nameplate_rect(0).size.y>compact.size.y,"detail mode expands only the text region")
 	_check(Worker.digest(field.rows)==actual_rows_hash,"nameplate toggle preserves canonical rows")
+	var metric:Dictionary=field.mass_text_metrics()
+	_check(int(metric["nick_px"])>=17 and int(metric["stats_px"])>=13,"logical font sizes derived from measured screen transform, not tiny fit shrink")
 	for size in [Vector2(1280,720),Vector2(1920,1080),Vector2(2560,1440)]:_fit(field,size)
 	view.set_mass_nameplates_detailed(false)
 	_fit(field,Vector2(1920,1080));field.set_zoom(1.7,Vector2(760,550))

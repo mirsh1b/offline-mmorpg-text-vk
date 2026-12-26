@@ -18,8 +18,7 @@ const H:float=476.0
 const MASS_W:float=1920.0
 const MASS_H:float=1080.0
 const MASS_ZOOM_MAX:float=2.6
-const MASS_PLATE_SIZE:=Vector2(122,44)
-const MASS_DETAIL_PLATE_SIZE:=Vector2(134,54)
+const MASS_PLATE_WIDTH:float=174.0
 const ALLY=Color("#78d8cd")
 const FOE=Color("#e79b91")
 const GOLD=Color("#e5c783")
@@ -58,6 +57,8 @@ var _camera_dragging:bool=false
 var mass_nameplates_detailed:bool=false
 # Read-only annotations indexed by canonical actor ID, never merged into rows.
 var _actor_presentation:Dictionary={}
+var _mass_stats_narrow:FontVariation
+var _mass_stats_tight:FontVariation
 
 class Field extends Node2D:
 	var host:TeamBattleView
@@ -183,16 +184,13 @@ class Field extends Node2D:
 class Overlay extends Node2D:
 	var host:TeamBattleView
 	var font:Font
-	var _name_shadow:GradientTexture2D
+	var _name_scrim:StyleBoxFlat
 	func _ready()->void:
-		# A soft local contrast veil under text only. No rectangular plates,
-		# border, solid black block, or per-fighter image allocation.
-		var gradient:=Gradient.new()
-		gradient.offsets=PackedFloat32Array([0.0,.48,.82,1.0])
-		gradient.colors=PackedColorArray([Color(.015,.025,.045,.58),Color(.015,.025,.045,.44),Color(.015,.025,.045,.12),Color(.015,.025,.045,0)])
-		_name_shadow=GradientTexture2D.new();_name_shadow.gradient=gradient
-		_name_shadow.width=128;_name_shadow.height=64
-		_name_shadow.fill=GradientTexture2D.FILL_RADIAL;_name_shadow.fill_from=Vector2(.5,.5);_name_shadow.fill_to=Vector2(1,.5)
+		# Just two tightly grouped lines. The scrim is intentionally small,
+		# translucent, rounded and borderless, not a black nameplate frame.
+		_name_scrim=StyleBoxFlat.new();_name_scrim.bg_color=Color(.035,.055,.075,.68)
+		_name_scrim.set_corner_radius_all(4)
+		_name_scrim.shadow_size=3;_name_scrim.shadow_color=Color(.015,.025,.04,.32)
 	func _process(_delta:float)->void:queue_redraw()
 	func _clip(s:String,max_n:int)->String:
 		return s if s.length()<=max_n else s.substr(0,max_n-1)+"…"
@@ -200,9 +198,10 @@ class Overlay extends Node2D:
 		var px:int=ideal
 		while px>minimum and font.get_string_size(value,HORIZONTAL_ALIGNMENT_LEFT,-1,px).x>width:px-=1
 		return px
-	func _mass_text(value:String,p:Vector2,px:int,width:float,col:Color)->void:
-		draw_string_outline(font,p+Vector2(0,.7),value,HORIZONTAL_ALIGNMENT_CENTER,width,px,3,Color(.015,.025,.045,.95))
-		draw_string(font,p,value,HORIZONTAL_ALIGNMENT_CENTER,width,px,col)
+	func _mass_text(value:String,p:Vector2,px:int,width:float,col:Color,outline_px:int=2,face:Font=null)->void:
+		var f:Font=face if face!=null else font
+		draw_string_outline(f,p,value,HORIZONTAL_ALIGNMENT_CENTER,width,px,outline_px,Color(.025,.035,.055,.99))
+		draw_string(f,p,value,HORIZONTAL_ALIGNMENT_CENTER,width,px,col)
 	func _draw()->void:
 		if host==null:return
 		for id in host.rows:
@@ -214,64 +213,62 @@ class Overlay extends Node2D:
 			var hp:int=int(r.get("hp",0))
 			var col:Color=ALLY if side==0 else FOE
 			if host.mass_mode:
-				# MMO-style transparent labels: no black nameplate rectangles.
-				# The compact 122×44 logical region is materially smaller while
-				# preserving actual nick, level/GS, numeric HP, and team bar.
+				# Actual screen-physical font minimum at whole-field fit. Long
+				# NICKNAMES alone are elided instead of shrinking the font.
 				var box:Rect2=host.mass_nameplate_rect(id)
 				var values:Dictionary=host.mass_nameplate_fields(id)
+				var m:Dictionary=host.mass_text_metrics()
+				var stats:Dictionary=host.mass_stats_layout(id)
 				var ratio:float=clampf(float(host.shown_hp.get(id,hp))/maxf(1,int(r.get("max_hp",1))),0,1)
 				var active:bool=id in [host.active_index,host.target_index,host.hover_index]
 				var meta:Dictionary=host.actor_presentation(id)
-				var name_color:Color=TEXT if hp>0 else Color("#aebbc1")
-				if meta.has("vip_color") and hp>0:
-					# Genuine VIP color, softened toward ivory for visual restraint.
-					name_color=Color(meta["vip_color"]).lerp(Color("#f4eedc"),.38)
-				var x:float=box.position.x;var y:float=box.position.y
-				if _name_shadow!=null:draw_texture_rect(_name_shadow,Rect2(box.position-Vector2(7,4),box.size+Vector2(14,8)),false,Color(1,1,1,.85 if hp>0 else .60))
-				var reserve_left:float=0.0;var reserve_right:float=0.0
-				var crest:Texture2D=meta.get("guild_crest")
-				var vip_icon:Texture2D=meta.get("vip_icon")
-				if crest!=null or meta.has("league_index"):reserve_left=14.0
-				if vip_icon!=null:reserve_right=14.0
-				var nw:float=box.size.x-reserve_left-reserve_right-2.0
+				var name_color:Color=TEXT if hp>0 else Color("#bac6cb")
+				if meta.has("vip_color") and hp>0:name_color=Color(meta["vip_color"]).lerp(Color("#f4eedc"),.30)
+				var name_px:int=m["nick_px"];var stat_px:int=m["stats_px"];var outline:int=m["outline_px"]
+				var crest:Texture2D=meta.get("guild_crest");var vip_icon:Texture2D=meta.get("vip_icon")
+				var icon_size:float=minf(16.0,float(name_px)-2.0)
+				var left:float=icon_size+3.0 if crest!=null or meta.has("league_index") else 0.0
+				var right:float=icon_size+3.0 if vip_icon!=null else 0.0
+				var nw:float=box.size.x-left-right-8.0
 				var nick:String=str(values["nick"])
-				var name_px:int=_fit_px(nick,nw,17 if not host.mass_nameplates_detailed else 18,12)
 				while font.get_string_size(nick,HORIZONTAL_ALIGNMENT_LEFT,-1,name_px).x>nw and nick.length()>1:
 					nick=nick.trim_suffix("…").substr(0,nick.trim_suffix("…").length()-1)+"…"
 				var name_w:float=minf(nw,ceilf(font.get_string_size(nick,HORIZONTAL_ALIGNMENT_LEFT,-1,name_px).x)+2.0)
-				var group_x:float=box.get_center().x-(name_w+reserve_left+reserve_right)*.5
+				var group_w:float=name_w+left+right
+				var group_x:float=box.get_center().x-group_w*.5
+				var combined_w:float=minf(box.size.x,maxf(group_w,float(stats["width"]))+8.0)
+				var y:float=box.position.y
+				var pill:=Rect2(box.get_center().x-combined_w*.5,y,combined_w,box.size.y-4.5)
+				draw_style_box(_name_scrim,pill)
 				if crest!=null:
-					var crest_rect:=Rect2(group_x,y+3,12,12)
-					draw_texture_rect(crest,crest_rect,false,Color(1,1,1,.94 if hp>0 else .50))
-					if meta.get("guild_rank_id","") in ["leader","officer","veteran"]:draw_rect(crest_rect.grow(.5),Color(meta.get("guild_rank_color",TEXT)),false,.8)
+					var icon_rect:=Rect2(group_x,y+2,icon_size,icon_size)
+					draw_texture_rect(crest,icon_rect,false,Color(1,1,1,.97 if hp>0 else .52))
+					if meta.get("guild_rank_id","") in ["leader","officer","veteran"]:draw_rect(icon_rect.grow(.5),Color(meta.get("guild_rank_color",TEXT)),false,.9)
 				elif meta.has("league_index"):
-					var badge:=Vector2(group_x+6,y+9);var rank_c:Color=meta.get("league_color",TEXT)
-					draw_colored_polygon(PackedVector2Array([badge+Vector2(0,-5),badge+Vector2(5,0),badge+Vector2(0,5),badge+Vector2(-5,0)]),Color(rank_c,.86))
-				if vip_icon!=null:draw_texture_rect(vip_icon,Rect2(group_x+reserve_left+name_w+2,y+3,12,12),false,Color(1,1,1,.90 if hp>0 else .45))
-				_mass_text(nick,Vector2(group_x+reserve_left,y+15),name_px,name_w,name_color)
-				var w:float=box.size.x-10.0
-				var detail:String=str(values["detail"])
-				_mass_text(detail,Vector2(x+5,y+27),_fit_px(detail,w,13,11),w,Color("#e1e9e9") if hp>0 else Color("#aebcc1"))
-				var exact_hp:String=str(values["hp"])
-				_mass_text(exact_hp,Vector2(x+5,y+39),_fit_px(exact_hp,w,13,11),w,TEXT if hp>0 else Color("#bcc6c9"))
-				if host.mass_nameplates_detailed:
+					var badge:=Vector2(group_x+icon_size*.5,y+2+icon_size*.5);var rank_c:Color=meta.get("league_color",TEXT)
+					var r0:float=icon_size*.40
+					draw_colored_polygon(PackedVector2Array([badge+Vector2(0,-r0),badge+Vector2(r0,0),badge+Vector2(0,r0),badge+Vector2(-r0,0)]),Color(rank_c,.95))
+				if vip_icon!=null:draw_texture_rect(vip_icon,Rect2(group_x+left+name_w+2,y+2,icon_size,icon_size),false,Color(1,1,1,.94 if hp>0 else .5))
+				_mass_text(nick,Vector2(group_x+left,y+float(name_px)),name_px,name_w,name_color,outline)
+				# The exact level/GS/current/max HP remains on ONE readable row.
+				# Tighten only glyph spacing if necessary; never shrink stat size.
+				var stat_w:float=float(stats["width"])
+				_mass_text(str(stats["text"]),Vector2(box.get_center().x-stat_w*.5,y+float(name_px+stat_px+2)),stat_px,stat_w,Color("#ecf2f2") if hp>0 else Color("#b9c9cc"),outline,stats["face"])
+				if host.mass_nameplates_detailed and int(m["tag_px"])>=9:
 					var tags:PackedStringArray=[]
 					if meta.has("vip"):tags.append("VIP %d"%meta["vip"])
 					if meta.has("guild_rank"):tags.append(str(meta["guild_rank"]))
 					if meta.has("league"):tags.append(str(meta["league"]))
 					if not tags.is_empty():
-						var tag:String=" · ".join(tags);var tag_px:int=_fit_px(tag,w,10,9)
-						while font.get_string_size(tag,HORIZONTAL_ALIGNMENT_LEFT,-1,tag_px).x>w and tag.length()>1:tag=tag.trim_suffix("…").substr(0,tag.trim_suffix("…").length()-1)+"…"
-						_mass_text(tag,Vector2(x+5,y+49),tag_px,w,Color("#e4d3aa"))
-				var bar_w:float=minf(88.0,w)
+						var tag:String=" · ".join(tags);var tag_px:int=m["tag_px"];var tw:float=box.size.x-8.0
+						while font.get_string_size(tag,HORIZONTAL_ALIGNMENT_LEFT,-1,tag_px).x>tw and tag.length()>1:tag=tag.trim_suffix("…").substr(0,tag.trim_suffix("…").length()-1)+"…"
+						_mass_text(tag,Vector2(box.position.x+4,y+float(name_px+stat_px+tag_px+3)),tag_px,tw,Color("#e8d6a5"),outline)
+				var bar_w:float=minf(108.0,combined_w-8.0)
 				var bar:=Rect2(box.get_center().x-bar_w*.5,box.end.y-3.6,bar_w,3.3)
-				draw_rect(bar.grow(.65),Color(.02,.035,.05,.87))
-				draw_rect(bar,Color(.055,.085,.10,.9))
-				draw_rect(Rect2(bar.position,Vector2(bar.size.x*ratio,bar.size.y)),Color(col,.90 if hp>0 else .40))
-				if int(r.get("shield",0))>0:
-					draw_rect(Rect2(bar.position-Vector2(0,1.3),Vector2(bar.size.x*clampf(float(r["shield"])/maxf(1,int(r.get("max_hp",1))),0,1),1.2)),Color("#b5e7ff"))
+				draw_rect(bar.grow(.65),Color(.02,.035,.05,.97));draw_rect(bar,Color(.055,.085,.10,.9))
+				draw_rect(Rect2(bar.position,Vector2(bar.size.x*ratio,bar.size.y)),Color(col,.97 if hp>0 else .40))
+				if int(r.get("shield",0))>0:draw_rect(Rect2(bar.position-Vector2(0,1.3),Vector2(bar.size.x*clampf(float(r["shield"])/maxf(1,int(r.get("max_hp",1))),0,1),1.2)),Color("#b5e7ff"))
 				if active:
-					# Tiny selection brackets, never a dense black panel.
 					for k in [-1,1]:
 						var bx:float=bar.get_center().x+float(k)*(bar_w*.5+3)
 						draw_line(Vector2(bx,bar.position.y-2),Vector2(bx,bar.end.y+2),GOLD,1.5,true)
@@ -350,11 +347,44 @@ func _ensure()->void:
 func arena_dimensions()->Vector2:
 	return Vector2(MASS_W,MASS_H) if mass_mode else Vector2(W,H)
 
+func mass_text_metrics()->Dictionary:
+	var window_h:float=float(get_window().size.y)
+	var wanted_nick:float=maxf(12.0,15.0*window_h/1080.0)
+	var wanted_stats:float=maxf(9.0,12.0*window_h/1080.0)
+	# Screen transform includes the actual window/canvas stretch, not only
+	# logical Control size. Calibrate at full-field fit; zoom enlarges naturally.
+	var physical_scale:float=absf(stage.get_screen_transform().get_scale().x) if is_instance_valid(stage) else 1.0
+	var fit_scale:float=maxf(.01,physical_scale/maxf(1.0,zoom_level))
+	var nick_px:int=clampi(ceili(wanted_nick/fit_scale),17,24)
+	var stats_px:int=clampi(ceili(wanted_stats/fit_scale),13,18)
+	var compact_h:float=float(nick_px+stats_px+8)
+	var detailed_h:float=minf(56.0,compact_h+12.0)
+	var tag_px:int=clampi(int(detailed_h)-nick_px-stats_px-9,0,11)
+	return {"nick_px":nick_px,"stats_px":stats_px,"outline_px":clampi(roundi(1.5/maxf(.1,fit_scale)),1,3),"height":detailed_h if mass_nameplates_detailed else compact_h,"tag_px":tag_px,"physical_scale":physical_scale,"fit_scale":fit_scale,"actual_nick_px":nick_px*physical_scale,"actual_stats_px":stats_px*physical_scale,"wanted_nick_px":wanted_nick,"wanted_stats_px":wanted_stats}
+
 func mass_nameplate_rect(index:int)->Rect2:
 	if not mass_mode or not positions.has(index):return Rect2()
-	var at:Vector2=positions[index]
-	var ps:Vector2=MASS_DETAIL_PLATE_SIZE if mass_nameplates_detailed else MASS_PLATE_SIZE
+	var at:Vector2=positions[index];var m:Dictionary=mass_text_metrics()
+	var ps:=Vector2(MASS_PLATE_WIDTH,float(m["height"]))
 	return Rect2(at-Vector2(ps.x*.5,float(sizes[index])+ps.y+3.0),ps)
+
+func mass_stats_layout(index:int)->Dictionary:
+	if not rows.has(index):return {}
+	var r:Dictionary=rows[index];var m:Dictionary=mass_text_metrics();var px:int=m["stats_px"]
+	var row:Array=[str(r.get("level","—")),str(r.get("gear_score","—")),str(r.get("hp","—")),str(r.get("max_hp","—"))]
+	var text:String="ур.%s · ГС%s · %s/%s"%row
+	var f:Font=stage.font;var limit:float=MASS_PLATE_WIDTH-8.0
+	if f.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,px).x>limit:text="ур.%s·ГС%s·%s/%s"%row
+	if f.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,px).x>limit:
+		if _mass_stats_narrow==null:_mass_stats_narrow=FontVariation.new();_mass_stats_narrow.base_font=f;_mass_stats_narrow.spacing_glyph=-1
+		f=_mass_stats_narrow
+	if f.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,px).x>limit:
+		if _mass_stats_tight==null:_mass_stats_tight=FontVariation.new();_mass_stats_tight.base_font=stage.font;_mass_stats_tight.spacing_glyph=-2
+		f=_mass_stats_tight
+	var width:float=ceilf(f.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,px).x)+2.0
+	# Full actual values are retained even if an extreme future field needs
+	# a larger detailed tooltip; never replace any numeric value with ellipsis.
+	return {"text":text,"face":f,"width":width,"fits":width<=MASS_PLATE_WIDTH-4.0}
 
 func set_actor_presentation(metadata:Dictionary)->void:
 	_actor_presentation=metadata.duplicate(true)
@@ -489,10 +519,11 @@ func _layout(initial:Array)->void:
 			var column:int=clampi(int(row.get("formation_col",ord%10)),0,9)
 			var lane:int=column/2
 			var file:int=column%2
-			var rank_x:float=[760.0,485.0,210.0][depth]
-			var diagonal:float=(float(lane)-2.0)*5.0+(float(file)-.5)*137.0
+			var rank_x:float=[780.0,490.0,200.0][depth]
+			# Wider glyph-safe front/back files, strongly staggered vertically.
+			var diagonal:float=(float(lane)-2.0)*3.0+(float(file)-.5)*150.0
 			x=rank_x+diagonal if side==0 else MASS_W-rank_x-diagonal
-			y=264.0+float(lane)*164.0+float(file)*29.0+float(depth%2)*7.0
+			y=256.0+float(lane)*158.0+float(file)*64.0+float(depth%2)*4.0
 			sp_size=clampf(88.0+(y-264.0)*.014,88.0,98.0)
 		elif count>=2:
 			var depth:int=clampi(int(row.get("formation_row",0)),0,2)

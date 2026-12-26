@@ -233,7 +233,9 @@ func _apply_density()->void:
 	custom_minimum_size.x=790 if _expanded else (276 if _mass_compact else 344)
 	if is_instance_valid(_heading):
 		_heading.text="ПОКАЗАТЕЛИ" if _mass_compact and not _expanded else "БОЕВЫЕ ПОКАЗАТЕЛИ"
-		_heading.add_theme_font_size_override("font_size",14 if _mass_compact and not _expanded else 16)
+		_heading.add_theme_font_size_override("font_size",15 if _mass_compact and not _expanded else 16)
+		_mode_label.add_theme_font_size_override("font_size",14 if _mass_compact and not _expanded else 13)
+		_detail_note.add_theme_font_size_override("font_size",13 if _mass_compact and not _expanded else 12)
 		_toggle.custom_minimum_size.x=84 if _mass_compact and not _expanded else 103
 		_sort_option.custom_minimum_size.x=122 if _mass_compact and not _expanded else 142
 		size_flags_vertical=Control.SIZE_SHRINK_BEGIN if _mass_compact and not _expanded else Control.SIZE_FILL
@@ -271,12 +273,12 @@ func _refresh()->void:
 		_clear(_top_rows[side])
 		var sorted:Array=_sorted(rows,side)
 		for a in sorted.slice(0,mini(TOP_COUNT,sorted.size())):
-			var line:=_h(_top_rows[side],5);var who:=_label(line,str(a["nick"]),13,IVORY);who.tooltip_text=str(a["nick"])
+			var line:=_h(_top_rows[side],5);var who:=_label(line,str(a["nick"]),14 if _mass_compact and not _expanded else 13,IVORY);who.tooltip_text=str(a["nick"])
 			var m:Dictionary=a["metrics"]
 			var values:String=_format(m.get("damage"))+"  |  "+_dps(a)
 			var tip:String="Урон по HP "+_format(m.get("damage"))+" · DPS "+_dps(a)
 			if not _sort in ["damage","dps"]:values+="  |  "+_format(m.get(_sort));tip+=" · "+str(NAMES[_sort])+" "+_format(m.get(_sort))
-			var val:=_label(line,values,13,TEAL if side==0 else RED);val.custom_minimum_size.x=185 if not _sort in ["damage","dps"] else 130;val.size_flags_horizontal=Control.SIZE_SHRINK_END;val.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT;val.tooltip_text=tip
+			var val:=_label(line,values,14 if _mass_compact and not _expanded else 13,TEAL if side==0 else RED);val.custom_minimum_size.x=185 if not _sort in ["damage","dps"] else 130;val.size_flags_horizontal=Control.SIZE_SHRINK_END;val.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT;val.tooltip_text=tip
 		if sorted.is_empty():_label(_top_rows[side],"Нет данных.",13,MUTED)
 	_large.clear()
 	if _expanded:

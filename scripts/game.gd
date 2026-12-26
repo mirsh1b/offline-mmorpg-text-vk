@@ -2541,7 +2541,7 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 	if not ActivityScheduler.validate_loaded(data.get("activity_data", {}), seen_ids, pending, ActivityScheduler.to_ms(float(data.get("time_min",0.0)))):
 		return false
 	var loaded_tournaments:Variant=data.get("season_tournaments",SeasonTournament.fresh())
-	if not SeasonTournament.validate_loaded(loaded_tournaments,seen_ids,data.get("activity_data",{}),ActivityScheduler.to_ms(float(data.get("time_min",0.0)))):
+	if not SeasonTournament.validate_loaded(loaded_tournaments,seen_ids,data.get("activity_data",{}),ActivityScheduler.to_ms(float(data.get("time_min",0.0)))) or not SeasonTournament.valid_calendar(loaded_tournaments,data.get("season_state",{}),ActivityScheduler.to_ms(float(data.get("time_min",0.0)))):
 		return _save_problem("Некорректная запись турнирной сетки.")
 	var loaded_world_id:=str(data.get("world_nonce", "legacy_%s" % data.get("rng_seed", 0)))
 	var loaded_reports:Variant=data.get("battle_reports",GameBattleReports.empty_archive(loaded_world_id))

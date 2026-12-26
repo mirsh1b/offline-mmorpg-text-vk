@@ -234,3 +234,26 @@ func _tournament_calendar()->void:
 		ui._button(row,"Сетка / участие",func():
 			ui.rankings_ui.season_panel=kind
 			ui._go("seasons"),145,32,TEAL)
+
+func weekly_signature()->String:
+	# The weekly view updates with factual game/roster/attendance changes,
+	# not wall-clock seconds while the game is paused. This preserves current
+	# Controls under a user's pointer; the exact action is revalidated on press.
+	if ui==null or horizon!=10080:return str(int(Time.get_ticks_msec()/5000.0))
+	var game=ui.game
+	var p:Dictionary=game.player
+	var teams:Array=[]
+	var state:Dictionary=game.team_arena_data
+	for mode in ["2","5"]:
+		var id:String=str(state.get("membership",{}).get(mode,{}).get("player",""))
+		var t:Dictionary=state.get("teams",{}).get(mode,{}).get(id,{})
+		teams.append([id,t.get("revision",-1),hash(t.get("schedule",{})),hash(t.get("rsvp",{})),t.get("pending_match","")])
+	var g:Dictionary={}
+	for candidate in game.guilds:
+		if candidate.get("id")==p.get("guild_id"):g=candidate;break
+	var party:Dictionary={}
+	for candidate in game.parties:
+		if candidate.get("id")==p.get("party_id"):party=candidate;break
+	var guild_state:Array=[g.get("id",""),hash(g.get("activity_plan",{})),g.get("pending_activity",""),g.get("pending_action","")]
+	var party_state:Array=[party.get("id",""),party.get("name",""),party.get("target_size",0),hash(party.get("members",[])),party.get("difficulty",""),party.get("dungeon_id",0),party.get("stage",0),party.get("next_dungeon_at",0),party.get("pending_activity","")]
+	return str([floori(float(game.time_min)),game.activity_data.get("seq",0),game.activity_data.get("last_completed_ms",-1),game.season_state.get("index",-1),game.season_state.get("end",0),p.get("guild_id",""),p.get("guild_joined_at",-1),p.get("party_id",""),hash(p.get("time_profile",{})),game.player_resting,teams,guild_state,party_state])

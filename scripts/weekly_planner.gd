@@ -57,6 +57,7 @@ static func _team_rows(game,now:float,stop:float,allowed:bool)->Array:
 	var exact:Dictionary={}
 	for r in Team.attendance_windows(game,"player",RSVP_HORIZON):
 		exact[_key(str(r["team_id"]),int(r["size"]),int(r["start_slot"]),int(r["end_slot"]))]=r
+	var guild_rows:=Guild.upcoming_activities(game,game.player,RSVP_HORIZON)
 	var spans:=Team.recurring_spans(game,"player",stop-now)
 	for span in spans:
 		var r:=_row(span["id"],span["kind"],"Арена %d×%d · %s"%[span["size"],span["size"],span["team_name"]],float(span["start_calendar_min"]),float(span["end_calendar_min"]),"recurring","Полностью согласованное повторяющееся окно. Это возможность встречи, не назначенный бой.")
@@ -69,10 +70,18 @@ static func _team_rows(game,now:float,stop:float,allowed:bool)->Array:
 			r["state"]="attending" if bool(live.get("reserved",false)) else "concrete"
 			r["reserved"]=bool(live.get("reserved",false))
 			r["detail"]="Добровольная отметка сохранена; реальный бой возможен только при готовности состава." if r["reserved"] else "Подтверждённое общее окно в ближайшие 24 часа. Отметка добровольная."
-			if allowed and bool(live.get("available",false)):
+			var team_conflict:bool=Team.attendance_conflict(game,"player",float(live["window_start_min"]),float(live["end_time_min"]),str(live["team_id"]))
+			var guild_conflict:=false
+			for g in guild_rows:
+				if str(g.get("state",""))!="planned" or not bool(g.get("reserved",false)):continue
+				var at:float=float(g.get("time_min",-1e9))
+				if at>=float(live["window_start_min"])-15.0 and at<float(live["end_time_min"])+15.0:guild_conflict=true
+			if team_conflict:_note(r,"Уже записано пересекающееся окно другой команды.")
+			if guild_conflict:_note(r,"Уже отмечено пересекающееся событие гильдии.")
+			# Mirror the actual backend's known rejection conditions only;
+			# withdrawal remains available whenever the player can act.
+			if allowed and (r["reserved"] or (bool(live.get("available",false)) and not team_conflict and not guild_conflict)):
 				r["action"]={"method":"team_arena_set_attendance","args":[str(live["window_key"]),not r["reserved"]],"label":"Снять отметку" if r["reserved"] else "Участвовать"}
-			if Team.attendance_conflict(game,"player",float(live["window_start_min"]),float(live["end_time_min"]),str(live["team_id"])):
-				_note(r,"Уже записано пересекающееся окно другой команды.")
 		else:
 			r["detail"]="Согласованное повторяющееся окно; дальше 24 ч только просмотр. Состав и расписание могут измениться."
 		out.append(r)
@@ -88,7 +97,7 @@ static func _guild_rows(game,origin:float,now:float,stop:float,allowed:bool)->Ar
 	var finish:float=float(plan["expires"])+origin
 	if finish<start:return out
 	var r:=_row(str(plan["id"]),"guild_"+str(plan["kind"]),Guild._plan_title(plan),start,finish,"guild_plan","Назначено реальное окно сбора гильдии; бой только при готовности. Окончание сбора — не время окончания боя.")
-	r["guild_id"]=guild["id"]
+	r["guild_id"]=guild["id"];r["membership_epoch"]=Scheduler.to_ms(float(actor.get("guild_joined_at",0.0)))
 	r["organizer"]=str(plan.get("manager_id",""))=="player"
 	r["reserved"]="player" in plan.get("reserved_ids",[])
 	if r["organizer"]:r["detail"]="Вы организатор сохранённого окна сбора. Фактический состав ещё должен быть готов."
@@ -119,7 +128,7 @@ static func _tournament_rows(game,origin:float,now:float,stop:float,allowed:bool
 				var start:float=origin+float(m["open_ms"])/60000.0
 				var finish:float=origin+float(m["close_ms"])/60000.0
 				var r:=_row(str(m["id"]),"tournament","Турнир %d×%d · %s / %s"%[data["size"],data["size"],m["names"][0],m["names"][1]],start,finish,"tournament_window","Фактическое окно сетки. Старт только при двух полных составах; победитель не определён заранее.")
-				r["tournament_kind"]=kind;r["reserved"]=m.get("rsvp")=="yes"
+				r["tournament_kind"]=kind;r["membership_epoch"]=Scheduler.to_ms(float(game.player.get("guild_joined_at",0.0)));r["reserved"]=m.get("rsvp")=="yes"
 				r["declined"]=m.get("rsvp")=="no"
 				if not _in_horizon(r,now,stop):continue
 				if start<=now+RSVP_HORIZON and allowed and bool(m.get("can_rsvp",false)):
@@ -231,6 +240,7 @@ static func view(game)->Dictionary:
 	if not season.is_empty():
 		var at:float=origin+float(season["end"])
 		var r:=_row("season_end","season","Граница сезона %d"%(int(season["index"])+1),at,at,"boundary","Настоящая сохранённая граница сезона; не обещание награды.")
+		r["personal"]=false;r["conflict_relevant"]=false
 		if _in_horizon(r,now,stop):rows.append(r)
 	_conflicts(rows)
 	rows.sort_custom(func(a,b):

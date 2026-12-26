@@ -139,17 +139,21 @@ func run_host()->void:
 	var skip_button:=text_button(ui,"Пропустить")
 	if is_instance_valid(skip_button) and ui.current_tab=="battle":
 		if not await click(skip_button,"actual skip of completed host replay"):stop();return
-	if not await wait_for(func():
-		var nav:Button=ui.nav_buttons.get("dungeon") as Button
-		return is_instance_valid(nav) and not nav.disabled,"actual host dungeon navigation after earlier result"):stop();return
+	# Real host completed-battle view still owns the canonical speed header.
+	# It was formerly hidden here with solo layout; use the actual visible
+	# x3 Control before returning via the actual replay navigation.
+	if not check(ui.current_tab=="battle" and is_instance_valid(ui.shell_top) and ui.shell_top.is_visible_in_tree() and is_instance_valid(ui.shell_nav) and not ui.shell_nav.is_visible_in_tree(),"actual co-op host shared clock stays visible in completed battle, nav remains compact"):stop();return
 	var rest_start:int=S.now_ms(game)
-	if not await host_speed_press(3,"actual shared x3 while peer rests") or not mark("v2_rest_x3",{"now_ms":rest_start,"job_id":rest_id}):stop();return
+	if not await host_speed_press(3,"actual shared x3 visible inside completed host battle while peer rests") or not mark("v2_rest_x3",{"now_ms":rest_start,"job_id":rest_id}):stop();return
+	if not check(ui.current_tab=="battle" and int(game.time_scale)==3,"actual global x3 changed in battle view, no local playback-only speed"):stop();return
+	if not await wait_for(func():return is_instance_valid(text_button(ui,"‹ Вернуться")),"actual visible back from completed replay",5000):stop();return
+	if not await click(text_button(ui,"‹ Вернуться"),"actual back from completed replay to host workspace"):stop();return
 	var own_second:=await host_dungeon()
 	if own_second.is_empty():stop();return
 	if not check(own_second!=own and int(game.time_scale)==3 and not S.job(game,rest_id).is_empty() and (S.job(game,own_second).get("real_ids",[])==["player"] or not ring_row(own_second,game.activity_data["receipts"]).is_empty()),"actual host begins another battle at x3 while peer still performs real long rest; no speed reset"):stop();return
 	if not await await_mark("v2_guest_rest_x3") or not await wait_for(func():return not ring_row(own_second,game.activity_data["receipts"]).is_empty(),"second actual host dungeon settles while peer rest remains active",45000):stop();return
 	if not check(int(game.time_scale)==3 and not S.job(game,rest_id).is_empty() and ring_row(own_second,host_disk().get("activity_data",{}).get("receipts",[]))==ring_row(own_second,game.activity_data["receipts"]),"host real second receipt durable, peer's independent long rest and x3 unchanged"):stop();return
-	if not host_speed(0) or not check(game.save_game(),"actual host explicitly saves paused shared clock and pending rest before restart"):stop();return
+	if not await host_speed_press(0,"actual host global pause visible in its second completed battle") or not check(game.save_game(),"actual host explicitly saves paused shared clock and pending rest before restart"):stop();return
 	disk=host_disk()
 	if not check(int(disk.get("time_scale",-1))==0 and disk.get("activity_data",{}).get("jobs",{}).get(rest_id)==S.job(game,rest_id) and account(disk,id).get("jobs",{}).has(rest_id),"exact physical v5 save retains shared pause and genuine active peer rest"):stop();return
 	if not mark("v2_restart_expected",{"rest_job":S.job(game,rest_id),"nonce":game.world_nonce,"account":account(disk,id),"identity":identity(saved_actor(disk,id)),"old_receipt":state()["last_receipt"],"old_code_hash":str(state()["invite_code"]).sha256_text(),"solo_unwritten":not FileAccess.file_exists(solo_path)}):stop();return

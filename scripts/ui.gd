@@ -1804,8 +1804,11 @@ func _render_center(preserve_scroll: bool = false) -> void:
 	if ActivityUI.flag(_timing_status().get("pending_save",false)) and center.get_child_count()>0:return
 	center.add_theme_constant_override("separation",6)
 	var combat_scene=current_tab in ["battle","manual"]
-	for panel in [shell_top,shell_nav]:
-		if is_instance_valid(panel):panel.visible=not combat_scene
+	# In an authoritative co-op world the host must retain the one shared
+	# clock even while watching a confirmed battle or making a manual choice.
+	# Solo's existing full-screen compact battle layout remains unchanged.
+	if is_instance_valid(shell_top):shell_top.visible=not combat_scene or _coop_host_v2()
+	if is_instance_valid(shell_nav):shell_nav.visible=not combat_scene
 	if is_instance_valid(shell_chat):shell_chat.visible=not combat_scene
 	_sync_compact_chat()
 	# The capital is the home dashboard; other destinations are dedicated

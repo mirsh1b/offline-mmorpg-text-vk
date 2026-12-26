@@ -32,3 +32,11 @@ Same exact head `bf27390ef9affc80bf78fdfc48e3f8ccff895183`.
 One pure Combat fixture, no world simulation: `RAID PHASE PRESENTATION QA checks=15 failures=0`, exit 0.
 All seven raid IDs unchanged. Visible replay prefixes reveal no future cue. Actual phase matches the original boss self-shield event; attack cues use recorded source, target and skill; final HP/winner equal Combat result; original digest unchanged. Compact NPC output has no fabricated phase history.
 Only presentation, not new combat mechanics or reward multipliers.
+
+## Verified again after strict authorization and UI source integration
+Exact tested head: `e6423a89a05cd85f887a4ac7220f88f5afe947bf`.
+Godot 4.8 headless canonical fixture, one worker, isolated profile.
+Actual process output: `SEASON TOURNAMENT QA checks=58 failures=0`, exit 0.
+Additional verified coverage: forged typed tag rejected without charging or orphaning a job; actual canonical NPC leave/reapply to same guild produced a new membership epoch; old approval denied and new explicit consent required; direct legal Guild reserve bound row synchronously and rollback restored exact full state bytes; invalid durable path rollback; genuine actual 5x5 Combat/Guild receipt and successful pending/completed reload; tampered compact proof refused. Existing actual proof was used against a synthetic full receipt-ring shape to test same-ms eviction (not simulated earnings); incomplete ring or an absent receipt inside retained chronology rejected. Removing historical raw data preserves actual compact proof; duplicate boundary does not settle twice.
+Raw result evidence optional max 128 KiB per result, max 2 MiB aggregate; total state cap 20 MiB retires oldest finished cycles if necessary. Proof retains actual receipt, original canonical digest, exact roster/start context/membership epochs, outcome and compact proof digest. Not a claim of cryptographic authenticity after all original authoritative copies have been evicted.
+Six script check-only commands passed at parent commit `61171aad0ddb0560dab8830304277c7c32b83fad`. The current head includes only a stronger test assertion atop that source. The Seasons/Calendar UI source and actual 30x30 regression are awaiting separate runtime verification at this head.

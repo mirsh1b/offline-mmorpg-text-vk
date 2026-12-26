@@ -228,6 +228,13 @@ func _coop_available()->bool:
 	var coop:Node=get_node_or_null("/root/CoopSession")
 	return get_tree().current_scene==self and coop!=null and coop.has_method("startup_requires_mode") and bool(coop.call("startup_requires_mode"))
 
+func _coop_redact_pending()->bool:
+	# Forward-compatible with the separately approved private chat guard.
+	# A hidden shell must not reveal stale private content on a network menu.
+	var pending:bool=ActivityUI.flag(_timing_status().get("pending_save",false))
+	if pending and chat_ui!=null and chat_ui.has_method("redact_private_pending"):chat_ui.redact_private_pending()
+	return pending
+
 func _coop_initial_menu()->void:
 	if _coop_available():_coop_open_menu()
 
@@ -1488,6 +1495,7 @@ func _escape(s: String) -> String:
 
 func _refresh_live() -> void:
 	if coop_ui!=null:
+		_coop_redact_pending()
 		coop_ui.refresh()
 		if coop_ui.blocks_local_ui():return
 	var p = _actor()

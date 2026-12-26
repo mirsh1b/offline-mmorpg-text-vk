@@ -53,6 +53,9 @@ func _run_main()->void:
 	var real_path:String="user://post_beta_provenance_%d.save"%OS.get_process_id()
 	var fail_path:String="user://missing-provenance-%d/save.dat"%OS.get_process_id()
 	if not _new_world(real_path):return
+	# Explicit controlled QA wallet covers both the paid shop action and
+	# subsequent real auction purchase; normal starting budgets are unchanged.
+	game.player["gold"]=10000
 	check(game.has_method("item_provenance") and game.has_method("contextual_dialogue"),"actual integrated runtime entry points")
 	var materials:Dictionary=game.material_status()
 	check(not materials["enabled"] and materials["ledger"]["lots"].is_empty(),"empty unapproved material policy, no backdated grants")

@@ -96,7 +96,33 @@ func mount_role(parent:Control,actor:Dictionary,available:bool)->void:
 # could negotiate an oversized minimum height with wrapping labels at 720p,
 # placing its OK footer outside the actual viewport. This panel has a bounded
 # scrolling body and a fixed visible header/footer on the same logical canvas.
+func _role_snapshot(actor:Dictionary)->Dictionary:
+	var guild:Dictionary=Guild.guild_of(ui.game,actor)
+	var state:Dictionary=Guild.tactics_status(ui.game,actor)
+	return {"guild_id":str(guild.get("id","")),"leader_id":str(guild.get("leader_id","")),"active":state.get("active",{}).duplicate(true),"offer":state.get("offer",{}).duplicate(true)}
+
+func _focus_nodes(node:Node,out:Array)->void:
+	for child in node.get_children():
+		if child is Control and child.focus_mode!=Control.FOCUS_NONE and child.is_visible_in_tree() and (not child is BaseButton or not child.disabled):out.append(child)
+		_focus_nodes(child,out)
+
+func _trap_focus(shade:Control)->void:
+	if not is_instance_valid(shade):return
+	var nodes:Array=[shade];_focus_nodes(shade,nodes)
+	for i in nodes.size():
+		var c:Control=nodes[i]
+		var previous:Control=nodes[posmod(i-1,nodes.size())];var next:Control=nodes[(i+1)%nodes.size()]
+		c.focus_previous=c.get_path_to(previous);c.focus_next=c.get_path_to(next)
+		c.focus_neighbor_left=c.focus_previous;c.focus_neighbor_top=c.focus_previous;c.focus_neighbor_right=c.focus_next;c.focus_neighbor_bottom=c.focus_next
+		if not c.has_meta("tactics_escape_bound"):
+			c.set_meta("tactics_escape_bound",true)
+			c.gui_input.connect(func(event):
+				if event is InputEventKey and event.pressed and event.keycode==KEY_ESCAPE:
+					c.accept_event();shade.queue_free()
+			)
+
 func _modal(title:String,tag:String,confirm_text:String,confirm_meta:String,height:int=470,allow_cancel:bool=true)->Dictionary:
+	var prior:Control=ui.get_viewport().gui_get_focus_owner()
 	var shade=ColorRect.new();shade.color=Color(0.03,0.07,0.10,0.77);shade.mouse_filter=Control.MOUSE_FILTER_STOP;shade.focus_mode=Control.FOCUS_ALL;shade.z_index=100;shade.set_meta(tag,true)
 	ui.add_child(shade);shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var center=CenterContainer.new();center.mouse_filter=Control.MOUSE_FILTER_IGNORE;shade.add_child(center);center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -112,15 +138,17 @@ func _modal(title:String,tag:String,confirm_text:String,confirm_meta:String,heig
 	if allow_cancel:
 		var cancel=ui._button(footer,"Отмена",shade.queue_free,120,40,MUTED);cancel.set_meta("tactics_modal_cancel",true);cancel.add_theme_font_size_override("font_size",18)
 	var ok=ui._button(footer,confirm_text,func():pass,220,43,GOLD);ok.set_meta(confirm_meta,true);ok.add_theme_font_size_override("font_size",18)
-	shade.gui_input.connect(func(event):
-		if event is InputEventKey and event.pressed and event.keycode==KEY_ESCAPE:shade.queue_free()
+	shade.tree_exited.connect(func():
+		if is_instance_valid(prior) and prior.is_inside_tree() and prior.is_visible_in_tree():prior.grab_focus()
 	)
 	shade.grab_focus()
+	_trap_focus(shade)
 	return {"overlay":shade,"body":body,"ok":ok}
 
 func show_candidates(actor:Dictionary)->void:
 	var candidates:Array=Guild.tactics_candidates(ui.game,actor)
 	if candidates.is_empty():ui._show_notice("Нет подходящих участников-NPC.");return
+	var expected:Dictionary=_role_snapshot(actor)
 	var state:Dictionary=Guild.tactics_status(ui.game,actor)
 	var active:String=str(state.get("active",{}).get("npc_id",""));var pending:String=str(state.get("offer",{}).get("npc_id",""))
 	var modal:Dictionary=_modal("Предложение командования","tactics_candidate_dialog","Отправить предложение","tactics_offer_confirm",470)
@@ -139,19 +167,31 @@ func show_candidates(actor:Dictionary)->void:
 			selected["id"]=id
 			details.text="%s · подтверждённый опыт %d XP · %s · стиль автобоя: %s"%[candidate["nick"],candidate["xp"],"В сети" if candidate["online"] else "Офлайн",candidate["decisions"]]
 			ok.disabled=id==active or id==pending
+			_trap_focus(overlay)
 		,0,40,TEAL if candidate["online"] else MUTED)
 		button.toggle_mode=true;button.button_group=buttons;button.size_flags_horizontal=Control.SIZE_EXPAND_FILL;button.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;button.tooltip_text=title;button.set_meta("tactics_candidate_id",id);button.add_theme_font_size_override("font_size",18)
 	ui._text(body,"Предложение не является назначением: NPC может принять или отклонить его. Вы по-прежнему распоряжаетесь гильдией.",17,MUTED,true)
 	ok.pressed.connect(func():
-		if not str(selected["id"]).is_empty():ui._action("guild_tactics_offer",[selected["id"]])
+		if _role_snapshot(ui._actor())!=expected:
+			ui._show_notice("Назначение или состав полномочий изменились. Откройте список заново.")
+		elif not str(selected["id"]).is_empty():ui._action("guild_tactics_offer",[selected["id"]])
 		overlay.queue_free()
 	)
+	_trap_focus(overlay)
 
 func confirm_revoke()->void:
-	var modal:Dictionary=_modal("Отзыв командования","tactics_revoke_dialog","Отозвать","tactics_revoke_confirm",250)
-	ui._text(modal["body"],"Отозвать должность или ожидающее предложение?",21,IVORY,true)
+	var expected:Dictionary=_role_snapshot(ui._actor())
+	var modal:Dictionary=_modal("Отзыв командования","tactics_revoke_dialog","Отозвать","tactics_revoke_confirm",290)
+	var active_id:String=str(expected["active"].get("npc_id",""));var offered_id:String=str(expected["offer"].get("npc_id",""))
+	if not active_id.is_empty():ui._text(modal["body"],"Должность: "+str(ui._find_actor(active_id).get("nick",active_id)),20,IVORY,true)
+	if not offered_id.is_empty():ui._text(modal["body"],"Ожидающее предложение: "+str(ui._find_actor(offered_id).get("nick",offered_id)),18,TEAL,true)
 	ui._text(modal["body"],"Уже забронированный план останется неизменным. Отзыв действует только для будущих боёв.",18,TEAL,true)
-	modal["ok"].pressed.connect(func():ui._action("guild_tactics_revoke");modal["overlay"].queue_free())
+	modal["ok"].pressed.connect(func():
+		if _role_snapshot(ui._actor())!=expected:ui._show_notice("Назначение изменилось. Откройте отзыв заново.")
+		else:ui._action("guild_tactics_revoke")
+		modal["overlay"].queue_free()
+	)
+	_trap_focus(modal["overlay"])
 
 func _target_name(key:String)->String:
 	var fields:PackedStringArray=key.split(":",true,1)
@@ -183,6 +223,7 @@ func show_portfolio(actor:Dictionary)->void:
 			ui._text(row,"+%d XP"%r["xp"],19,GREEN)
 			ui._text(v,"%s · %d учитываемых решений · %s"%["Командование NPC" if r["source"]=="npc" else "Ручной выбор",r["awards"].size(),r["id"]],15,MUTED,true).tooltip_text="Печать: "+str(r["seal"])+"\nОтчёт: "+str(r["result_digest"])
 	modal["ok"].pressed.connect(modal["overlay"].queue_free)
+	_trap_focus(modal["overlay"])
 
 func show_plan(kind:String,target:Variant,members:Array,manual:bool)->void:
 	var preview:Dictionary=ui.game.guild_tactics_preview(kind,target,members,manual)
@@ -205,3 +246,4 @@ func show_plan(kind:String,target:Variant,members:Array,manual:bool)->void:
 		var caption=ui._text(row,state,17,TEAL if plan["consents"][id] else MUTED);caption.custom_minimum_size.x=270;caption.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT;caption.vertical_alignment=VERTICAL_ALIGNMENT_CENTER;caption.clip_text=true;caption.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;caption.tooltip_text=state;caption.set_meta("tactics_consent_status",id)
 	ui._text(body,"Изменение состава, цели или подготовки требует нового плана. Отказавшийся продолжает обычные действия.",15,MUTED,true).tooltip_text="Печать плана: "+str(plan["seal"])
 	modal["ok"].pressed.connect(func():ui._action("guild_tactics_book",[kind,target,members,manual,plan["seal"]],false);modal["overlay"].queue_free())
+	_trap_focus(modal["overlay"])

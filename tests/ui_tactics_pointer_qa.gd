@@ -228,11 +228,13 @@ func scenario(gid:String,ids:Array,commander:String)->void:
 	await capture("07_actual_portfolio")
 	await press(meta(portfolio,"tactics_modal_close"),"close postbattle portfolio")
 	card=meta(ui.center,"tactics_role_card")
+	var expected_revoke:String=commander
 	if requested==Vector2i(1280,720):
 		# Real pending replacement, canonical NPC accepts while the revoke
 		# confirmation for the previous snapshot is open. It must not revoke
 		# the newly accepted role, even though the same player remains leader.
 		var replacement:String=str(ids[1]) if ids[0]==commander else str(ids[0])
+		expected_revoke=replacement
 		ready(replacement)
 		if not await press(meta(card,"tactics_role_offer"),"actual replacement candidate dialog"):return
 		var replace_dialog:Control=meta(ui,"tactics_candidate_dialog")
@@ -250,8 +252,7 @@ func scenario(gid:String,ids:Array,commander:String)->void:
 	var revoke:Control=meta(ui,"tactics_revoke_dialog")
 	if not check(revoke!=null and revoke.is_visible_in_tree(),"explicit future-only revoke overlay"):return
 	await capture("08_revoke")
-	var before_revoke:String=Role_active(guild)
-	check(not before_revoke.is_empty(),"no action until actual confirm")
+	check(Role_active(guild)==expected_revoke,"exact current role remains until actual confirm")
 	if not await press(meta(revoke,"tactics_revoke_confirm"),"actual confirmed revoke"):return
 	check(Role_active(Guild.get_guild(game,gid)).is_empty(),"pointer revocation removes future role")
 	if not reload():return

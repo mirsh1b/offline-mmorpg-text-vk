@@ -99,8 +99,13 @@ func _buy(p:Dictionary)->void:
 	ui._text(more,"до",15,MUTED)
 	var high=SpinBox.new();high.min_value=1;high.max_value=100;high.value=max_level;high.custom_minimum_size.x=96;more.add_child(high)
 	var sets=OptionButton.new()
-	var set_values=["","any","none","vanguard","shadow","arcanum","berserker"]
-	for label in ["Все предметы","Только комплекты","Без комплекта","Авангард","Тень","Арканум","Клятва сокрушителя"]:sets.add_item(label)
+	var set_values=["","any","none"]
+	for label in ["Все предметы","Только комплекты","Без комплекта"]:sets.add_item(label)
+	if ui.Economy!=null and ui.Economy.has_method("set_catalog"):
+		for family in ui.Economy.set_catalog():
+			var id=str(family.get("id",""))
+			if id.is_empty() or id in set_values:continue
+			set_values.append(id);sets.add_item(str(family.get("name","Комплект")))
 	sets.select(maxi(0,set_values.find(set_filter)))
 	more.add_child(sets)
 	var compatibility=CheckButton.new()

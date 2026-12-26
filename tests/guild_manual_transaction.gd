@@ -88,11 +88,20 @@ func _run() -> void:
 	var enemy: Dictionary = Guild.create(game, chief, "Соперники теста", true)
 	check(bool(enemy.get("ok", false)), "actual NPC guild founded")
 	var enemy_id := str(chief.get("guild_id", ""))
+	var opposing_policy: Dictionary = Guild.get_guild(game, enemy_id)
+	# Ensure the intended 5v5 fixture via a legal leader recruiting target,
+	# retaining the naturally generated strategy and open/closed policy.
+	check(bool(Guild.set_recruit_policy(game, chief, 5, str(opposing_policy["strategy"]), bool(opposing_policy["open"])).get("ok", false)), "actual opposing leader chooses five recruits")
 	var opponents: Array = [str(chief["id"])]
 	for _i in range(4):
 		var npc: Dictionary = _free_npc(game, allies + opponents)
 		var joined: Dictionary = Guild.apply(game, npc, enemy_id)
-		check(bool(joined.get("ok", false)), "actual opposing guild member")
+		# A naturally selective actual NPC founder may require approval: an
+		# acknowledged application is not a roster member. Use the same public
+		# leader action and assert the resulting membership before battle.
+		if bool(joined.get("ok", false)) and bool(joined.get("pending", false)):
+			joined = Guild.decide_application(game, chief, str(npc["id"]), true)
+		check(bool(joined.get("ok", false)) and bool(joined.get("joined", false)) and str(npc.get("guild_id", "")) == enemy_id, "actual opposing guild member")
 		opponents.append(str(npc["id"]))
 	game.time_min = 45.0
 	for id in allies + opponents:

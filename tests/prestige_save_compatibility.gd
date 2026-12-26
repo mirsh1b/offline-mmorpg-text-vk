@@ -1,5 +1,5 @@
 extends SceneTree
-## Generate a genuine pre-upgrade fixture only on the exact three-class source:
+## Generate a genuine pre-upgrade fixture only on exact old three/four-class source:
 ##   godot --headless --path . --script tests/prestige_save_compatibility.gd -- --write-legacy=/tmp/isolated-dir
 ## Run after integration, using the unmodified fixture from the old build:
 ##   godot --headless --path . --script tests/prestige_save_compatibility.gd -- --legacy-dir=/tmp/isolated-dir
@@ -27,14 +27,14 @@ func _identity(game:Node)->Dictionary:
 		identities[a["id"]]=[a["nick"],a["class_id"],a["avatar"]]
 	return identities
 
-func _capture_legacy(game:Node,path:String)->void:
-	check(GameScript.SAVE_VERSION==4 and GameScript.CLASSES.size()==3,"fixture source is genuine old v4 three-class build")
+func _capture_legacy(game:Node,path:String,classes:int=3,player_class:String="warrior")->void:
+	check(classes in [3,4] and GameScript.SAVE_VERSION==4 and GameScript.CLASSES.size()==classes and player_class in GameScript.CLASSES,"fixture source is genuine old v4 %d-class build"%classes)
 	if failures>0:return
 	check(not FileAccess.file_exists(path.path_join("legacy-compressed.save")),"fixture destination is fresh")
 	if failures>0:return
 	game.save_path=path.path_join("legacy-compressed.save")
 	game.save_enabled=true
-	check(game.create_character("Старый Дозорный",2,"warrior","Legacy v4 QA","f2p",5193781).get("saved",false),"real old world saved")
+	check(game.create_character("Старый Дозорный" if classes==3 else "Старый Берсерк",2,player_class,"Legacy v4 QA","f2p",5193781).get("saved",false),"real old world saved")
 	check(game.npcs.size()==1000,"legacy 1000 NPCs created")
 	if failures>0:return
 	game.claim_daily()
@@ -80,6 +80,7 @@ func _verify_fixture(game:Node,folder:String,filename:String)->void:
 	check(game.player==expected["player"],"old player class, identity, gear, history exact")
 	check(game.npcs==expected["npcs"],"all 1000 NPCs including their gear, identities, histories exact")
 	check(game.guilds==expected["guilds"] and game.parties==expected["parties"],"guilds and parties exact")
+	check(game.team_arena_data==expected.get("team_arena_data",{}),"old separate ranked teams and receipts exact")
 	check(game.rng.seed==int(expected["rng_seed"]) and game.rng.state==int(expected["rng_state"]),"world RNG exact")
 	check(game.manual_pending["session"]==journal["session"] and int(game.manual_pending["revision"])==int(journal["revision"]),"real in-progress legacy journal resumed exactly")
 	check(game.manual_pending["context"]==journal["context"] and game.world_nonce==str(expected["world_nonce"]),"old manual context and world nonce exact")
@@ -104,15 +105,21 @@ func _run()->void:
 	var args:=OS.get_cmdline_user_args()
 	var mode:String=""
 	var path:String=""
+	var fixture_classes:int=3
+	var fixture_player:String="warrior"
 	for a in args:
 		if a.begins_with("--write-legacy="):
 			mode="write";path=a.trim_prefix("--write-legacy=")
 		elif a.begins_with("--legacy-dir="):
 			mode="verify";path=a.trim_prefix("--legacy-dir=")
+		elif a.begins_with("--legacy-classes="):
+			fixture_classes=int(a.trim_prefix("--legacy-classes="))
+		elif a.begins_with("--legacy-player="):
+			fixture_player=a.trim_prefix("--legacy-player=")
 	if not path.is_absolute_path() or not DirAccess.dir_exists_absolute(path):
 		check(false,"explicit existing isolated fixture directory required")
 	elif mode=="write":
-		_capture_legacy(game,path)
+		_capture_legacy(game,path,fixture_classes,fixture_player)
 	elif mode=="verify":
 		_verify_fixture(game,path,"legacy-compressed.save")
 		_verify_fixture(game,path,"legacy-raw.save")

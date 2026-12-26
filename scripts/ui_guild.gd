@@ -379,6 +379,9 @@ func _render_members(guild:Dictionary,actor:Dictionary)->void:
 	if not member_query.is_empty():ui._button(tools,"Сброс",func():member_query="";member_page=0;ui._render_center(),72,32)
 	var filter=OptionButton.new()
 	for name in ["Все участники","В сети","Не в сети","Глава и офицеры","Ветераны","Новички"]:filter.add_item(name)
+	var member_classes=ui._available_classes()
+	for cls in member_classes:filter.add_item(_class_filter_label(cls))
+	member_filter=clampi(member_filter,0,filter.item_count-1)
 	filter.select(member_filter);filter.custom_minimum_size.x=168;filter.item_selected.connect(func(idx):member_filter=idx;member_page=0;ui._render_center());tools.add_child(filter)
 	var sort=OptionButton.new()
 	for name in ["По званию","По мощи","По уровню","По взносу","По нику"]:sort.add_item(name)
@@ -391,6 +394,7 @@ func _render_members(guild:Dictionary,actor:Dictionary)->void:
 		if not member_query.is_empty() and not (str(a.get("nick",""))+" "+ui._class(a)+" "+Guild.rank_name(rank)).to_lower().contains(member_query.to_lower()):continue
 		if member_filter==1 and not online or member_filter==2 and online:continue
 		if member_filter==3 and rank not in ["leader","officer"] or member_filter==4 and rank!="veteran" or member_filter==5 and rank!="recruit":continue
+		if member_filter>=6 and str(a.get("class_id",""))!=member_classes[member_filter-6]:continue
 		members.append(a)
 	members.sort_custom(func(a,b):
 		match member_sort:
@@ -1094,9 +1098,12 @@ func _render_public(guild:Dictionary,actor:Dictionary)->void:
 	else:_public_roster(guild,actor)
 
 func _public_role(a:Dictionary)->String:
-	var role=str({"warrior":"Защитник","assassin":"Дуэлянт","mage":"Заклинатель","berserker":"Фронтовой боец"}.get(str(a.get("class_id","")),"Боец"))
+	var role=str({"warrior":"Защитник","assassin":"Дуэлянт","mage":"Заклинатель","berserker":"Фронтовой боец","archer":"Дальний физический урон"}.get(str(a.get("class_id","")),"Боец"))
 	var formation=str(a.get("combat_formation","auto"))
 	return role+(" · авангард" if formation=="front" else (" · тыл" if formation=="back" else " · авто"))
+
+func _class_filter_label(class_id:String)->String:
+	return str({"warrior":"Воины","assassin":"Убийцы","mage":"Маги","berserker":"Берсерки","archer":"Лучники"}.get(class_id,ui.CLASS_NAMES.get(class_id,"Герои")))
 
 func _public_roster(guild:Dictionary,actor:Dictionary)->void:
 	var tools=ui._h(ui.center,7)
@@ -1106,7 +1113,10 @@ func _public_roster(guild:Dictionary,actor:Dictionary)->void:
 	ui._button(tools,"Найти",func():public_query=q.text.strip_edges();public_page=0;ui._render_center(),82,32,TEAL)
 	if not public_query.is_empty():ui._button(tools,"Сброс",func():public_query="";public_page=0;ui._render_center(),72,32)
 	var filter=OptionButton.new()
-	for name in ["Все участники","В сети","Не в сети","Глава и офицеры","Ветераны","Новички","Воины","Убийцы","Маги","Берсерки"]:filter.add_item(name)
+	for name in ["Все участники","В сети","Не в сети","Глава и офицеры","Ветераны","Новички"]:filter.add_item(name)
+	var public_classes=ui._available_classes()
+	for cls in public_classes:filter.add_item(_class_filter_label(cls))
+	public_filter=clampi(public_filter,0,filter.item_count-1)
 	filter.select(public_filter);filter.custom_minimum_size.x=168;filter.item_selected.connect(func(idx):public_filter=idx;public_page=0;ui._render_center());tools.add_child(filter)
 	var sort=OptionButton.new()
 	for name in ["По званию","По уровню","По ГС","По мощи","По Elo","По нику"]:sort.add_item(name)
@@ -1119,7 +1129,7 @@ func _public_roster(guild:Dictionary,actor:Dictionary)->void:
 		if not public_query.is_empty() and not (str(a.get("nick",""))+" "+ui._class(a)+" "+Guild.rank_name(rank)+" "+_public_role(a)).to_lower().contains(public_query.to_lower()):continue
 		if public_filter==1 and not online or public_filter==2 and online:continue
 		if public_filter==3 and rank not in ["leader","officer"] or public_filter==4 and rank!="veteran" or public_filter==5 and rank!="recruit":continue
-		if public_filter>=6 and str(a.get("class_id",""))!=["warrior","assassin","mage","berserker"][public_filter-6]:continue
+		if public_filter>=6 and str(a.get("class_id",""))!=public_classes[public_filter-6]:continue
 		members.append(a)
 		metrics[id]={"gear":ui._gear_score(a),"power":ui._stat_power(a)}
 	members.sort_custom(func(a,b):

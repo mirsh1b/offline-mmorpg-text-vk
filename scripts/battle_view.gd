@@ -8,6 +8,7 @@ var team_view: Control
 const Art = preload("res://scripts/art.gd")
 const CosmeticRigScript=preload("res://scripts/cosmetic_rig.gd")
 const WeaponGlow=preload("res://scripts/weapon_glow.gd")
+const BowVFX=preload("res://scripts/bow_projectile_fx.gd")
 const HUD=preload("res://scripts/battle_hud_skin.gd")
 const W: float = 960.0
 const H: float = 476.0
@@ -355,7 +356,7 @@ func _track(t: Tween) -> Tween:
 func _berserker_pose(actor: int, pose: String) -> bool:
 	if actor < 0 or actor >= fighters.size():return false
 	var data:Dictionary=result.get("a",{}) if actor==0 else result.get("b",{})
-	if str(data.get("class_id",""))!="berserker":return false
+	if not str(data.get("class_id","")) in ["berserker","archer"]:return false
 	var skin:int=int(data.get("avatar",0))
 	if pose!="idle" and not Art.has_pose(data,pose,skin):return false
 	for sp in group_sprites[actor]:
@@ -368,7 +369,7 @@ func _berserker_pose(actor: int, pose: String) -> bool:
 	for child in fighters[actor].get_children():
 		if child.has_method("set_speed"):
 			var weapon:Variant=child.get("weapon")
-			if is_instance_valid(weapon):weapon.visible=pose=="idle"
+			if is_instance_valid(weapon):weapon.visible=false # exact owner weapon is already drawn
 	return true
 
 func _step() -> void:
@@ -390,10 +391,12 @@ func _step() -> void:
 	var direction: float = 1.0 if actor==0 else -1.0
 	var actor_data: Dictionary = result.get("a",{}) if actor==0 else result.get("b",{})
 	var caster: bool = str(actor_data.get("class_id","warrior"))=="mage"
+	var archer:bool = str(actor_data.get("class_id",""))=="archer"
+	var ranged:bool = caster or archer
 	event_tween=create_tween().set_speed_scale(speed_multiplier)
 	var g: int = _generation
 	var posed:bool=false
-	if kind in ["attack","miss"] and actor!=target and not caster:
+	if kind in ["attack","miss"] and actor!=target and not ranged:
 		posed=_berserker_pose(actor,"attack")
 		event_tween.tween_property(fighters[actor],"position",start+Vector2(64*direction,-10),.12).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
 		if posed:event_tween.parallel().tween_property(fighters[actor],"rotation",direction*.075,.12)
@@ -404,18 +407,22 @@ func _step() -> void:
 		event_tween.tween_property(fighters[actor],"position",start,.19).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 		if posed:event_tween.parallel().tween_property(fighters[actor],"rotation",0.0,.19)
 		event_tween.tween_interval(.16 if crit else .08)
-	elif kind in ["attack","miss"] and actor!=target and caster:
-		event_tween.tween_callback(func(): 
+	elif kind in ["attack","miss"] and actor!=target and ranged:
+		if archer:posed=_berserker_pose(actor,"attack")
+		event_tween.tween_callback(func():
 			if g==_generation and running:
-				_projectile(actor,target,crit)
+				if archer:_bow_projectile(actor,target,crit)
+				else:_projectile(actor,target,crit)
 		)
-		event_tween.tween_property(fighters[actor],"position",start+Vector2(10*direction,-15),.14).set_trans(Tween.TRANS_QUAD)
+		if archer:event_tween.tween_interval(.14) # actual ranged stance, no melee dash
+		else:event_tween.tween_property(fighters[actor],"position",start+Vector2(10*direction,-15),.14).set_trans(Tween.TRANS_QUAD)
 		event_tween.tween_interval(.10)
 		event_tween.tween_callback(func(): 
 			if g==_generation and running:
 				_impact(ev)
 		)
-		event_tween.tween_property(fighters[actor],"position",start,.14)
+		if archer:event_tween.tween_interval(.14)
+		else:event_tween.tween_property(fighters[actor],"position",start,.14)
 		event_tween.tween_interval(.1)
 	else:
 		event_tween.tween_callback(func(): 
@@ -592,6 +599,17 @@ func _ring(at: Vector2,col: Color) -> void:
 	t.tween_property(ring,"scale",Vector2(1.8,1.8),.4)
 	t.parallel().tween_property(ring,"modulate:a",0.0,.4)
 	t.tween_callback(ring.queue_free)
+
+func _bow_projectile(actor:int,target:int,crit:bool)->void:
+	var sprite:Sprite2D=group_sprites[actor][0] if not group_sprites[actor].is_empty() else null
+	var data:Dictionary=result.get("a",{}) if actor==0 else result.get("b",{})
+	var size:int=int(sprite.get_meta("pose_size",290)) if is_instance_valid(sprite) else 290
+	var from:=BowVFX.origin(stage,sprite,data,size,Vector2(305,245) if actor==0 else Vector2(655,245))
+	var to:=Vector2(655,265) if target==1 else Vector2(305,265)
+	var arrow:=BowVFX.make(from,to,crit)
+	stage.add_child(arrow);_impact_nodes.append(arrow)
+	var t:=_track(create_tween().set_speed_scale(speed_multiplier))
+	t.tween_property(arrow,"position",to,.24);t.tween_callback(arrow.queue_free)
 
 func _projectile(actor: int,target: int,crit: bool) -> void:
 	var orb:=Sprite2D.new()

@@ -5,9 +5,10 @@ const Economy=preload("res://scripts/economy.gd")
 
 func _initialize()->void:
 	var suffixes:Array[String]=["_novice","_mid","","_prestige_1","_prestige_2","_prestige_3","_prestige_4"]
-	var classes:Array[String]=["warrior","assassin","mage","berserker"]
+	var classes:Array[String]=["warrior","assassin","mage","berserker","archer"]
 	assert(Art._class_key("Берсерк")=="berserker")
 	assert(Art._class_key(3)=="berserker")
+	assert(Art._class_key(4)=="archer" and Art._class_key("Лучник")=="archer")
 	assert(Art._class_key({"class_id":"Берсерк"})=="berserker")
 	assert(Art.hero_asset_key("goblin",6)=="")
 	for cls in classes:
@@ -25,7 +26,7 @@ func _initialize()->void:
 			var live:Dictionary={"class_id":cls,"level":1,"gear_visual_tier":tier,"equipment":{}}
 			assert(Art._appearance_tier(live)==Economy.gear_visual_tier(live))
 			assert(Art._appearance_tier(live)==0)
-			if canonical==null and (cls=="berserker" or tier>=3):
+			if canonical==null and (cls in ["berserker","archer"] or tier>=3):
 				var missing:Texture2D=Art.base_sprite(snap,144,0)
 				assert(missing!=null and not missing.get_image().get_used_rect().has_area())
 	assert(Art._appearance_tier({"gear_visual_tier":-2})==0)
@@ -53,6 +54,11 @@ func _initialize()->void:
 		actions.append(t)
 	assert(actions[2]!=Art.skill_icon("warrior","utility",40))
 	assert(actions[2]!=Art.skill_icon("mage","utility",40))
-	print("PRESTIGE ART API PASS: 4 classes, 7 snapshot slots, live equipment precedence, same-tier pose fallback, original-class legacy assets and distinct Berserker skill/item icons")
-	print("Production hero assets absent: ",Art.missing_hero_assets().size(),"/28. Run art_prestige_assets.gd for strict release validation.")
+	var bow:Texture2D=Art.icon({"slot":"weapon","weapon_type":"bow","affinity":"archer","name":"Лук","rarity":2},"common",40)
+	assert(bow==Art.skill_icon("archer","basic",40))
+	var aim:Texture2D=Art.skill_icon("archer","primary",40)
+	var volley:Texture2D=Art.skill_icon("archer","utility",40)
+	assert(bow.get_image().get_data()!=aim.get_image().get_data() and aim.get_image().get_data()!=volley.get_image().get_data())
+	print("PRESTIGE ART API PASS: 5 classes, 7 snapshot slots, live equipment precedence, same-tier pose fallback, original-class legacy assets and distinct Berserker and Archer skill/item icons")
+	print("Production hero assets absent: ",Art.missing_hero_assets().size(),"/35. Run art_prestige_assets.gd for strict release validation.")
 	quit()

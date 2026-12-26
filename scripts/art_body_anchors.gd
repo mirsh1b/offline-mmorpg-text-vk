@@ -4,6 +4,8 @@ extends RefCounted
 ## New original outfits (never wings or staff extents) retain their actual body anchors.
 ## Optional eleventh value: standing-equivalent physical height for an authored crouched attack.
 const DATA:Dictionary={
+	"hero_archer":[1024, 1536, 535.0, 27.0, 1479.0, 530.0, 11, 27, 978, 1484],
+	"hero_archer_attack":[1024, 1536, 470.0, 297.0, 1467.0, 443.0, 11, 84, 1002, 1470, 1282.0],
 	"hero_assassin":[690, 1023, 368.0, 55.0, 983.0, 390.0, 58, 51, 669, 988],
 	"hero_assassin_mid":[581, 581, 310.0, 71.0, 561.0, 307.0, 104, 67, 478, 566],
 	"hero_assassin_novice":[573, 597, 310.0, 20.0, 507.0, 310.0, 110, 16, 453, 511],

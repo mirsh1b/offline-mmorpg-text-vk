@@ -6,6 +6,7 @@ signal target_selected(index:int)
 const Art=preload("res://scripts/art.gd")
 const CosmeticRigScript=preload("res://scripts/cosmetic_rig.gd")
 const WeaponGlow=preload("res://scripts/weapon_glow.gd")
+const BowVFX=preload("res://scripts/bow_projectile_fx.gd")
 const HUD=preload("res://scripts/battle_hud_skin.gd")
 const W:float=960.0
 const H:float=476.0
@@ -497,7 +498,7 @@ func _track(t:Tween)->Tween:
 	return t
 
 func _berserker_pose(id:int,pose:String)->bool:
-	if not rows.has(id) or not bodies.has(id) or str(rows[id].get("class_id",""))!="berserker":return false
+	if not rows.has(id) or not bodies.has(id) or not str(rows[id].get("class_id","")) in ["berserker","archer"]:return false
 	var sprite:Sprite2D=bodies[id].get_node_or_null("BaseSprite")
 	if not is_instance_valid(sprite):return false
 	var row:Dictionary=rows[id]
@@ -509,7 +510,7 @@ func _berserker_pose(id:int,pose:String)->bool:
 	var rig:Node=bodies[id].get_node_or_null("EquippedCosmetics")
 	if is_instance_valid(rig):
 		var weapon:Variant=rig.get("weapon")
-		if is_instance_valid(weapon):weapon.visible=pose=="idle"
+		if is_instance_valid(weapon):weapon.visible=false
 	return true
 
 func _step()->void:
@@ -535,16 +536,18 @@ func _step()->void:
 	var move:Vector2=(target_pos-start).normalized()
 	var kind:String=str(ev.get("kind","attack"))
 	var caster:bool=str(rows[active_index].get("class_id","warrior"))=="mage"
+	var archer:bool=str(rows[active_index].get("class_id",""))=="archer"
+	var ranged:bool=caster or archer
 	var g:int=_generation
 	_t=create_tween().set_speed_scale(speed_multiplier)
 	var pose:String="cast" if caster else "attack"
-	var berserker:bool=str(rows[active_index].get("class_id",""))=="berserker"
+	var exact_pose:bool=str(rows[active_index].get("class_id","")) in ["berserker","archer"]
 	if kind in ["attack","miss"] and is_instance_valid(sprite):
-		if berserker:_berserker_pose(active_index,"attack")
+		if exact_pose:_berserker_pose(active_index,"attack")
 		elif Art.has_pose(rows[active_index],pose,int(rows[active_index].get("avatar",0))):
 			sprite.texture=Art.sprite_pose(rows[active_index],pose,roundi(float(sizes[active_index])*2),int(rows[active_index].get("avatar",0)))
 			WeaponGlow.attach(sprite,rows[active_index],roundi(float(sizes[active_index])*2),int(rows[active_index].get("avatar",0)),pose,true)
-	if kind in ["attack","miss"] and active_index!=target_index and not caster:
+	if kind in ["attack","miss"] and active_index!=target_index and not ranged:
 		_t.tween_property(actor,"position",start-move*9.0,.07)
 		_t.parallel().tween_property(actor,"scale",Vector2(.94,1.02),.07)
 		_t.tween_property(actor,"position",start+move*62.0,.105).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
@@ -555,7 +558,8 @@ func _step()->void:
 		_t.tween_property(actor,"position",start,.15).set_trans(Tween.TRANS_QUAD)
 		_t.parallel().tween_property(actor,"scale",Vector2.ONE,.15)
 	elif kind in ["attack","miss"] and active_index!=target_index:
-		_projectile(start-Vector2(0,sizes[active_index]*.52),target_pos-Vector2(0,sizes[target_index]*.51),str(ev.get("skill","")).contains("Огн"))
+		if archer:_bow_projectile(active_index,target_index,bool(ev.get("crit",false)))
+		else:_projectile(start-Vector2(0,sizes[active_index]*.52),target_pos-Vector2(0,sizes[target_index]*.51),str(ev.get("skill","")).contains("Огн"))
 		_t.tween_interval(.18)
 		_t.tween_callback(func():
 			if g==_generation and running:_impact(ev)
@@ -570,7 +574,7 @@ func _step()->void:
 	_t.tween_callback(func():
 		if g!=_generation or not running:return
 		if is_instance_valid(sprite) and rows.has(active_index):
-			if berserker:_berserker_pose(active_index,"idle")
+			if exact_pose:_berserker_pose(active_index,"idle")
 			else:
 				sprite.texture=Art.base_sprite(rows[active_index],roundi(float(sizes[active_index])*2),int(rows[active_index].get("avatar",0)))
 				WeaponGlow.attach(sprite,rows[active_index],roundi(float(sizes[active_index])*2),int(rows[active_index].get("avatar",0)),"idle",true)
@@ -641,7 +645,17 @@ func _mass_actor_motion(ev:Dictionary)->void:
 	var body:Node2D=bodies[actor]
 	var start:Vector2=positions[actor]
 	var dest:Vector2=positions[target]
-	if str(rows[actor].get("class_id",""))=="mage":
+	if str(rows[actor].get("class_id",""))=="archer":
+		var posed:bool=_berserker_pose(actor,"attack")
+		_bow_projectile(actor,target,bool(ev.get("crit",false)))
+		if posed:
+			var g:int=_generation
+			var t:Tween=_track(create_tween().set_speed_scale(speed_multiplier))
+			t.tween_interval(.21)
+			t.tween_callback(func():
+				if g==_generation and is_instance_valid(body):_berserker_pose(actor,"idle")
+			)
+	elif str(rows[actor].get("class_id",""))=="mage":
 		_projectile(start-Vector2(0,float(sizes[actor])*.52),dest-Vector2(0,float(sizes[target])*.47),str(ev.get("skill","")).contains("Огн"))
 	else:
 		var posed:bool=_berserker_pose(actor,"attack")
@@ -819,6 +833,17 @@ func _slash(at:Vector2,col:Color)->void:
 	t.tween_property(line,"modulate:a",0.0,.24)
 	t.parallel().tween_property(line,"scale",Vector2(1.4,1.4),.24)
 	t.tween_callback(line.queue_free)
+
+func _bow_projectile(actor:int,target:int,crit:bool)->void:
+	if not bodies.has(actor) or not positions.has(target):return
+	var sprite:Sprite2D=bodies[actor].get_node_or_null("BaseSprite")
+	var size:int=roundi(float(sizes[actor])*2)
+	var from:=BowVFX.origin(stage,sprite,rows[actor],size,positions[actor]-Vector2(0,float(sizes[actor])*.52))
+	var to:Vector2=positions[target]-Vector2(0,float(sizes[target])*.51)
+	var arrow:=BowVFX.make(from,to,crit,mass_mode)
+	stage.add_child(arrow);_effects.append(arrow)
+	var t:=_track(create_tween().set_speed_scale(speed_multiplier))
+	t.tween_property(arrow,"position",to,.18);t.tween_callback(arrow.queue_free)
 
 func _projectile(from:Vector2,to:Vector2,fire:bool)->void:
 	var poly:=Sprite2D.new()

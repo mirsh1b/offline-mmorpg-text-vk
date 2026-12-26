@@ -38,7 +38,7 @@ func _initialize()->void:
 		_require(false,"Missing required original raster "+path)
 	# We still inspect existing originals and build a review atlas; empty cells indicate
 	# missing assets, never a placeholder. Atlas is only exported on a passing run.
-	var canvas:=Image.create_empty(7*144,4*256,false,Image.FORMAT_RGBA8)
+	var canvas:=Image.create_empty(7*144,Art.HERO_CLASSES.size()*256,false,Image.FORMAT_RGBA8)
 	canvas.fill(Color("#171a27"))
 	var raw_hashes:Dictionary={}
 	for row in Art.HERO_CLASSES.size():
@@ -59,7 +59,7 @@ func _initialize()->void:
 			_require(im.get_pixel(0,0).a<=.02 and im.get_pixel(wh.x-1,0).a<=.02 and im.get_pixel(0,wh.y-1).a<=.02 and im.get_pixel(wh.x-1,wh.y-1).a<=.02,key+" has opaque background corners")
 			var used:Rect2i=im.get_used_rect()
 			_require(used.has_area(),key+" is empty")
-			if cls=="berserker" or tier>=3:
+			if cls in ["berserker","archer"] or tier>=3:
 				# Inspect a uniform grid at source resolution; a corner vignette on
 				# an otherwise opaque image is not genuine alpha.
 				var transparent_cells:int=0
@@ -68,6 +68,7 @@ func _initialize()->void:
 						if im.get_pixel(roundi(x*(wh.x-1)/31.0),roundi(y*(wh.y-1)/31.0)).a<=.02:
 							transparent_cells+=1
 				_require(transparent_cells>=128,key+" lacks meaningful transparent background")
+			_require(Art._asset(key+"_weapon_mask")!=null,key+" missing exact weapon-only mask")
 			var raw_hash:String=_data_hash(im)
 			_require(not raw_hashes.has(raw_hash),key+" duplicates "+str(raw_hashes.get(raw_hash,"")))
 			raw_hashes[raw_hash]=key
@@ -83,7 +84,7 @@ func _initialize()->void:
 			var bounds:Rect2i=combat_img.get_used_rect()
 			# Preserve the legacy novice/mid scaling. New assets have stricter visible-
 			# foot anchoring; a diffuse near-invisible alpha fringe cannot satisfy it.
-			var production_new:bool=cls=="berserker" or tier>=3
+			var production_new:bool=cls in ["berserker","archer"] or tier>=3
 			var min_y:int=130 if production_new else 110
 			_require(bounds.has_area() and bounds.end.y>=min_y and bounds.end.y<144,key+" invalid battle bottom anchor: "+str(bounds))
 			if production_new:
@@ -125,7 +126,7 @@ func _initialize()->void:
 				var out:String=arg.trim_prefix("--partial-atlas=")
 				if canvas.save_png(out)==OK:
 					print("INCOMPLETE art preview (not release evidence): ",out)
-		printerr("PRESTIGE ART ASSET GATE FAILED: ",failures.size()," issue(s), ",28-missing.size(),"/28 slots present")
+		printerr("PRESTIGE ART ASSET GATE FAILED: ",failures.size()," issue(s), ",Art.HERO_CLASSES.size()*Art.HERO_TIER_SUFFIXES.size()-missing.size(),"/",Art.HERO_CLASSES.size()*Art.HERO_TIER_SUFFIXES.size()," slots present")
 		quit(1)
 		return
 	for arg in OS.get_cmdline_user_args():
@@ -133,5 +134,5 @@ func _initialize()->void:
 			var out:String=arg.trim_prefix("--atlas=")
 			_require(canvas.save_png(out)==OK,"Failed to save rendered QA atlas")
 			print("Art render review atlas: ",out)
-	print("PRESTIGE ART ASSET GATE PASS: 28 original unique source rasters, exact runtime appearance, 144px battle and 96px portrait distinctions, transparent 420px roster portraits")
+	print("PRESTIGE ART ASSET GATE PASS: ",Art.HERO_CLASSES.size()*Art.HERO_TIER_SUFFIXES.size()," original unique source rasters and masks, exact runtime appearance, 144px battle and 96px portrait distinctions, transparent 420px roster portraits")
 	quit(0 if failures.is_empty() else 1)

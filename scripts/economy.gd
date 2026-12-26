@@ -33,15 +33,18 @@ const SET_DEFINITIONS: Dictionary = {
 	"arcanum":{"name":"Печать арканума","description":"Магическая сила, критический урон и выживание чародея.","class":"mage",
 		"tiers":{2:{"matk":4.5,"hp":9.0},4:{"matk":6.0,"crit_dmg":0.040},6:{"matk":9.0,"hp":24.0,"crit":0.017}}},
 	"berserker":{"name":"Клятва сокрушителя","description":"Тяжёлая экипировка берсерка. Физическая сила, критические удары и стойкость в ближнем бою.","class":"berserker",
-		"tiers":{2:{"atk":4.5,"hp":9.0},4:{"atk":5.5,"crit_dmg":0.040},6:{"atk":8.0,"hp":24.0,"crit":0.016}}}
+		"tiers":{2:{"atk":4.5,"hp":9.0},4:{"atk":5.5,"crit_dmg":0.040},6:{"atk":8.0,"hp":24.0,"crit":0.016}}},
+	"archer":{"name":"Клятва следопыта","description":"Снаряжение лучника. Физическая атака, скорость и точные критические выстрелы.","class":"archer",
+		"tiers":{2:{"atk":3.5,"speed":1.5},4:{"atk":5.0,"crit":0.012},6:{"hp":16.0,"speed":3.0,"crit_dmg":0.040}}}
 }
-const SET_IDS: Array[String] = ["vanguard","shadow","arcanum","berserker"]
+const SET_IDS: Array[String] = ["vanguard","shadow","arcanum","berserker","archer"]
 const COLLECTIONS: Array = [
 	{"id":"boss_relics","name":"Хранитель реликвий","description":"Найдите все пять сверхредких именных трофеев финальных боссов.","kind":"unique","total":5,"gold":1200,"crystals":250,"keys":{"legendary":1}},
 	{"id":"vanguard_collection","name":"Клятва защитника","description":"Откройте предмет комплекта «Стражи гранита» в каждом из семи слотов.","kind":"set","set_id":"vanguard","total":7,"gold":1000,"crystals":120,"keys":{"elite":1}},
 	{"id":"shadow_collection","name":"Ловец теней","description":"Откройте предмет комплекта «Клятва теней» в каждом из семи слотов.","kind":"set","set_id":"shadow","total":7,"gold":1000,"crystals":120,"keys":{"elite":1}},
 	{"id":"arcanum_collection","name":"Мастер арканума","description":"Откройте предмет комплекта «Печать арканума» в каждом из семи слотов.","kind":"set","set_id":"arcanum","total":7,"gold":1000,"crystals":120,"keys":{"elite":1}},
 	{"id":"berserker_collection","name":"Сокрушитель Рубежа","description":"Откройте предмет комплекта «Клятва сокрушителя» в каждом из семи слотов.","kind":"set","set_id":"berserker","total":7,"gold":1000,"crystals":120,"keys":{"elite":1}},
+	{"id":"archer_collection","name":"Следопыт Рубежа","description":"Откройте предмет комплекта «Клятва следопыта» в каждом из семи слотов.","kind":"set","set_id":"archer","total":7,"gold":1000,"crystals":120,"keys":{"elite":1}},
 	{"id":"legendary_wardrobe","name":"Легенда Рубежа","description":"Получите легендарный или мифический предмет в каждом из семи слотов.","kind":"legendary","total":7,"gold":2000,"crystals":200,"keys":{"legendary":1}},
 	{"id":"special_affixes","name":"Знаток древних","description":"Получите три разных сверхредких именных свойства предметов.","kind":"special","total":3,"gold":800,"crystals":100,"keys":{"elite":1}}
 ]
@@ -159,7 +162,8 @@ const GEAR_NAMES: Dictionary = {
 const WEAPON_MAGE_NAMES: Array[String] = ["Посох ученика", "Посох искателя", "Жезл стихий", "Посох шторма", "Посох Рассвета", "Посох Разлома"]
 const WEAPON_ASSASSIN_NAMES: Array[String] = ["Нож путника", "Кинжал ловчего", "Кинжал теней", "Кинжал грозы", "Кинжал затмения", "Кинжал Ночного Предела"]
 const WEAPON_BERSERKER_NAMES: Array[String] = ["Двуручный меч путника", "Двуручный меч дружинника", "Двуручный меч сокрушителя", "Двуручный меч бури", "Двуручный меч Рассвета", "Двуручный меч Горнила"]
-const WEAPON_AFFINITIES: Array[String] = ["warrior", "assassin", "mage", "berserker"]
+const WEAPON_ARCHER_NAMES: Array[String] = ["Лук путника", "Лук дозорного", "Лук следопыта", "Лук ветров", "Лук Рассвета", "Лук Небесного Предела"]
+const WEAPON_AFFINITIES: Array[String] = ["warrior", "assassin", "mage", "berserker", "archer"]
 const DUNGEON_TITLE: Dictionary = {
 	"goblin_forest":"Леса", "forest":"Леса", "лес гоблинов":"Леса",
 	"abandoned_mines":"Рудника", "mines":"Рудника", "заброшенные шахты":"Рудника",
@@ -409,7 +413,7 @@ static func _cosmetic_earned(actor: Dictionary, definition: Dictionary) -> bool:
 		"season_top10":
 			return _season_cosmetic_earned(actor,10,20)
 		"set":
-			return _earned_collection(actor,"vanguard_collection") or _earned_collection(actor,"shadow_collection") or _earned_collection(actor,"arcanum_collection") or _earned_collection(actor,"berserker_collection")
+			return _earned_collection(actor,"vanguard_collection") or _earned_collection(actor,"shadow_collection") or _earned_collection(actor,"arcanum_collection") or _earned_collection(actor,"berserker_collection") or _earned_collection(actor,"archer_collection")
 		"boss_collection":
 			return _earned_collection(actor,"boss_relics")
 		"legendary_collection":
@@ -639,7 +643,7 @@ static func generate_item(level: int, weights: Array = [], rng: RandomNumberGene
 	var item_affinity: String = ""
 	if item_slot == "weapon":
 		# The original classes' targeted shop still rolls usable weapons from
-		# its original pool. Ordinary pack and loot rolls use all four classes.
+		# its original pool. Ordinary pack and loot rolls use all five classes.
 		var last_affinity: int = 2 if affinity == "legacy_shop" else WEAPON_AFFINITIES.size()-1
 		item_affinity = affinity if affinity in WEAPON_AFFINITIES else WEAPON_AFFINITIES[random.randi_range(0,last_affinity)]
 	var pool: Array = STAT_KEYS.duplicate()
@@ -663,12 +667,13 @@ static func generate_item(level: int, weights: Array = [], rng: RandomNumberGene
 	var chance: float = clampf(set_chance / 100.0 if set_chance > 1.0 else set_chance,0.0,1.0)
 	if rarity >= 2 and not set_family.is_empty() and chance > 0.0 and random.randf() < chance:
 		set_id = set_family if SET_DEFINITIONS.has(set_family) else SET_IDS[random.randi_range(0,SET_IDS.size()-1)]
-	# A set's two-handed sword must be useful to its intended class. Old
-	# set weapons still retain cross-affinity among the three original classes.
+	# Global set weapon rolls preserve the original three mutually wearable
+	# weapon affinities. A berserker or archer family's real weapon is its
+	# own sword/bow. No extra rarity or set roll is made.
 	if item_slot == "weapon" and not set_id.is_empty() and affinity not in WEAPON_AFFINITIES:
-		if set_id == "berserker":
-			item_affinity = "berserker"
-		elif item_affinity == "berserker":
+		if set_id in ["berserker","archer"]:
+			item_affinity = set_id
+		elif item_affinity in ["berserker","archer"]:
 			item_affinity = str(SET_DEFINITIONS[set_id]["class"])
 	var bases: Dictionary = SLOT_BASE[item_slot].duplicate(true)
 	match item_affinity:
@@ -683,6 +688,10 @@ static func generate_item(level: int, weights: Array = [], rng: RandomNumberGene
 		"berserker":
 			bases = {"atk":12.0, "crit_dmg":0.020, "crit":0.008}
 			item_name = WEAPON_BERSERKER_NAMES[rarity]
+		"archer":
+			# Physical bow: distinct from a heavy melee sword or magic staff.
+			bases = {"atk":10.0, "speed":1.35, "crit":0.014}
+			item_name = WEAPON_ARCHER_NAMES[rarity]
 	var title_key: String = source.to_lower()
 	# Named dungeon loot remains part of the same honest rarity/affix roll.
 	if DUNGEON_TITLE.has(title_key):
@@ -706,6 +715,8 @@ static func generate_item(level: int, weights: Array = [], rng: RandomNumberGene
 	}
 	if item_affinity == "berserker":
 		item["weapon_type"] = "two_handed_sword"
+	elif item_affinity == "archer":
+		item["weapon_type"] = "bow"
 	_recompute_item(item)
 	return item
 
@@ -1060,8 +1071,12 @@ static func gear_visual_tier(actor: Dictionary) -> int:
 static func _weapon_compatible(class_id: String, item: Dictionary) -> bool:
 	if str(item.get("slot","")) != "weapon":
 		return true
-	var two_handed: bool = str(item.get("affinity","")) == "berserker"
-	return two_handed == (class_id == "berserker")
+	var affinity: String = str(item.get("affinity",""))
+	# Old weapons without the affinity key stay wearable by the three
+	# original classes. They are never retyped into a bow or sword.
+	if class_id in ["berserker","archer"]:
+		return affinity == class_id
+	return affinity not in ["berserker","archer"]
 
 static func equip_rejection(actor: Dictionary, item: Dictionary) -> String:
 	if str(item.get("slot","")) not in SLOTS:
@@ -1070,7 +1085,11 @@ static func equip_rejection(actor: Dictionary, item: Dictionary) -> String:
 		return "Недостаточный уровень героя."
 	var class_id: String = str(actor.get("class_id","warrior"))
 	if not _weapon_compatible(class_id,item):
-		return "Берсерк может надевать только двуручные мечи." if class_id == "berserker" else "Двуручный меч предназначен для берсерка."
+		if class_id == "berserker":
+			return "Берсерк может надевать только двуручные мечи."
+		if class_id == "archer":
+			return "Лучник может надевать только луки."
+		return "Лук предназначен для лучника." if str(item.get("affinity","")) == "archer" else "Двуручный меч предназначен для берсерка."
 	return ""
 
 static func can_equip_item(actor: Dictionary, item: Dictionary) -> bool:
@@ -1088,6 +1107,8 @@ static func item_score(item: Dictionary, class_id: String = "warrior") -> float:
 			weights.merge({"hp":0.20, "atk":0.2,"matk":2.5,"def":2.0,"speed":1.9,"crit":125.0, "crit_dmg":50.0}, true)
 		"berserker":
 			weights.merge({"hp":0.22,"atk":2.55,"matk":0.12,"def":1.75,"speed":1.7,"crit":150.0,"crit_dmg":65.0,"dodge":100.0,"lifesteal":125.0}, true)
+		"archer":
+			weights.merge({"hp":0.18,"atk":2.45,"matk":0.12,"def":1.65,"speed":2.35,"crit":145.0,"crit_dmg":55.0,"dodge":130.0,"lifesteal":100.0}, true)
 	var score := 0.0
 	var item_stats: Dictionary = item.get("stats", {})
 	for key in weights:
@@ -1769,12 +1790,14 @@ static func grant_rewards(p: Dictionary, gold: int, xp: int, loot: Dictionary = 
 		for i in range(rolls):
 			if random.randf() < chance:
 				var family: String = str(loot.get("set_family",loot.get("set_id","")))
-				# An elite/heroic targeted stage may expose both the original
-				# Arcanum and new berserker family. Preserve its existing
-				# fallback for old classes and consume exactly the same roll.
+				# An elite/heroic targeted stage may expose the original
+				# Arcanum plus the two exclusive-weapon families. Select only
+				# the actual member's listed family, preserving old fallback
+				# and the existing, single set chance.
 				var families: Variant = loot.get("set_families",[])
-				if str(p.get("class_id","")) == "berserker" and families is Array and families.has("berserker"):
-					family = "berserker"
+				var recipient_class: String = str(p.get("class_id",""))
+				if recipient_class in ["berserker","archer"] and families is Array and families.has(recipient_class):
+					family = recipient_class
 				var set_chance: float = float(loot.get("set_chance",0.0))
 				var item := generate_item(level, weights, random, source, str(loot.get("slot", "")), "", family, set_chance)
 				var unique_name: String = str(loot.get("unique_item", ""))
@@ -1809,7 +1832,11 @@ static func shop_gear_price(p: Dictionary) -> int:
 static func shop_catalog(p: Dictionary = {}) -> Array:
 	var entries: Array = []
 	for slot in SLOTS:
-		var label: String = "Двуручный меч" if slot == "weapon" and str(p.get("class_id","warrior")) == "berserker" else slot_name(slot)
+		var label: String = slot_name(slot)
+		if slot == "weapon":
+			match str(p.get("class_id","warrior")):
+				"berserker": label="Двуручный меч"
+				"archer": label="Лук"
 		entries.append({"id":slot, "slot":slot, "name":"Товар: " + label, "price":shop_gear_price(p),
 			"currency":"gold", "weights":[0, 70, 27, 3, 0, 0]})
 	return entries
@@ -1822,7 +1849,8 @@ static func buy_gear(p: Dictionary, slot: String, rng: RandomNumberGenerator = n
 	if int(p["gold"]) < price:
 		return _failure("Недостаточно золота.")
 	p["gold"] = int(p["gold"]) - price
-	var affinity: String = "berserker" if str(p["class_id"]) == "berserker" else "legacy_shop"
+	var class_id: String = str(p["class_id"])
+	var affinity: String = class_id if class_id in ["berserker","archer"] else "legacy_shop"
 	var item := generate_item(int(p["level"]), [0, 70, 27, 3, 0, 0], rng, "Магазин", slot, affinity)
 	_assign_owned_id(p, item)
 	p["inventory"].append(item)

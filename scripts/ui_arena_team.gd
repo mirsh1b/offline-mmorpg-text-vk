@@ -211,7 +211,7 @@ func _role(m:Dictionary)->String:
 	if role in ["striker","damage","dps"]:return "Урон"
 	if role=="captain":return "Капитан"
 	if not role.is_empty():return role
-	return str({"warrior":"Защитник","assassin":"Дуэлянт","mage":"Заклинатель","berserker":"Фронтовой боец"}.get(str(m.get("class_id","")),"Боец"))
+	return str({"warrior":"Защитник","assassin":"Дуэлянт","mage":"Заклинатель","berserker":"Фронтовой боец","archer":"Дальний физический урон"}.get(str(m.get("class_id","")),"Боец"))
 
 func _applications(apps:Array)->void:
 	ui._text(ui.center,"Заявки",22,GOLD)

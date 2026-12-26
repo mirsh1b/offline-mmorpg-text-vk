@@ -51,8 +51,11 @@ func _check_natural_world()->void:
 		var weapon:Dictionary=a["equipment"].get("weapon",{})
 		check(not weapon.is_empty() and Economy.can_equip_item(a,weapon),"compatible starter weapon "+id)
 		if cls=="berserker":check(str(weapon.get("weapon_type",""))=="two_handed_sword","true berserker starter sword "+id)
-	check(game.npcs.size()==1000 and counts.size()==4,"1000 real NPCs, four seeded classes")
-	for cls in World.CLASSES:check(int(counts.get(cls,0))>180 and int(counts.get(cls,0))<320,"substantial cohort "+str(cls))
+	check(game.npcs.size()==1000 and counts.size()==World.CLASSES.size() and counts.size()==5,"1000 real NPCs, five seeded classes")
+	# Preserve original relative cohort bound (180–320 around 250) for
+	# five equal-intent natural classes (144–256 around 200), not forced quotas.
+	var expected_size:float=1000.0/float(World.CLASSES.size())
+	for cls in World.CLASSES:check(float(counts.get(cls,0))>expected_size*.72 and float(counts.get(cls,0))<expected_size*1.28,"substantial cohort "+str(cls))
 	game.offline_catchup_active=true
 	game.advance_minutes(360,false)
 	var class_pvp:Dictionary={}

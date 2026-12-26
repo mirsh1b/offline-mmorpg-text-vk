@@ -23,7 +23,7 @@ const ENERGY_MAX := 100.0
 const ENERGY_REGEN := 2.0
 const ENERGY_COST := {"dungeon": 12, "tower": 15, "arena": 10, "boss": 20, "guild_raid": 20, "guild_war": 15, "guild_mass_war": 25, "party_dungeon": 15}
 const SPEEDS := [0, 1, 5, 20]
-const CLASSES := ["warrior", "assassin", "mage", "berserker"]
+const CLASSES := ["warrior", "assassin", "mage", "berserker", "archer"]
 const MODES := ["f2p", "small", "medium", "whale", "sandbox"]
 const RARITY_NAMES := ["Обычный", "Необычный", "Редкий", "Эпический", "Легендарный", "Мифический"]
 const BOSS_INTERVAL := 120
@@ -418,7 +418,7 @@ func _reward(actor: Dictionary, gold: int, xp: int, loot: Dictionary) -> Diction
 	notify_reward(actor, result)
 	return result
 
-const COMBAT_STAT_FIELDS := ["damage", "damage_taken", "shield_absorbed", "shield_damage", "shield_granted", "armor_prevented", "overkill", "healing", "lifesteal_healed", "heals", "attacks", "hits", "misses", "dodges", "crits", "crit_damage", "cc_applied", "cc_turns", "cc_received", "bleeds", "burns", "withers", "turns", "turns_skipped", "kills", "deaths", "rage_gained", "rage_spent", "cleave_hits", "cleave_damage"]
+const COMBAT_STAT_FIELDS := ["damage", "damage_taken", "shield_absorbed", "shield_damage", "shield_granted", "armor_prevented", "overkill", "healing", "lifesteal_healed", "heals", "attacks", "hits", "misses", "dodges", "crits", "crit_damage", "cc_applied", "cc_turns", "cc_received", "bleeds", "burns", "withers", "turns", "turns_skipped", "kills", "deaths", "rage_gained", "rage_spent", "cleave_hits", "cleave_damage", "marks_applied", "marks_consumed", "volley_hits", "volley_damage"]
 
 func record_battle_stats(result: Dictionary, kind: String, receipt_id: String = "") -> void:
 	# True resolution counters are present even on silent NPC combats. History
@@ -554,8 +554,9 @@ func _dungeon_context(actor: Dictionary, dungeon_id: int, stage: int, difficulty
 	var set_family := str(entry.get("set_family", ""))
 	# New class can deliberately farm its set; existing classes keep their
 	# original fixed Arcanum target. Group context is built per actual member.
-	if str(actor.get("class_id", "")) == "berserker" and "berserker" in entry.get("set_families", []):
-		set_family = "berserker"
+	var member_class := str(actor.get("class_id", ""))
+	if member_class in ["berserker", "archer"] and member_class in entry.get("set_families", []):
+		set_family = member_class
 	return {
 		"ok": true, "kind": "dungeon", "dungeon_id": dungeon_id, "stage": stage, "difficulty": difficulty, "progress_key": progress_key, "progress_field": progress_field,
 		"title": "%s · %sэтап %d" % [dungeon.get("name", ""), "Элитный · " if difficulty == "elite" else ("Героический · " if difficulty == "heroic" else ""), stage],

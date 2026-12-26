@@ -37,7 +37,7 @@ func _test_rolls_and_real_stats(rng: RandomNumberGenerator) -> void:
 			count += 1
 			families[item["set_id"]] = int(families.get(item["set_id"],0))+1
 			check(item["set_name"] != "" and item["set_family"] == "elite_forest","set drop descriptive metadata")
-	check(count>=425 and count<=575 and families.size()==4 and families.has("vanguard") and families.has("shadow") and families.has("arcanum") and families.has("berserker"),"advertised 10% conditional set roll and all 4 real families")
+	check(count>=425 and count<=575 and families.size()==5 and families.has("vanguard") and families.has("shadow") and families.has("arcanum") and families.has("berserker") and families.has("archer"),"advertised 10% conditional set roll and all 5 real families")
 	for i in range(100):
 		var common := Economy.generate_item(30,[100,0,0,0,0,0],rng,"Элита","ring","","vanguard",1.0)
 		var normal := Economy.generate_item(30,[0,0,100,0,0,0],rng,"Обычный данж")

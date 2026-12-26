@@ -6,7 +6,7 @@ const World=preload("res://scripts/world.gd")
 const Combat=preload("res://scripts/combat.gd")
 const Economy=preload("res://scripts/economy.gd")
 const Party=preload("res://scripts/parties.gd")
-const CLASSES=["warrior","assassin","mage","berserker"]
+const CLASSES=["warrior","assassin","mage","berserker","archer"]
 var failures:int=0
 
 func _initialize()->void:
@@ -33,7 +33,7 @@ func _run()->void:
 	var game:Node=root.get_node("Game")
 	game.set_process(false)
 	game.save_enabled=false
-	check(GameScript.CLASSES.size()==4 and World.CLASSES.size()==4 and Combat.CLASS_DATA.size()==4,"canonical four classes are registered in Game world and combat")
+	check(GameScript.CLASSES.size()==5 and World.CLASSES.size()==5 and Combat.CLASS_DATA.size()==5,"canonical five classes are registered in Game world and combat")
 	for cls in CLASSES:
 		check(cls in GameScript.CLASSES and cls in World.CLASSES and Combat.CLASS_DATA.has(cls),"canonical ID "+cls)
 	if failures>0:
@@ -45,6 +45,7 @@ func _run()->void:
 		check(Economy.gear_visual_tier(p)==0,"starter appearance "+cls)
 		check(not Combat.skills(cls).is_empty() and Combat.power(p)>0,"real class skills/stat registration "+cls)
 	check(Party.role({"class_id":"berserker"})!=Party.role({"class_id":"mage"}),"berserker party role not mage fallback")
+	check(Party.role({"class_id":"archer"})=="Дальний физический урон" and Party.role({"class_id":"archer"})!=Party.role({"class_id":"mage"}),"archer physical ranged party role")
 	# Explicit gate fixture; ordinary stage catalog and Game resolver stay real.
 	# Party uses this same per-member context for individual reward settlement.
 	for cls in CLASSES:
@@ -54,13 +55,13 @@ func _run()->void:
 			probe["progress"][str(i)]=4
 		probe["progress"]["elite_0"]=2
 		var context:Dictionary=game._dungeon_context(probe,0,3,"elite")
-		var expected_family:String="berserker" if cls=="berserker" else "arcanum"
-		check(context.get("ok",false) and context.get("loot",{}).get("set_family","")==expected_family,"existing targeted set source plus actual berserker family "+cls)
+		var expected_family:String=cls if cls in ["berserker","archer"] else "arcanum"
+		check(context.get("ok",false) and context.get("loot",{}).get("set_family","")==expected_family,"existing targeted set source plus actual new ranged/melee class family "+cls)
 	check(not game.create_character("Неверный",0,"invalid","QA","f2p",1917).get("ok",false),"invalid class rejected before creating world")
 	# Unique disposable save, never reset/remove an existing file.
 	game.save_path="user://prestige_fresh_%d.save"%OS.get_process_id()
 	game.save_enabled=true
-	check(game.create_character("Берсерк QA",0,"berserker","Четыре класса QA","f2p",887159).get("saved",false),"real new world with human berserker saved")
+	check(game.create_character("Берсерк QA",0,"berserker","Пять классов QA","f2p",887159).get("saved",false),"real new world with human berserker saved")
 	if game.player.is_empty():
 		game.save_enabled=false;quit(1);return
 	game.set_speed(0)
@@ -120,7 +121,7 @@ func _run()->void:
 		check(int(game.player["rating"])+int(game.get_actor(rival_id)["rating"])==rating_sum,"existing conserved arena rating transaction")
 		check(not game.manual_auto().get("ok",false),"manual award cannot replay")
 	game.advance_minutes(30,false)
-	check(game.npcs.size()==1000 and _population(game)["ids"]==pop["ids"],"new four-class world continues living without class/ID rewrites")
+	check(game.npcs.size()==1000 and _population(game)["ids"]==pop["ids"],"new five-class world continues living without class/ID rewrites")
 	var starter_or_earned:int=Economy.gear_visual_tier(game.player)
 	var actual:Dictionary=game.player.duplicate(true)
 	check(game.save_game(),"new class full-world save")

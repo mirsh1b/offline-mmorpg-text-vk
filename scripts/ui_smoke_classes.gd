@@ -70,7 +70,10 @@ func run()->void:
 	check(game.player.is_empty(),"isolated QA world")
 	if not game.player.is_empty():quit(1);return
 	var expected=["warrior","assassin","mage","berserker"]
-	check(ui.class_buttons.keys()==expected,"four ordered creation classes")
+	var actual_ids=game.get_script().get_script_constant_map().get("CLASSES",[])
+	var class_data=ui.Combat.get_script_constant_map().get("CLASS_DATA",{})
+	if "archer" in actual_ids and class_data.has("archer"):expected.append("archer")
+	check(ui.class_buttons.keys()==expected,"ordered actual creation classes")
 	for i in range(expected.size()):
 		var key=expected[i]
 		var card=ui.class_buttons.get(key)
@@ -95,6 +98,7 @@ func run()->void:
 	check(create.size()==1 and inside(create.front().get_global_rect(),display_bounds),"creation CTA inside viewport")
 	check(not labels(ui.class_buttons["berserker"],"Двуручный меч").is_empty(),"berserker weapons identified at creation")
 	if isolated:ui._choose_class("warrior")
+	else:ui._choose_class("berserker")
 	ui.name_input.text="UI Контроль"
 	ui.server_input.text="UI QA изолированный"
 	ui._create_character()

@@ -15,6 +15,7 @@ import sys
 import release_tool as rel
 
 BASELINE = "81daa8b3176cbf6083cc5a65e9420c24c4ae545f"
+BASELINE_FOUR = "e149a02d562099c38155da4ef9001937bce25663"
 GAME_FEATURES = {"stable": "", "beta": "rubezh_qa"}
 LAUNCHER_FEATURES = {"stable": "rubezh_launcher", "beta": "rubezh_launcher_beta"}
 PRESETS = {
@@ -30,6 +31,11 @@ GAME_TESTS = [
     "tests/combat_berserker.gd",
     "tests/combat_berserker_roles.gd",
     "tests/combat_berserker_balance.gd",
+    "tests/economy_archer_qa.gd",
+    "tests/combat_tactical_skill.gd",
+    "tests/combat_archer.gd",
+    "tests/art_archer_pose_replay.gd",
+    "scripts/ui_smoke_archer.gd",
     "tests/team_arena_qa.gd",
     "tests/team_arena_game_save.gd",
     "tests/guild_career_qa.gd",
@@ -112,8 +118,8 @@ def preflight_project(project: Path, kind: str, channel: str, expected_version: 
 def strict_art(project: Path) -> None:
     base = project / "assets" / "art" / "generated"
     suffixes = ("_novice", "_mid", "", "_prestige_1", "_prestige_2", "_prestige_3", "_prestige_4")
-    names = [f"hero_{cls}{suffix}.png" for cls in ("warrior", "assassin", "mage", "berserker") for suffix in suffixes]
-    names += [f"hero_berserker{suffix}_attack.png" for suffix in suffixes]
+    names = [f"hero_{cls}{suffix}.png" for cls in ("warrior", "assassin", "mage", "berserker", "archer") for suffix in suffixes]
+    names += [f"hero_{cls}{suffix}_attack.png" for cls in ("berserker", "archer") for suffix in suffixes]
     masks = [name.removesuffix(".png") + "_weapon_mask.png" for name in names]
     missing = [name for name in [*names, *masks] if not (base / name).is_file()]
     rel.require(not missing, "Stable art/mask gate: missing " + ", ".join(missing))
@@ -163,7 +169,8 @@ def run_script(godot: Path, project: Path, script: str, env: dict, logs: Path, *
     args = [str(godot), "--headless", "--path", str(project), "--script", "res://" + script]
     if suffix:
         args += ["--", *suffix]
-    checked_run(args, cwd=project, env=env, log=logs / (script.replace("/", "-") + ".log"), timeout=450)
+    tag = "-" + "-".join(re.sub(r"[^a-zA-Z0-9_-]", "_", x.split("=")[0]).strip("_") for x in suffix) if suffix else ""
+    checked_run(args, cwd=project, env=env, log=logs / (script.replace("/", "-") + tag + ".log"), timeout=450)
 
 
 def game_qa(godot: Path, source: Path, project: Path, scratch: Path, env: dict, logs: Path, channel: str) -> None:
@@ -174,26 +181,33 @@ def game_qa(godot: Path, source: Path, project: Path, scratch: Path, env: dict, 
     for script in GAME_TESTS:
         run_script(godot, project, script, env, logs)
     run_script(godot, project, "tests/world_berserker_qa.gd", env, logs, suffix=["progression"])
+    run_script(godot, project, "tests/combat_archer.gd", env, logs, suffix=["world-only"])
+    run_script(godot, project, "tests/combat_archer.gd", env, logs, suffix=["gear", "mass"])
+    run_script(godot, project, "scripts/ui_smoke_archer.gd", env, logs, suffix=["--size=2560x1440"])
     if channel == "stable":
         run_script(godot, project, "tests/art_prestige_assets.gd", env, logs, suffix=["--atlas=" + str(scratch / "art-atlas.png")])
+        run_script(godot, project, "tests/art_new_class_pose_assets.gd", env, logs)
     else:
         print("Beta: strict production art gate intentionally not claimed; separate channel and save required", flush=True)
     # Test the actual pre-upgrade save rather than synthesizing old schema
     # from current scripts; the fixture remains temporary and isolated.
-    old = scratch / "legacy-project"
-    # Git archive contains only trusted committed files; stage outside source.
-    old.mkdir()
-    archive = subprocess.run(["git", "-C", str(source), "archive", BASELINE], check=True, stdout=subprocess.PIPE).stdout
-    subprocess.run(["tar", "-xf", "-", "-C", str(old)], input=archive, check=True)
-    shutil.copy2(project / "tests" / "prestige_save_compatibility.gd", old / "tests" / "prestige_save_compatibility.gd")
-    fixture = scratch / "legacy-fixture"
-    fixture.mkdir()
-    old_env = {**env, "XDG_DATA_HOME": str(scratch / "legacy-old-data")}
-    new_env = {**env, "XDG_DATA_HOME": str(scratch / "legacy-new-data")}
-    checked_run([str(godot), "--headless", "--path", str(old), "--script", "res://tests/prestige_save_compatibility.gd",
-                 "--", "--write-legacy=" + str(fixture)], cwd=old, env=old_env, log=logs / "legacy-write.log")
-    checked_run([str(godot), "--headless", "--path", str(project), "--script", "res://tests/prestige_save_compatibility.gd",
-                 "--", "--legacy-dir=" + str(fixture)], cwd=project, env=new_env, log=logs / "legacy-read.log")
+    for count, baseline, player_class in [(3, BASELINE, "warrior"), (4, BASELINE_FOUR, "berserker")]:
+        old = scratch / f"legacy-project-{count}"
+        # Git archive contains only trusted committed files; stage outside source.
+        old.mkdir()
+        archive = subprocess.run(["git", "-C", str(source), "archive", baseline], check=True, stdout=subprocess.PIPE).stdout
+        subprocess.run(["tar", "-xf", "-", "-C", str(old)], input=archive, check=True)
+        shutil.copy2(project / "tests" / "prestige_save_compatibility.gd", old / "tests" / "prestige_save_compatibility.gd")
+        fixture = scratch / f"legacy-fixture-{count}"
+        fixture.mkdir()
+        old_env = {**env, "XDG_DATA_HOME": str(scratch / f"legacy-old-data-{count}")}
+        new_env = {**env, "XDG_DATA_HOME": str(scratch / f"legacy-new-data-{count}")}
+        checked_run([str(godot), "--headless", "--path", str(old), "--editor", "--import", "--quit"],
+                    cwd=old, env=old_env, log=logs / f"legacy-import-{count}.log")
+        checked_run([str(godot), "--headless", "--path", str(old), "--script", "res://tests/prestige_save_compatibility.gd",
+                     "--", "--write-legacy=" + str(fixture), f"--legacy-classes={count}", f"--legacy-player={player_class}"], cwd=old, env=old_env, log=logs / f"legacy-write-{count}.log")
+        checked_run([str(godot), "--headless", "--path", str(project), "--script", "res://tests/prestige_save_compatibility.gd",
+                     "--", "--legacy-dir=" + str(fixture)], cwd=project, env=new_env, log=logs / f"legacy-read-{count}.log")
 
 
 def check_commit(source: Path, commit: str) -> None:

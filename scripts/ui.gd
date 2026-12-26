@@ -18,8 +18,8 @@ const UI_PREFS_PATH = "user://rubezh_ui_layout.cfg"
 const RARITY = ["common", "uncommon", "rare", "epic", "legendary", "mythic"]
 const SLOT_KEYS = ["weapon", "helmet", "chest", "gloves", "boots", "ring", "amulet"]
 const SLOT_NAMES = {"weapon":"Оружие", "helmet":"Шлем", "chest":"Доспех", "gloves":"Перчатки", "boots":"Сапоги", "ring":"Кольцо", "amulet":"Амулет"}
-const CLASS_NAMES = {"warrior":"Воин", "assassin":"Убийца", "mage":"Маг", "berserker":"Берсерк"}
-const CLASS_DESCRIPTIONS = {"warrior":"Стойкость • оглушение • отражение", "assassin":"Скорость • крит • кровотечение", "mage":"Магия • щиты • массовый урон", "berserker":"Двуручный меч • ярость • без щита"}
+const CLASS_NAMES = {"warrior":"Воин", "assassin":"Убийца", "mage":"Маг", "berserker":"Берсерк", "archer":"Лучник"}
+const CLASS_DESCRIPTIONS = {"warrior":"Стойкость • оглушение • отражение", "assassin":"Скорость • крит • кровотечение", "mage":"Магия • щиты • массовый урон", "berserker":"Двуручный меч • ярость • без щита", "archer":"Лук • прицел • дальний физ. урон"}
 # Economy owns the actual wardrobe tier; these names are only for compatibility
 # when the base-version scripts are used on their own before integration.
 const VISUAL_TIER_NAMES=["Базовый","Усиленный","Элитный","Трофейный","Реликтовый","Легендарный","Астральный"]
@@ -604,6 +604,17 @@ func _mythic_equipped(a: Dictionary) -> int:
 		if it is Dictionary and _rarity(it)==5: count += 1
 	return count
 
+func _available_classes()->Array[String]:
+	# Expose only classes supported by both actual Game creation and Combat.
+	# In particular, adding visual metadata cannot create another playable class.
+	var result:Array[String]=[]
+	if game==null or Combat==null:return result
+	var game_classes=game.get_script().get_script_constant_map().get("CLASSES",[])
+	var class_data=Combat.get_script_constant_map().get("CLASS_DATA",{})
+	for key in CLASS_NAMES:
+		if key in game_classes and class_data is Dictionary and class_data.has(key):result.append(key)
+	return result
+
 func _class(a: Dictionary) -> String:
 	return CLASS_NAMES.get(str(a.get("class_id","warrior")),"Герой")
 
@@ -661,7 +672,10 @@ func _formation_selector(parent:Control)->void:
 	var row=_h(panel,8)
 	var text_col=_v(row,2);text_col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	_text(text_col,"Ваше место в отряде",20,GOLD)
-	_text(text_col,"Передний ряд принимает обычные удары; дальний защищён до падения переднего. Убийца может обходить строй способностью. Автопорядок: Воин → Берсерк → Убийца → Маг; ряд зависит от состава отряда.",15,MUTED,true)
+	var formation_help="Передний ряд принимает обычные удары; дальний защищён до падения переднего. Убийца может обходить строй способностью. Автопорядок: Воин → Берсерк → Убийца → Маг; ряд зависит от состава отряда."
+	if "archer" in _available_classes():
+		formation_help="Передний ряд прикрывает тыл. Обычные стрелы и град стрел достигают переднего и соседнего рядов; прицельный выстрел — любой живой цели. Убийца обходит строй активным навыком, маг атакует дальние цели. Автопорядок: Воин → Берсерк → Убийца → Маг → Лучник."
+	_text(text_col,formation_help,15,MUTED,true)
 	var choice=OptionButton.new()
 	choice.custom_minimum_size=Vector2(210,44)
 	var options=["auto","front","back"]
@@ -724,7 +738,7 @@ func _go(tab: String) -> void:
 	_render_center()
 
 func _class_color(class_id:String)->Color:
-	return {"warrior":Color("efb963"),"assassin":Color("cba2f7"),"mage":Color("5de1ef"),"berserker":Color("ef8c79")}.get(class_id,TEAL)
+	return {"warrior":Color("efb963"),"assassin":Color("cba2f7"),"mage":Color("5de1ef"),"berserker":Color("ef8c79"),"archer":Color("a7ca83")}.get(class_id,TEAL)
 
 func _has_cosmetics()->bool:
 	return Economy!=null and Economy.has_method("cosmetics_catalog") and game.has_method("equip_cosmetic")
@@ -748,8 +762,12 @@ func _hero_art_key(a:Dictionary)->String:
 # field, nor the fallback sprite of another class or tier.
 func _tier_art(a:Dictionary,tier:int)->Texture2D:
 	if Art==null or not CLASS_NAMES.has(_hero_art_key(a)):return null
-	if Art.has_method("hero_asset_key"):return Art._asset(Art.hero_asset_key(a,tier))
-	return Art._asset("hero_"+_hero_art_key(a)+HERO_TIER_SUFFIXES[clampi(tier,0,6)])
+	var expected="hero_"+_hero_art_key(a)+HERO_TIER_SUFFIXES[clampi(tier,0,6)]
+	if Art.has_method("hero_asset_key"):
+		var actual=str(Art.hero_asset_key(a,tier))
+		if actual!=expected:return null
+		return Art._asset(actual)
+	return Art._asset(expected)
 
 func _hero_art_missing(a:Dictionary)->bool:
 	return CLASS_NAMES.has(_hero_art_key(a)) and _tier_art(a,_visual_tier(a))==null
@@ -938,7 +956,7 @@ func _portrait_button(parent:Control,actor:Dictionary,height_px:int,selected:boo
 	return button
 
 func _class_role(id:String)->String:
-	return {"warrior":"ЗАЩИТНИК","assassin":"ДУЭЛЯНТ","mage":"ЗАКЛИНАТЕЛЬ","berserker":"ТЯЖЁЛЫЙ БЛИЖНИЙ БОЙ"}.get(id,"ГЕРОЙ")
+	return {"warrior":"ЗАЩИТНИК","assassin":"ДУЭЛЯНТ","mage":"ЗАКЛИНАТЕЛЬ","berserker":"ТЯЖЁЛЫЙ БЛИЖНИЙ БОЙ","archer":"ДАЛЬНИЙ ФИЗ. УРОН"}.get(id,"ГЕРОЙ")
 
 func _class_card(parent:Control,key:String,action:Callable,selected:bool)->Button:
 	var actor={"class_id":key,"avatar":0,"equipment":{}}
@@ -1062,6 +1080,8 @@ func _roster_card(parent:Control,a:Dictionary,top_text:String,line1:String,line2
 
 # First run ---------------------------------------------------------------
 func _build_creation() -> void:
+	var playable=_available_classes()
+	if not playable.is_empty() and selected_class not in playable:selected_class=playable.front()
 	var stage = Control.new()
 	stage.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	shell.add_child(stage)
@@ -1071,7 +1091,7 @@ func _build_creation() -> void:
 	cent.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	stage.add_child(cent)
 	var hub = HBoxContainer.new()
-	hub.custom_minimum_size=Vector2(1480,780)
+	hub.custom_minimum_size=Vector2(1780 if playable.size()>4 else 1480,780)
 	hub.add_theme_constant_override("separation",28)
 	cent.add_child(hub)
 	var left_plate = _panel(hub,Color(0.035,0.04,0.055,0.82),Color("706046"),18)
@@ -1122,7 +1142,7 @@ func _build_creation() -> void:
 	_text(body,"Класс персонажа",26,GOLD)
 	var classes=_h(body,10)
 	class_buttons.clear()
-	for key in CLASS_NAMES:
+	for key in playable:
 		var card=_class_card(classes,key,func():_choose_class(key),key==selected_class)
 		card.toggle_mode=true
 		card.set_pressed_no_signal(key==selected_class)
@@ -1171,6 +1191,7 @@ func _refresh_creation_preview()->void:
 	if is_instance_valid(preview_material):preview_material.set_shader_parameter("accent",_class_color(selected_class))
 
 func _choose_class(key: String) -> void:
+	if key not in _available_classes():return
 	selected_class = key
 	for k in class_buttons:
 		class_buttons[k].set_pressed_no_signal(k == key)
@@ -1860,8 +1881,10 @@ func _item_details(it: Dictionary) -> String:
 	if it.is_empty(): return "Пустой слот"
 	var lines: PackedStringArray = []
 	lines.append("%s · ур. %s · %s" % [it.get("name","Предмет"),it.get("level",1),_rarity_name(_rarity(it))])
-	if str(it.get("slot",""))=="weapon" and str(it.get("weapon_type",""))=="two_handed_sword":
-		lines.append("Двуручный меч · класс Берсерк")
+	if str(it.get("slot",""))=="weapon":
+		match str(it.get("weapon_type","")):
+			"two_handed_sword":lines.append("Двуручный меч · класс Берсерк")
+			"bow":lines.append("Лук · класс Лучник")
 	if Economy!=null and Economy.has_method("gear_item_score"):lines.append("ГС предмета: "+_fmt(Economy.gear_item_score(it)))
 	if int(it.get("upgrade",0))>0: lines.append("Улучшение +%d" % it.get("upgrade",0))
 	if Economy!=null and Economy.has_method("upgrade_chance"):lines.append(_upgrade_hint(it))
@@ -1943,7 +1966,10 @@ func _screen_dungeon() -> void:
 		if not str(stage.get("trait_description","")).is_empty():_text(col,"Особенность: "+str(stage.get("trait_description","")),14,TEAL,true)
 		if stage.has("set_chance") and float(stage.get("set_chance",0))>0:
 			var set_label=str(stage.get("set_description",stage.get("set_family","Комплект")))
-			if str(p.get("class_id",""))=="berserker" and "berserker" in stage.get("set_families",[]):set_label="Комплект: Клятва сокрушителя"
+			if Economy!=null and Economy.has_method("set_catalog"):
+				for family in Economy.set_catalog():
+					if str(family.get("class",""))==str(p.get("class_id","")) and str(family.get("id","")) in stage.get("set_families",[]):
+						set_label="Комплект: "+str(family.get("name","Комплект"));break
 			_text(col,"%s · %s%% среди редких+" % [set_label,str(snappedf(float(stage.get("set_chance",0))*100.0,.01))],14,GOLD,true)
 		if not str(stage.get("unique_item","")).is_empty():
 			_text(col,"Именной трофей (1% среди редких+): "+str(stage.get("unique_item","")),14,Color("efc45d"),true)
@@ -2380,9 +2406,14 @@ func _screen_shop() -> void:
 		var row = _h(c,5)
 		var label=str(SLOT_NAMES.get(slot,slot))
 		var icon_item={"slot":slot,"rarity":1}
-		if slot=="weapon" and str(p.get("class_id",""))=="berserker":
-			label="Двуручный меч"
-			icon_item.merge({"name":label,"affinity":"berserker","weapon_type":"two_handed_sword"})
+		if slot=="weapon":
+			match str(p.get("class_id","")):
+				"berserker":
+					label="Двуручный меч"
+					icon_item.merge({"name":label,"affinity":"berserker","weapon_type":"two_handed_sword"})
+				"archer":
+					label="Лук"
+					icon_item.merge({"name":label,"affinity":"archer","weapon_type":"bow"})
 		_item_icon(row,icon_item,43)
 		var col = _v(row,2)
 		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL

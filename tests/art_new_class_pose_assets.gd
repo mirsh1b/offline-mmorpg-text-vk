@@ -13,7 +13,7 @@ func _initialize()->void:
 	var tested:int=0
 	var absent:int=0
 	var raws:Dictionary={}
-	for cls in ["berserker"]:
+	for cls in ["berserker","archer"]:
 		for tier in 7:
 			var a:Dictionary={"class_id":cls,"gear_visual_tier":tier}
 			var key:String=Art.hero_asset_key(a,tier)

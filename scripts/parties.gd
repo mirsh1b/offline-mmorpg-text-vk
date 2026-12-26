@@ -35,6 +35,7 @@ static func role(a:Dictionary)->String:
 		"warrior":return "Защитник"
 		"assassin":return "Ближний бой"
 		"berserker":return "Мощный ближний бой"
+		"archer":return "Дальний физический урон"
 		_:return "Магический урон"
 static func get_party(game,id:String)->Dictionary:
 	if id.is_empty():return {}

@@ -24,6 +24,7 @@ func _screen_hero() -> void:
 		if is_instance_valid(ui.tier_gallery_view):ui.center_scroll.ensure_control_visible(ui.tier_gallery_view)
 	,0,38,ui.TEAL)
 	if str(p.get("class_id",""))=="berserker":ui._text(hv,"Двуручный меч · без щита",16,ui._class_color("berserker"),true)
+	if str(p.get("class_id",""))=="archer":ui._text(hv,"Лук · дальний физический бой · без щита",16,ui._class_color("archer"),true)
 	ui._text(hv,"Рейтинг %s · %s" % [ui._fmt(p.get("rating",1000)),ui.game.league(int(p.get("rating",1000)))],18,ui.GOLD,true)
 	ui._text(hv,"Победы / поражения: %d / %d · VIP %d" % [p.get("wins",0),p.get("losses",0),p.get("vip",0)],16,ui.IVORY,true)
 	if not str(p.get("active_title","")).is_empty():ui._text(hv,"Титул: "+str(p.get("active_title","")),17,ui.GOLD,true)
@@ -88,7 +89,7 @@ func _screen_hero() -> void:
 			if ui.Art!=null and ui.Art.has_method("skill_icon"):
 				var tex:Texture2D=null
 				if kind=="passive":
-					var passive_icon=str({"warrior":"chest","assassin":"dagger","mage":"staff","berserker":"greatsword"}.get(cls,"relic"))
+					var passive_icon=str({"warrior":"chest","assassin":"dagger","mage":"staff","berserker":"greatsword","archer":"bow"}.get(cls,"relic"))
 					tex=ui.Art.icon(passive_icon,3,56)
 					skill_id="passive"
 				elif not skill_id.is_empty():tex=ui.Art.skill_icon(cls,skill_id,56)

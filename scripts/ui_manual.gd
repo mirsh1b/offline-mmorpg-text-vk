@@ -121,6 +121,16 @@ func render(owner,snapshot:Dictionary)->void:
 		var status="Кровавый натиск готов" if utility_ready else "Кровавый натиск: требуется полная ярость и готовность"
 		ui._text(charge,status,15,TEAL if utility_ready else MUTED,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		if bool(acting.get("exposed",choice.get("exposed",false))):ui._text(charge,"Уязвимость",15,RED)
+	if str(acting.get("class_id",""))=="archer" and (choice.has("aim_active") or acting.has("aim_active")):
+		var aimed=bool(choice.get("aim_active",acting.get("aim_active",false)))
+		var target_name=str(choice.get("aim_target_name",acting.get("aim_target_name","")))
+		var actions_left=maxi(0,int(choice.get("aim_actions_left",acting.get("aim_actions_left",0))))
+		var tactical_aim=ui._h(body,7)
+		var aim_label=ui._text(tactical_aim,"Личный прицел: "+(target_name if aimed and not target_name.is_empty() else "не установлен"),17,Color("a7ca83") if aimed else MUTED)
+		aim_label.set_meta("archer_aim_state",true);aim_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		if aimed:
+			ui._text(tactical_aim,"Осталось собственных атак: %d"%actions_left,15,TEAL)
+		aim_label.tooltip_text=("Личный прицел: %s · ещё %d собственных атак. Следующее попадание по этой цели расходует прицел (+14 п.п. крит. шанса)."%[target_name,actions_left]) if aimed else "Прицел не установлен. Прицельный выстрел может отметить живую цель после попадания по здоровью."
 	var chooser=ui._h(body,5)
 	selected_label=ui._text(chooser,_choice_title(),18,TEAL,true)
 	selected_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -298,6 +308,7 @@ func _mass_formation(parent:Control,valid:Array,available:bool,acting:int)->void
 			if a.has("power"):nick.tooltip_text+=" · Мощь %s" % ui._fmt(a.power)
 			if a.has("rage"):nick.tooltip_text+=" · Ярость %d/%d" % [a.rage,a.get("rage_max",3)]
 			if bool(a.get("exposed",false)):nick.tooltip_text+=" · Уязвимость"
+			if bool(a.get("aim_active",false)):nick.tooltip_text+=" · Прицел: %s (%d атак)"%[a.get("aim_target_name",""),a.get("aim_actions_left",0)]
 			nick.disabled=not available or idx not in valid;nick.toggle_mode=true;nick.set_pressed_no_signal(idx==selected_target)
 			if idx in valid:
 				if not target_widgets.has(idx):target_widgets[idx]=[]

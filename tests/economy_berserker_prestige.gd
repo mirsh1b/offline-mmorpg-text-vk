@@ -10,7 +10,7 @@ const GameScript = preload("res://scripts/game.gd")
 var failures: int = 0
 var checks: int = 0
 var rng := RandomNumberGenerator.new()
-const CLASSES: Array[String] = ["warrior","assassin","mage","berserker"]
+const CLASSES: Array[String] = ["warrior","assassin","mage","berserker","archer"]
 const NAMES: Array[String] = ["Базовый","Усиленный","Элитный","Трофейный","Реликтовый","Легендарный","Астральный"]
 
 func check(ok: bool, msg: String) -> void:
@@ -74,6 +74,9 @@ func _weapons_and_drops() -> void:
 		if cls=="berserker":
 			check(weapon["weapon_type"]=="two_handed_sword" and str(weapon["name"]).begins_with("Двуручный меч"),"real heavy two-handed sword metadata")
 			check(float(weapon["main_stats"]["atk"])>0.0 and not weapon["main_stats"].has("def") and not weapon["main_stats"].has("matk"),"offensive weapon base rather than shield or magic")
+		elif cls=="archer":
+			check(weapon["weapon_type"]=="bow" and str(weapon["name"]).begins_with("Лук"),"real archer bow metadata")
+			check(float(weapon["main_stats"]["atk"])>0.0 and float(weapon["main_stats"]["speed"])>0.0 and float(weapon["main_stats"]["crit"])>0.0 and not weapon["main_stats"].has("matk") and not weapon["main_stats"].has("def"),"physical ranged bow base stats")
 		else:
 			check(not weapon.has("weapon_type"),"original item schema retained "+cls)
 		var a_gold: int = int(a["gold"])
@@ -92,13 +95,12 @@ func _weapons_and_drops() -> void:
 		check(Economy.gear_score(a)>before_upgrade_gs and Combat.power(a)>before_upgrade_power,"weapon upgrade improves GS and combat power")
 		# All original cross-affinity behavior remains. A legacy weapon missing
 		# newly added metadata is still wearable by any original class.
-		if cls!="berserker":
-			var old_weapon: Dictionary = weapon.duplicate(true)
-			old_weapon.erase("affinity")
-			check(Economy.can_equip_item(a,old_weapon),"legacy weapon accepted without affinity")
+		var old_weapon: Dictionary = weapon.duplicate(true)
+		old_weapon.erase("affinity")
+		check(Economy.can_equip_item(a,old_weapon)==(cls not in ["berserker","archer"]),"legacy weapon remains valid only for original classes")
 		for affinity in CLASSES:
 			var candidate: Dictionary = Economy.generate_item(30,[0,0,0,0,0,100],rng,"QA class matrix","weapon",affinity)
-			var allowed: bool = (affinity=="berserker")== (cls=="berserker")
+			var allowed: bool = affinity==cls if cls in ["berserker","archer"] else affinity not in ["berserker","archer"]
 			check(Economy.can_equip_item(a,candidate)==allowed,"class weapon matrix %s/%s" % [cls,affinity])
 			check(Economy.equip_rejection(a,candidate).is_empty()==allowed,"explicit eligibility rationale")
 			check(Economy.assign_reward_item(a,candidate)["ok"],"cross-class loot can be actually owned")
@@ -111,7 +113,7 @@ func _weapons_and_drops() -> void:
 				check(Economy.compare_items(a,candidate)["can_equip"],"comparison reports eligible item")
 		var before_quick: Dictionary = _owned_ids(a)
 		Economy.quick_equip(a)
-		check(Economy.can_equip_item(a,a["equipment"]["weapon"]) and a["equipment"]["weapon"]["affinity"] in CLASSES,"quick-equip never selects forbidden sword")
+		check(Economy.can_equip_item(a,a["equipment"]["weapon"]) and a["equipment"]["weapon"]["affinity"] in CLASSES,"quick-equip never selects forbidden exclusive weapon")
 		check(_owned_ids(a)==before_quick,"quick-equip conserves every owned object")
 		var too_high: Dictionary = Economy.generate_item(31,[0,0,0,0,0,100],rng,"QA level gate","weapon",cls)
 		check(not Economy.can_equip_item(a,too_high),"existing level restriction retained")
@@ -123,20 +125,20 @@ func _weapons_and_drops() -> void:
 	for i in range(160):
 		var item: Dictionary = _drop(roller,"weapon",60,2)
 		affinities[item["affinity"]]=true
-	check(affinities.size()==4,"real loot produces all four weapon affinities")
+	check(affinities.size()==5 and affinities.has("archer"),"real loot produces all five weapon affinities")
 	check(Economy.purchase_pack(roller,"normal",400)["ok"],"real priced packs")
 	var opened: Dictionary = Economy.open_pack(roller,"normal",-1,0.0,rng)
 	var pack_affinities: Dictionary = {}
 	for item in opened["items"]:
 		if item["slot"]=="weapon":
 			pack_affinities[item["affinity"]]=true
-	check(opened["count"]==400 and pack_affinities.size()==4 and roller["keys"]["normal"]==0,"real pack loot includes all four affinities")
+	check(opened["count"]==400 and pack_affinities.size()==5 and pack_affinities.has("archer") and roller["keys"]["normal"]==0,"real pack loot includes all five affinities")
 	print("WEAPONS loot affinities=",affinities.keys()," pack affinities=",pack_affinities.keys())
 
 func _sets_and_market() -> void:
 	var a: Dictionary = _actor("set_berserker","berserker",75)
 	var set_ids: Array = Economy.set_catalog().map(func(row):return row["id"])
-	check(set_ids==["vanguard","shadow","arcanum","berserker"],"four stable set IDs")
+	check(set_ids==["vanguard","shadow","arcanum","berserker","archer"],"original four set IDs preserved and Archer appended")
 	var items: Array = []
 	for slot in Economy.SLOTS:
 		items.append(_drop(a,slot,75,3,"berserker"))
@@ -144,7 +146,7 @@ func _sets_and_market() -> void:
 	# The additive elite/heroic stage list is resolved once for its actual
 	# recipient without any second rarity, set chance or extra item roll.
 	var stage: Dictionary = {"chance":1.0,"tier":75,"weights":[0,0,100,0,0,0],"slot":"weapon","source":"QA opt-in stage fixture",
-		"set_family":"arcanum","set_families":["arcanum","berserker"],"set_chance":1.0}
+		"set_family":"arcanum","set_families":["arcanum","berserker","archer"],"set_chance":1.0}
 	var new_stage: Dictionary = Economy.grant_rewards(a,0,0,stage,rng)["items"][0]
 	var mage: Dictionary = _actor("old_set_stage","mage",75)
 	var old_stage: Dictionary = Economy.grant_rewards(mage,0,0,stage,rng)["items"][0]

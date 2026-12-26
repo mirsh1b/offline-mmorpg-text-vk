@@ -28,8 +28,8 @@ const PROFILES = {
 const TRAITS = ["activity", "aggression", "luck", "builds", "risk", "donation", "persistence", "sociability"]
 const ARCHETYPE_COUNTS = {"Задрот":24, "Донатер":28, "Кит":5, "Казуал":43, "Коллекционер":17, "PvP-фанат":24, "PvE-фармер":27, "Экономный":12, "Новичок":12, "Оптимизатор":8}
 const LEGAL_NAMES = ["Каратель", "Лисса", "xXКолянXx", "DarkLord", "Санёк228", "Морозко", "Ведьмак", "Медведь", "Nika", "Гремлин", "Серафим", "ZloyKot", "Kira", "Лесник", "Тихий", "Invoker", "Морриган", "Тень", "Волчара", "Zmey", "Рубин", "Варя", "Valkyrie", "Арчи", "НочнаяСова", "Капкан", "Сыч", "Лёд", "Камень", "Марфа", "Паштет", "Плюшка", "Алхимик", "Sirius", "Нубасик", "Розочка", "Мечник", "Чумной", "ПапинТанк", "Moonlight", "GreyFox", "Огненный", "БелыйШум", "Vortex", "ТихийЁж", "Пончик", "МяуМаг", "Шахтёр", "ТурбоГном", "Кустик", "Клятва", "ВолчьяКровь", "НочнойДозор", "Вечерний", "Рыжая", "Шип", "Nord", "Леденец", "Гефест", "Мурка", "Локи", "Клык", "ДедМазай", "Воробей", "Шторм", "Астра", "Eclipse", "Дымок", "RedWolf", "Витязь", "Мышь", "Вереск", "Туман", "Молот", "Норд", "Охотница", "Солнечная", "Ястреб", "Лютый", "Ратник", "Грибник", "Сокол", "Шаман", "Хрусталь", "Ведьма", "Волшебник", "Кассандра", "КотУчёный", "Буревестник", "Борей", "Оникс", "Кошмар", "Сумрак", "Химерка", "Пепел", "Ледышка", "Тайга", "Аметист", "Омут", "Серый"]
-const CLASSES = ["warrior", "assassin", "mage", "berserker"]
-const CLASS_SET_FAMILIES = {"warrior":"vanguard", "assassin":"shadow", "mage":"arcanum", "berserker":"berserker"}
+const CLASSES = ["warrior", "assassin", "mage", "berserker", "archer"]
+const CLASS_SET_FAMILIES = {"warrior":"vanguard", "assassin":"shadow", "mage":"arcanum", "berserker":"berserker", "archer":"archer"}
 const PACK_IDS = ["mythic", "legendary", "elite", "normal"]
 static var _dungeon_cache: Dictionary = {}
 
@@ -187,6 +187,7 @@ static func _generate_identity(rng: RandomNumberGenerator, kind: String, class_i
 			"warrior": focus="Живучесть"
 			"assassin": focus="Скорость"
 			"berserker": focus=["Атака","Крит","Вампиризм"][rng.randi_range(0,2)]
+			"archer": focus=["Атака","Крит","Скорость"][rng.randi_range(0,2)]
 			_: focus="Атака"
 	var dungeon_id = rng.randi_range(0,4)
 	var dungeon_names = ["Лес гоблинов","Заброшенные шахты","Склеп мёртвых","Вулканическая крепость","Логово древнего дракона"]
@@ -873,6 +874,9 @@ static func _build_score(a:Dictionary,item:Dictionary)->float:
 		# A two-handed physical bruiser is not a shield tank or magic user.
 		# These are shopping/equipment preferences only, never combat bonuses.
 		bonus+=float(stats.get("atk",0))*0.30+float(stats.get("crit_dmg",0))*18.0+float(stats.get("lifesteal",0))*24.0
+	elif cls=="archer":
+		# Ranged physical build preference only, never a combat stat bonus.
+		bonus+=float(stats.get("atk",0))*0.25+float(stats.get("speed",0))*0.46+float(stats.get("crit",0))*30.0
 	var builds=float(a.get("profile",{}).get("builds",0.5))
 	# Expert builders weight real stats highly. Other NPCs may value rarity more.
 	return base + bonus*lerpf(0.9,0.50,builds) + float(item.get("rarity",0))*lerpf(3.0,0.2,builds)
@@ -1263,6 +1267,14 @@ static func _class_matchup_cost(a:Dictionary,b:Dictionary)->float:
 			"warrior":modifier=-0.16
 			"assassin":modifier=0.09
 			"mage":modifier=0.12
+	elif own=="archer":
+		match enemy:
+			"assassin":modifier=0.12
+			"warrior","berserker":modifier=0.06
+	elif enemy=="archer":
+		match own:
+			"assassin":modifier=-0.10
+			"warrior":modifier=-0.04
 	elif enemy=="berserker":
 		match own:
 			"warrior":modifier=0.10

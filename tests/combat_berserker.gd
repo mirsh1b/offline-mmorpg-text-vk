@@ -40,8 +40,8 @@ func _catalog()->void:
 	for mode in ["elite","heroic"]:
 		for d in Combat.dungeons(mode):
 			var stage:Dictionary=Combat.stage_info(int(d["id"]),3,mode)
-			_check(stage["set_family"]=="arcanum" and stage["set_families"]==["arcanum",BERSERKER],"class-aware targeted set metadata")
-			_check("четырёх" in str(Combat.stage_info(int(d["id"]),4,mode)["set_description"]),"boss set description")
+			_check(stage["set_family"]=="arcanum" and stage["set_families"]==["arcanum",BERSERKER,"archer"],"class-aware targeted set metadata")
+			_check("пяти" in str(Combat.stage_info(int(d["id"]),4,mode)["set_description"]),"boss set description")
 	var a:Dictionary=_actor(BERSERKER,"a")
 	var vip:Dictionary=a.duplicate(true)
 	vip.merge({"vip":10,"budget":999999,"donated":999999,"wallet":1000000},true)

@@ -15,6 +15,13 @@ const BERSERKER_SWEEP: float = 1.45
 const BERSERKER_SPLASH: float = 0.65
 const BERSERKER_BURST: float = 1.75
 const BERSERKER_BURST_CRIT: float = 0.18
+const ARCHER_FIRST_PRIMARY: int = 2
+const ARCHER_AIM: float = 1.45
+const ARCHER_AIM_CRIT: float = 0.14
+const ARCHER_AIM_ACTIONS: int = 2
+const ARCHER_VOLLEY: float = 1.30
+const ARCHER_SPLASH: float = 0.52
+const ARCHER_DODGE_FACTOR: float = 0.80
 const CLASS_DATA = {
 	"warrior": {
 		"name": "Воин", "hp": 167.0, "atk": 30.0, "matk": 8.0, "def": 18.0, "speed": 98.0,
@@ -54,6 +61,16 @@ const CLASS_DATA = {
 			{"name": "Рассекающий удар", "type": "active", "description": "С третьей атаки, восстановление 3 хода: 145% физического урона (+25% за каждого дополнительного живого врага в стае) и 65% по двум ближайшим доступным целям в переднем ряду. Не достаёт защищённый тыл."},
 			{"name": "Кровавый натиск", "type": "active", "description": "С пятой атаки, восстановление 5 ходов: тратит 3 ярости, наносит 175% физического урона с +18 п.п. к шансу критического удара. До окончания следующего своего хода получает на 18% больше прямого урона."},
 			{"name": "Ярость берсерка", "type": "passive", "description": "Двуручный меч игнорирует 26% защиты врага. Обычная атака и прямое попадание по собственному здоровью дают по 1 ярости (до 3); щита и защитной стойки нет."},
+		],
+	},
+	"archer": {
+		"name": "Лучник", "hp": 124.0, "atk": 37.0, "matk": 8.0, "def": 9.0, "speed": 112.0,
+		"crit": 0.12, "crit_dmg": 1.78, "dodge": 0.065, "lifesteal": 0.018,
+		"growth": [17.0, 5.3, 1.3, 1.5, 0.75],
+		"skills": [
+			{"name":"Прицельный выстрел","type":"active","description":"Со второй атаки, восстановление 3 хода: 145% физического урона по любой живой цели. При уроне по здоровью живого врага лучник берёт его на личный прицел на две следующие собственные атаки: обычный выстрел может достать только эту отмеченную цель даже в тылу. Следующее прямое попадание по ней расходует прицел и получает +14 п.п. к шансу критического удара."},
+			{"name":"Град стрел","type":"active","description":"С пятой атаки, восстановление 5 ходов: 130% физического урона основной цели и 52% по двум ближайшим доступным целям переднего или соседнего ряда. Не достаёт защищённый дальний ряд; щита и стойки нет."},
+			{"name":"Меткий глаз","type":"passive","description":"Прямые выстрелы уменьшают действующий шанс уклонения цели на 20% относительно его значения. Обычная стрельба достигает переднего и соседнего ряда; дальний ряд защищён, кроме личной отмеченной цели или при падении переднего строя."},
 		],
 	},
 }
@@ -218,11 +235,11 @@ static func _catalog(difficulty: String)->Array:
 			stage["loot_weights"]=(config["boss_weights"] if boss else config["weights"]).duplicate()
 			stage["set_chance"]=float(config["boss_set_chance"] if boss else config["set_chance"])
 			# Old classes retain their original fixed farm targets. Berserkers
-			# can target their own set on stage three; callers choose the family
+			# and archers target their own set on stage three; callers choose the family
 			# per actual reward recipient (including party/NPC rewards).
 			stage["set_family"]=["vanguard","shadow","arcanum",difficulty][i]
-			stage["set_description"]="Комплект: %s" % ["Авангард","Тень","Арканум / Клятва сокрушителя (Берсерк)","любой из четырёх"][i]
-			if i==2:stage["set_families"]=["arcanum","berserker"]
+			stage["set_description"]="Комплект: %s" % ["Авангард","Тень","Арканум / Клятва сокрушителя / Клятва следопыта","любой из пяти"][i]
+			if i==2:stage["set_families"]=["arcanum","berserker","archer"]
 			if boss:stage["unique_item"]="Печать: "+str(stage["enemy"])
 		result.append(d)
 	_endgame_cache[difficulty]=result
@@ -432,6 +449,9 @@ static func _state(actor: Dictionary, st: Dictionary, initiative: float, include
 	}
 	if result["summary"]["class_id"]=="berserker":
 		result.merge({"rage":0,"rage_gained":0,"rage_spent":0,"exposed_turns":0,"cleave_hits":0,"cleave_damage":0},true)
+	elif result["summary"]["class_id"]=="archer":
+		result["next_primary"]=ARCHER_FIRST_PRIMARY
+		result.merge({"aim_target_id":"","aim_target_name":"","aim_until_action":0,"marks_applied":0,"marks_consumed":0,"volley_hits":0,"volley_damage":0},true)
 	return result
 
 static func _is_berserker(fighter:Dictionary)->bool:
@@ -450,6 +470,28 @@ static func _rage_view(fighter:Dictionary,row:Dictionary)->void:
 		row["rage"]=int(fighter.get("rage",0))
 		row["rage_max"]=BERSERKER_RAGE_MAX
 		row["exposed"]=int(fighter.get("exposed_turns",0))>0
+
+static func _is_archer(fighter:Dictionary)->bool:
+	return str(fighter["summary"]["class_id"])=="archer"
+
+# The aim belongs to one shooter, not a global target debuff. Independent
+# archers never overwrite/consume one another's marks. A miss or ally hit
+# cannot use it, and skipped turns do not count as completed own attacks.
+static func _aim_matches(f:Dictionary,t:Dictionary,action_no:int)->bool:
+	return _is_archer(f) and not str(f.get("aim_target_id","")).is_empty() and str(f.get("aim_target_id",""))==str(t["summary"].get("id","")) and action_no<=int(f.get("aim_until_action",0)) and int(t["hp"])>0
+
+static func _clear_aim(f:Dictionary)->void:
+	if not _is_archer(f):return
+	f["aim_target_id"]="";f["aim_target_name"]="";f["aim_until_action"]=0
+
+static func _aim_view(f:Dictionary,row:Dictionary)->void:
+	if not _is_archer(f):return
+	var left:int=maxi(0,int(f.get("aim_until_action",0))-int(f["actions"]))
+	var active:bool=int(f["hp"])>0 and left>0 and not str(f.get("aim_target_id","")).is_empty()
+	row["aim_active"]=active
+	row["aim_target_id"]=str(f.get("aim_target_id","")) if active else ""
+	row["aim_target_name"]=str(f.get("aim_target_name","")) if active else ""
+	row["aim_actions_left"]=left if active else 0
 
 static func _alive_count(fighter: Dictionary) -> int:
 	if int(fighter["hp"]) <= 0:
@@ -480,6 +522,8 @@ static func _effects(fighter: Dictionary) -> Array:
 	if _is_berserker(fighter) and int(fighter["hp"])>0:
 		if int(fighter.get("rage",0))>0:result.append("Ярость %d/%d" % [fighter["rage"],BERSERKER_RAGE_MAX])
 		if int(fighter.get("exposed_turns",0))>0:result.append("Уязвимость")
+	if _is_archer(fighter) and int(fighter["hp"])>0 and int(fighter.get("aim_until_action",0))>int(fighter["actions"]) and not str(fighter.get("aim_target_id","")).is_empty():
+		result.append("Прицел: "+str(fighter.get("aim_target_name","Цель")))
 	return result
 
 # Unit indices are stable throughout a battle. Events carry exact snapshots, allowing
@@ -496,6 +540,7 @@ static func _unit_row(fighter: Dictionary, index: int, include_stats: bool = fal
 		"effects":_effects(fighter),"alive":int(fighter["hp"])>0,"alive_count":_alive_count(fighter),
 	}
 	_rage_view(fighter,row)
+	_aim_view(fighter,row)
 	if include_stats:
 		row["stats"]=summary["stats"].duplicate(true)
 		row["report"]=_fighter_report(fighter,index,-1)
@@ -515,6 +560,7 @@ static func _compact_row(fighter:Dictionary,index:int)->Dictionary:
 		"shield":int(fighter["shield"]),"effects":_effects(fighter),"alive":int(fighter["hp"])>0,
 		"alive_count":_alive_count(fighter),"formation_row":int(fighter["formation_row"]),"formation_col":int(fighter["formation_col"])}
 	_rage_view(fighter,row)
+	_aim_view(fighter,row)
 	return row
 
 static func _side_stats(ctx: Dictionary, side: int) -> Dictionary:
@@ -642,6 +688,7 @@ static func _age_buffs(ctx: Dictionary, actor_id: int) -> void:
 		actor["exposed_turns"]-=1
 		if int(actor["exposed_turns"])==0:
 			_status(ctx,actor_id,actor_id,"Уязвимость прошла","%s возвращает меч в боевую позицию." % _nick(actor))
+	if _is_archer(actor) and int(actor.get("aim_until_action",0))<=int(actor["actions"]):_clear_aim(actor)
 
 static func _enemy_indices(ctx: Dictionary, actor_id: int, alive_only: bool = true) -> Array:
 	var result: Array=[]
@@ -693,6 +740,7 @@ static func _basic_name(cls: String) -> String:
 		"assassin":return "Быстрый клинок"
 		"mage":return "Магический снаряд"
 		"berserker":return "Размашистый удар"
+		"archer":return "Выстрел из лука"
 		_:return "Удар"
 
 static func _utility_ready(actor:Dictionary)->bool:
@@ -721,12 +769,19 @@ static func _legal_targets(ctx:Dictionary,actor_id:int,skill_id:String)->Array:
 	var actor:Dictionary=ctx["fighters"][actor_id]
 	var cls:String=actor["summary"]["class_id"]
 	var chosen:String=_auto_skill(actor) if skill_id=="auto" else skill_id
-	if cls=="mage" or (cls=="assassin" and chosen=="primary"):return all
+	if cls=="mage" or (cls in ["assassin","archer"] and chosen=="primary"):return all
 	var front:int=99
 	for id in all:front=mini(front,int(ctx["fighters"][id].get("formation_row",0)))
+	# Physical ranged arrows can reach the adjacent physical row, not jump
+	# over a living protected far row (including the rear of a 2v2 line).
+	var reach:int=front+1 if cls=="archer" else front
 	var result:Array=[]
 	for id in all:
-		if int(ctx["fighters"][id].get("formation_row",0))==front:result.append(id)
+		var enemy:Dictionary=ctx["fighters"][id]
+		# A successful personal aim opens one real follow-through shot at that
+		# target only. Other rear fighters and the volley remain protected.
+		var personal_follow:bool=cls=="archer" and chosen=="basic" and _aim_matches(actor,enemy,int(actor["actions"])+1)
+		if int(enemy.get("formation_row",0))<=reach or personal_follow:result.append(id)
 	return result
 
 static func _formation(fighters:Array)->void:
@@ -735,10 +790,10 @@ static func _formation(fighters:Array)->void:
 		for i in range(fighters.size()):
 			if int(fighters[i]["side"])!=side:continue
 			var cls:String=fighters[i]["summary"]["class_id"]
-			var priority:int=0 if cls=="warrior" else (1 if cls=="berserker" else (2 if cls=="assassin" else 3))
+			var priority:int=0 if cls=="warrior" else (1 if cls=="berserker" else (2 if cls=="assassin" else (4 if cls=="archer" else 3)))
 			var preference:String=str(fighters[i]["summary"].get("combat_formation","auto"))
 			if preference=="front":priority=-1
-			elif preference=="back":priority=4
+			elif preference=="back":priority=5
 			ordered.append({"index":i,"priority":priority,"def":float(fighters[i]["stats"]["def"]),"hp":float(fighters[i]["max_hp"])})
 		ordered.sort_custom(func(a,b):
 			if a["priority"]!=b["priority"]:return int(a["priority"])<int(b["priority"])
@@ -776,6 +831,7 @@ static func _ai_target(ctx: Dictionary, actor_id: int,skill_id:String="auto") ->
 		match cls:
 			"assassin":score=(1.0-hp_ratio)*2.0+1.0/(1.0+float(t["stats"]["def"])*0.04)+threat*0.003
 			"mage":score=(1.0-hp_ratio)*1.25+threat*0.005
+			"archer":score=(1.0-hp_ratio)*1.5+threat*0.005+1.0/(1.0+float(t["stats"]["def"])*0.04)+(0.70 if _aim_matches(actor,t,int(actor["actions"])+1) else 0.0)
 			_:score=threat*0.008+(1.0-hp_ratio)*0.65
 		if score>best_score:
 			best_score=score
@@ -796,12 +852,14 @@ static func _attack_multiplier(f:Dictionary,t:Dictionary,skill:String)->float:
 			"assassin":return 1.20
 			"mage":return 1.50*(1.0+0.34*float(maxi(0,_alive_count(t)-1)))
 			"berserker":return BERSERKER_SWEEP*(1.0+0.25*float(maxi(0,_alive_count(t)-1)))
+			"archer":return ARCHER_AIM
 	elif skill=="utility":
 		match cls:
 			"warrior":return 0.82
 			"assassin":return 1.08
 			"mage":return 0.62
 			"berserker":return BERSERKER_BURST
+			"archer":return ARCHER_VOLLEY
 	return 1.0
 
 static func _hit_estimate(f:Dictionary,t:Dictionary,skill:String)->Dictionary:
@@ -812,12 +870,14 @@ static func _hit_estimate(f:Dictionary,t:Dictionary,skill:String)->Dictionary:
 	if _trait(f,"fury") and float(f["hp"])<float(f["max_hp"])*0.50:mult*=1.25
 	var dodge:float=float(dst["dodge"])+(0.18 if int(t["shadow_turns"])>0 else 0.0)
 	if _trait(f,"precision"):dodge*=0.50
+	if cls=="archer":dodge*=ARCHER_DODGE_FACTOR
 	var hit:float=1.0-clampf(dodge,0.0,0.64)
 	var defense:float=float(dst["def"])*(0.72 if cls=="mage" else (1.0-BERSERKER_PEN if cls=="berserker" else 1.0))
 	var scale:float=110.0+7.0*float(t["summary"]["level"])
 	var normal:float=_attack_base(f)*mult*scale/(scale+1.7*defense)
 	if int(t["guard_turns"])>0:normal*=0.76
 	var crit:float=minf(0.83,float(st["crit"])+(BERSERKER_BURST_CRIT if cls=="berserker" and skill=="utility" else 0.0))
+	if _aim_matches(f,t,int(f["actions"])+1):crit=minf(0.79,crit+ARCHER_AIM_CRIT)
 	var critical:float=normal*float(st["crit_dmg"])
 	if _trait(t,"stone_skin"):
 		var threshold:float=float(t["max_hp"])*0.15
@@ -857,22 +917,23 @@ static func _incoming_estimate(ctx:Dictionary,actor_id:int,enemy_ids:Array)->Vec
 		var foe:Dictionary=ctx["fighters"][id]
 		var cls:String=str(foe["summary"]["class_id"])
 		var primary_ready:bool=int(foe["actions"])+1>=int(foe.get("next_primary",3))
-		var ranged:bool=cls=="mage" or (cls=="assassin" and primary_ready)
-		if bool(ctx.get("formation_enabled",false)) and int(a.get("formation_row",0))>front and not ranged:continue
+		var ranged:bool=cls=="mage" or (cls in ["assassin","archer"] and primary_ready) or _aim_matches(foe,a,int(foe["actions"])+1)
+		var archer_near:bool=cls=="archer" and int(a.get("formation_row",0))<=front+1
+		if bool(ctx.get("formation_enabled",false)) and int(a.get("formation_row",0))>front and not ranged and not archer_near:continue
 		var step:float=100.0/float(foe["stats"]["speed"])
 		var time:float=float(foe["next_time"])+step*float(int(foe["stun_turns"]))
 		if time>second:continue
 		var n1:int=0 if time>first else mini(4,1+floori((first-time)/step))
 		var n2:int=mini(6,1+floori((second-time)/step))
-		var share:float=minf(1.0,1.25/float(maxi(1,allies if ranged else front_n)))
-		var skill:String="primary" if primary_ready else ("utility" if _utility_ready(foe) and cls=="berserker" else "basic")
+		var share:float=minf(1.0,1.25/float(maxi(1,allies if ranged or archer_near else front_n)))
+		var skill:String="primary" if primary_ready else ("utility" if _utility_ready(foe) and cls in ["berserker","archer"] else "basic")
 		var raw:float=0.0
 		if bool(ctx.get("mass_mode",false)):
 			# A cheap conservative mean for mass defense planning. The actual
 			# selected attack still runs the complete strike formula once.
 			var armor:float=110.0+7.0*float(a["summary"]["level"])
 			var defense:float=float(a["stats"]["def"])*(0.72 if cls=="mage" else (1.0-BERSERKER_PEN if cls=="berserker" else 1.0))
-			raw=_attack_base(foe)*_attack_multiplier(foe,a,skill)*armor/(armor+1.7*defense)*(1.0-float(a["stats"]["dodge"]))*share
+			raw=_attack_base(foe)*_attack_multiplier(foe,a,skill)*armor/(armor+1.7*defense)*(1.0-float(a["stats"]["dodge"])*(ARCHER_DODGE_FACTOR if cls=="archer" else 1.0))*share
 		else:raw=float(_hit_estimate(foe,a,skill)["raw"])*share
 		result.x+=raw*float(n1);result.y+=raw*float(n2)
 	return result
@@ -886,6 +947,7 @@ static func _shortlist(ctx:Dictionary,actor_id:int,legal:Array,limit:int,legacy_
 		var pool:float=float(t["hp"])+float(t["shield"])
 		var score:float=1.5/(1.0+pool/base)+0.22*clampf(_attack_base(t)/base,0.0,3.0)+0.18*(1.0-float(t["hp"])/maxf(1.0,float(t["max_hp"])))
 		if int(t.get("exposed_turns",0))>0:score+=0.12
+		if _aim_matches(a,t,int(a["actions"])+1):score+=0.80
 		rows.append({"index":int(id),"score":score})
 	rows.sort_custom(func(x,y):return float(x["score"])>float(y["score"]) if not is_equal_approx(float(x["score"]),float(y["score"])) else int(x["index"])<int(y["index"]))
 	var result:Array=[]
@@ -897,7 +959,7 @@ static func _shortlist(ctx:Dictionary,actor_id:int,legal:Array,limit:int,legacy_
 		if int(row["index"]) not in result:result.append(int(row["index"]))
 	return result
 
-static func _action_value(ctx:Dictionary,actor_id:int,target_id:int,skill:String,legal_count:int,enemy_count:int,incoming:Vector2)->Dictionary:
+static func _action_value(ctx:Dictionary,actor_id:int,target_id:int,skill:String,legal_count:int,enemy_count:int,incoming:Vector2,ordinary_reachable:bool=true)->Dictionary:
 	var f:Dictionary=ctx["fighters"][actor_id];var t:Dictionary=ctx["fighters"][target_id]
 	var cls:String=str(f["summary"]["class_id"])
 	var e:Dictionary=_hit_estimate(f,t,skill)
@@ -912,6 +974,7 @@ static func _action_value(ctx:Dictionary,actor_id:int,target_id:int,skill:String
 	score+=float(e["hp"])*0.13*clampf(enemy_threat/base,0.0,2.0)
 	score+=float(e["hp"])*0.11*(1.0-float(t["hp"])/maxf(1.0,float(t["max_hp"])))
 	var reason:String="Ожидаемый урон по доступной цели."
+	if _aim_matches(f,t,int(f["actions"])+1):reason="Использовать личный прицел на эту цель."
 	var tactical_gain:float=0.0
 	if skill=="primary":
 		# Spending a recovered action on inevitable overkill is not always wise.
@@ -928,6 +991,12 @@ static func _action_value(ctx:Dictionary,actor_id:int,target_id:int,skill:String
 			var survival:float=maxf(0.0,float(t["hp"])-float(e["hp"]))
 			tactical_gain=clampf(add-existing,0.0,survival)*float(e["hit"])*(1.0-kill)*0.78
 			if tactical_gain>base*0.10:reason="Время для нового периодического урона, без лишнего обновления."
+		elif cls=="archer" and float(e["hp"])>0.0:
+			# A real surviving mark now permits one basic follow-through at
+			# that specific marked enemy, including behind a protected row.
+			tactical_gain=base*ARCHER_AIM_CRIT*(float(f["stats"]["crit_dmg"])-1.0)*float(e["hit"])*(1.0-kill)*0.90
+			if not ordinary_reachable:tactical_gain+=base*0.12*float(e["hit"])*(1.0-kill)
+			reason="Прицельный выстрел: выбрать цель для следующей атаки." if ordinary_reachable else "Прицел по защищённому тылу открывает повторный выстрел только по этой цели."
 		var splash_n:int=0
 		var splash:float=0.0
 		if cls=="berserker":splash_n=mini(2,maxi(0,legal_count-1));splash=BERSERKER_SPLASH
@@ -949,6 +1018,10 @@ static func _action_value(ctx:Dictionary,actor_id:int,target_id:int,skill:String
 			"warrior":avoid=incoming.y*0.24*remaining_threat
 			"assassin":avoid=incoming.x*0.18*remaining_threat
 			"mage":avoid=minf(incoming.y*remaining_threat,maxf(0.0,float(f["max_hp"])*0.20-float(f["shield"])))
+			"archer":
+				var extra:int=mini(2,maxi(0,legal_count-1))
+				tactical_gain+=base*ARCHER_SPLASH*float(extra)*0.58
+				if extra>0:reason="Град стрел по нескольким доступным целям."
 			"berserker":
 				# Existing rage burst exposes the unit. Do not ignore a likely
 				# counterstrike, nor penalize a window after killing the foe.
@@ -963,7 +1036,7 @@ static func _action_value(ctx:Dictionary,actor_id:int,target_id:int,skill:String
 		reason="Обычная атака набирает ярость для следующего натиска."
 	score+=tactical_gain
 	if kill>=0.63:reason="Попытка добить цель до её ответа." if imminent else "Добить ослабленную цель."
-	elif skill=="basic" and cls!="berserker" and _ready_skill_ids(f).size()>1:reason="Сохранить готовую способность до более выгодного момента."
+	elif skill=="basic" and cls!="berserker" and not _aim_matches(f,t,int(f["actions"])+1) and _ready_skill_ids(f).size()>1:reason="Сохранить готовую способность до более выгодного момента."
 	return {"score":score,"reason":reason}
 
 static func _legacy_action(ctx:Dictionary,actor_id:int)->Dictionary:
@@ -1002,13 +1075,14 @@ static func _choose_action(ctx:Dictionary,actor_id:int)->Dictionary:
 	var ordinary_legal:Array=_legal_targets(ctx,actor_id,"basic")
 	var ordinary_shortlist:Array=_shortlist(ctx,actor_id,ordinary_legal,limit,int(legacy["target"]))
 	for skill in skills:
-		# Only the assassin's primary can differ from its own basic formation
-		# reach. Re-use the exact same cheap target prefilter for other skills.
-		var rear_bypass:bool=str(a["summary"]["class_id"])=="assassin" and skill=="primary"
-		var legal:Array=_legal_targets(ctx,actor_id,str(skill)) if rear_bypass else ordinary_legal
-		var shortlist:Array=_shortlist(ctx,actor_id,legal,limit,int(legacy["target"])) if rear_bypass else ordinary_shortlist
+		# Assassin and archer primary reach protected rows; archer volley
+		# never inherits one-target basic follow-through. Reuse otherwise.
+		var cls:String=str(a["summary"]["class_id"])
+		var different_reach:bool=(cls in ["assassin","archer"] and skill=="primary") or (cls=="archer" and skill=="utility" and not str(a.get("aim_target_id","")).is_empty())
+		var legal:Array=_legal_targets(ctx,actor_id,str(skill)) if different_reach else ordinary_legal
+		var shortlist:Array=_shortlist(ctx,actor_id,legal,limit,int(legacy["target"])) if different_reach else ordinary_shortlist
 		for target_id in shortlist:
-			var value:Dictionary=_action_value(ctx,actor_id,int(target_id),str(skill),legal.size(),enemies.size(),incoming)
+			var value:Dictionary=_action_value(ctx,actor_id,int(target_id),str(skill),legal.size(),enemies.size(),incoming,str(a["summary"]["class_id"])!="archer" or int(target_id) in ordinary_legal)
 			var score:float=float(value["score"]);count+=1
 			if score>best_score:
 				second=best;second_score=best_score
@@ -1040,6 +1114,7 @@ static func _strike(ctx: Dictionary, actor_id: int, target_id: int, rng: RandomN
 	if _trait(actor,"fury") and float(actor["hp"])<float(actor["max_hp"])*0.50:multiplier*=1.25
 	var dodge: float=float(dst["dodge"])+(0.18 if int(target["shadow_turns"])>0 else 0.0)
 	if _trait(actor,"precision"):dodge*=0.50
+	if cls=="archer":dodge*=ARCHER_DODGE_FACTOR
 	if rng.randf()<clampf(dodge,0.0,0.64):
 		actor["misses"]+=1
 		target["dodges"]+=1
@@ -1054,6 +1129,10 @@ static func _strike(ctx: Dictionary, actor_id: int, target_id: int, rng: RandomN
 	actor["hits"]+=1
 	var crit_chance:float=float(st["crit"])
 	if cls=="berserker" and ability=="rage_burst":crit_chance=minf(0.83,crit_chance+BERSERKER_BURST_CRIT)
+	if _aim_matches(actor,target,int(actor["actions"])):
+		crit_chance=minf(0.79,crit_chance+ARCHER_AIM_CRIT)
+		actor["marks_consumed"]=int(actor.get("marks_consumed",0))+1
+		_clear_aim(actor)
 	var crit: bool=rng.randf()<crit_chance
 	var random_roll:float=rng.randf_range(0.90,1.10)
 	var before_mitigation:float=base*multiplier*random_roll*group_ratio
@@ -1073,6 +1152,9 @@ static func _strike(ctx: Dictionary, actor_id: int, target_id: int, rng: RandomN
 	if cls=="berserker" and ability=="cleave":
 		actor["cleave_hits"]=int(actor.get("cleave_hits",0))+1
 		actor["cleave_damage"]=int(actor.get("cleave_damage",0))+dealt
+	if cls=="archer" and ability=="arrow_splash":
+		actor["volley_hits"]=int(actor.get("volley_hits",0))+1
+		actor["volley_damage"]=int(actor.get("volley_damage",0))+dealt
 	if crit:actor["crit_damage"]+=dealt
 	if dealt>0:_heal(ctx,actor_id,roundi(float(dealt)*float(st["lifesteal"])))
 	var reflection: float=0.10 if str(target["summary"]["class_id"])=="warrior" else 0.0
@@ -1081,6 +1163,13 @@ static func _strike(ctx: Dictionary, actor_id: int, target_id: int, rng: RandomN
 		_deal(ctx,target_id,actor_id,maxi(1,roundi(float(dealt)*reflection)),"reflect","Шипы" if _trait(target,"thorns") else "Шипастый доспех")
 	if int(target["hp"])<=0 or int(actor["hp"])<=0:return
 	match ability:
+		"archer_mark":
+			if dealt>0 and cls=="archer":
+				actor["aim_target_id"]=str(target["summary"]["id"])
+				actor["aim_target_name"]=_nick(target)
+				actor["aim_until_action"]=int(actor["actions"])+ARCHER_AIM_ACTIONS
+				actor["marks_applied"]=int(actor.get("marks_applied",0))+1
+				_status(ctx,actor_id,target_id,"Прицел","%s берёт %s на личный прицел."%[_nick(actor),_nick(target)])
 		"stun":
 			if int(target["stun_turns"])==0 and rng.randf()<(0.35 if _trait(target,"tenacity") else 0.70):
 				target["stun_turns"]=1
@@ -1122,6 +1211,11 @@ static func _act(ctx: Dictionary, actor_id: int, rng: RandomNumberGenerator, tar
 	var choice: String=selected if selected!="auto" else _auto_skill(actor)
 	actor["actions"]+=1
 	var count: int=int(actor["actions"])
+	if _is_archer(actor) and not str(actor.get("aim_target_id","")).is_empty():
+		var marked_alive:bool=false
+		for f in ctx["fighters"]:
+			if int(f["side"])!=int(actor["side"]) and int(f["hp"])>0 and str(f["summary"]["id"])==str(actor["aim_target_id"]):marked_alive=true;break
+		if count>int(actor.get("aim_until_action",0)) or not marked_alive:_clear_aim(actor)
 	if choice=="primary":actor["next_primary"]=count+3
 	if choice=="utility":actor["next_utility"]=count+5
 	var skill: String=_basic_name(cls)
@@ -1162,6 +1256,11 @@ static func _act(ctx: Dictionary, actor_id: int, rng: RandomNumberGenerator, tar
 				multiplier=BERSERKER_BURST
 				ability="rage_burst"
 				_status(ctx,actor_id,actor_id,skill,"%s тратит %d ярости и раскрывает защиту до следующего хода." % [_nick(actor),BERSERKER_RAGE_MAX])
+	elif cls=="archer":
+		if choice=="primary":
+			skill="Прицельный выстрел";multiplier=ARCHER_AIM;ability="archer_mark"
+		elif choice=="utility":
+			skill="Град стрел";multiplier=ARCHER_VOLLEY
 	else:
 		if choice=="utility":
 			skill="Чародейский щит"
@@ -1192,6 +1291,17 @@ static func _act(ctx: Dictionary, actor_id: int, rng: RandomNumberGenerator, tar
 			var dy:int=absi(int(fighters[int(y)]["formation_col"])-col)
 			return dx<dy if dx!=dy else int(x)<int(y))
 		if secondary_targets.size()>2:secondary_targets.resize(2)
+	elif choice=="utility" and cls=="archer" and bool(ctx.get("team_mode",false)):
+		for i in _legal_targets(ctx,actor_id,"utility"):
+			if int(i)!=target_id:secondary_targets.append(i)
+		var row:int=int(target["formation_row"]);var col:int=int(target["formation_col"])
+		var fighters:Array=ctx["fighters"]
+		secondary_targets.sort_custom(func(x,y):
+			var fx:Dictionary=fighters[int(x)];var fy:Dictionary=fighters[int(y)]
+			var dx:int=absi(int(fx["formation_row"])-row)*12+absi(int(fx["formation_col"])-col)
+			var dy:int=absi(int(fy["formation_row"])-row)*12+absi(int(fy["formation_col"])-col)
+			return dx<dy if dx!=dy else int(x)<int(y))
+		if secondary_targets.size()>2:secondary_targets.resize(2)
 	elif choice=="primary" and bool(ctx.get("team_mode",false)) and (cls=="mage" or bool(actor["summary"]["boss"])):
 		for i in _enemy_indices(ctx,actor_id):
 			if int(i)!=target_id:secondary_targets.append(i)
@@ -1214,6 +1324,8 @@ static func _act(ctx: Dictionary, actor_id: int, rng: RandomNumberGenerator, tar
 			_strike(ctx,actor_id,int(alt),rng,"Огненная волна",splash,"burn",0.55)
 		elif cls=="berserker":
 			_strike(ctx,actor_id,int(alt),rng,"Рассекающий удар",BERSERKER_SPLASH,"cleave")
+		elif cls=="archer":
+			_strike(ctx,actor_id,int(alt),rng,"Град стрел",ARCHER_SPLASH,"arrow_splash")
 		else:
 			_strike(ctx,actor_id,int(alt),rng,"Ударная волна",0.72,"",0.0)
 	_age_buffs(ctx,actor_id)
@@ -1357,6 +1469,7 @@ static func battle_choice(session: Dictionary) -> Dictionary:
 		"recommendation_reason":str(decision["reason"]),"decision_options_count":int(decision["options_count"]),
 	}
 	_rage_view(actor,choice)
+	_aim_view(actor,choice)
 	return choice
 
 static func _restore_battle_rng(session: Dictionary) -> RandomNumberGenerator:
@@ -1444,6 +1557,9 @@ static func _fighter_report(f:Dictionary,index:int,winner:int)->Dictionary:
 	if _is_berserker(f):
 		for key in ["rage_gained","rage_spent","cleave_hits","cleave_damage"]:report[key]=int(f.get(key,0))
 		_rage_view(f,report)
+	elif _is_archer(f):
+		for key in ["marks_applied","marks_consumed","volley_hits","volley_damage"]:report[key]=int(f.get(key,0))
+		_aim_view(f,report)
 	return report
 
 static func _mvp(rows:Array,side:int)->Dictionary:

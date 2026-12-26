@@ -99,6 +99,11 @@ func _exercise(lot:Dictionary,res:Vector2i)->void:
 		var ask:Button=find_button(ui.center,"Спросить продавца")
 		var wait_ms:int=int(preview.get("cooldown_remaining_ms",0))
 		check(not preview.get("ok",false) and wait_ms>0 and is_instance_valid(ask) and ask.disabled,"actual cooldown truthfully disables new seller question")
+		var blocked_typed:bool=false;var generic_trade:bool=false
+		for option in game.chat_replies("Торговля",lot["seller"],{"actor_id":lot["seller"]}):
+			if option["id"]=="typed:ask_lot" and not option["enabled"]:blocked_typed=true
+			if option["id"]=="trade":generic_trade=true
+		check(blocked_typed and not generic_trade,"same actual cooldown cannot fall through generic trade reply")
 		if wait_ms>0:
 			check(_advance(S.now_ms(game)+wait_ms),"advance the existing exact canonical cooldown, no reset")
 			ui._refresh_live();await frames(3)
@@ -128,6 +133,7 @@ func _exercise(lot:Dictionary,res:Vector2i)->void:
 	for row in actual.get("sold",[]):
 		if row["item_id"]==lot["item_id"] and row["price"]==lot["price"]:found=true
 	check(actual.get("ok",false) and found and actual["custody"]["custody"]["custodian"]=="player","real post-pointer sale, exact gold and physical item custody")
+	check(not game.contextual_dialogue_preview(lot["seller"],"ask_lot",lot["lot_id"],"direct").get("ok",false),"sold source now unavailable, cannot issue stale reply")
 func _run()->void:
 	game=root.get_node("Game");game.set_process(false);game.activity_worker_count=1;game.save_enabled=false
 	game.save_path="user://post_beta_provenance_pointer_%d.save"%OS.get_process_id()

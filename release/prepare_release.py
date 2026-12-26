@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import sys
 
@@ -29,7 +30,9 @@ GAME_TESTS = [
     "tests/combat_berserker_roles.gd",
     "tests/combat_berserker_balance.gd",
     "tests/art_prestige_api.gd",
+    "tests/art_weapon_masks.gd",
     "scripts/ui_smoke_classes.gd",
+    "scripts/ui_smoke_dense.gd",
     "scripts/ui_smoke_layout.gd",
     "scripts/ui_smoke_party.gd",
     "scripts/ui_smoke_group.gd",
@@ -105,13 +108,21 @@ def strict_art(project: Path) -> None:
     suffixes = ("_novice", "_mid", "", "_prestige_1", "_prestige_2", "_prestige_3", "_prestige_4")
     names = [f"hero_{cls}{suffix}.png" for cls in ("warrior", "assassin", "mage", "berserker") for suffix in suffixes]
     names += [f"hero_berserker{suffix}_attack.png" for suffix in suffixes]
-    missing = [name for name in names if not (base / name).is_file()]
-    rel.require(not missing, "Stable art gate: missing " + ", ".join(missing))
-    hashes = set()
-    for name in names:
-        path = base / name
+    masks = [name.removesuffix(".png") + "_weapon_mask.png" for name in names]
+    missing = [name for name in [*names, *masks] if not (base / name).is_file()]
+    rel.require(not missing, "Stable art/mask gate: missing " + ", ".join(missing))
+    def dimensions(path: Path) -> tuple[int,int]:
         with path.open("rb") as f:
-            rel.require(f.read(8) == bytes.fromhex("89504e470d0a1a0a"), f"Invalid PNG: {name}")
+            head = f.read(24)
+        rel.require(len(head) == 24 and head[:8] == bytes.fromhex("89504e470d0a1a0a")
+                    and head[12:16] == b"IHDR", f"Invalid PNG: {path.name}")
+        size = struct.unpack(">II", head[16:24])
+        rel.require(all(n > 0 for n in size), f"Invalid PNG dimensions: {path.name}")
+        return size
+    hashes = set()
+    for name, mask_name in zip(names, masks):
+        path = base / name
+        rel.require(dimensions(path) == dimensions(base / mask_name), f"Weapon glow mask must match actual pose dimensions: {name}")
         hashes.add(rel.sha256_file(path))
     rel.require(len(hashes) == len(names), "Stable art gate: duplicated idle or attack sprites")
 

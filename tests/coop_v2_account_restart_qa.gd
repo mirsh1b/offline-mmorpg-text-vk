@@ -8,6 +8,32 @@ func stop()->void:
 	print("COOP_V5_ACCOUNT_QA role=",role," checks=",checks," failures=",failures," actual_pointer_clicks=",clicks)
 	quit(0 if failures==0 else 1)
 
+# Every actual pointer uses the currently visible, enabled Control after
+# observed host state. The bounded wait tolerates normal .65s UI refresh;
+# permanent disabled state fails loudly. Never force, emit or retry a press.
+func press(meta:String)->bool:
+	if not await wait_for(func():
+		var b:=control(ui,"coop_control",meta) as Button
+		return is_instance_valid(b) and b.is_visible_in_tree() and not b.disabled,"actual ready coop Control "+meta,5000):return false
+	return await click(control(ui,"coop_control",meta) as Button,meta)
+func host_speed_press(mult:int,label:String)->bool:
+	var key:String="speed_%d"%mult
+	if not await wait_for(func():
+		var b:Button=ui.header_labels.get(key) as Button
+		return is_instance_valid(b) and b.is_visible_in_tree() and not b.disabled,"actual ready host speed Control "+str(mult),5000):return false
+	return await click(ui.header_labels.get(key) as Button,label)
+func host_dungeon()->String:
+	if not await wait_for(func():
+		var b:Button=ui.nav_buttons.get("dungeon") as Button
+		return is_instance_valid(b) and b.is_visible_in_tree() and not b.disabled,"actual ready host dungeon navigation",5000):return ""
+	if not await click(ui.nav_buttons.get("dungeon") as Button,"actual host dungeon navigation"):return ""
+	if not await wait_for(func():return is_instance_valid(first_timed(ui.center,"player_dungeon")),"actual ready host timed dungeon reservation Control",5000):return ""
+	if not await click(first_timed(ui.center,"player_dungeon"),"actual host dungeon reserve"):return ""
+	var a:Dictionary=game.activity_status("player").get("active",{})
+	var id:String=str(a.get("job_id",""))
+	if not check(not id.is_empty() and a.get("kind")=="dungeon" and S.job(game,id).get("real_ids",[])==["player"],"actual host actor canonical job"):return ""
+	return id
+
 func peers(source:Dictionary)->Array:
 	var a:Variant=source.get("peer_actors",[])
 	return a if a is Array else []
@@ -52,7 +78,7 @@ func open_host(fresh:bool)->bool:
 		if not await create_world("QA Host"):return false
 	else:
 		if not await wait_for(func():return not game.player.is_empty() and game.npcs.size()==1000 and not game.offline_catchup_active,"actual same persistent v5 world opened from prior host process",45000):return false
-	if not await click(ui.header_labels.get("speed_0") as Button,"actual host global pause"):return false
+	if not await host_speed_press(0,"actual host global pause"):return false
 	var disk:=host_disk()
 	return check(int(disk.get("version",0))==5 and "coop" in str(game.save_path) and "v5" in str(game.save_path) and not game.world_nonce.is_empty() and disk.get("world_nonce")==game.world_nonce and game.npcs.size()==1000 and not game.player.is_empty() and game.save_enabled,"actual v5 separate save and 1000 NPC base")
 
@@ -97,7 +123,7 @@ func run_host()->void:
 	var both_disk:=host_disk()
 	if not check(own!=guest_job and S.job(game,own).get("real_ids",[])==["player"] and S.job(game,guest_job).get("real_ids",[])==[id] and both_disk.get("activity_data",{}).get("jobs",{}).get(own)==S.job(game,own) and both_disk.get("activity_data",{}).get("jobs",{}).get(guest_job)==S.job(game,guest_job) and int(game.time_scale)==0,"two actual independent battle jobs simultaneously booked and durable while globally paused"):stop();return
 	var x3_start:int=S.now_ms(game)
-	if not await click(ui.header_labels.get("speed_3") as Button,"actual host x3 global speed control"):stop();return
+	if not await host_speed_press(3,"actual host x3 global speed control"):stop();return
 	if not check(int(game.time_scale)==3 and int(state()["world"]["speed"])==3,"actual shared host x3 canonical speed"):stop();return
 	if not mark("v2_x3",{"now_ms":x3_start,"job_id":guest_job}) or not await await_mark("v2_guest_saw_x3",12000):stop();return
 	if not check((not S.job(game,own).is_empty() or not ring_row(own,game.activity_data["receipts"]).is_empty()) and (not S.job(game,guest_job).is_empty() or not ring_row(guest_job,game.activity_data["receipts"]).is_empty()) and int(game.time_scale)==3,"both actual jobs remain canonically accounted for while host x3 advances (short battles may already settle)"):stop();return
@@ -117,7 +143,7 @@ func run_host()->void:
 		var nav:Button=ui.nav_buttons.get("dungeon") as Button
 		return is_instance_valid(nav) and not nav.disabled,"actual host dungeon navigation after earlier result"):stop();return
 	var rest_start:int=S.now_ms(game)
-	if not await click(ui.header_labels.get("speed_3") as Button,"actual shared x3 while peer rests") or not mark("v2_rest_x3",{"now_ms":rest_start,"job_id":rest_id}):stop();return
+	if not await host_speed_press(3,"actual shared x3 while peer rests") or not mark("v2_rest_x3",{"now_ms":rest_start,"job_id":rest_id}):stop();return
 	var own_second:=await host_dungeon()
 	if own_second.is_empty():stop();return
 	if not check(own_second!=own and int(game.time_scale)==3 and not S.job(game,rest_id).is_empty() and (S.job(game,own_second).get("real_ids",[])==["player"] or not ring_row(own_second,game.activity_data["receipts"]).is_empty()),"actual host begins another battle at x3 while peer still performs real long rest; no speed reset"):stop();return
@@ -161,7 +187,7 @@ func run_host_restart()->void:
 	var rest_id:String=str(e.get("rest_job",{}).get("id",""))
 	if not host_speed(20) or not await host_confirm(rest_id,id,"rest","v2_rest_done"):stop();return
 	if not await await_mark("v2_rest_confirmed"):stop();return
-	if not await click(ui.header_labels.get("speed_3") as Button,"actual host shared x3 after restored rest"):stop();return
+	if not await host_speed_press(3,"actual host shared x3 after restored rest"):stop();return
 	if not mark("v2_tower_x3",{"now_ms":S.now_ms(game)}) or not await await_mark("v2_tower_reserved"):stop();return
 	var m:=read_mark("v2_tower_reserved")
 	var tid:String=str(m.get("job_id",""));var tower_live:Dictionary=S.job(game,tid)

@@ -148,10 +148,12 @@ func _buy(p:Dictionary)->void:
 	_pager(ui.center,listings.size())
 
 func _insight_text(item:Dictionary)->String:
-	if not Auction.has_method("market_insights"):return "Базовая оценка: %s зол." % ui._fmt(Auction.estimate_price(item,ui.game))
-	var data=Auction.market_insights(ui.game,item)
-	if int(data.get("count",0))<=0:return "Базовая оценка: %s зол. · нет сопоставимых продаж" % ui._fmt(data.get("estimate",Auction.estimate_price(item,ui.game)))
-	return "Рынок: %d продаж за %d д. · медиана %s · диапазон %s–%s · последняя %s зол." % [data.get("count",0),data.get("sample_days",7),ui._fmt(data.get("median",0)),ui._fmt(data.get("low",0)),ui._fmt(data.get("high",0)),ui._fmt(data.get("last_price",0))]
+	if not Auction.has_method("market_price_projection"):return "Модельная оценка: %s зол." % ui._fmt(Auction.estimate_price(item))
+	var state:Variant=ui.game.get("auction_state")
+	var data:Dictionary=Auction.market_price_projection(state if state is Dictionary else {},item,float(ui.game.time_min))
+	var estimate:String="%s: %s зол." % ["Модель с грубой выборкой" if data["source"]=="model_blended" else "Модельная оценка",ui._fmt(data["estimate"])]
+	if int(data["count"])<=0:return estimate+" · нет данных выборки в широкой группе"
+	return estimate+" · %d продаж в широкой группе (не точные аналоги), медиана %s зол." % [data["count"],ui._fmt(data["median"])]
 
 func _observations_text(item_id:String)->String:
 	if not ui.game.has_method("market_observation"):return "Фактические данные недоступны."
@@ -159,17 +161,20 @@ func _observations_text(item_id:String)->String:
 	if not data.get("ok",false):return str(data.get("error","Наблюдений нет."))
 	var prices:Dictionary=data["completed_prices"]
 	var asks:Dictionary=data["ask_prices"]
-	var sold:String="%d сделок; нет сопоставимой выборки" % int(data["sale_count"])
+	var sold:String="%d сделок в широкой группе; нет независимой выборки" % int(data["sale_count"])
 	if int(prices["count"])>0:
 		var median:float=float(prices["median"])
 		var median_text:String=ui._fmt(int(median))+(",5" if median-float(int(median))>0.0 else "")
-		sold="%d сделок; сравнение %d, медиана %s, %s–%s зол.; последняя %s." % [data["sale_count"],prices["count"],median_text,ui._fmt(prices["low"]),ui._fmt(prices["high"]),ui._fmt(prices["last_price"])]
+		sold="%d сделок в широкой группе; выборка %d, медиана %s, %s–%s зол.; последняя %s. Точные свойства прежних предметов неизвестны." % [data["sale_count"],prices["count"],median_text,ui._fmt(prices["low"]),ui._fmt(prices["high"]),ui._fmt(prices["last_price"])]
 		if int(data["sample_excluded"])>0:sold+=" Повторные продажи отдельно: %d." % data["sample_excluded"]
-	var open:String="%d активных лотов; выкуп указан у %d" % [data["active_asks"].size(),asks["buy_now"]["count"]]
+	var open:String="%d активных лотов в широкой группе (включая сам лот, если активен); выкуп указан у %d" % [data["active_asks"].size(),asks["buy_now"]["count"]]
 	if int(asks["buy_now"]["count"])>0:open+=" (%s–%s зол.)" % [ui._fmt(asks["buy_now"]["low"]),ui._fmt(asks["buy_now"]["high"])]
+	var compatible:Dictionary=data["compatible_ask_prices"]["buy_now"]
+	open+=". С той же указанной идентичностью %d, из них с выкупом %d" % [data["compatible_ask_count"],compatible["count"]]
+	if int(compatible["count"])>0:open+=" (%s–%s зол.)" % [ui._fmt(compatible["low"]),ui._fmt(compatible["high"])]
 	var coverage:String="Только доступная история (до 7 игровых суток; %d строк)." % data["observed"]["history_rows"]
 	if data["observed"]["possibly_truncated"]:coverage+=" Старые записи могли быть вытеснены."
-	return "%s\n%s. Это заявки, не цены завершённых продаж.\n%s" % [sold,open,coverage]
+	return "%s\n%s. Это заявки, не цены завершённых продаж, и не гарантия одинаковых характеристик.\n%s" % [sold,open,coverage]
 
 func _toggle_observations(item_id:String)->void:
 	detailed_item_id="" if detailed_item_id==item_id else item_id

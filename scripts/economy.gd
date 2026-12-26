@@ -1285,6 +1285,118 @@ static func npc_collection_interest(actor: Dictionary, item: Dictionary) -> bool
 		return true
 	return int(item.get("rarity",0)) >= 4 and not book.get("legendary",{}).has(slot)
 
+# Conservative physical identity for an already-known protected alternative.
+# A same-slot rare is not automatically equivalent to a named trophy, a
+# different weapon affinity, another set piece, or a different special affix.
+# Missing legacy identity is not repaired or guessed.
+static func _npc_same_trophy_kind(a: Dictionary, b: Dictionary) -> bool:
+	if a.is_empty() or b.is_empty() or not npc_protected_loot(a) or not npc_protected_loot(b):
+		return false
+	var slot: String = str(a.get("slot",""))
+	if slot not in SLOTS or slot != b.get("slot","") or a.get("rarity") != b.get("rarity"):
+		return false
+	if slot == "weapon":
+		if a.get("affinity","") not in WEAPON_AFFINITIES or a.get("affinity") != b.get("affinity"):
+			return false
+	if str(a.get("set_id","")) != str(b.get("set_id","")):
+		return false
+	if not str(a.get("set_id","")).is_empty() and not SET_DEFINITIONS.has(a["set_id"]):
+		return false
+	if bool(a.get("unique",false)) != bool(b.get("unique",false)):
+		return false
+	if bool(a.get("unique",false)) and (not UNIQUE_BOSS_ITEMS.has(a.get("name","")) or a.get("name") != b.get("name")):
+		return false
+	var affix_a: Variant = a.get("special_affix")
+	var affix_b: Variant = b.get("special_affix")
+	if not affix_a is Dictionary or not affix_b is Dictionary or affix_a.is_empty() != affix_b.is_empty():
+		return false
+	if not affix_a.is_empty():
+		if str(affix_a.get("name","")).is_empty() or affix_a.get("stat","") not in STAT_KEYS or affix_a.get("name") != affix_b.get("name") or affix_a.get("stat") != affix_b.get("stat"):
+			return false
+	return true
+
+static func npc_noninferior_trophy(actor: Dictionary, alternative: Dictionary, candidate: Dictionary) -> bool:
+	if not _npc_same_trophy_kind(alternative,candidate):
+		return false
+	# A piece obtainable no later in level and at least as enhanced is a
+	# conservative substitute. Do not trade a higher-rank or future-use
+	# trophy merely because the currently worn item happens to score well.
+	if int(alternative.get("level",1)) > int(candidate.get("level",1)) or int(alternative.get("upgrade",0)) < int(candidate.get("upgrade",0)):
+		return false
+	if can_equip_item(actor,candidate) and not can_equip_item(actor,alternative):
+		return false
+	# A scalar class score can hide a distinct build, and an incompatible
+	# weapon's class score is zero. Compare actual stats instead: no actual
+	# stat or special-affix strength may be worse.
+	if not alternative.get("stats") is Dictionary or not candidate.get("stats") is Dictionary:
+		return false
+	var alt_stats: Dictionary = alternative["stats"]
+	var candidate_stats: Dictionary = candidate["stats"]
+	for stat in STAT_KEYS:
+		if float(alt_stats.get(stat,0.0)) < float(candidate_stats.get(stat,0.0)):
+			return false
+	if not candidate["special_affix"].is_empty() and float(alternative["special_affix"].get("bonus",0.0)) < float(candidate["special_affix"].get("bonus",0.0)):
+		return false
+	return true
+
+static func _npc_owned_alternatives(actor: Dictionary) -> Array:
+	# Equipment first gives an identical equipped trophy priority; bag order
+	# is durable. Actual container membership, not discovery or a market ask.
+	var result: Array = []
+	var owner_id: String = str(actor.get("id",""))
+	if owner_id.is_empty():
+		return result
+	var equipment: Dictionary = actor.get("equipment",{})
+	for slot in SLOTS:
+		var item: Variant = equipment.get(slot,{})
+		if item is Dictionary and not item.is_empty() and not str(item.get("id","")).is_empty() and item.get("owner_id",owner_id) == owner_id:
+			result.append(item)
+	for item in actor.get("inventory",[]):
+		if item is Dictionary and not str(item.get("id","")).is_empty() and item.get("owner_id",owner_id) == owner_id:
+			result.append(item)
+	return result
+
+static func npc_has_physical_replacement(actor: Dictionary, candidate: Dictionary) -> bool:
+	# Only an actual owned candidate can be released as duplicate. Strictly
+	# dominated items may be sold; equal alternatives keep the earlier one.
+	var items: Array = _npc_owned_alternatives(actor)
+	var found: bool = false
+	for item in items:
+		if is_same(item,candidate):
+			found = true
+			break
+	if not found:
+		return false
+	for item in items:
+		if is_same(item,candidate):
+			found = false # any equal item after this is not the keeper
+			continue
+		if str(item.get("id","")) == str(candidate.get("id","")):
+			continue
+		if npc_noninferior_trophy(actor,item,candidate):
+			if found or not npc_noninferior_trophy(actor,candidate,item):
+				return true
+	return false
+
+static func npc_purchase_redundant(actor: Dictionary, candidate: Dictionary, own_leading_items: Array) -> bool:
+	# A genuine owned item or the NPC's own current leading bid may already
+	# meet this protected purchase intention. A bid is never physical custody
+	# and does not discover an item; auction filters the current lot state.
+	if not npc_protected_loot(candidate):
+		return false
+	var collection: bool = npc_collection_interest(actor,candidate)
+	for alternative in _npc_owned_alternatives(actor):
+		if not npc_noninferior_trophy(actor,alternative,candidate):
+			continue
+		var worn: Dictionary = actor.get("equipment",{}).get(str(alternative.get("slot","")),{})
+		if collection or is_same(worn,alternative) or (can_equip_item(actor,alternative) and npc_loot_intent(actor,alternative) == "equip"):
+			return true
+	for alternative in own_leading_items:
+		if alternative is Dictionary and npc_noninferior_trophy(actor,alternative,candidate):
+			if collection or (can_equip_item(actor,alternative) and npc_loot_intent(actor,alternative) == "equip"):
+				return true
+	return false
+
 static func npc_loot_intent(actor: Dictionary, item: Dictionary) -> String:
 	# Return an intent, not an action: "equip" is a candidate for the real
 	# class/build comparison; "market" can only go through Auction custody.
@@ -1315,6 +1427,11 @@ static func npc_loot_intent(actor: Dictionary, item: Dictionary) -> String:
 	var trophy: bool = bool(item.get("unique",false)) or not item.get("special_affix",{}).is_empty()
 	var favorite: bool = slot == str(identity.get("favorite_slot",""))
 	var family: String = str(item.get("set_id",""))
+	# Only an actual non-inferior same-kind trophy already in custody can
+	# make this collector copy surplus. A past discovery or an active leading
+	# bid is not ownership; no first item or distinct build is sacrificed.
+	if collector and npc_has_physical_replacement(actor,item):
+		return "market"
 	# Collectors keep named/special physical trophies, even when class or
 	# level prevents their use. They may wear a genuine major improvement.
 	if collector and trophy:
@@ -1322,7 +1439,7 @@ static func npc_loot_intent(actor: Dictionary, item: Dictionary) -> String:
 	if not compatible:
 		return "hold" if collector else "market"
 	if not eligible:
-		return "market" if cash_goal and cash_need and int(item.get("level",1)) > int(actor.get("level",1))+3 else "hold"
+		return "market" if not collector and cash_goal and cash_need and int(item.get("level",1)) > int(actor.get("level",1))+3 else "hold"
 	# Competitive builds equip even a small real gain instead of cashing it
 	# out; a cash-strapped trader sells marginal non-favorite upgrades.
 	if gain > 0.001:
@@ -1340,13 +1457,11 @@ static func npc_loot_intent(actor: Dictionary, item: Dictionary) -> String:
 				return "equip"
 		if combat_focus and float(profile.get("builds",0.5)) >= 0.72:
 			return "equip"
-	if collector and (trophy or int(item.get("rarity",0)) == 5):
+	# Protected collection alternatives without an actual non-inferior
+	# physical replacement stay held, including the first legendary in a
+	# bag, a different set, and an exceptional enhanced ordinary item.
+	if collector:
 		return "hold"
-	# A collector retains a first physical legendary in each slot, but may
-	# trade genuine duplicates. Already recorded discoveries remain facts.
-	if collector and int(item.get("rarity",0)) >= 4:
-		if int(current.get("rarity",0)) < 4:
-			return "hold"
 	# Favor future use of an upgraded, long-lived favorite among builders.
 	if combat_focus and favorite and int(item.get("level",1)) >= int(actor.get("level",1))-2 and ratio > -0.05:
 		return "hold"

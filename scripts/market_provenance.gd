@@ -85,6 +85,29 @@ static func _summary(values:Array)->Dictionary:
 	var median:float=float(sorted[middle]) if count%2==1 else (float(sorted[middle-1])+float(sorted[middle]))/2.0
 	return {"count":count,"median":median,"range":[sorted[0],sorted[-1]],"low":sorted[0],"high":sorted[-1]}
 
+static func _compatible_live_identity(item:Dictionary, other:Dictionary)->bool:
+	# Only present full public item rows can establish a tighter comparison.
+	# Equal name/rarity bands in a terminal row cannot recover a missing
+	# weapon affinity or actual special-affix identity. Even here the price
+	# is an ASK for compatible identity, not an identical-stat valuation.
+	for key in ["slot","rarity","level","upgrade","name","set_id","special_affix","affinity"]:
+		if not item.has(key) or not other.has(key):return false
+	for key in ["slot","rarity","level","upgrade","name","set_id","affinity"]:
+		if item[key]!=other[key]:return false
+	if not _text(item["name"]) or bool(item.get("unique",false))!=bool(other.get("unique",false)):return false
+	if bool(item.get("unique",false)) and not Economy.UNIQUE_BOSS_ITEMS.has(item["name"]):return false
+	if not str(item["set_id"]).is_empty() and not Economy.SET_DEFINITIONS.has(item["set_id"]):return false
+	if item["slot"]=="weapon" and item["affinity"] not in Economy.WEAPON_AFFINITIES:return false
+	if item["slot"]!="weapon" and item["affinity"]!="":return false
+	var a:Variant=item["special_affix"];var b:Variant=other["special_affix"]
+	if not a is Dictionary or not b is Dictionary or a.is_empty()!=b.is_empty():return false
+	if not a.is_empty():
+		for key in ["name","stat","bonus"]:
+			if not a.has(key) or not b.has(key) or a[key]!=b[key]:return false
+		if not _text(a["name"]) or a["stat"] not in Economy.STAT_KEYS:return false
+		if not (a["bonus"] is int or a["bonus"] is float) or not is_finite(float(a["bonus"])) or float(a["bonus"])<=0.0:return false
+	return true
+
 static func observe(actors:Dictionary,guilds:Array,state:Dictionary,item:Dictionary,now:float,minutes:float=10080.0)->Dictionary:
 	# Prices only from actual retained terminal rows; the current model-based
 	# Auction estimate, NPC ask heuristics and cached market_samples are NOT
@@ -116,21 +139,31 @@ static func observe(actors:Dictionary,guilds:Array,state:Dictionary,item:Diction
 			excluded+=1;continue
 		samples.append(fact.duplicate(true));observed_prices.append(row["price"])
 	var asks:Array=[];var opening_asks:Array=[];var buy_now_asks:Array=[];var bid_prices:Array=[];var blocked:int=0;var expired_unsettled:int=0
+	var compatible_opening:Array=[];var compatible_buy_now:Array=[];var compatible_bids:Array=[];var compatible_count:int=0
 	for lot in state.get("listings",[]):
 		if seen_lots.has(lot["id"]) or not _valid_listing(lot,actors,now):return _bad("Лот и история не согласованы.")
 		if Auction._market_key(lot["item"])!=key:continue
 		if lot.get("status","active")=="blocked":blocked+=1;continue
 		if float(lot["expires_at"])<=now:expired_unsettled+=1;continue
-		asks.append({"lot_id":lot["id"],"item_id":lot["item"]["id"],"start_price":lot["start_price"],"highest_bid":lot["highest_bid"],"buy_now":lot["buy_now"],"expires_at":lot["expires_at"]})
+		var compatible:bool=_compatible_live_identity(item,lot["item"])
+		asks.append({"lot_id":lot["id"],"item_id":lot["item"]["id"],"start_price":lot["start_price"],"highest_bid":lot["highest_bid"],"buy_now":lot["buy_now"],"expires_at":lot["expires_at"],"comparison_scope":"compatible_identity" if compatible else "coarse_bucket"})
 		opening_asks.append(lot["start_price"])
 		if int(lot["buy_now"])>0:buy_now_asks.append(lot["buy_now"])
 		if int(lot["highest_bid"])>0:bid_prices.append(lot["highest_bid"])
+		if compatible:
+			compatible_count+=1
+			compatible_opening.append(lot["start_price"])
+			if int(lot["buy_now"])>0:compatible_buy_now.append(lot["buy_now"])
+			if int(lot["highest_bid"])>0:compatible_bids.append(lot["highest_bid"])
 	var summary:Dictionary=_summary(observed_prices)
 	summary["last_price"]=samples.back()["price"] if not samples.is_empty() else null
 	summary["last_time"]=samples.back()["time"] if not samples.is_empty() else null
 	var retained_from:Variant=float(history[0]["time"]) if not history.is_empty() else null
 	var asks_summary:Dictionary={"opening":_summary(opening_asks),"buy_now":_summary(buy_now_asks),"highest_bid":_summary(bid_prices)}
-	return {"ok":true,"observed":{"from":cutoff,"through":now,"retained_from":retained_from,"coverage":"retained_history_only","history_limit":Auction.HISTORY_LIMIT,"history_rows":history.size(),"possibly_truncated":history.size()==Auction.HISTORY_LIMIT},"sold":sold,"sale_count":sold.size(),"sample":samples,"sample_excluded":excluded,"completed_prices":summary,"active_asks":asks,"ask_prices":asks_summary,"blocked_escrow":blocked,"expired_unsettled_escrow":expired_unsettled,"price_status":"observed_sales" if not samples.is_empty() else "no_observed_sales"}
+	summary["comparison_scope"]="coarse_bucket"
+	summary["confidence"]="multiple_coarse_samples" if samples.size()>=2 else ("single_coarse_sample" if samples.size()==1 else "no_observed_sample")
+	var compatible_summary:Dictionary={"opening":_summary(compatible_opening),"buy_now":_summary(compatible_buy_now),"highest_bid":_summary(compatible_bids)}
+	return {"ok":true,"observed":{"from":cutoff,"through":now,"retained_from":retained_from,"coverage":"retained_history_only","history_limit":Auction.HISTORY_LIMIT,"history_rows":history.size(),"possibly_truncated":history.size()==Auction.HISTORY_LIMIT},"sold":sold,"sale_count":sold.size(),"sample":samples,"sample_excluded":excluded,"completed_prices":summary,"active_asks":asks,"ask_prices":asks_summary,"compatible_ask_count":compatible_count,"coarse_only_ask_count":asks.size()-compatible_count,"compatible_ask_prices":compatible_summary,"blocked_escrow":blocked,"expired_unsettled_escrow":expired_unsettled,"price_status":"observed_sales" if not samples.is_empty() else "no_observed_sales","estimate":Auction.market_price_projection(state,item,now)}
 
 static func current_item(actors:Dictionary,guilds:Array,state:Dictionary,viewer_id:String,item_id:String,now:float)->Dictionary:
 	# Only actual own equipment/bag or public active listing; a historical

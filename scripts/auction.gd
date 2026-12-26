@@ -181,15 +181,22 @@ static func _base_estimate(item: Dictionary) -> float:
 		base+=investment*0.18
 	return base
 
-static func market_insights(game,item: Dictionary) -> Dictionary:
+# Read-only projection for UI. The cached sample key is deliberately coarse;
+# historical rows do not preserve full identity or stats. One observation
+# does not affect the model estimate; two+ still produce a model blend,
+# never a claim that someone actually paid the estimate.
+static func market_price_projection(state: Dictionary, item: Dictionary, now: float) -> Dictionary:
 	var base: float = _base_estimate(item)
 	var recent: Array = []
-	if game!=null:
-		var state: Dictionary=ensure_state(game)
-		var now: float=float(game.time_min)
-		for row in state["market_samples"].get(_market_key(item),[]):
-			if row is Dictionary and float(row["time"])<=now and now-float(row["time"])<=float(MARKET_DAYS)*1440.0:
-				recent.append(row.duplicate(true))
+	# A legacy sample cache may be absent or migration pending. Do not repair
+	# it in a UI query or invent a sale; existing live auction maintenance is
+	# still responsible for canonical migration.
+	if int(state.get("market_version",0)) == 2 and state.get("market_samples") is Dictionary:
+		var rows: Variant = state["market_samples"].get(_market_key(item),[])
+		if rows is Array:
+			for row in rows:
+				if row is Dictionary and (row.get("time") is float or row.get("time") is int) and int(row.get("price",0)) > 0 and float(row["time"]) <= now and now-float(row["time"]) <= float(MARKET_DAYS)*1440.0:
+					recent.append(row.duplicate(true))
 	var prices: Array[int]=[]
 	for row in recent:prices.append(int(row["price"]))
 	prices.sort()
@@ -203,7 +210,16 @@ static func market_insights(game,item: Dictionary) -> Dictionary:
 	return {"count":count,"median":median,"low":prices[0] if count>0 else 0,"high":prices[-1] if count>0 else 0,
 		"range":[prices[0],prices[-1]] if count>0 else [],"last_price":int(recent[-1]["price"]) if count>0 else 0,
 		"last_time":float(recent[-1]["time"]) if count>0 else 0.0,"estimate":clampi(roundi(estimate),1,MAX_PRICE),
-		"source":"actual" if count>0 else "base","sample_days":MARKET_DAYS,"samples":recent}
+		"model_base":clampi(roundi(base),1,MAX_PRICE),"source":"model_blended" if count>=2 else "base",
+		"comparison_scope":"coarse_bucket","confidence":"multiple_coarse_samples" if count>=2 else ("single_coarse_sample" if count==1 else "no_observed_sample"),"sample_days":MARKET_DAYS,"samples":recent}
+
+static func market_insights(game,item: Dictionary) -> Dictionary:
+	# Keep the existing actual quote input and canonical migration path. The
+	# numeric valuation formula is unchanged; only the confidence label is
+	# explicit rather than misleadingly calling a model result "actual".
+	if game == null:
+		return market_price_projection({},item,0.0)
+	return market_price_projection(ensure_state(game),item,float(game.time_min))
 
 static func estimate_price(item: Dictionary, game = null) -> int:
 	if item.is_empty():return 0
@@ -545,6 +561,18 @@ static func npc_rare_quote(game, actor: Dictionary, item: Dictionary) -> Diction
 	var buy_price: int = clampi(roundi(judged * (0.99 if need else lerpf(1.12,1.20,careful))),start_price,MAX_PRICE)
 	return {"fair":fair,"start_price":start_price,"buy_now":buy_price,"cash_need":need}
 
+static func _own_leading_items(game, state: Dictionary, actor_id: String) -> Array:
+	# Only this actor's already-committed live bid intent; do not broaden
+	# the NPC's random market search or inspect any other actor inventory.
+	var result: Array = []
+	for lot in state.get("listings",[]):
+		if lot.get("bidder_id","") != actor_id or lot.get("seller_id","") == actor_id or int(lot.get("highest_bid",0)) <= 0 or not _active(lot) or _is_expired(game,lot):
+			continue
+		var item: Dictionary = lot.get("item",{})
+		if item.get("owner_id","") == _escrow_id(str(lot.get("id",""))) and Economy.npc_protected_loot(item):
+			result.append(item)
+	return result
+
 static func actor_action(game, actor: Dictionary) -> bool:
 	# NPCs use exactly the same listing, bidding and purchase functions.
 	# The decision source is individual taste, need, and a finite wallet.
@@ -636,6 +664,8 @@ static func actor_action(game, actor: Dictionary) -> bool:
 	var chosen_bid: int = 0
 	var should_buy: bool = false
 	var best_value: float = 0.0
+	var own_leading_items: Array = []
+	var leading_checked: bool = false
 	for i in range(mini(26,listings.size())):
 		var listing: Dictionary = listings[rng.randi_range(0,listings.size()-1)]
 		if not _active(listing) or _is_expired(game,listing) or str(listing["seller_id"]) == actor_id or str(listing["bidder_id"]) == actor_id:
@@ -668,6 +698,15 @@ static func actor_action(game, actor: Dictionary) -> bool:
 		var cost: int = buy_price if buy else bid_amount
 		if cost <= 0 or cost > cap or (not buy and buy_price > 0 and cost >= buy_price):
 			continue
+		# Preserve the existing conditional buy-choice draw above for an
+		# otherwise baseline-qualified sampled candidate. This deterministic
+		# filter adds no RNG call, candidate sample, or market action.
+		if protected:
+			if not leading_checked:
+				own_leading_items = _own_leading_items(game,state,actor_id)
+				leading_checked = true
+			if Economy.npc_purchase_redundant(actor,item,own_leading_items):
+				continue
 		var value: float = delta/pow(float(cost),0.60)
 		if value > best_value:
 			best_value = value

@@ -5,7 +5,7 @@ const T=preload("res://scripts/season_tournament_adapter.gd")
 const Guild=preload("res://scripts/guilds.gd")
 const Scheduler=preload("res://scripts/activity_scheduler.gd")
 var game:Node
-var ui:Control
+var ui
 var checks:=0
 var failures:=0
 var capture_dir:String=""
@@ -20,7 +20,7 @@ func find_meta(node:Node,key:String,value:Variant)->Node:
 		if found!=null:return found
 	return null
 func labels(node:Node)->String:
-	var text:String=str(node.text)+"\n" if node is Label or node is Button else ""
+	var text:String=str(node.get("text"))+"\n" if node is Label or node is Button else ""
 	for child in node.get_children():text+=labels(child)
 	return text
 func click(node:Node)->bool:
@@ -102,7 +102,7 @@ func _run()->void:
 	check(find_meta(ui.center,"tournament_match_id",row["id"])!=null and labels(ui.center).contains("Начало окна"),"actual bracket fixture and known calendar window")
 	check(click(find_meta(ui.center,"tournament_rsvp",true)),"real player accepts via UI")
 	await process_frame
-	check(T.rsvp_actor(game,row,"guild_war",str(mine["id"]),game.player,true) and labels(ui.center).contains("Ваш ответ: участвую"),"actual committed consent visible")
+	check(B.consented(row,str(mine["id"]),"player",T._joined_ms(game.player)) and labels(ui.center).contains("Ваш ответ: участвую"),"actual committed consent visible")
 	check(click(find_meta(ui.center,"tournament_rsvp",false)),"real player withdraws via UI")
 	await process_frame
 	check(not B.consented(row,str(mine["id"]),"player",T._joined_ms(game.player)) and labels(ui.center).contains("Ваш ответ: не участвую"),"withdrawal actually changes player consent")

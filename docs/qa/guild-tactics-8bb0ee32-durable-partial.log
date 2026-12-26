@@ -1,0 +1,7 @@
+Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org
+
+FAIL actual positive commander XP for npc_530
+Durable issuer npc_530 delta=0 events=11 receipt=activity_job:7
+FAIL actual positive commander XP for npc_892
+Durable issuer npc_892 delta=0 events=15 receipt=activity_job:8
+TACTICS DURABLE QA checks=60 failures=2

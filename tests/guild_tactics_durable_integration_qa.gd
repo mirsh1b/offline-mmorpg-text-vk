@@ -44,7 +44,7 @@ func willing(a:Dictionary)->bool:
 func eligible_pool()->Array:
 	var candidates:Array=[]
 	for a in game.npcs:
-		if not str(a.get("guild_id","")).is_empty() or not willing(a):continue
+		if not str(a.get("guild_id","")).is_empty() or Scheduler.is_busy(game,str(a["id"])) or not willing(a):continue
 		candidates.append(a)
 	candidates.sort_custom(func(a,b):return float(Combat.tactical_profile(a)["skill"])>float(Combat.tactical_profile(b)["skill"]))
 	return candidates.map(func(a):return str(a["id"]))
@@ -52,6 +52,12 @@ func join(gid:String,id:String)->bool:
 	var a:Dictionary=game.get_actor(id)
 	ready(id)
 	if not action(Guild.apply(game,a,gid)):return false
+	if game.get_actor(id).get("guild_id")!=gid:
+		# An elite NPC founder may keep recruitment closed. Resolve the real
+		# pending application through the actual leader's scheduled action.
+		var guild:Dictionary=Guild.get_guild(game,gid)
+		var leader:Dictionary=game.get_actor(str(guild.get("leader_id","")))
+		if not action(Guild.decide_application(game,leader,id,true)):return false
 	return game.get_actor(id).get("guild_id")==gid
 func same_order_parity(job:Dictionary)->void:
 	# Same real projected roster, same canonical seed, linked/manual provenance

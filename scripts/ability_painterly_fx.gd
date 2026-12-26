@@ -24,35 +24,44 @@ static func _stamp_texture(kind:String)->Texture2D:
 			var x:float=(float(ix)+.5)/float(TEX_SIZE)*2.0-1.0
 			var y:float=(float(iy)+.5)/float(TEX_SIZE)*2.0-1.0
 			var angle:float=atan2(y,x)
-			var grain:float=.50+.24*sin(x*38.0+y*21.0)+.16*sin(x*77.0-y*17.0)*cos(y*53.0+x*13.0)
-			var warp:float=.12*sin(angle*7.0+.45)+.07*sin(angle*13.0-.85)+.05*sin(x*19.0+y*11.0)
+			# Low-frequency irregular contour only, NOT a repeating grain
+			# lattice. Opaque centers preserve contrast over painted stone.
+			var warp:float=.073*sin(angle*5.0+.45)+.045*sin(angle*9.0-.85)+.027*sin(x*9.0+y*7.0)
 			var d:float=Vector2(x,y).length()+warp
 			var alpha:float=0.0
-			var pigment:float=1.0
 			match kind:
 				"brush":
-					# An elongated, uneven pigment ridge with fine bristle breaks.
-					var taper:float=maxf(.12,.78-.38*x)
-					d=Vector2(x,y/taper).length()+.10*sin(x*37.0+y*17.0)+.07*sin(y*89.0)
-					alpha=(1.0-smoothstep(.22,.96,d))*(.55+.45*grain)
-					pigment=.70+.30*grain
+					# Tapered painterly stroke, smooth feather edge and solid ridge.
+					var u:float=clampf((x+1.0)*.5,0.0,1.0)
+					var envelope:float=maxf(.035,pow(maxf(0.0,sin(PI*u)),.63)*(.60+.19*u))
+					var bend:float=.105*sin(u*TAU*.86+.3)+.075*sin(u*8.0+.5)
+					d=absf(y-bend)/envelope+.055*sin(u*19.0+angle*3.0)
+					alpha=(1.0-smoothstep(.52,1.02,d))*(1.0-smoothstep(.88,1.0,absf(x)))
 				"flame":
-					# Blown flame: coherent hot center, feathered asymmetric tongues.
-					var bend:float=y+.16*sin(x*5.2)+.08*sin(x*13.0)
-					var taper:float=maxf(.18,.83-.28*x+.10*sin(x*9.0))
-					d=Vector2(x,bend/taper).length()+.12*sin(angle*8.0+x*8.0)+.08*sin(x*27.0-y*24.0)
-					alpha=(1.0-smoothstep(.15,.98,d))*(.52+.48*grain)
-					pigment=.70+.30*grain
+					# A curved flame front and three trailing tongues. Smooth unions
+					# of distinct tapered silhouettes, solid inner color, no grid.
+					var u:float=clampf((x+1.0)*.5,0.0,1.0)
+					var core_env:float=maxf(.025,pow(maxf(0.0,sin(PI*u)),.68)*(.41+.38*u))
+					var core_bend:float=.085*sin(u*7.0+.2)-.04*sin(u*12.0)
+					var core_d:float=absf(y-core_bend)/core_env
+					alpha=1.0-smoothstep(.55,1.03,core_d)
+					for j in 3:
+						var shift:float=[-.19,.06,-.07][j]
+						var v:float=clampf(u+shift,0.0,1.0)
+						var shape:float=pow(maxf(0.0,sin(PI*v)),.72)
+						var sign_v:float=-1.0 if j%2==0 else 1.0
+						var tongue_y:float=sign_v*(.31+.21*sin(v*PI*1.3+float(j)))*shape+.12*sin(v*8.3+float(j)*2.1)
+						var width:float=maxf(.016,shape*(.15+.09*v))
+						var tongue:float=(1.0-smoothstep(.43,1.0,absf(y-tongue_y)/width))*shape
+						alpha=maxf(alpha,tongue)
+					alpha*=1.0-smoothstep(.84,1.0,maxf(absf(x),absf(y)))
 				"spark":
-					d=Vector2(x,y*2.7).length()+.05*sin(x*18.0)
-					alpha=pow(maxf(0.0,1.0-smoothstep(.02,.98,d)),1.6)
-					pigment=.92+.08*grain
-				_: # smoke/impact dust, diffuse irregular edge, no outline
-					alpha=pow(maxf(0.0,1.0-smoothstep(.02,1.02,d)),1.4)*(.55+.45*grain)
-					pigment=.60+.40*grain
-			# Fully transparent border keeps rotated/linear-filtered stamps soft.
-			alpha*=1.0-smoothstep(.84,1.0,maxf(absf(x),absf(y)))
-			image.set_pixel(ix,iy,Color(pigment,pigment,pigment,clampf(alpha,0.0,1.0)))
+					d=Vector2(x,y*2.7).length()+.035*sin(x*8.0)
+					alpha=1.0-smoothstep(.38,1.0,d)
+				_: # soft ambient smoke / contact shadow; no outlines
+					alpha=pow(maxf(0.0,1.0-smoothstep(.04,1.02,d)),1.18)
+			alpha*=1.0-smoothstep(.90,1.0,maxf(absf(x),absf(y)))
+			image.set_pixel(ix,iy,Color(1.0,1.0,1.0,clampf(alpha,0.0,1.0)))
 	var texture:Texture2D=ImageTexture.create_from_image(image)
 	_stamps[kind]=texture
 	return texture
@@ -101,6 +110,40 @@ static func weapon_point(stage:Node2D,sprite:Sprite2D,actor:Dictionary,size:int,
 	if sprite.flip_v:measured.y=-measured.y
 	return stage.to_local(sprite.to_global(measured))
 
+# The authored hero's anatomical foot anchor is authoritative for wide
+# attack poses. Enemy/other rasters instead supply their real lowest alpha
+# contour. Store sprite-local offset so a child contact shadow follows the
+# same animated transform every frame, including a mirrored actor.
+static func foot_offset(sprite:Sprite2D,actor:Dictionary,size:int,pose:String)->Vector2:
+	if not is_instance_valid(sprite) or sprite.texture==null:return Vector2.ZERO
+	var tex:Texture2D=sprite.texture
+	var local:Vector2
+	var layout:Dictionary=Art.hero_render_layout(actor,size,int(actor.get("avatar",0)),pose) if not bool(actor.get("is_enemy",false)) else {}
+	if not layout.is_empty() and Vector2(layout.get("canvas_size",Vector2i.ZERO))==tex.get_size():
+		local=Vector2(float(layout.get("body_x_canvas",size*.5)),float(layout.get("feet_y",size*.96)))-tex.get_size()*.5
+	else:
+		var key:String="foot:%d"%tex.get_instance_id()
+		if _anchors.has(key):local=_anchors[key]
+		else:
+			var im:Image=tex.get_image()
+			if im==null or im.is_empty():return Vector2(0,tex.get_height()*.42)
+			if im.is_compressed():im.decompress()
+			var used:Rect2i=im.get_used_rect()
+			if not used.has_area():return Vector2(0,tex.get_height()*.42)
+			var row_start:int=maxi(used.position.y,used.end.y-maxi(2,roundi(used.size.y*.07)))
+			var foot_left:int=used.end.x;var foot_right:int=used.position.x;var bottom:int=row_start
+			for y in range(row_start,used.end.y):
+				for x in range(used.position.x,used.end.x):
+					if im.get_pixel(x,y).a>.28:
+						foot_left=mini(foot_left,x);foot_right=maxi(foot_right,x);bottom=maxi(bottom,y)
+			var center_x:float=float(foot_left+foot_right)*.5 if foot_right>=foot_left else float(used.get_center().x)
+			local=Vector2(center_x,bottom)-tex.get_size()*.5
+			if _anchors.size()>=96:_anchors.erase(_anchors.keys()[0])
+			_anchors[key]=local
+	if sprite.flip_h:local.x=-local.x
+	if sprite.flip_v:local.y=-local.y
+	return local
+
 static func torso_point(stage:Node2D,sprite:Sprite2D,actor:Dictionary,size:int,pose:String,forward:float,fallback:Vector2)->Vector2:
 	if not is_instance_valid(sprite) or not is_instance_valid(stage) or sprite.texture==null:return fallback
 	var layout:Dictionary=Art.hero_render_layout(actor,size,int(actor.get("avatar",0)),pose)
@@ -116,7 +159,7 @@ static func torso_point(stage:Node2D,sprite:Sprite2D,actor:Dictionary,size:int,p
 static func _ribbon(layer:CanvasItem,center:Vector2,dir:Vector2,t:float,s:float,palette:Array,alpha:float,broad:bool)->void:
 	var n:Vector2=dir.orthogonal()
 	var sweep:float=lerpf(-1.2,.72,t)
-	var radius:float=(39.0 if broad else 28.0)*s
+	var radius:float=(42.0 if broad else 29.0)*s
 	var count:int=9 if broad else 6
 	for i in count:
 		var u:float=float(i)/maxf(1.0,count-1)
@@ -125,11 +168,11 @@ static func _ribbon(layer:CanvasItem,center:Vector2,dir:Vector2,t:float,s:float,
 		var p:Vector2=center+offset
 		var tang:float=(dir*(-sin(theta))+n*cos(theta)).angle()
 		var taper:float=sin(PI*(u*.86+.10))
-		var length:float=(28.0+10.0*taper)*s
-		var width:float=(10.0+20.0*taper if broad else 6.0+9.0*taper)*s
-		stamp(layer,"smoke",p,Vector2(length*1.25,width*1.60),tang,palette[0],alpha*.55*taper)
+		var length:float=(34.0+11.0*taper)*s
+		var width:float=(14.0+22.0*taper if broad else 8.0+10.0*taper)*s
+		stamp(layer,"smoke",p,Vector2(length*1.23,width*1.55),tang,palette[0],alpha*.67*taper)
 		stamp(layer,"brush",p,Vector2(length,width),tang,palette[1],alpha*.95*taper)
-		stamp(layer,"brush",p+offset.normalized()*2.2*s,Vector2(length*.78,width*.34),tang,palette[2],alpha*.88*taper)
+		stamp(layer,"brush",p+offset.normalized()*2.2*s,Vector2(length*.86,width*.40),tang,palette[2],alpha*.97*taper)
 
 static func _burst(layer:CanvasItem,at:Vector2,dir:Vector2,t:float,s:float,col:Color,hot:Color,alpha:float,count:int=12,reach:float=42.0)->void:
 	# Uneven rays and sparse pigment flecks; deterministic phase variation.
@@ -138,22 +181,25 @@ static func _burst(layer:CanvasItem,at:Vector2,dir:Vector2,t:float,s:float,col:C
 		var d:Vector2=Vector2.from_angle(angle)
 		var speed:float=.44+.56*absf(sin(float(i)*7.31+.8))
 		var p:Vector2=at+d*(7.0+reach*pow(t,.68)*speed)*s+Vector2(0,9.0*t*t*s)
-		var length:float=(8.0+13.0*speed)*(1.0-.52*t)*s
-		stamp(layer,"spark",p,Vector2(length,4.0*s),angle,hot if i%3==0 else col,alpha*(.54+.43*speed))
+		var length:float=(11.0+17.0*speed)*(1.0-.48*t)*s
+		stamp(layer,"spark",p,Vector2(length,5.5*s),angle,hot if i%3==0 else col,alpha*(.70+.30*speed))
 		if i%3==0:stamp(layer,"smoke",p-d*7.0*s,Vector2(14,10)*s,angle,col.darkened(.42),alpha*.37)
 
 static func windup(layer:CanvasItem,cue:Dictionary,a:Vector2,b:Vector2,t:float,s:float)->void:
 	var dir:Vector2=(b-a).normalized() if str(cue.style)=="fire_wave" else Vector2(float(cue.get("visual_facing",1.0)),0)
 	if dir.is_zero_approx():return
 	var n:Vector2=dir.orthogonal()
-	var incoming:float=sin(PI*clampf(t*.94+.06,0.0,1.0))
+	var incoming:float=pow(maxf(0.0,sin(PI*clampf(t*.94+.06,0.0,1.0))),.67)
 	match str(cue.style):
 		"shield_bash":
 			# Compact plate-driven movement, steel dust drawn on the moving
 			# front of the actual warrior, not a fake pre-impact shield proc.
-			stamp(layer,"smoke",a-dir*10*s,Vector2(48,33)*s,dir.angle(),Color("5b8997"),incoming*.65)
-			stamp(layer,"brush",a-dir*5*s,Vector2(56,17)*s,dir.angle(),Color("a5d6dd"),incoming*.82)
-			stamp(layer,"brush",a,Vector2(25,6)*s,dir.angle(),Color("f5efcf"),incoming*.85)
+			stamp(layer,"smoke",a-dir*10*s,Vector2(62,43)*s,dir.angle(),Color("638b9b"),incoming*.72)
+			stamp(layer,"brush",a-dir*7*s,Vector2(71,23)*s,dir.angle(),Color("98c7d6"),incoming*.96)
+			stamp(layer,"brush",a,Vector2(40,11)*s,dir.angle(),Color("fff0ce"),incoming)
+			for j in 3:
+				var q:Vector2=a-dir*(8.0+j*10.0)*s+n*(j-1)*11.0*s
+				stamp(layer,"spark",q,Vector2(25,4)*s,dir.angle()+float(j-1)*.15,Color("ffd89d"),incoming*.78)
 		"cleave":
 			_ribbon(layer,a-dir*13*s,dir,t,s,[Color("773f32"),Color("e48b53"),Color("ffe0a2")],incoming,true)
 			for i in 4:
@@ -164,20 +210,23 @@ static func windup(layer:CanvasItem,cue:Dictionary,a:Vector2,b:Vector2,t:float,s
 			# Warm pigment plume with luminous inner flame, embers remain
 			# visual particles inside this one projectile, not extra strikes.
 			var p:Vector2=a.lerp(b,clampf(t,0.0,1.0))+Vector2(0,-11.0*s*sin(PI*t))
-			for i in range(4,-1,-1):
-				var q:Vector2=p-dir*(11.0+float(i)*13.0)*s+n*sin(t*9.0+float(i)*1.8)*7.0*s
-				stamp(layer,"smoke",q,Vector2(47.0+float(i)*4.0,32.0+float(i)*6.0)*s,dir.angle(),Color("7d3028"),incoming*(.52-float(i)*.055))
-			stamp(layer,"flame",p-dir*20*s,Vector2(98,66)*s,dir.angle(),Color("f2572b"),incoming*.98)
-			stamp(layer,"flame",p-dir*5*s,Vector2(68,44)*s,dir.angle(),Color("ffab46"),incoming)
-			stamp(layer,"flame",p+dir*6*s,Vector2(37,23)*s,dir.angle(),Color("fff0ad"),incoming*.96)
-			for i in 7:
-				var q:Vector2=p-dir*(10+float(i)*8)*s+n*sin(float(i)*2.9+t*8)*24*s
-				stamp(layer,"spark",q,Vector2(11,5)*s,dir.angle(),Color("ffc768"),incoming*.73)
+			for i in range(3,-1,-1):
+				var q:Vector2=p-dir*(17.0+float(i)*15.0)*s+n*sin(t*7.0+float(i)*1.6)*8.0*s
+				stamp(layer,"smoke",q,Vector2(56.0+float(i)*5.0,38.0+float(i)*5.0)*s,dir.angle(),Color("6e302b"),incoming*(.48-float(i)*.06))
+			# Red orange outer tongues, golden orange mantle, hot opaque
+			# cream core. Distinct smooth silhouette, not overlapping grid.
+			stamp(layer,"flame",p-dir*23*s,Vector2(133,76)*s,dir.angle(),Color("d93a17"),incoming*.97)
+			stamp(layer,"flame",p-dir*15*s+n*5*s,Vector2(112,60)*s,dir.angle()-.14,Color("ff7424"),incoming)
+			stamp(layer,"flame",p-dir*4*s,Vector2(91,44)*s,dir.angle(),Color("ffc54d"),incoming)
+			stamp(layer,"flame",p+dir*9*s,Vector2(59,25)*s,dir.angle(),Color("fff2b0"),incoming)
+			for i in 10:
+				var q:Vector2=p-dir*(15+float(i)*9)*s+n*sin(float(i)*2.7+t*8)*28*s
+				stamp(layer,"spark",q,Vector2(15,5.5)*s,dir.angle()+.20*sin(float(i)),Color("ffcf74"),incoming*.88)
 
 static func impact(layer:CanvasItem,cue:Dictionary,a:Vector2,b:Vector2,t:float,s:float)->void:
 	var dir:Vector2=Vector2(float(cue.get("visual_facing",1.0)),0)
 	if dir.is_zero_approx():dir=Vector2.RIGHT
-	var fade:float=pow(maxf(0.0,1.0-t),1.25)
+	var fade:float=pow(maxf(0.0,1.0-t),.82)
 	if str(cue.kind)=="miss":
 		# A whiff moves away from contact; no damaging target flash.
 		stamp(layer,"brush",b+dir.orthogonal()*(17.0+24.0*t)*s,Vector2(36,12)*s,dir.angle(),Color("c3d7dd"),fade*.48);return
@@ -191,20 +240,28 @@ static func impact(layer:CanvasItem,cue:Dictionary,a:Vector2,b:Vector2,t:float,s
 		return
 	match str(cue.style):
 		"shield_bash":
-			stamp(layer,"smoke",b-dir*3*s,Vector2(69,59)*s,dir.angle(),Color("547e8b"),fade*.78)
-			stamp(layer,"brush",b,Vector2(62,23)*s,dir.angle(),Color("aad9dd"),fade*.90)
-			stamp(layer,"spark",b,Vector2(34,24)*s,dir.angle(),Color("fff1cf"),fade)
-			_burst(layer,b,dir,t,s,Color("87b5c3"),Color("ffdd98"),fade,13,51.0)
+			stamp(layer,"smoke",b-dir*3*s,Vector2(86,69)*s,dir.angle(),Color("426f83"),fade*.88)
+			stamp(layer,"brush",b-dir*4*s,Vector2(82,34)*s,dir.angle(),Color("91cbd8"),fade)
+			stamp(layer,"brush",b,Vector2(55,21)*s,dir.angle(),Color("e5f4ed"),fade)
+			stamp(layer,"spark",b,Vector2(50,29)*s,dir.angle(),Color("fff2cd"),fade)
+			for j in 3:stamp(layer,"spark",b+dir*10*s,Vector2(55,6)*s,dir.angle()+float(j-1)*.54,Color("ffdf9a"),fade*.92)
+			_burst(layer,b,dir,t,s,Color("9fc8d0"),Color("ffdf98"),fade,16,56.0)
 		"fire_wave":
-			stamp(layer,"smoke",b,Vector2(88,80)*s*(.65+t*.68),dir.angle(),Color("94382b"),fade*.76)
-			stamp(layer,"flame",b-dir*6*s,Vector2(76,63)*s*(.85+t*.40),dir.angle(),Color("f3692a"),fade*.92)
-			stamp(layer,"flame",b+dir*4*s,Vector2(49,39)*s,dir.angle(),Color("ffe29a"),fade)
-			_burst(layer,b,dir,t,s,Color("f98442"),Color("ffe599"),fade,16,57.0)
+			stamp(layer,"smoke",b,Vector2(105,92)*s*(.68+t*.61),dir.angle(),Color("923523"),fade*.82)
+			stamp(layer,"flame",b-dir*6*s,Vector2(100,77)*s,dir.angle(),Color("e84b19"),fade)
+			# Localized contact burst, forked flame tongues curl away from
+			# the actual hit, with a bright core rather than a full-screen flash.
+			for j in 3:
+				var angle:float=dir.angle()+float(j-1)*.61
+				stamp(layer,"flame",b+Vector2.from_angle(angle)*(10.0+18.0*t)*s,Vector2(82,39)*s,angle,Color("ff9b36"),fade*.94)
+			stamp(layer,"flame",b+dir*4*s,Vector2(61,37)*s,dir.angle(),Color("fff0ac"),fade)
+			_burst(layer,b,dir,t,s,Color("ff8c35"),Color("ffe99e"),fade,18,61.0)
 		"cleave":
 			# Contact pigment continues the actual weapon's sweep, rather
 			# than inventing a second blade or drawing a target circle.
-			_ribbon(layer,b-dir*16*s,dir,t,s,[Color("80372d"),Color("e7703d"),Color("ffe2a5")],fade*.92,true)
-			stamp(layer,"brush",b,Vector2(52,13)*s,dir.angle()+.54,Color("fff1c8"),fade*.90)
-			_burst(layer,b,dir,t,s,Color("d68b49"),Color("ffeeae"),fade,14,53.0)
+			_ribbon(layer,b-dir*16*s,dir,t,s,[Color("8c3928"),Color("f18a43"),Color("ffe2a5")],fade,true)
+			stamp(layer,"brush",b,Vector2(69,18)*s,dir.angle()+.54,Color("fff1c8"),fade)
+			stamp(layer,"smoke",b+Vector2(0,12)*s,Vector2(58,21)*s,dir.angle(),Color("80604a"),fade*.61)
+			_burst(layer,b,dir,t,s,Color("e29b51"),Color("ffeeae"),fade,17,58.0)
 	if int(cue.get("absorbed",0))>0:stamp(layer,"smoke",b,Vector2(53,66)*s,dir.angle(),Color("86d3ec"),fade*.45)
 	if bool(cue.get("crit",false)):_burst(layer,b,dir,t,s,Color("d9ac67"),Color("fff0bd"),fade*.82,5,45.0)

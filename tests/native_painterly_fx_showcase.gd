@@ -79,6 +79,20 @@ func capture(cls:String,phase:String)->void:
 	var path:String=proof_dir.path_join("native_painterly_%s_%s.png"%[cls,phase])
 	check(frame.save_png(path)==OK,cls+" "+phase+" raw PNG saved")
 	print("NATIVE_PAINTERLY_PROOF ",path," ",frame.get_size())
+func shadow_checks(view:BattleView,label:String)->void:
+	for j in 2:
+		var body:Node2D=view.fighters[j]
+		var sprite:Sprite2D=view._prototype_sprite(j)
+		var shadow:Node2D=body.get_node_or_null("GroundContactShadow") as Node2D
+		check(is_instance_valid(shadow) and shadow.get_parent()==body,label+" actor "+str(j)+" child contact shadow")
+		if not is_instance_valid(shadow) or not is_instance_valid(sprite):continue
+		check(sprite.has_meta("foot_offset"),label+" actor "+str(j)+" measured current pose foot")
+		if not sprite.has_meta("foot_offset"):continue
+		var local:Vector2=sprite.transform*Vector2(sprite.get_meta("foot_offset"))+Vector2(0,1.8)
+		var actual:Vector2=body.to_local(shadow.global_position)
+		check(actual.distance_to(local)<=.8,label+" actor "+str(j)+" shadow exact animated foot transform "+str([actual,local]))
+		print("PAINTERLY_SHADOW ",label," actor=",j," foot=",body.to_global(local)," shadow=",shadow.global_position)
+
 func cue_clip(view:BattleView,index:int,phase:String)->Dictionary:
 	if not is_instance_valid(view._ability_layer):return {}
 	for clip in view._ability_layer.clips:
@@ -191,6 +205,12 @@ func _run()->void:
 	# randomness or scene data. The actual engine result is then replayed.
 	Painterly.prepare()
 	check(Painterly._stamps.size()==4,"bounded reusable four brush stamps")
+	var flame:Image=Painterly._stamps["flame"].get_image()
+	var core_alpha:float=1.0
+	for y in range(40,56):
+		for x in range(40,56):core_alpha=minf(core_alpha,flame.get_pixel(x,y).a)
+	check(core_alpha>=.85,"solid smooth flame core, no visibility-breaking lattice")
+	print("PAINTERLY_FLAME_CORE_MIN_ALPHA ",core_alpha)
 	for cls in CLASSES:
 		var expected:Dictionary=EXPECTED[cls];var raw:Dictionary=fixture(cls,int(expected.seed_index));var event_index:int=int(expected.index)
 		if not raw.get("ok",false) or raw.get("events",[]).size()<=event_index:die("actual prior fixture unavailable "+cls);return
@@ -249,6 +269,7 @@ func _run()->void:
 						var mode:String="blade" if cls=="berserker" else "staff"
 						check(mask!=null and Painterly._anchors.has("%d:%s"%[mask.get_instance_id(),mode]),cls+" actual fitted weapon alpha-mask anchor measured")
 					print("PAINTERLY_ANCHOR ",cls," from=",c.a," to=",c.b," actual_body=",view.fighters[0].position," phase=windup")
+				shadow_checks(view,cls+" windup")
 				state.windup=true;await capture(cls,"windup")
 			if int(state.impact)>=0 and not bool(state.impact_proof) and now-int(state.impact)>=65:
 				var c:Dictionary=cue_clip(view,event_index,"impact")
@@ -257,10 +278,11 @@ func _run()->void:
 					check(int(c.cue.damage)==int(expected.damage) and int(c.cue.absorbed)==0,cls+" exact raw HP/absorb")
 					check(int(state.count)>=event_index+1,cls+" impact after visible canonical prefix")
 					check(cue_clip(view,event_index,"windup").is_empty(),cls+" matched windup retired")
-					if cls!="mage":check(absf(Vector2(c.a).x-Vector2(c.b).x)<=60.0,cls+" actual weapon/body front approaches target in contact range")
+					if cls!="mage":check(Vector2(c.a).distance_to(Vector2(c.b))<=60.0,cls+" actual weapon/body front approaches target in physical contact range")
 					check(is_equal_approx(view.fighters[0].position.y,358.0),cls+" real grounded impact")
 					print("PAINTERLY_ANCHOR ",cls," from=",c.a," to=",c.b," actual_body=",view.fighters[0].position," phase=impact")
 				check(view._ability_layer.clips.size()<=24,cls+" transient clip cap")
+				shadow_checks(view,cls+" impact")
 				state.impact_proof=true;await capture(cls,"impact")
 		check(bool(state.windup) and bool(state.impact_proof),cls+" real sequential windup and impact proof")
 		if not bool(state.impact_proof):die("target event not visibly reached "+cls);return

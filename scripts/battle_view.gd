@@ -48,6 +48,19 @@ var _generation: int = 0
 var _impact_nodes: Array[Node] = []
 var _background_key: String = "arena"
 
+# As an actual child of the combatant, the contact shadow inherits the
+# same animated transform in the renderer; no stage draw/tween frame lag.
+# Sprite-local foot offset is measured from the exact authored current pose.
+class GroundContactShadow extends Node2D:
+	var span:float=104.0
+	var shielded:bool=false
+	func set_shielded(on:bool)->void:
+		if shielded!=on:shielded=on;queue_redraw()
+	func _draw()->void:
+		Painterly.stamp(self,"smoke",Vector2(0,1),Vector2(span,span*.24),0.0,Color("17202b"),.82)
+		Painterly.stamp(self,"smoke",Vector2(0,.5),Vector2(span*.58,span*.115),0.0,Color("0c1016"),.88)
+		if shielded:Painterly.stamp(self,"smoke",Vector2(0,1),Vector2(span*1.03,span*.27),0.0,Color("9bd5df"),.20)
+
 class ArenaStage extends Node2D:
 	var host: BattleView
 	var backdrop: Texture2D
@@ -83,6 +96,7 @@ class ArenaStage extends Node2D:
 					if is_instance_valid(sp) and sp.modulate.a>.5:
 						var base_y:float=float(sp.get_meta("base_y",sp.position.y))
 						sp.position.y=base_y if host._prototype_active_actor==j else base_y+sin(_run_time*2.7+j*1.3+n*.8)*1.8
+				host._sync_contact_shadow(j)
 		queue_redraw()
 	func _label(text: String,pos: Vector2,px: int,c: Color,width: float=-1, align: HorizontalAlignment=HORIZONTAL_ALIGNMENT_LEFT) -> void:
 		if font==null:
@@ -137,18 +151,8 @@ class ArenaStage extends Node2D:
 		draw_rect(Rect2(0,0,960,72),Color(.02,.03,.045,.28))
 		draw_rect(Rect2(0,0,960,476),Color(0.04,0.032,0.05,.15))
 		draw_rect(Rect2(1,1,958,474),Color(.40,.49,.48,.78),false,1.0)
-		# Ground contact follows the moving real body. Soft layered shadow
-		# instead of a fixed, floating disc; no position enters combat data.
-		for j in 2:
-			var x:float=305.0 if j==0 else 655.0
-			if host.fighters.size()>j and is_instance_valid(host.fighters[j]):x=host.fighters[j].position.x
-			draw_set_transform(Vector2(x,358),0.0,Vector2(1.0,.23))
-			for i in 6:draw_circle(Vector2.ZERO,58.0-float(i)*6.0,Color(.012,.016,.023,.08+float(i)*.025))
-			# A fine side accent retains tactical identity, not a closed neon ring.
-			draw_arc(Vector2.ZERO,35,PI*.11,PI*.89,24,Color(FRIEND if j==0 else ENEMY,.38),1.6,true)
-			if shields[j]>0 and hp[j]>0:
-				for i in 3:draw_arc(Vector2.ZERO,41.0+float(i)*3.0,_run_time*.6+PI*.22,_run_time*.6+PI*1.40,36,Color(.45,.76,.87,.19-float(i)*.045),3.0,true)
-			draw_set_transform(Vector2.ZERO)
+		# Contact shadows are actual children of the animated actors, not
+		# stale stage draw commands. They are drawn under those sprites.
 		_healthbar(0,18,12)
 		_healthbar(1,642,12)
 		_panel(Rect2(408,12,144,42),HUD.INK,GOLD.darkened(.20))
@@ -323,6 +327,7 @@ func play(battle_result: Dictionary) -> void:
 	_background_key = _scene_for(b)
 	stage.backdrop=Art.background(_background_key)
 	_backfill.texture=stage.backdrop
+	Painterly.prepare()
 	for j in 2:
 		var actor: Dictionary = a if j==0 else b
 		var container := Node2D.new()
@@ -331,6 +336,9 @@ func play(battle_result: Dictionary) -> void:
 		container.z_index=1
 		stage.add_child(container)
 		fighters.append(container)
+		var shadow:=GroundContactShadow.new();shadow.name="GroundContactShadow" # first child, below the same-z sprite
+		shadow.span=126.0 if bool(actor.get("boss",false)) else 104.0
+		container.add_child(shadow)
 		var groups: int = stage.groups[j]
 		for g in groups:
 			var sp := Sprite2D.new()
@@ -343,6 +351,7 @@ func play(battle_result: Dictionary) -> void:
 			sp.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
 			sp.set_meta("base_y",sp.position.y)
 			sp.set_meta("pose_size",max_size*2)
+			sp.set_meta("foot_offset",Painterly.foot_offset(sp,actor,max_size*2,"idle"))
 			if g>=stage.alive[j]:sp.modulate.a=.15
 			container.add_child(sp)
 			WeaponGlow.attach(sp,actor,max_size*2,int(actor.get("avatar",0)),"idle",true)
@@ -353,6 +362,7 @@ func play(battle_result: Dictionary) -> void:
 			rig.scale=Vector2(.5,.5)
 			rig.set_speed(speed_multiplier)
 			group_sprites[j].append(sp)
+		_sync_contact_shadow(j)
 	_fit()
 	visible_events_changed.emit(0,false)
 	if events.is_empty():
@@ -401,6 +411,26 @@ func _track(t: Tween) -> Tween:
 	time_tweens.append(t)
 	return t
 
+func _sync_contact_shadow(actor:int)->void:
+	if actor<0 or actor>=fighters.size() or not is_instance_valid(fighters[actor]):return
+	var body:Node2D=fighters[actor]
+	var shadow:GroundContactShadow=body.get_node_or_null("GroundContactShadow") as GroundContactShadow
+	if shadow==null:return
+	var anchors:Array[Vector2]=[]
+	for sp in group_sprites[actor]:
+		if not is_instance_valid(sp) or not sp.has_meta("foot_offset") or sp.modulate.a<=.15:continue
+		# Local sprite pose/idle bob updates are read in this frame, while
+		# the shared parent handles simultaneous position tweens exactly.
+		anchors.append(sp.transform*Vector2(sp.get_meta("foot_offset")))
+	if anchors.is_empty():
+		var first:Sprite2D=_prototype_sprite(actor)
+		if is_instance_valid(first) and first.has_meta("foot_offset"):anchors.append(first.transform*Vector2(first.get_meta("foot_offset")))
+	if not anchors.is_empty():
+		var center:=Vector2.ZERO
+		for at in anchors:center+=at
+		shadow.position=center/float(anchors.size())+Vector2(0,1.8)
+	shadow.set_shielded(stage.shields[actor]>0 and stage.hp[actor]>0)
+
 func _berserker_pose(actor: int, pose: String) -> bool:
 	if actor < 0 or actor >= fighters.size():return false
 	var data:Dictionary=result.get("a",{}) if actor==0 else result.get("b",{})
@@ -411,7 +441,9 @@ func _berserker_pose(actor: int, pose: String) -> bool:
 		if not is_instance_valid(sp):continue
 		var size:int=int(sp.get_meta("pose_size",290))
 		sp.texture=Art.base_sprite(data,size,skin) if pose=="idle" else Art.sprite_pose(data,pose,size,skin)
+		sp.set_meta("foot_offset",Painterly.foot_offset(sp,data,size,pose))
 		WeaponGlow.attach(sp,data,size,skin,pose,true)
+	_sync_contact_shadow(actor)
 	# The static cosmetic weapon overlay must not resemble a second blade
 	# during a swing. Wings/aura and the actor's earned outfit are unaffected.
 	for child in fighters[actor].get_children():
@@ -466,7 +498,17 @@ func _prototype_contact(target:int,cue:Dictionary)->Vector2:
 	var sprite:Sprite2D=_prototype_sprite(target)
 	if not is_instance_valid(sprite):return fallback
 	var data:Dictionary=result.get("a",{}) if target==0 else result.get("b",{})
-	return Painterly.torso_point(stage,sprite,data,int(sprite.get_meta("pose_size",290)),"idle",-facing*.7,fallback)
+	var size:int=int(sprite.get_meta("pose_size",290))
+	var contact:Vector2=Painterly.torso_point(stage,sprite,data,size,"idle",-facing*.7,fallback)
+	if str(cue.style)=="cleave":
+		# The real authored sweeping blade points low. Keep the impact on
+		# the target's visible lower silhouette at that blade height; no
+		# implied hit above it and no change to the actual Combat target.
+		var foot:Vector2=stage.to_local(sprite.to_global(Vector2(sprite.get_meta("foot_offset",Vector2.ZERO))))
+		var height:float=float(size)*absf(sprite.scale.y)
+		var blade:Vector2=_prototype_origin(int(cue.actor),cue)
+		contact.y=clampf(blade.y,foot.y-height*.67,foot.y-maxf(5.0,height*.04))
+	return contact
 
 func _ability_emit(cue:Dictionary,phase:String)->void:
 	if cue.is_empty():return
@@ -522,8 +564,10 @@ func _step() -> void:
 		event_tween.tween_callback(func():
 			if g==_generation and running:_impact(ev)
 		)
-		event_tween.tween_interval(.055)
-		event_tween.tween_property(fighters[actor],"position",start,.20).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		# A short grounded contact/recoil beat, then smooth recovery.
+		# Still presentation time only, no additional combat event.
+		event_tween.tween_interval(.11)
+		event_tween.tween_property(fighters[actor],"position",start,.24).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 		event_tween.tween_interval(.08)
 	elif prototype and ranged:
 		_prototype_active_actor=actor
@@ -796,6 +840,7 @@ func _complete() -> void:
 			var sp: Sprite2D=group_sprites[j][n]
 			sp.modulate.a=1.0 if n<count else .15
 			sp.rotation=0 if n<count else -.60 if j==0 else .60
+		_sync_contact_shadow(j)
 	var champion: String=stage.names[stage.winner]
 	stage.skill_text="ПОБЕДА" if stage.win else "ПОРАЖЕНИЕ"
 	stage.log_text="%s · %d раундов · нанесено %d урона"%[champion,stage.round_n,int(result.get("a_damage",0))]

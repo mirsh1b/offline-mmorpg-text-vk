@@ -401,7 +401,9 @@ func _render_delegation_toggle(parent:Control,actor:Dictionary)->void:
 	toggle.disabled=not _available();toggle.toggled.connect(func(on):delegation_mode=on;ui._render_center(true));parent.add_child(toggle)
 
 func _dispatch_battle(kind:String,target:Variant,members:Array)->void:
-	if delegation_mode and _delegation_ready(ui._actor()):_delegated_preview(kind,target,members)
+	if delegation_mode:
+		if not _delegation_ready(ui._actor()):ui._show_notice("Назначение изменилось. Обновите командование.");return
+		_delegated_preview(kind,target,members)
 	else:ui._battle_action(kind,[target,members])
 
 func _render_members(guild:Dictionary,actor:Dictionary)->void:

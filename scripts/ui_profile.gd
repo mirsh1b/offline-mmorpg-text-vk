@@ -1,12 +1,14 @@
 extends RefCounted
-const Tactics=preload("res://scripts/tactics_experience.gd")
+const TacticsUI=preload("res://scripts/ui_tactics.gd")
 
 # Public hero profile and history presentation. The shell retains its shared
 # theme, navigation and selection state; actions still enter through Game.
 var ui
+var command_ui
 
 func _init(owner)->void:
 	ui=owner
+	command_ui=TacticsUI.new(ui)
 
 func _screen_profile() -> void:
 	var a=ui._find_actor(ui.selected_profile)
@@ -52,8 +54,7 @@ func _profile_overview(a:Dictionary)->void:
 	var info=ui._v(identity_card,4)
 	ui._text(info,"%s · %s" % [ui._class(a),a.get("archetype","Житель")],23,ui.GOLD,true)
 	ui._text(info,"Активность: "+str(a.get("activity","Отдых")),17,ui.GREEN if a.get("online",false) else ui.MUTED,true)
-	var tactics:Dictionary=Tactics.view(a)
-	ui._text(info,"Тактика · ур. %d · %d/%d XP · опыт подтверждённых решений"%[tactics["level"],tactics["xp"],tactics["next_xp"]],16,ui.TEAL,true)
+	command_ui.mount_progress(info,a)
 	if not str(a.get("active_title","")).is_empty():ui._text(info,"Титул: "+str(a.get("active_title","")),17,ui.GOLD,true)
 	if ui.party_ui!=null and not str(a.get("party_id","")).is_empty():
 		var module=load("res://scripts/parties.gd");var party=module.party_of(ui.game,a)
@@ -180,13 +181,9 @@ func _profile_identity(a:Dictionary)->void:
 			ui._text(cv,"Выбор действий: "+str(tactic.get("skill_label","—")),16,ui.TEAL,true)
 			ui._text(cv,"Манера принятия решений: "+str(tactic.get("decision_label","—")),16,ui.IVORY,true)
 			ui._text(cv,"Поведенческие склонности при автоматическом выборе способностей и целей. Не боевой параметр, не бонус от доната и не навык человека.",14,ui.MUTED,true)
-	var experience:Dictionary=Tactics.view(a)
 	ui._line(cv)
-	ui._text(cv,"Тактика · подтверждённый опыт",20,ui.GOLD)
-	ui._text(cv,"Уровень %d · %d/%d XP · учтено боёв %d"%[experience["level"],experience["xp"],experience["next_xp"],experience["qualified_battles"]],16,ui.TEAL,true)
-	ui._text(cv,"Только значимые реальные командные решения. Обычный автобой, тайм-аут, донат и ГС не дают опыта.",14,ui.MUTED,true)
-	for r in experience["recent"].slice(maxi(0,experience["recent"].size()-5)):
-		ui._text(cv,"+%d XP · %s · %d решений · %s"%[r["xp"],"Командир" if r["source"]=="npc" else "Ручной выбор",r["awards"].size(),r["id"]],14,ui.IVORY,true)
+	command_ui.mount_progress(cv,a)
+	ui._text(cv,"Подтверждённый опыт отделён от склонностей обычного автобоя.",15,ui.MUTED,true)
 	var relation=a.get("relations",{}).get(str(ui._actor().get("id","")),{})
 	if not relation.is_empty():
 		ui._line(cv)

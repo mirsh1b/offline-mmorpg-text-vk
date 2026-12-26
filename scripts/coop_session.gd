@@ -83,6 +83,7 @@ func start_solo()->Dictionary:
 	if mode!="choose" or game==null or not game.player.is_empty():return _fail("Режим уже выбран. Для смены мира перезапустите игру.")
 	mode="solo"
 	var ok:Dictionary=game.coop_begin_local(false)
+	if not ok.get("ok",false):mode="choose"
 	_message=str(ok.get("error",""));status_changed.emit()
 	return ok
 func host(port:int=7000,bind_address:String="127.0.0.1")->Dictionary:
@@ -95,7 +96,8 @@ func host(port:int=7000,bind_address:String="127.0.0.1")->Dictionary:
 		if not game.player.is_empty():return _fail("Хосту нужен отдельный мир. Перезапустите игру.")
 		mode="host"
 		var ready:Dictionary=game.coop_begin_local(true)
-		if not ready.get("ok",false):return _fail(str(ready.get("error","Не удалось открыть отдельный мир хоста.")))
+		if not ready.get("ok",false):
+			mode="choose";return _fail(str(ready.get("error","Не удалось открыть отдельный мир хоста.")))
 	var net:=ENetMultiplayerPeer.new()
 	net.set_bind_ip(bind_address)
 	var err:int=net.create_server(port,1)
@@ -274,7 +276,7 @@ func _rpc_command(session:String,epoch:String,seq:int,action:String,args:Diction
 	if not _game_ready() or _pending_save() or not _pending_receipts.is_empty() or not game._activity_clock_error.is_empty() or not game.manual_pending.is_empty():
 		_ack(seq,false,"Мир хоста временно недоступен.");return
 	var a:Dictionary=game.get_actor(_guest_actor_id)
-	if a.is_empty() or a.get("id")=="player" or not game.coop_controls_actor(_guest_actor_id) or not bool(a.get("online",false)) or game.activity_busy(_guest_actor_id):
+	if not _eligible(a,true) or not game.coop_controls_actor(_guest_actor_id) or game.activity_busy(_guest_actor_id):
 		_ack(seq,false,"Ваш настоящий герой недоступен или занят.");return
 	game.coop_set_dispatch_actor(_guest_actor_id)
 	var started:Dictionary={}
@@ -344,15 +346,35 @@ func observe_guest_completion(completion:Dictionary)->bool:
 	_pending_receipts.append({"required_generation":int(game._save_generation)+1,"receipt":receipt})
 	return true
 # Actual Game coordinator hook after successful atomic rename/generation.
-func host_saved(generation:int)->void:
-	if mode!="host":return
-	var kept:Array=[]
+func host_saved(generation:int,snapshot:Dictionary)->void:
+	if mode!="host" or _pending_receipts.is_empty():return
+	var kept:Array=[];var invalid:bool=false
 	for p in _pending_receipts:
 		if generation<int(p["required_generation"]):
 			kept.append(p);continue
-		var r:Dictionary=p["receipt"].duplicate(true);r["durable"]=true
-		_last_receipt=r;_guest_jobs.erase(str(r["id"]))
+		var r:Dictionary=p["receipt"].duplicate(true)
+		# Generation alone is not proof: confirm the canonical row was
+		# retained in the EXACT frozen, verified, atomically committed state.
+		var expected:Dictionary={}
+		for key in ["id","seq","kind","end_ms","digest"]:expected[key]=r[key]
+		var rows:Variant=snapshot.get("receipts",[])
+		var found:Array=[]
+		if rows is Array and snapshot.get("world_nonce")==_host_world_nonce:
+			for row in rows:
+				if row is Dictionary and row.get("id")==r["id"]:found.append(row)
+		if found!=[expected]:
+			kept.append(p);invalid=true;continue
+		r["durable"]=true;_last_receipt=r;_guest_jobs.erase(str(r["id"]))
 	_pending_receipts=kept
+	if invalid:
+		_message="Не удалось подтвердить сохранённую квитанцию гостя."
+		_g()._activity_clock_error="Нарушена связь квитанции гостя и сохранённого мира."
+
+func world_replacement_allowed()->bool:
+	# A live client cannot load an unrelated local Game. Host keeps its
+	# world until all attached/pending guest custody is resolved.
+	if mode in ["joining","guest"]:return false
+	return mode!="host" or (_peer==null and _guest_peer_id==0 and _guest_jobs.is_empty() and _pending_receipts.is_empty())
 func status()->Dictionary:
 	var game:Node=_g()
 	var info:Dictionary={"mode":mode,"connected":mode=="guest" or (mode=="host" and _guest_peer_id>1),"listening":_authority(),"world_ready":_game_ready() if mode in ["host","solo"] else not _mirror.is_empty(),"needs_character":mode=="host" and game!=null and game.player.is_empty(),"message":_message,"port":_port,"bind_address":_bind_address,"invite_code":_invite_code if mode=="host" else "","actor_id":_guest_actor_id if mode=="guest" else "player" if mode in ["host","solo"] else "","actor":{},"guest_actor":{},"world":{},"activity":{},"pending_save":false,"pending_command":_pending_command,"last_ack":_last_ack.duplicate(true),"last_receipt":_last_receipt.duplicate(true),"supported_actions":ACTIONS.duplicate() if mode=="guest" else []}

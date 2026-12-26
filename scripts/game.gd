@@ -107,6 +107,7 @@ var _autosave_temp := ""
 var _autosave_destination := ""
 var _autosave_queued := false
 var _autosave_report_snapshot: Dictionary = {}
+var _autosave_coop_snapshot:Dictionary={}
 var _save_lease = SaveLease.new()
 # A missing file has a different identity from an unreadable one. These are
 # transient guards, not save format fields or gameplay RNG.
@@ -2277,7 +2278,13 @@ func _capture_save_state(timestamp_override: float = -1.0) -> Dictionary:
 		"last_boss_announced": _last_boss_announced, "last_boss_warning": _last_boss_warning
 	}
 
-func _commit_save_blob(temp_absolute: String, destination_absolute: String, generation: int, clear_journal: bool = false, verified_hash: String = "", report_snapshot: Dictionary = {}) -> bool:
+func _coop_save_proof(snapshot:Dictionary)->Dictionary:
+	var coop:Node=get_node_or_null("/root/CoopSession")
+	if coop==null or str(coop.mode)!="host":return {}
+	# Read exact bytes represented by this capture, not a later live ring.
+	return {"world_nonce":snapshot.get("world_nonce",""),"receipts":snapshot.get("activity_data",{}).get("receipts",[])}
+
+func _commit_save_blob(temp_absolute: String, destination_absolute: String, generation: int, clear_journal: bool = false, verified_hash: String = "", report_snapshot: Dictionary = {}, coop_snapshot:Dictionary={}) -> bool:
 	# Old background snapshots can never overwrite a newer synchronous save.
 	if generation <= _save_committed_generation or destination_absolute != _save_absolute():
 		if FileAccess.file_exists(temp_absolute):DirAccess.remove_absolute(temp_absolute)
@@ -2304,7 +2311,7 @@ func _commit_save_blob(temp_absolute: String, destination_absolute: String, gene
 	# a previously failed canonical transaction publish its durable outcome.
 	_activity_flush_pending(generation)
 	var coop:Node=get_node_or_null("/root/CoopSession")
-	if coop!=null and coop.has_method("host_saved"):coop.host_saved(generation)
+	if coop!=null and coop.has_method("host_saved"):coop.host_saved(generation,coop_snapshot)
 	return true
 
 func save_game(timestamp_override: float = -1.0) -> bool:
@@ -2325,7 +2332,7 @@ func save_game(timestamp_override: float = -1.0) -> bool:
 		if FileAccess.file_exists(temp):DirAccess.remove_absolute(temp)
 		return false
 	_autosave_queued = false
-	return _commit_save_blob(temp, destination, generation, manual_pending.is_empty(), str(result.get("sha256","")), captured["battle_reports"])
+	return _commit_save_blob(temp, destination, generation, manual_pending.is_empty(), str(result.get("sha256","")), captured["battle_reports"],_coop_save_proof(captured))
 
 func request_save() -> bool:
 	# Coalesced, non-critical autosave: one immutable snapshot per worker;
@@ -2350,6 +2357,7 @@ func _start_autosave() -> bool:
 	# auction escrow, manual combat, or guild roster.
 	var frozen := _capture_save_state().duplicate(true)
 	_autosave_report_snapshot=frozen["battle_reports"]
+	_autosave_coop_snapshot=_coop_save_proof(frozen)
 	var target := _autosave_temp
 	_autosave_queued = false
 	_autosave_thread = Thread.new()
@@ -2366,7 +2374,7 @@ func _poll_autosave() -> void:
 	var result: Variant = _autosave_thread.wait_to_finish()
 	_autosave_thread = null
 	if result is Dictionary and bool(result.get("ok", false)):
-		_commit_save_blob(_autosave_temp, _autosave_destination, _autosave_generation,false,str(result.get("sha256","")),_autosave_report_snapshot)
+		_commit_save_blob(_autosave_temp, _autosave_destination, _autosave_generation,false,str(result.get("sha256","")),_autosave_report_snapshot,_autosave_coop_snapshot)
 	else:
 		push_warning("Фоновое сохранение не удалось.")
 		if FileAccess.file_exists(_autosave_temp):
@@ -2382,7 +2390,7 @@ func _drain_autosave(commit_latest: bool) -> void:
 	var result: Variant = _autosave_thread.wait_to_finish()
 	_autosave_thread = null
 	if commit_latest and result is Dictionary and bool(result.get("ok", false)):
-		_commit_save_blob(_autosave_temp, _autosave_destination, _autosave_generation,false,str(result.get("sha256","")),_autosave_report_snapshot)
+		_commit_save_blob(_autosave_temp, _autosave_destination, _autosave_generation,false,str(result.get("sha256","")),_autosave_report_snapshot,_autosave_coop_snapshot)
 	elif FileAccess.file_exists(_autosave_temp):
 		DirAccess.remove_absolute(_autosave_temp)
 
@@ -2477,6 +2485,8 @@ func _read_save_data(path: String) -> Variant:
 	return file.get_var(false)
 
 func load_game(apply_offline: bool = true, async_catchup: bool = false) -> bool:
+	var coop:Node=get_node_or_null("/root/CoopSession")
+	if coop!=null and coop.has_method("world_replacement_allowed") and not coop.world_replacement_allowed():return _save_problem("Сначала завершите сетевую сессию и сохраните действия гостя.")
 	_drain_autosave(false)
 	var destination:=_save_absolute()
 	if not FileAccess.file_exists(destination):return false
@@ -2776,6 +2786,9 @@ func _finish_offline() -> void:
 		manual_updated.emit(manual_state())
 
 func reset_game(confirmation: String = "") -> void:
+	var coop:Node=get_node_or_null("/root/CoopSession")
+	if coop!=null and coop.has_method("world_replacement_allowed") and not coop.world_replacement_allowed():
+		notice.emit("Сначала завершите сетевую сессию и сохраните действия гостя.");return
 	if offline_catchup_active:
 		return
 	var destination:=_save_absolute()

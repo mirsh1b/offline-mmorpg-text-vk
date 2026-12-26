@@ -36,31 +36,68 @@ func button(n:Node,title:String)->BaseButton:
 	for c in descendants(n):
 		if c is BaseButton and c.is_visible_in_tree() and c.get("text")==title:return c
 	return null
-func pointer_target(c:Node,caption:String,rect:Rect2,identity:Dictionary)->bool:
-	if not is_instance_valid(c) or not c is BaseButton or not c.is_inside_tree() or not c.is_visible_in_tree() or c.disabled:return false
-	if str(c.get("text"))!=caption or not c.get_global_rect().is_equal_approx(rect):return false
-	for k in identity:
-		if not c.has_meta(k) or c.get_meta(k)!=identity[k]:return false
-	return true
+func pointer_identity(c:BaseButton)->Dictionary:
+	var out:Dictionary={"caption":str(c.get("text")),"class":c.get_class(),"toggle":c.toggle_mode,"action_mode":c.action_mode}
+	for k in c.get_meta_list():
+		if str(k).begins_with("tactics_"):out[k]=c.get_meta(k)
+	return out
+func pointer_context()->Array:
+	var g:Dictionary=Guild.guild_of(game,game.player)
+	var section_data:Array=[]
+	if ui.current_tab=="guilds":
+		var screen=ui.guild_ui
+		section_data=[screen.section,screen.browse_mode,screen.public_guild_id,screen.selected_raid,screen.selected_members.duplicate(),screen.selected_war_members.duplicate(),screen.mass_mode,screen.mass_members.duplicate(),screen.delegation_identity,screen.delegation_mode]
+	return [ui.current_tab,ui.selected_profile,game.player.get("id",""),g.get("id",""),g.get("leader_id",""),game.player.get("guild_rank",""),g.get("tactics_appointment",{}).get("revision",0),Guild.tactics_status(game,game.player).duplicate(true),ui.manual_mode,section_data]
+func pointer_semantic(c:Variant,identity:Dictionary)->bool:
+	return is_instance_valid(c) and c is BaseButton and c.is_inside_tree() and c.is_visible_in_tree() and not c.disabled and pointer_identity(c)==identity
+func pointer_target(c:Variant,rect:Rect2,identity:Dictionary)->bool:
+	return pointer_semantic(c,identity) and c.get_global_rect().is_equal_approx(rect)
+func ensure_target_scroll(b:BaseButton)->void:
+	var scrolls:Array=[]
+	var parent:Node=b.get_parent()
+	while parent!=null:
+		if parent is ScrollContainer:scrolls.append(weakref(parent))
+		parent=parent.get_parent()
+	for reference in scrolls:
+		if not is_instance_valid(b) or not b.is_inside_tree():return
+		var scroll:ScrollContainer=reference.get_ref() as ScrollContainer
+		if is_instance_valid(scroll) and scroll.is_inside_tree() and scroll.is_ancestor_of(b):
+			scroll.ensure_control_visible(b);await frames(2)
 func pointer_snapshot(c:Variant)->String:
 	if not is_instance_valid(c):return "freed"
 	if not c.is_inside_tree():return "detached#"+str(c.get_instance_id())
 	return "%s#%d %s"%[c.get_path(),c.get_instance_id(),c.get_global_rect()]
 func press(b:BaseButton,title:String)->bool:
 	if not check(is_instance_valid(b) and b.is_visible_in_tree() and not b.disabled,"actionable "+title):return false
-	var parent:Node=b.get_parent()
-	while parent!=null:
-		if parent is ScrollContainer:
-			parent.ensure_control_visible(b);await frames(2)
-		parent=parent.get_parent()
-	if not check(is_instance_valid(b) and b.is_inside_tree(),"live "+title):return false
+	var identity:Dictionary=pointer_identity(b)
+	var context:Array=pointer_context()
+	var initial_id:int=b.get_instance_id()
+	var scope:Node=ui.center if ui.center.is_ancestor_of(b) else ui
+	var ancestor:Node=b.get_parent()
+	while ancestor!=null:
+		if ancestor.has_meta("tactics_modal_overlay"):scope=ancestor;break
+		ancestor=ancestor.get_parent()
+	var scope_ref:WeakRef=weakref(scope)
+	await ensure_target_scroll(b)
+	# Native 1140591 proved the valid held pointer is protected. A later
+	# automatic refresh during this *pre-input* scroll wait replaced the
+	# button reference. Resolve once, only in the same live semantic scope
+	# and unchanged authority/appointment context; no click has occurred.
+	if not is_instance_valid(b) or not b.is_inside_tree():
+		if not check(pointer_context()==context,"unchanged context/revision after pre-input scroll "+title):return false
+		var live_scope:Node=scope_ref.get_ref() as Node
+		var matches:Array=[]
+		if is_instance_valid(live_scope) and live_scope.is_inside_tree():
+			for candidate in descendants(live_scope):
+				if pointer_semantic(candidate,identity):matches.append(candidate)
+		if not check(matches.size()==1,"unique same semantic live action after pre-input scroll "+title,matches.size()):return false
+		b=matches[0] as BaseButton
+		print("RE_RESOLVE BEFORE INPUT ",label," ",title," old#",initial_id," live#",b.get_instance_id())
+		await ensure_target_scroll(b)
+	if not check(pointer_semantic(b,identity) and pointer_context()==context,"live exact same context/action before input "+title):return false
 	var viewport:Viewport=b.get_viewport()
 	var rect:Rect2=b.get_global_rect()
 	var pos:Vector2=rect.get_center()
-	var caption:String=str(b.get("text"));var identity:Dictionary={}
-	for k in b.get_meta_list():
-		if str(k).begins_with("tactics_"):identity[k]=b.get_meta(k)
-	var initial_id:int=b.get_instance_id()
 	var refresh_before:int=ui.last_view_refresh
 	if viewport==root and not check(Rect2(Vector2.ZERO,ui.size).encloses(rect),"actual button fully within logical viewport "+title,rect):return false
 	var physical:Vector2=pos*Vector2(root.size)/ui.size if viewport==root else pos
@@ -73,7 +110,7 @@ func press(b:BaseButton,title:String)->bool:
 	# resolve the one actually hovered identical affordance. This is not a
 	# click retry: no down/up event has been dispatched yet.
 	if not is_instance_valid(b) or not b.is_inside_tree():
-		if not check(pointer_target(hovered,caption,rect,identity),"actual refreshed pointer target is same affordance before down "+title):return false
+		if not check(pointer_context()==context and pointer_target(hovered,rect,identity),"actual refreshed pointer target is same affordance before down "+title):return false
 		b=hovered as BaseButton
 	if not check(is_instance_valid(hovered) and (hovered==b or b.is_ancestor_of(hovered)),"actual pointer hover exact target before down "+title,pointer_snapshot(hovered)):return false
 	var receipt:Array=[0,0,0]

@@ -180,6 +180,8 @@ func _run()->void:
 	if baseline:
 		if not _require(_same_spec(BASE_GAME,game) and game["url"]==RELEASE_PREFIX+BASE_TAG+"/Rubezh.exe" and not ready["can_play"] and ready["installed_version"]=="","beta1 content/capability mismatch"):return
 	else:
+		var expected_sha:String=OS.get_environment("RUBEZH_QA_EXPECTED_BETA2_SHA")
+		if not _require(Security.valid_hex(expected_sha,64) and game["sha256"]==expected_sha,"beta2 SHA must match the separately verified published manifest"):return
 		if not _require(game["sha256"]!=BASE_GAME["sha256"] and game["url"]!=RELEASE_PREFIX+BASE_TAG+"/Rubezh.exe" and ready["can_play"] and ready["installed_version"]==BASE_GAME["version"],"not a genuine game-only upgrade from beta1"):return
 	if not _require(ready["can_install_game"] and updater._game_query_known and not ready["game_running"] and not ready["can_update_launcher"],"install/actual inherited process capabilities"):return
 	updater.install_game()

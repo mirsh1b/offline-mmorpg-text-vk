@@ -1,0 +1,172 @@
+extends SceneTree
+## Actual Game/1000 NPC canonical receipts, durable player acquisition,
+## marketplace and typed dialogue. Use isolated XDG profile only. Optional
+## genuine old-source fixture mode runs with a previous unmodified Game.
+const S=preload("res://scripts/activity_scheduler.gd")
+const E=preload("res://scripts/economy.gd")
+const W=preload("res://scripts/activity_combat_worker.gd")
+var game:Node
+var failures:=0
+var checks:=0
+var completions:Array=[]
+func _initialize()->void:_run.call_deferred()
+func check(ok:bool,label:String)->void:
+	checks+=1
+	if not ok:failures+=1;printerr("FAIL: ",label)
+func _advance(ms:int)->bool:
+	var result:Dictionary=game.activity_process_due_until(ms)
+	check(result.get("ok",false),"actual canonical due "+str(ms)+" "+str(result.get("error","")))
+	return bool(result.get("ok",false))
+func _end(ticket:Dictionary)->int:return int(S.job(game,str(ticket.get("job_id",""))).get("end_ms",-1))
+func _finish(ticket:Dictionary,label:String)->bool:
+	check(ticket.get("ok",false) and ticket.get("pending",false),label+" reserved "+str(ticket.get("error","")))
+	return ticket.get("ok",false) and _end(ticket)>=0 and _advance(_end(ticket))
+func _new_world(path:String)->bool:
+	game.save_enabled=false;game.save_path=path
+	var made:Dictionary=game.create_character("QA источник",0,"warrior","QA провенанс","f2p",801372)
+	check(made.get("ok",false) and game.npcs.size()==1000,"actual world with 1000 NPCs")
+	game.set_speed(0)
+	return bool(made.get("ok",false))
+func _own_item(id:String)->Dictionary:return E.find_item(game.player,id)
+func _npc_setup(index:int)->Dictionary:
+	var actor:Dictionary=game.npcs[index]
+	# Explicit controlled QA availability/wallet, no reward/drop rates changed.
+	actor["online"]=true;actor["energy"]=100.0;actor["energy_time"]=game.time_min;actor["session_end"]=game.time_min+120.0;actor["break_until"]=0.0;actor["gold"]=10000
+	S.transition_presence(game,str(actor["id"]),true)
+	return actor
+func _npc_lot(index:int,price:int)->Dictionary:
+	var actor:Dictionary=_npc_setup(index);var id:String=actor["id"]
+	var buy:Dictionary=game.activity_start_economy(actor,"buy_gear",{"slot":"ring"})
+	if not _finish(buy,"actual NPC shop purchase"):return {}
+	actor=game.get_actor(id)
+	var item:Dictionary=actor["inventory"].back()
+	var listed:Dictionary=game.activity_start_economy(actor,"auction_list",{"item_id":item["id"],"start_price":price,"buy_now":price,"duration":180})
+	if not _finish(listed,"actual NPC auction reserve and settle"):return {}
+	for lot in game.auction_state["listings"]:
+		if lot["item"]["id"]==item["id"]:return {"seller":id,"lot_id":lot["id"],"item_id":item["id"]}
+	return {}
+func _raw(path:String,data:Dictionary)->bool:
+	var file:=FileAccess.open(path,FileAccess.WRITE)
+	if file==null:return false
+	file.store_var(data,false);file.flush();var result:bool=file.get_error()==OK;file.close();return result
+func _run_main()->void:
+	var real_path:String="user://post_beta_provenance_%d.save"%OS.get_process_id()
+	var fail_path:String="user://missing-provenance-%d/save.dat"%OS.get_process_id()
+	if not _new_world(real_path):return
+	check(game.has_method("item_provenance") and game.has_method("contextual_dialogue"),"actual integrated runtime entry points")
+	var materials:Dictionary=game.material_status()
+	check(not materials["enabled"] and materials["ledger"]["lots"].is_empty(),"empty unapproved material policy, no backdated grants")
+	var starter_id:String=game.player["equipment"]["weapon"]["id"]
+	var starter:Dictionary=game.item_provenance(starter_id)
+	check(starter.get("status")=="no_retained_acquisition_receipt","no invented receipt for pre-feature starter item")
+	game.activity_completed.connect(func(outcome):completions.append({"job_id":outcome.get("job_id"),"durable":outcome.get("durable"),"result":outcome.get("result",{}).duplicate(true)}))
+	game.save_enabled=true
+	var t:Dictionary=game.buy_gear("ring")
+	check(t.get("ok",false) and t.get("pending",false),"real player shop transaction reserved")
+	if not t.get("ok",false):return
+	var id:String=t["job_id"];var end:int=_end(t)
+	check(_advance(end-1) and game._provenance.archive_for_save()["reward_rows"].is_empty(),"no early reward provenance")
+	game.save_path=fail_path;completions.clear()
+	check(_advance(end) and game.activity_status().get("pending_save",false),"real paid completion, intentionally failed durable write")
+	var item:Dictionary=game.player["inventory"].back();var item_id:String=item["id"]
+	check(completions.is_empty() and not game.item_provenance(item_id)["ok"] and not game.market_observation(item_id)["ok"],"undurable acquisition/market result not published")
+	game.save_path=real_path
+	check(game.save_game(),"actual successful retry confirms the same result")
+	var proof:Dictionary=game.item_provenance(item_id)
+	check(proof.get("status")=="confirmed_acquisition" and proof.get("receipt")==id and proof.get("item",{}).get("id")==item_id and completions.size()==1 and completions[0]["durable"],"one actual durably confirmed item provenance and completion")
+	check(game.save_game() and game.load_game(false) and game.item_provenance(item_id)==proof and completions.size()==1,"receipt exact roundtrip and no duplicated presentation")
+	# Existing actual item used for market query; no actual sale yet.
+	var before_rng:int=game.rng.state
+	var empty_market:Dictionary=game.market_observation(item_id)
+	check(empty_market.get("ok",false) and empty_market["completed_prices"]["median"]==null and game.rng.state==before_rng,"read-only market has no manufactured sale")
+	var lot:Dictionary=_npc_lot(0,200)
+	check(not lot.is_empty(),"actual physical NPC escrow available")
+	if lot.is_empty():return
+	var observation:Dictionary=game.market_observation(lot["item_id"])
+	check(observation.get("ok",false) and observation["active_asks"].size()>=1 and observation["completed_prices"]["median"]==null,"public real ask separate from completed prices")
+	# Pure public UI option from actual seller; no automatic player consent.
+	var actor:Dictionary=game.get_actor(lot["seller"])
+	var options:Array=game.chat_replies("Торговля",lot["seller"],{"actor_id":lot["seller"]})
+	var option:Dictionary={}
+	for candidate in options:
+		if candidate.get("id")=="typed:ask_lot":option=candidate;break
+	check(not option.is_empty() and game.dialogue_messages().is_empty(),"actual typed UI option grounded in available lot")
+	if option.is_empty():return
+	t=game.contextual_dialogue(lot["seller"],"ask_lot",lot["lot_id"],"direct")
+	check(t.get("ok",false) and t.get("pending",false),"actual Game direct reply reservation")
+	if not t.get("ok",false):return
+	id=t["job_id"];end=_end(t)
+	check(game.dialogue_messages().is_empty() and game.load_game(false) and S.job(game,id).get("status")=="timed","actual pending typed reply reloads without early message")
+	game.save_path=fail_path;completions.clear()
+	check(_advance(end) and game.activity_status().get("pending_save",false) and game.dialogue_messages().is_empty() and completions.is_empty(),"failed typed reply write never publishes private/public dialogue")
+	game.save_path=real_path
+	check(game.load_game(false) and S.job(game,id).get("status")=="timed","durable old exact reservation restored")
+	check(_advance(end),"actual typed receipt replays at exact old boundary")
+	var messages:Array=game.dialogue_messages()
+	check(messages.size()==2 and messages[0]["channel"]=="Личное" and messages[1]["channel"]=="Личное" and messages[0]["dialogue_receipt"]==id and messages[1]["dialogue_receipt"]==id,"one private conversation after actual durable receipt")
+	check(completions.size()==1 and completions[0]["durable"] and not game.activity_busy("player"),"actual durable completion unlocks actor")
+	check(not game.contextual_dialogue(lot["seller"],"ask_lot",lot["lot_id"],"trade").get("ok",false),"scope change cannot repeat same factual remark")
+	check(game.save_game() and game.load_game(false) and game.dialogue_messages()==messages,"typed dialogue saves/reloads exactly once")
+	# Actually settle the old public offer with existing auction code and gold.
+	check(_finish(game.auction_buy(lot["lot_id"]),"actual player auction purchase"),"actual auction settlement")
+	check(not _own_item(lot["item_id"]).is_empty(),"actual same physical item transferred")
+	var sold:Dictionary=game.market_observation(lot["item_id"])
+	check(sold.get("ok",false) and sold["sale_count"]==1 and sold["completed_prices"]["median"]==200.0 and sold["custody"]["custody"]["custodian"]=="player","real completed gold price and current custody from exact auction history")
+	# Different source and expiry/logout during actual pending typed dialogue.
+	game.time_min+=1.0
+	var another:Dictionary=_npc_lot(1,400)
+	if another.is_empty():return
+	t=game.contextual_dialogue(another["seller"],"ask_lot",another["lot_id"],"trade")
+	check(t.get("ok",false),"second actual typed option")
+	if not t.get("ok",false):return
+	id=t["job_id"];end=_end(t)
+	game.get_actor(another["seller"])["online"]=false
+	completions.clear()
+	check(_advance(end) and not game.activity_busy("player") and completions.size()==1 and not completions[0]["result"]["ok"],"stale source produces durable domain refusal, not blocked Scheduler")
+	check(game.dialogue_messages()==messages,"refusal has no fabricated response or global spam")
+	var data:Dictionary=game._read_save_data(real_path)
+	check(data["provenance"]["dialogue"]["entries"].size()==2 and data["provenance"]["materials"]["entries"].is_empty(),"actual saved private receipt+refusal; no materials")
+	var old:Dictionary=data.duplicate();old.erase("provenance")
+	var legacy_path:String="user://post_beta_provenance_absent_%d.save"%OS.get_process_id()
+	check(_raw(legacy_path,old),"structural old-field-absence fixture (not old binary)")
+	game.save_path=legacy_path
+	check(game.load_game(false) and game.dialogue_messages().is_empty() and game.material_status()["ledger"]["lots"].is_empty(),"missing additive field migrates safely without backfilled history")
+	var bad:Dictionary=data.duplicate();bad["provenance"]=data["provenance"].duplicate(true);bad["provenance"]["reward_rows"][0]["retained_items"][0]["raw_id"]="corrupt"
+	var bad_path:String="user://post_beta_provenance_bad_%d.save"%OS.get_process_id()
+	check(_raw(bad_path,bad),"malformed isolated copy")
+	var digest:String=FileAccess.get_sha256(bad_path);var player_before:Dictionary=game.player.duplicate(true)
+	game.save_path=bad_path
+	check(not game.load_game(false) and game.player==player_before and not game.save_game() and FileAccess.get_sha256(bad_path)==digest,"damaged provenance rejected before replacing live state or source bytes")
+	game.save_path=real_path
+	check(game.load_game(false) and game.dialogue_messages()==messages and game.item_provenance(item_id)==proof,"good actual source remains loadable")
+func _write_old(path:String)->void:
+	check(not game.has_method("item_provenance"),"genuine source predates additive provenance")
+	if not _new_world(path):return
+	game.save_enabled=true
+	var t:Dictionary=game.buy_gear("ring")
+	check(t.get("ok",false) and t.get("pending",false),"actual prior source pending purchase")
+	var data:Dictionary=game._read_save_data(path)
+	check(not data.has("provenance") and data["npcs"].size()==1000 and data["activity_data"]["jobs"].has(t["job_id"]),"genuine previous source pending save has no new field")
+func _verify_old(path:String)->void:
+	var prior:Dictionary=game._read_save_data(path)
+	check(not prior.has("provenance"),"actual old checkpoint has no provenance")
+	var copy_path:String="user://post_beta_genuine_old_%d.save"%OS.get_process_id()
+	check(DirAccess.copy_absolute(ProjectSettings.globalize_path(path),ProjectSettings.globalize_path(copy_path))==OK,"isolated old checkpoint copy")
+	game.save_path=copy_path;game.save_enabled=true
+	check(game.load_game(false) and game.player==prior["player"] and game.npcs==prior["npcs"] and game.activity_data==prior["activity_data"] and game.rng.state==int(prior["rng_state"]),"actual prior source exact player/1000 NPC/queue/RNG preserved")
+	check(game._provenance.archive_for_save()["reward_rows"].is_empty(),"no actual old reward backfill")
+	var id:String=game.activity_data["busy"].get("player","")
+	var pending:Dictionary=S.job(game,id)
+	check(pending.get("kind")=="buy_gear" and _advance(int(pending["end_ms"])),"original real pending purchase completes at actual due")
+	var item:Dictionary=game.player["inventory"].back()
+	check(game.item_provenance(item["id"]).get("receipt")==id and game.save_game() and game.load_game(false),"actual resumed old receipt observed exactly once")
+func _run()->void:
+	game=root.get_node("Game");game.set_process(false);game.activity_worker_count=1
+	var mode:bool=false
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--write-old="):mode=true;_write_old(arg.trim_prefix("--write-old="))
+		elif arg.begins_with("--verify-old="):mode=true;_verify_old(arg.trim_prefix("--verify-old="))
+	if not mode:_run_main()
+	game.save_enabled=false
+	print("POST_BETA_PROVENANCE_GAME ",checks-failures,"/",checks," checks; failures=",failures)
+	quit(failures if checks>0 else 1)

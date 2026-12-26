@@ -451,9 +451,11 @@ func dialogue_messages() -> Array:
 	return _provenance.dialogue_messages(self)
 
 func market_observation(item_id: String, minutes: float = 10080.0) -> Dictionary:
+	if offline_catchup_active or not _activity_unsaved.is_empty():return {"ok":false,"error":"Результат ожидает сохранения."}
 	return {"ok":false,"error":"Рынок недоступен."} if player.is_empty() else _provenance.market_view(self,item_id,minutes)
 
 func item_provenance(item_id: String) -> Dictionary:
+	if offline_catchup_active or not _activity_unsaved.is_empty():return {"ok":false,"error":"Результат ожидает сохранения."}
 	return {"ok":false,"error":"Предмет недоступен."} if player.is_empty() else _provenance.item_origin(self,item_id)
 
 func material_status() -> Dictionary:

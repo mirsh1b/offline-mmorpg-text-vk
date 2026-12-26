@@ -73,7 +73,11 @@ func capture_reward(game,packet:Dictionary,actual:Dictionary,actor_id:String)->D
 	row["seal"]=Receipt.seal(row,"seal")
 	return row
 static func _valid_origin(v:Variant)->bool:
-	return v is Dictionary and v.size()==7 and _text(v.get("id")) and _text(v.get("raw_id")) and v.get("origin_owner")=="player" and _text(v.get("name")) and v.get("source") is String and v.get("rarity") is int and int(v["rarity"]) in range(6) and v.get("level") is int and int(v["level"])>=1 and int(v["level"])<=Economy.MAX_LEVEL
+	if not v is Dictionary or v.size()!=7 or not _text(v.get("id")) or not _text(v.get("raw_id")) or v.get("origin_owner")!="player" or not _text(v.get("name")) or not v.get("source") is String or not v.get("rarity") is int or int(v["rarity"])<0 or int(v["rarity"])>5 or not v.get("level") is int or int(v["level"])<1 or int(v["level"])>Economy.MAX_LEVEL:return false
+	var id:String=v["id"]
+	if not id.begins_with("player:") or not id.ends_with(":"+str(v["raw_id"])):return false
+	var serial:String=id.trim_prefix("player:").trim_suffix(":"+str(v["raw_id"]))
+	return serial.is_valid_int() and serial.to_int()>0 and str(serial.to_int())==serial
 static func _valid_row(row:Variant)->bool:
 	if not row is Dictionary or row.size()!=5 or not Receipt.valid(row.get("proof")) or not Receipt.sha(row.get("seal")) or row["seal"]!=Receipt.seal(row,"seal"):return false
 	var proof:Dictionary=row["proof"]
@@ -203,6 +207,8 @@ static func validate_loaded(state:Variant,activity:Dictionary,actors:Dictionary,
 		last=row["proof"]["ended_ms"];seen_receipts[row["proof"]["receipt"]]=true
 		for item in row["retained_items"]:
 			if wanted.has(item["id"]):return false
+			var serial:String=str(item["id"]).trim_prefix("player:").trim_suffix(":"+str(item["raw_id"]))
+			if int(serial)>int(actors.get("player",{}).get("item_seq",0)):return false
 			wanted[item["id"]]=item
 	# Staged receipt pending validation; a stale source is legitimate and
 	# settles as a refusal, while a corrupt typed reservation is rejected.

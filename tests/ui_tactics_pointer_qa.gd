@@ -107,7 +107,8 @@ func scenario(gid:String,ids:Array,commander:String)->void:
 	if not await press(meta(card,"tactics_role_offer"),"open real candidates"):return
 	var dialog:Control=meta(ui,"tactics_candidate_dialog")
 	if not check(dialog!=null and dialog.is_visible_in_tree(),"real bounded candidate overlay"):return
-	check(Rect2(Vector2.ZERO,ui.size).encloses(meta(dialog,"tactics_modal_panel").get_global_rect()),"candidate modal fully visible in root viewport")
+	var modal_panel:Control=meta(dialog,"tactics_modal_panel")
+	check(is_instance_valid(modal_panel) and Rect2(Vector2.ZERO,ui.size).encloses(modal_panel.get_global_rect()),"candidate modal fully visible in root viewport")
 	await press(meta(dialog,"tactics_candidate_id",commander),"select exact real candidate")
 	await capture("02_candidates")
 	if not await press(meta(dialog,"tactics_offer_confirm"),"actual offer confirm"):return
@@ -137,7 +138,8 @@ func scenario(gid:String,ids:Array,commander:String)->void:
 	if not await press(dispatch,"request exact real plan"):return
 	var plan_dialog:Control=meta(ui,"tactics_plan_dialog")
 	if not check(plan_dialog!=null and plan_dialog.is_visible_in_tree(),"actual consent overlay"):return
-	check(Rect2(Vector2.ZERO,ui.size).encloses(meta(plan_dialog,"tactics_modal_panel").get_global_rect()),"consent modal fully visible in root viewport")
+	var consent_panel:Control=meta(plan_dialog,"tactics_modal_panel")
+	check(is_instance_valid(consent_panel) and Rect2(Vector2.ZERO,ui.size).encloses(consent_panel.get_global_rect()),"consent modal fully visible in root viewport")
 	check(meta(plan_dialog,"tactics_consent_actor",commander)!=null,"commander is actual prepared participant")
 	for id in ["player"]+ids:check(meta(plan_dialog,"tactics_consent_actor",id)!=null,"real consent roster "+str(id))
 	await capture("05_consents")

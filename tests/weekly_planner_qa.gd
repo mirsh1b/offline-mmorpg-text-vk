@@ -203,6 +203,9 @@ func _run()->void:
 	check(row_by_id(first["id"])["conflicts"].any(func(x):return str(x).contains("фактически начатым")),"actual sleep conflict on existing window")
 	if not step(int(job["end_ms"])):quit(1);return
 	check(rows("sleep").is_empty(),"completed sleep not projected as recurring habit")
+	# Backend-only actual pending actions after the Control audit. Free the
+	# UI so a completed human fight does not start a concurrent replay.
+	ui.queue_free();await frames()
 	# Real raid pending, compute boundary and actual due (not forecast).
 	game.save_enabled=false
 	for a in Guild.members(game,str(g["id"])):fixture(a);a["level"]=2
@@ -216,6 +219,25 @@ func _run()->void:
 			check(row_by_id(rid).get("state")=="active" and is_equal_approx(float(row_by_id(rid)["end"]),float(game.clock_origin_min)+float(raid_job["end_ms"])/60000.0),"actual raid due only after canonical compute")
 			step(int(raid_job["end_ms"]))
 		check(row_by_id(rid).is_empty(),"completed raid no false future appointment")
+	# Real party membership and pending canonical dungeon; no projected
+	# future appointment and no duplicate row through player/group lane.
+	for i in [10,11]:
+		fixture(game.npcs[i])
+		if not action(game.party_invite(str(game.npcs[i]["id"])),"actual party invitation"):quit(1);return
+		if not action(Party.respond_invite(game,game.npcs[i],str(party["id"]),true),"actual party consent"):quit(1);return
+	var party_members:Array=Party.party_of(game,game.player)["members"].duplicate()
+	fixture(game.player)
+	for id in party_members:
+		if id!="player":fixture(game.get_actor(id))
+	var trip:Dictionary=game.party_dungeon(0,1,false,"normal",party_members)
+	if check(trip.get("ok",false),"actual party dungeon reservation"):
+		var pid:String=trip["job_id"]
+		check(game.weekly_planner()["unscheduled"].filter(func(r):return r["id"]==pid and float(r["end"])<0.0).size()==1,"single actual party pending row, no guessed end")
+		if step(Scheduler.now_ms(game)):
+			var trip_job:=Scheduler.job(game,pid)
+			check(row_by_id(pid).get("state")=="active" and is_equal_approx(float(row_by_id(pid)["end"]),float(game.clock_origin_min)+float(trip_job["end_ms"])/60000.0),"actual party due only after compute")
+			step(int(trip_job["end_ms"]))
+		check(row_by_id(pid).is_empty(),"completed party encounter not an invented future event")
 	# A real 5x5 bracket, no auto booking from weekly view.
 	for a in Guild.members(game,str(g["id"])):fixture(a)
 	check(game.tournament_register("guild_war").get("ok",false),"actual tournament manager registration")

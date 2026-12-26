@@ -202,9 +202,13 @@ func _listing(parent:Control,l:Dictionary,p:Dictionary)->void:
 		var item_id:String=str(item.get("id",""))
 		var extra=ui._h(desc,4)
 		ui._button(extra,"Скрыть факты" if detailed_item_id==item_id else "Факты рынка",func():_toggle_observations(item_id),100,29,TEAL)
-		if not own and ui.game.has_method("contextual_dialogue") and ui.game.activity_scheduler_enabled():
-			var ask=ui._timed_button("chat_reply",extra,"Спросить продавца",func():ui._action("contextual_dialogue",[seller_id,"ask_lot",id,"direct"]),128,29,TEAL)
-			ask.disabled=ask.disabled or not _available() or not bool(ui._find_actor(seller_id).get("online",false))
+		if not own and ui.game.has_method("contextual_dialogue_preview") and ui.game.activity_scheduler_enabled():
+			var request:Dictionary={"target":seller_id,"intent":"ask_lot","source":id,"scope":"direct","expected":{}}
+			var ask=ui._timed_button("chat_reply",extra,"Спросить продавца",func():
+				if not request["expected"].is_empty():ui._action("contextual_dialogue",[seller_id,"ask_lot",id,"direct",request["expected"]])
+			,128,29,TEAL)
+			ask.set_meta("contextual_dialogue",request)
+			ui._timing_control_refresh(ask)
 		if detailed_item_id==item_id:ui._text(desc,_observations_text(item_id),14,MUTED,true)
 	var controls=ui._v(row,3);controls.custom_minimum_size.x=420
 	var bid=int(l.get("highest_bid",0));var current=int(l.get("start_price",1)) if bid<=0 else bid;var next_bid=int(l.get("next_bid",current));var buy_now=int(l.get("buy_now",0))

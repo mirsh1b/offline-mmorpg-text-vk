@@ -94,6 +94,15 @@ func _exercise(lot:Dictionary,res:Vector2i)->void:
 	check(ui.auction_ui.detailed_item_id==lot["item_id"] and contains_text(ui.center,"Это заявки, не цены завершённых продаж."),"actual selected real lot details separates asks")
 	check(W.digest([game.player,game.auction_state,game.rng.state,game.activity_data])==before,"pointer read-only market facts no mutation or RNG")
 	var prior_messages:int=game.dialogue_messages().size()
+	var preview:Dictionary=game.contextual_dialogue_preview(lot["seller"],"ask_lot",lot["lot_id"],"direct")
+	if prior_messages>0:
+		var ask:Button=find_button(ui.center,"Спросить продавца")
+		var wait_ms:int=int(preview.get("cooldown_remaining_ms",0))
+		check(not preview.get("ok",false) and wait_ms>0 and is_instance_valid(ask) and ask.disabled,"actual cooldown truthfully disables new seller question")
+		if wait_ms>0:
+			check(_advance(S.now_ms(game)+wait_ms),"advance the existing exact canonical cooldown, no reset")
+			ui._refresh_live();await frames(3)
+		check(game.contextual_dialogue_preview(lot["seller"],"ask_lot",lot["lot_id"],"direct").get("ok",false),"actual cooldown elapsed, available again")
 	if not await press(find_button(ui.center,"Спросить продавца"),"actual seller direct reply button"):return
 	var id:String=game.activity_data["busy"].get("player","")
 	var job:Dictionary=S.job(game,id)

@@ -143,7 +143,10 @@ func _reply_button(parent:Control,option:Dictionary,font_size:int)->void:
 	b.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 	b.disabled=not bool(option.get("enabled",true)) or ui._catching_up()
 	var cooldown=float(option.get("cooldown_remaining",0))
-	b.tooltip_text=str(option.get("label",""))+(" · доступно через %d мин." % ceili(cooldown) if cooldown>0 else "")
+	b.tooltip_text=str(option.get("label",""))
+	if not str(option.get("error","")).is_empty():b.tooltip_text+=" · "+str(option["error"])
+	if int(option.get("cooldown_remaining_ms",0))>0:b.tooltip_text+=" · %d игровых сек."%ceili(float(option["cooldown_remaining_ms"])/1000.0)
+	elif cooldown>0:b.tooltip_text+=" · доступно через %d мин." % ceili(cooldown)
 
 func _reply(option:Dictionary)->void:
 	if ui._catching_up():ui._show_notice("Дождитесь восстановления мира.");return

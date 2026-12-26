@@ -159,13 +159,17 @@ static func _validate(state:Dictionary)->bool:
 		elif entry["outcome"]!="refused" or not entry["message"].is_empty():return false
 		seen[proof["receipt"]]=true;prior=entry["seal"];last=proof["ended_ms"]
 	return true
-static func _available(state:Dictionary,intent:Dictionary,now:int)->bool:
+static func _availability(state:Dictionary,intent:Dictionary,now:int)->Dictionary:
 	var key:String=_dedupe(intent)
+	var remaining:int=0
 	for i in range(state["entries"].size()-1,-1,-1):
 		var entry:Dictionary=state["entries"][i]
 		if entry["outcome"]!="accepted":continue
-		if entry["proof"]["ended_ms"]+REPLY_GAP_MS>now or _dedupe(entry["intent"])==key:return false
-	return true
+		remaining=maxi(remaining,int(entry["proof"]["ended_ms"])+REPLY_GAP_MS-now)
+		if _dedupe(entry["intent"])==key:return {"ok":false,"error":"Эта реплика об этом событии уже учтена.","cooldown_remaining_ms":remaining}
+	return {"ok":remaining==0,"error":"" if remaining==0 else "Требуется пауза между репликами.","cooldown_remaining_ms":remaining}
+static func _available(state:Dictionary,intent:Dictionary,now:int)->bool:
+	return bool(_availability(state,intent,now)["ok"])
 static func _context(intent:Dictionary)->Dictionary:
 	return {"adapter":"world_dialogue_v1","kind":"chat_reply","actor_id":"player","intent":intent}
 static func prepare(game,state:Dictionary,target:String,id:String,source_id:String,audience_kind:String)->Dictionary:
@@ -177,7 +181,9 @@ static func prepare(game,state:Dictionary,target:String,id:String,source_id:Stri
 	var source:Dictionary=_source(game,id,"player",target,source_id,audience)
 	if source.is_empty():return _bad("Нет актуального основания для реплики.")
 	var intent:Dictionary={"id":id,"speaker":"player","target":target,"source_id":source_id,"audience":audience,"source":source,"revision":Worker.digest(source)}
-	if not _intent_valid(intent) or not _available(state,intent,Scheduler.now_ms(game)):return _bad("Повторная реплика или пауза.")
+	if not _intent_valid(intent):return _bad("Некорректная контекстная реплика.")
+	var availability:Dictionary=_availability(state,intent,Scheduler.now_ms(game))
+	if not availability["ok"]:return availability
 	return {"ok":true,"intent":intent,"context":_context(intent),"label":_render(id,source)["question"]}
 static func capture_settlement(game,state:Dictionary,packet:Dictionary)->Dictionary:
 	# Call within actual Scheduler settling callback. A stale but correctly

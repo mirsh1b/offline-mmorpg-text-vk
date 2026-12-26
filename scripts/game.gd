@@ -440,6 +440,13 @@ func chat_replies(channel: String = "Мир", target_id: String = "", context: D
 		if not covered.has(option.get("id","")):typed.append(option)
 	return typed
 
+func contextual_dialogue_preview(target_id: String, intent_id: String, source_id: String, scope: String = "direct") -> Dictionary:
+	# Exact read-only current legal option. This is not a reservation or
+	# automatic consent; UI can show cooldown/stale source honestly.
+	if not activity_scheduler_enabled() or player.is_empty() or offline_catchup_active or not _activity_unsaved.is_empty() or activity_busy("player"):
+		return {"ok":false,"error":"Реплика пока недоступна."}
+	return _provenance.prepare_dialogue(self,target_id,intent_id,source_id,scope)
+
 func contextual_dialogue(target_id: String, intent_id: String, source_id: String, scope: String = "direct", expected: Dictionary = {}) -> Dictionary:
 	if not activity_scheduler_enabled() or player.is_empty() or offline_catchup_active or not _activity_unsaved.is_empty():return _reject("Реплика пока недоступна.")
 	var prepared: Dictionary = _provenance.prepare_dialogue(self,target_id,intent_id,source_id,scope)

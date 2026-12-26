@@ -195,8 +195,13 @@ func dialogue_options(game,channel:String,target:String,entry:Dictionary)->Array
 				break
 	for spec in intents:
 		var prepared:Dictionary=prepare_dialogue(game,target,spec[0],spec[1],spec[2])
+		var typed_id:String="typed:"+str(spec[0])
 		if prepared.get("ok",false):
-			out.append({"id":"typed:"+str(spec[0]),"label":prepared["label"],"target_id":target,"channel":channel,"context":prepared["context"],"enabled":true,"cooldown_remaining":0.0})
+			out.append({"id":typed_id,"label":prepared["label"],"target_id":target,"channel":channel,"context":prepared["context"],"enabled":true,"cooldown_remaining":0.0})
+		else:
+			var wait_ms:int=int(prepared.get("cooldown_remaining_ms",0))
+			var label:String={"ask_lot":"Спросить об условиях лота","recognize_loot":"Поздравить с находкой","review_battle":"Обсудить подтверждённый бой","ask_guild_plan":"Узнать окно гильдии"}.get(spec[0],"Контекстная реплика")
+			out.append({"id":typed_id,"label":label,"target_id":target,"channel":channel,"context":{},"enabled":false,"cooldown_remaining":float(wait_ms)/60000.0,"cooldown_remaining_ms":wait_ms,"error":prepared.get("error","Реплика недоступна.")})
 	return out
 static func validate_loaded(state:Variant,activity:Dictionary,actors:Dictionary,guilds:Array,auction:Dictionary,world_id:String)->bool:
 	if not state is Dictionary or state.size()!=6 or state.get("version")!=1 or state.get("world_nonce")!=world_id or not Worker.plain(state) or not state.get("materials") is Dictionary or not state.get("dialogue") is Dictionary or not state.get("reward_rows") is Array or state["reward_rows"].size()>REWARD_ROWS or not state.get("evicted_reward_rows") is int or int(state["evicted_reward_rows"])<0:return false

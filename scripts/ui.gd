@@ -574,7 +574,18 @@ func _timing_enabled()->bool:return ActivityUI.enabled(game)
 func _timing_status()->Dictionary:return ActivityUI.current(game)
 func _timing_blocked(method:String,args:Array=[])->bool:return ActivityUI.blocked(game,method,args)
 func _timing_control_refresh(node:Node)->void:
-	if node is BaseButton and node.has_meta("timed_action"):
+	if node is BaseButton and node.has_meta("contextual_dialogue") and game.has_method("contextual_dialogue_preview"):
+		# Special sourced action: refresh actual context/cooldown rather than
+		# pinning an initially disabled state forever. No auto-reservation.
+		var request:Dictionary=node.get_meta("contextual_dialogue")
+		var blocked:bool=_timing_blocked("chat_reply")
+		var preview:Dictionary={} if blocked else game.contextual_dialogue_preview(request["target"],request["intent"],request["source"],request["scope"])
+		node.disabled=blocked or not preview.get("ok",false)
+		request["expected"]=preview.get("context",{}) if not node.disabled else {}
+		var wait_ms:int=int(preview.get("cooldown_remaining_ms",0))
+		node.tooltip_text=ActivityUI.reason(game) if blocked else (str(preview.get("label","Контекстная реплика")) if not node.disabled else str(preview.get("error","Реплика недоступна.")))
+		if wait_ms>0:node.tooltip_text+=" Осталось %d игровых сек."%ceili(float(wait_ms)/1000.0)
+	elif node is BaseButton and node.has_meta("timed_action"):
 		if not node.has_meta("timing_base_disabled"):
 			node.set_meta("timing_base_disabled",node.disabled)
 		if not node.has_meta("timing_base_tooltip"):node.set_meta("timing_base_tooltip",node.tooltip_text)

@@ -183,6 +183,8 @@ func scenario(gid:String,ids:Array,commander:String)->void:
 		check(not is_instance_valid(dialog) or not dialog.is_visible_in_tree(),"actual Escape dismisses focused modal")
 		check(Guild.tactics_status(game,game.player).get("offer",{}).is_empty(),"keyboard cancellation doesn't mutate role")
 		card=meta(ui.center,"tactics_role_card")
+		var restored:Control=root.gui_get_focus_owner()
+		check(is_instance_valid(restored) and restored==meta(card,"tactics_role_offer"),"actual Escape restores focus to live same-context Candidates",pointer_snapshot(restored))
 		if not await press(meta(card,"tactics_role_offer"),"reopen actual candidates after Escape"):return
 		dialog=meta(ui,"tactics_candidate_dialog")
 		if not check(dialog!=null and dialog.is_visible_in_tree(),"real modal reopened"):return

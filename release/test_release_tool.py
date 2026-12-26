@@ -149,13 +149,24 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse(rel._safe_download_url(url, rel.BETA_MANIFEST))
 
     def test_exact_reviewed_ref_trigger(self):
+        branch = f"release-request/beta-{SHA}"
+        payload = self.root / "create-event.json"
+        payload.write_bytes(rel.json_bytes({"ref_type":"branch","ref":branch,"repository":{"full_name":rel.REPO}}))
         env = {"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": rel.REPO, "GITHUB_SHA": SHA,
-               "REVIEWED_SHA": SHA, "GITHUB_EVENT_NAME": "push", "GITHUB_REF": f"refs/heads/release-request/beta-{SHA}"}
+               "GITHUB_EVENT_PATH": str(payload), "REVIEWED_SHA": SHA, "GITHUB_EVENT_NAME": "create", "GITHUB_REF": f"refs/heads/{branch}"}
         main = {"object": {"type": "commit", "sha": SHA}}
         with patch.dict(os.environ, env, clear=True), patch.object(rel, "api", return_value=main):
             rel.reviewed_ref("beta", SHA, None)
+            payload.write_bytes(rel.json_bytes({"ref_type":"tag","ref":branch,"repository":{"full_name":rel.REPO}}))
+            with self.assertRaises(rel.ReleaseError):
+                rel.reviewed_ref("beta", SHA, None)
+            payload.write_bytes(rel.json_bytes({"ref_type":"branch","ref":branch,"repository":{"full_name":rel.REPO}}))
             with self.assertRaises(rel.ReleaseError):
                 rel.reviewed_ref("stable", SHA, None)
+            os.environ["GITHUB_EVENT_NAME"] = "push"
+            with self.assertRaises(rel.ReleaseError):
+                rel.reviewed_ref("beta", SHA, None)
+            os.environ["GITHUB_EVENT_NAME"] = "create"
             os.environ["GITHUB_REF"] = "refs/heads/main"
             with self.assertRaises(rel.ReleaseError):
                 rel.reviewed_ref("beta", SHA, None)
@@ -180,6 +191,56 @@ class ReleaseTests(unittest.TestCase):
             rel.verify_bundle(self.root,"beta",self.files,SHA,state)
         with self.assertRaises(rel.ReleaseError):
             rel.read_config(self.root,"stable")
+
+    def test_publish_beta_pointer_last_and_failed_download_blocks(self):
+        (self.root / "release").mkdir()
+        (self.root / "release" / "channels.json").write_bytes(rel.json_bytes({
+            "stable":{"enabled":False,"game":"0.1.0","launcher":"1.0.0","changelog":[]},
+            "beta":{"enabled":True,**GAME_BETA,"changelog":CHANGES}}))
+        state = rel.ChannelState(None,None)
+        rel.write_bundle(self.root,"beta",self.files,SHA,state)
+        events = []
+        raw = (self.files / "update.json").read_bytes()
+        def mock_api(path, **kwargs):
+            if path.startswith("/releases/tags/"):
+                return {"draft":False,"prerelease":True}
+            if path.startswith("/git/ref/tags/"):
+                return None if kwargs.get("missing_ok") else {"object":{"type":"commit","sha":SHA}}
+            self.fail(f"unexpected API path {path}")
+        def gh(*args):
+            events.append(args[:2])
+            self.assertIn("--latest=false", args)
+            self.assertTrue(any(x.startswith("--prerelease") for x in args))
+        def remote(*args):
+            events.append(("remote-assets",))
+        def download(spec, kind, channel, dest, **kwargs):
+            events.append(("download",kind))
+            self.assertEqual(channel,"beta")
+        def pointer(*args):
+            events.append(("pointer",))
+        env = {"GH_TOKEN":"unit-test-no-real-token","WINDOWS_REVIEWED":"true","PUBLISH_REQUESTED":"true"}
+        with patch.dict(os.environ,env,clear=True), patch.object(rel,"reviewed_ref"), \
+                patch.object(rel,"channel_state",return_value=state), patch.object(rel,"api",side_effect=mock_api), \
+                patch.object(rel,"find_release",return_value=None), patch.object(rel,"run_gh",side_effect=gh), \
+                patch.object(rel,"remote_assets",side_effect=remote), patch.object(rel,"public_bytes",return_value=raw), \
+                patch.object(rel,"download_asset",side_effect=download), patch.object(rel,"write_beta_pointer",side_effect=pointer), \
+                patch.object(rel,"verify_public_pointer") as verify:
+            with patch("builtins.print"):  # Simulated network; never print a live release claim.
+                rel.publish(self.root,"beta",self.files,SHA,self.root/"public-probe")
+            self.assertEqual(events,[("release","create"),("remote-assets",),("release","edit"),
+                                     ("download","game"),("download","launcher"),("pointer",)])
+            verify.assert_called_once_with(rel.BETA_MANIFEST,raw)
+        events.clear()
+        with patch.dict(os.environ,env,clear=True), patch.object(rel,"reviewed_ref"), \
+                patch.object(rel,"channel_state",return_value=state), patch.object(rel,"api",side_effect=mock_api), \
+                patch.object(rel,"find_release",return_value=None), patch.object(rel,"run_gh",side_effect=gh), \
+                patch.object(rel,"remote_assets",side_effect=remote), patch.object(rel,"public_bytes",return_value=raw), \
+                patch.object(rel,"download_asset",side_effect=rel.ReleaseError("SHA mismatch")), \
+                patch.object(rel,"write_beta_pointer") as pointer_call, patch.object(rel,"verify_public_pointer") as verify:
+            with self.assertRaises(rel.ReleaseError):
+                rel.publish(self.root,"beta",self.files,SHA,self.root/"failed-probe")
+            pointer_call.assert_not_called()
+            verify.assert_not_called()
 
     def test_preflight_separate_channel_presets_and_versions(self):
         project = self.root / "project"

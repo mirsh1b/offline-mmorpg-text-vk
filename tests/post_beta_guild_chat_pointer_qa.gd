@@ -153,10 +153,21 @@ func _run()->void:
 	var typed_text:String=messages[1]["text"]
 	check(game.chat.size()==prior_chat and game.player["gold"]==before_gold and game.player["xp"]==before_xp and G.get_guild(game,gid)["activity_plan"]["reserved_ids"]==plan["reserved_ids"],"typed guild reply creates no generic chatter, money, XP or RSVP")
 	check(game.save_game() and game.load_game(false) and game.dialogue_messages()==messages,"actual typed guild receipt survives durable reload")
+	print("TYPED_GUILD_DURABLE_PREFIX ",checks-failures,"/",checks," receipt=",job_id," messages=",messages.size())
 	# Populate >14 genuine private rows using the actual legal quick reply
 	# and exact unchanged per-player game cooldown. No synthetic chat row.
 	for i in 7:
-		if not _advance(S.now_ms(game)+15000):quit(1);return
+		# Ordinary WorldChat uses the original floating game-minute gap. Advance
+		# strictly beyond its 15-second floor (never bypass/reset the cooldown).
+		# There is no forced presence during the refill; actual availability wins.
+		if not _advance(S.now_ms(game)+16000):quit(1);return
+		var actor:Dictionary=game.get_actor(speaker_id)
+		var options:Array=game.chat_replies("Гильдия",speaker_id,source)
+		var available:bool=false
+		for option in options:
+			if option["id"]=="build" and option.get("enabled",false):available=true
+		print("OLDER_HISTORY_SOURCE ",i," now=",game.time_min," last=",game.player.get("last_quick_reply")," online=",actor.get("online",false)," exact_row=",source in game.chat," options=",options.map(func(o):return [o.get("id"),o.get("enabled"),o.get("cooldown_remaining")]))
+		if not check(available and source in game.chat and game.chat_entry_visible(source,"Гильдия"),"actual legal ordinary source for older history"):quit(1);return
 		if not _settle(game.chat_reply("build",speaker_id,"Гильдия",source)):quit(1);return
 	ui._refresh_live();await frames(3)
 	if not check(ui.chat_ui._entries().size()>14,"actual private full history now has older page"):quit(1);return

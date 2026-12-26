@@ -29,20 +29,20 @@ on:
         required: true
         type: boolean
         default: false
-  push:
-    branches:
-      - "release-request/beta-*"
+  # REST API create-ref and a new branch pushed from Git both produce the
+  # native create event. Existing branch pushes are not release requests.
+  create:
 
 permissions: {}
 concurrency:
-  group: rubezh-reviewed-windows-release
+  group: ${{ (github.event_name == 'workflow_dispatch' || (github.event_name == 'create' && github.event.ref_type == 'branch' && github.ref == format('refs/heads/release-request/beta-{0}', github.sha))) && 'rubezh-reviewed-windows-release' || format('rubezh-skipped-{0}', github.run_id) }}
   cancel-in-progress: false
 
 env:
-  CHANNEL: ${{ github.event_name == 'push' && 'beta' || inputs.channel }}
-  REVIEWED_SHA: ${{ github.event_name == 'push' && github.sha || inputs.reviewed_sha }}
-  WINDOWS_REVIEWED: ${{ github.event_name == 'push' || inputs.windows_reviewed }}
-  PUBLISH_REQUESTED: ${{ github.event_name == 'push' || inputs.publish }}
+  CHANNEL: ${{ github.event_name == 'create' && 'beta' || inputs.channel }}
+  REVIEWED_SHA: ${{ github.event_name == 'create' && github.sha || inputs.reviewed_sha }}
+  WINDOWS_REVIEWED: ${{ github.event_name == 'create' || inputs.windows_reviewed }}
+  PUBLISH_REQUESTED: ${{ github.event_name == 'create' || inputs.publish }}
   PYTHONDONTWRITEBYTECODE: "1"
 
 jobs:
@@ -50,7 +50,7 @@ jobs:
     if: >-
       github.repository == 'mirsh1b/offline-mmorpg-text-vk' &&
       ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'push' && github.ref == format('refs/heads/release-request/beta-{0}', github.sha)))
+      (github.event_name == 'create' && github.event.ref_type == 'branch' && github.ref == format('refs/heads/release-request/beta-{0}', github.sha)))
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     permissions:
@@ -126,7 +126,7 @@ jobs:
     if: >-
       needs.build.result == 'success' &&
       ((github.event_name == 'workflow_dispatch' && inputs.publish && inputs.windows_reviewed) ||
-       (github.event_name == 'push' && github.ref == format('refs/heads/release-request/beta-{0}', github.sha)))
+       (github.event_name == 'create' && github.event.ref_type == 'branch' && github.ref == format('refs/heads/release-request/beta-{0}', github.sha)))
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     # Only the isolated publish job gets release/pointer write permission.

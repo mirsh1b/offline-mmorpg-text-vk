@@ -11,6 +11,9 @@ const SaveLease = preload("res://scripts/save_lease.gd")
 const TeamArena = preload("res://scripts/team_arena.gd")
 const ActivityScheduler = preload("res://scripts/activity_scheduler.gd")
 const ActivityGameClock = preload("res://scripts/activity_game_clock.gd")
+const SeasonTournament=preload("res://scripts/season_tournament.gd")
+const TournamentAdapter=preload("res://scripts/season_tournament_adapter.gd")
+const RaidPresentation=preload("res://scripts/raid_presentation.gd")
 const TimedEconomy = preload("res://scripts/economy_timing.gd")
 const GroupTiming = preload("res://scripts/group_timing.gd")
 const ActiveCareer = preload("res://scripts/activity_career_history.gd")
@@ -54,7 +57,8 @@ var manual_pending: Dictionary = {}
 var manual_sequence := 0
 var world_nonce := ""
 var season_state: Dictionary = {}
-var season_days := 7
+var season_days := 30
+var season_tournaments: Dictionary = SeasonTournament.fresh()
 var auction_state: Dictionary = {}
 var team_arena_data: Dictionary = {}
 var activity_data: Dictionary = {}
@@ -219,6 +223,7 @@ func _advance_world(minutes: float, allow_farm: bool) -> void:
 func _activity_service_boundary(allow_farm: bool) -> void:
 	# A fixed one-game-minute epoch, independent of x1/x20/offline chunks.
 	# Auction expiry/credits already use their own exact due clock.
+	TournamentAdapter.tick(self)
 	if not guilds.is_empty(): Guild.tick(self,1.0)
 	var party: Variant = _party_script()
 	if party != null: party.tick(self,1.0)
@@ -357,6 +362,7 @@ func create_character(nick: String, avatar: int, class_id: String, server: Strin
 	parties.clear()
 	guilds.assign(Guild.make_guilds(self))
 	season_state.clear()
+	season_tournaments=SeasonTournament.fresh()
 	_ensure_season()
 	auction_state.clear()
 	_ensure_auction()
@@ -1093,6 +1099,8 @@ func _activity_settle(packet: Dictionary) -> Dictionary:
 		var inner: Dictionary = group_outcome.get("action",{})
 		return {"ok":true,"category":"action","actor_id":str(actor["id"]),"action":{"kind":kind,"args":ctx.get("args",{})},"result":inner}
 	if not bool(result.get("ok", false)) or not int(result.get("winner", -1)) in [0, 1]: return {"ok":false,"error":"Нет подтверждённого результата боя."}
+	var tournament_proof:Dictionary=TournamentAdapter.completion_evidence(self,packet)
+	if not bool(tournament_proof.get("ok",false)):return tournament_proof
 	var captured_report:Dictionary=_battle_reports.capture(self,packet)
 	var prior := {"level":int(actor.get("level",1)),"progress":actor.get("progress",{}).duplicate(true),"heroic_completion_announced":bool(actor.get("heroic_completion_announced",false))}
 	ctx["reward_seed"] = int(packet["reward_seed"])
@@ -1118,6 +1126,7 @@ func _activity_settle(packet: Dictionary) -> Dictionary:
 			result["kind"] = "arena"; result["title"] = ctx["title"]
 		_: return {"ok":false,"error":"Обработчик режима ещё не подключён."}
 	if not bool(result.get("ok", false)): return result
+	TournamentAdapter.record(self,ctx,tournament_proof["evidence"])
 	result["kind"] = kind
 	result["canonical_job_id"] = str(packet["job_id"]);result["start_ms"] = int(packet["start_ms"]);result["ended_ms"] = int(packet["ended_ms"])
 	result["canonical_duration_ms"] = int(packet["duration_ms"]);result["manual_wait_ms"] = int(packet["manual_wait_ms"])
@@ -1164,7 +1173,7 @@ func _activity_after_complete(completion: Dictionary) -> void:
 		add_event("Автофарм","%s: %s · +%s золота, +%s опыта" % [result.get("title","Подземелье"),"победа" if bool(result.get("won",false)) else "поражение",reward.get("gold",0),reward.get("xp",0)])
 	outcome["job_id"]=id
 	var affects_human:bool="player" in completion.get("restored_actor_ids",[]) or "player" in completion.get("released_defense_ids",[])
-	if affects_human and save_enabled and not offline_catchup_active:
+	if (affects_human or action.has("tournament")) and save_enabled and not offline_catchup_active:
 		if not save_game():
 			var buffer:Array=_activity_unsaved.get("presentations",[])
 			if human:buffer.append(outcome.duplicate(true))
@@ -1199,6 +1208,8 @@ func _activity_present_outcome(outcome:Dictionary,durable:bool) -> void:
 		elif category=="rest":notice.emit("Отдых завершён: +%d энергии, мир продвинулся на %d мин." % [int(result.get("restored",0)),int(result.get("minutes",0))])
 		else:notice.emit(str(result.get("reply",result.get("message","Действие завершено."))))
 	elif not bool(action.get("auto_farm",false)) and not result.is_empty():
+		if kind=="guild_raid":
+			result["raid_presentation"]=RaidPresentation.project(int(action.get("raid_id",-1)),result)
 		last_battle=result;battle_started.emit(result)
 	activity_completed.emit(outcome)
 	changed.emit()
@@ -1397,6 +1408,8 @@ func manual_state() -> Dictionary:
 	var session: Dictionary = manual_pending.get("session", {})
 	var snapshot: Dictionary = engine.battle_snapshot(session)
 	snapshot["context"] = manual_pending.get("context", {}).duplicate(true)
+	if snapshot["context"].get("kind")=="guild_raid":
+		snapshot["raid_presentation"]=RaidPresentation.project(int(snapshot["context"].get("raid_id",-1)),snapshot)
 	snapshot["choice"] = engine.battle_choice(session)
 	if manual_pending.has("activity_job_id") and activity_scheduler_enabled():
 		snapshot["choice"] = ActivityScheduler.manual_choice(self, str(manual_pending["activity_job_id"]))
@@ -1877,6 +1890,38 @@ func _ensure_season() -> void:
 	if module.has_method("ensure_season"):
 		module.ensure_season(self)
 
+func tournament_register(kind:String)->Dictionary:
+	return TournamentAdapter.register_player(self,kind)
+
+func tournament_rsvp(kind:String,match_id:String,yes:bool)->Dictionary:
+	return TournamentAdapter.rsvp_player(self,kind,match_id,yes)
+
+func tournament_view()->Dictionary:
+	return TournamentAdapter.view(self)
+
+func tournament_status(kind:String,epoch_id:String="")->Dictionary:
+	return TournamentAdapter.status(self,kind,epoch_id)
+
+# Internal bridge invoked by Guild before any reservation and while the
+# exact canonical start/rollback owns all actors. No UI calls these methods.
+func tournament_authorize_reservation(actor:Dictionary,kind:String,parameters:Dictionary)->Dictionary:
+	return TournamentAdapter.authorize(self,actor,kind,parameters)
+
+func tournament_bind_reservation(id:String)->bool:
+	return TournamentAdapter.bind(self,id)
+
+func tournament_can_unbind_reservation(id:String,ctx:Dictionary)->bool:
+	return TournamentAdapter.can_unbind(self,id,ctx)
+
+func tournament_unbind_reservation(id:String,ctx:Dictionary)->bool:
+	return TournamentAdapter.unbind(self,id,ctx)
+
+func raid_presentation_view(raid_id:int,combat:Dictionary,visible_events:int=-1)->Dictionary:
+	return RaidPresentation.project(raid_id,combat,visible_events)
+
+func raid_replay_cue(raid_id:int,combat:Dictionary,event_index:int)->Dictionary:
+	return RaidPresentation.replay_cue(raid_id,combat,event_index)
+
 func _guild_script() -> Variant:
 	return Guild
 
@@ -2218,7 +2263,7 @@ func _capture_save_state(timestamp_override: float = -1.0) -> Dictionary:
 		"version": SAVE_VERSION,
 		"server_name": server_name, "player": player, "npcs": npcs, "guilds": guilds, "parties": parties,
 		"manual_pending": manual_pending, "manual_sequence": manual_sequence, "world_nonce": world_nonce,
-		"season_state": season_state, "season_days": season_days,
+		"season_state": season_state, "season_days": season_days, "season_tournaments":season_tournaments,
 		"auction_state": auction_state, "team_arena_data": team_arena_data, "activity_data": activity_data,
 		"battle_reports": _battle_reports.archive_for_save(),
 		"time_min": time_min, "time_scale": time_scale, "clock_origin_min": clock_origin_min,
@@ -2523,6 +2568,9 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 	for a in loaded_npcs: loaded_actor_map[str(a["id"])] = a
 	if not ActivityScheduler.validate_loaded(data.get("activity_data", {}), seen_ids, pending, ActivityScheduler.to_ms(float(data.get("time_min",0.0)))):
 		return false
+	var loaded_tournaments:Variant=data.get("season_tournaments",SeasonTournament.fresh())
+	if not SeasonTournament.validate_loaded(loaded_tournaments,seen_ids,data.get("activity_data",{}),ActivityScheduler.to_ms(float(data.get("time_min",0.0))),loaded_actor_map) or not SeasonTournament.valid_calendar(loaded_tournaments,data.get("season_state",{}),ActivityScheduler.to_ms(float(data.get("time_min",0.0)))):
+		return _save_problem("Некорректная запись турнирной сетки.")
 	var loaded_world_id:=str(data.get("world_nonce", "legacy_%s" % data.get("rng_seed", 0)))
 	var loaded_reports:Variant=data.get("battle_reports",GameBattleReports.empty_archive(loaded_world_id))
 	if not GameBattleReports.validate_loaded(loaded_reports,data.get("activity_data",{}),seen_ids,ActivityScheduler.to_ms(float(data.get("time_min",0.0))),loaded_world_id):
@@ -2561,6 +2609,16 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 	world_nonce = str(data.get("world_nonce", "legacy_%s" % data.get("rng_seed", 0)))
 	season_state = data.get("season_state", {})
 	season_days = int(data.get("season_days", 7))
+	season_tournaments=loaded_tournaments
+	# Existing seven-day ledger closes at its original boundary. Historical
+	# summaries and actor career/equipment are not rewritten. Then 30-day
+	# epochs begin at that exact boundary rather than world day zero.
+	if not season_state.is_empty() and not season_state.has("calendar_epoch"):
+		var previous_days:int=int(season_state.get("days",season_days))
+		season_state["calendar_epoch"]="legacy7" if previous_days==7 else ("season30" if previous_days==30 else "custom")
+		for history_row in season_state.get("history",[]):
+			if history_row is Dictionary and not history_row.has("calendar_epoch"):history_row["calendar_epoch"]="legacy7" if absf(float(history_row.get("end",0))-float(history_row.get("start",0))-7*1440.0)<0.001 else "legacy"
+		if previous_days==7:season_days=30
 	auction_state = data.get("auction_state", {})
 	team_arena_data = data.get("team_arena_data", {})
 	activity_data = data.get("activity_data", {})
@@ -2767,6 +2825,8 @@ func reset_game(confirmation: String = "") -> void:
 	_save_expected_path=""; _save_expected_hash=""; _journal_expected_hash=""; _save_expected_stamp=[]
 	_save_lease.release()
 	season_state.clear()
+	season_tournaments=SeasonTournament.fresh()
+	season_days=30
 	auction_state.clear()
 	team_arena_data.clear()
 	activity_data.clear()

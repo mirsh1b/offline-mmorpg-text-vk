@@ -2,10 +2,14 @@ extends RefCounted
 
 # Career and seasonal rankings share the shell's filters and navigation.
 # Only presentation moved here; the leaderboard is always the Game's result.
+const TournamentUI=preload("res://scripts/ui_season_tournament.gd")
 var ui
+var tournament_ui
+var season_panel="personal"
 
 func _init(owner)->void:
 	ui=owner
+	tournament_ui=TournamentUI.new(owner)
 
 func _screen_rank() -> void:
 	ui._heading(ui.center,"Зал славы","Рейтинги всех %d жителей, вычисленные по их настоящим достижениям." % (ui.game.npcs.size()+1))
@@ -119,7 +123,14 @@ func _rank_pager(parent:Control,pages:int,count:int)->void:
 	next.disabled=ui.ranking_page>=pages-1
 
 func _screen_seasons()->void:
-	ui._scene_banner("arena","Сезоны мира","У каждого сезона отдельный рейтинг, но герой, имущество, бюджеты и карьерный Elo сохраняются.",190)
+	ui._scene_banner("arena","Сезоны мира","Отдельный сезонный рейтинг и реальные турниры. Герой, имущество и карьерный Elo сохраняются.",105)
+	var tabs=ui._h(ui.center,5)
+	for pair in [["personal","Личный сезон"],["guild_war","Турнир 5×5"],["guild_mass_war","Турнир 30×30"]]:
+		var b=ui._button(tabs,pair[1],func():season_panel=pair[0];ui._render_center(),0,39)
+		ui._nav_skin(b);b.size_flags_horizontal=Control.SIZE_EXPAND_FILL;b.toggle_mode=true;b.set_pressed_no_signal(season_panel==pair[0]);b.set_meta("season_panel",pair[0])
+	if season_panel!="personal":
+		tournament_ui.render(season_panel)
+		return
 	var state=ui.game.get("season_state")
 	if not state is Dictionary or state.is_empty():
 		ui._text(ui.center,"Сезон только начинается. Рейтинг будет сформирован реальными матчами.",18,ui.MUTED,true)
@@ -131,6 +142,7 @@ func _screen_seasons()->void:
 	var v=ui._v(card,6)
 	ui._text(v,"СЕЗОН %d" % (int(state.get("index",0))+1),30,ui.GOLD)
 	ui._text(v,"До конца: %d д. %d ч. %d мин. · длительность %d д." % [left/1440,(left%1440)/60,left%60,state.get("days",7)],18,ui.TEAL,true)
+	if state.get("calendar_epoch")=="legacy7":ui._text(v,"Прежний семидневный сезон завершается в свой срок. Следующий — 30 дней.",14,ui.MUTED,true)
 	ui._text(v,"Ваш сезонный Elo %d · побед %d · поражений %d · карьерный Elo %d" % [own.get("rating",1000),own.get("wins",0),own.get("losses",0),p.get("rating",1000)],18,ui.IVORY,true)
 	ui._text(v,"Добыто мифических: %d · открыто паков %d · PvE боёв %d · траты %s виртуальных ₽" % [own.get("mythic_drops",0),own.get("pack_opened",0),own.get("pve_attempts",0),ui._fmt(maxi(0,int(p.get("donated",0))-int(own.get("spent_start",0))))],16,ui.MUTED,true)
 	ui._button(v,"Рейтинг текущего сезона",func():ui.ranking_by="season_rating";ui.ranking_page=0;ui.ranking_query="";ui._go("ranking"),0,42,ui.TEAL)
@@ -154,7 +166,7 @@ func _screen_seasons()->void:
 		var row=ui._h(content,8)
 		var info=ui._v(row,2)
 		info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		ui._text(info,"Сезон %d · %d матчей арены" % [idx+1,season.get("matches",0)],21,ui.GOLD)
+		ui._text(info,"Сезон %d%s · %d матчей арены" % [idx+1," · прежние 7 дней" if season.get("calendar_epoch")=="legacy7" else "",season.get("matches",0)],21,ui.GOLD)
 		ui._text(info,"Траты %s ₽ · PvE %d · мифических %d" % [ui._fmt(season.get("spent",0)),season.get("pve_attempts",0),season.get("mythic_drops",0)],16,ui.MUTED,true)
 		ui._button(row,"Скрыть" if ui.expanded_season==idx else "Топ 20",func():ui.expanded_season=-1 if ui.expanded_season==idx else idx;ui._render_center(true),105,36)
 		if ui.expanded_season==idx:

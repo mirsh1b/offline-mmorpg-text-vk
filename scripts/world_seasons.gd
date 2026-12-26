@@ -29,10 +29,11 @@ static func ensure(game)->void:
 	if game.season_state.is_empty():
 		var length=_length(game)
 		var index=floori(float(game.time_min)/length)
-		game.season_state={"index":index,"start":index*length,"end":(index+1)*length,"days":int(game.season_days),"history":[],"leader_event_at":-10000.0,"leader_event_rating":1000,"leader_event_id":""}
-	elif int(game.season_state.get("index",0))==0 and float(game.time_min)<0.001 and int(game.season_state.get("days",7))!=int(game.season_days):
+		game.season_state={"index":index,"start":index*length,"end":(index+1)*length,"days":int(game.season_days),"calendar_epoch":"season30" if int(game.season_days)==30 else "custom","history":[],"leader_event_at":-10000.0,"leader_event_rating":1000,"leader_event_id":""}
+	elif game.season_state.get("calendar_epoch")!="legacy7" and int(game.season_state.get("index",0))==0 and float(game.time_min)<0.001 and int(game.season_state.get("days",7))!=int(game.season_days):
 		game.season_state["days"]=int(game.season_days)
 		game.season_state["end"]=_length(game)
+		game.season_state["calendar_epoch"]="season30" if int(game.season_days)==30 else "custom"
 	var idx=int(game.season_state.get("index",0))
 	for actor in _actors(game):
 		if not actor.has("season") or actor["season"].is_empty():actor["season"]=_fresh(actor,idx)
@@ -105,13 +106,14 @@ static func _rollover(game,boundary:float)->void:
 			if str(actor.get("id",""))!="player" and economy_module.has_method("auto_cosmetics") and not (game.has_method("activity_scheduler_enabled") and game.activity_scheduler_enabled()):
 				economy_module.auto_cosmetics(actor)
 	var leaders=standings.slice(0,mini(20,standings.size()))
-	var summary={"index":old_index,"start":float(state["start"]),"end":boundary,"leaders":leaders,"matches":total_wins,"pve_attempts":total_pve,"spent":total_spent,"mythic_drops":total_mythic}
+	var summary={"calendar_epoch":str(state.get("calendar_epoch","legacy7")),"index":old_index,"start":float(state["start"]),"end":boundary,"leaders":leaders,"matches":total_wins,"pve_attempts":total_pve,"spent":total_spent,"mythic_drops":total_mythic}
 	state["history"].append(summary)
 	while state["history"].size()>SEASON_HISTORY_LIMIT:state["history"].pop_front()
 	state["index"]=new_index
 	state["start"]=boundary
 	state["end"]=boundary+length
 	state["days"]=int(game.season_days)
+	state["calendar_epoch"]="season30" if int(game.season_days)==30 else "custom"
 	state["leader_event_at"]=-10000.0
 	state["leader_event_rating"]=1000
 	state["leader_event_id"]=""

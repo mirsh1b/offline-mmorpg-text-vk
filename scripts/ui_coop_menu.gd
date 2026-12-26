@@ -17,6 +17,16 @@ var bind_address:String="127.0.0.1"
 var join_address:String="127.0.0.1"
 var port_text:String="7000"
 var invite_text:String=""
+var guest_account_id:String=""
+var guest_token:String=""
+var guest_nick:String="Гость"
+var guest_class:String="warrior"
+var guest_avatar:int=0
+var guest_preview:TextureRect
+var guest_avatar_label:Label
+var guest_create:Button
+var credential_label:Label
+var guest_classes:Dictionary={}
 var local_error:String=""
 var message_label:Label
 var host_label:Label
@@ -39,6 +49,15 @@ func _status()->Dictionary:
 	return s if s is Dictionary else {}
 
 func _mode(s:Dictionary)->String:return str(s.get("mode","choose"))
+func _custom_guest()->bool:return session.has_method("create_guest_character")
+
+func _pull_credential(s:Dictionary)->void:
+	# Only the local guest receives this capability. Never render its secret
+	# or write it to the local game save. Explicit copy aids manual reconnect.
+	var credential:Variant=s.get("credential",{})
+	if not credential is Dictionary:return
+	var id:String=str(credential.get("account_id",""));var token:String=str(credential.get("reconnect_token",""))
+	if not id.is_empty() and not token.is_empty():guest_account_id=id;guest_token=token
 func _on(v:Variant)->bool:
 	if v is bool:return v
 	if v is Dictionary or v is Array or v is String:return not v.is_empty()
@@ -46,7 +65,7 @@ func _on(v:Variant)->bool:
 
 func blocks_local_ui()->bool:
 	var mode:String=_mode(_status())
-	return (is_instance_valid(overlay) and overlay.visible) or mode in ["choose","joining","guest"]
+	return (is_instance_valid(overlay) and overlay.visible) or mode in ["choose","joining","registering","guest"]
 
 func _error(value:Dictionary,fallback:String)->void:
 	local_error=str(value.get("error",value.get("message",fallback)))
@@ -61,7 +80,7 @@ func _layout(title:String,subtitle:String)->VBoxContainer:
 		overlay.mouse_filter=Control.MOUSE_FILTER_STOP
 		ui.add_child(overlay)
 	ui._clear(overlay)
-	action_buttons.clear()
+	action_buttons.clear();guest_classes.clear();guest_preview=null;guest_avatar_label=null;guest_create=null;credential_label=null
 	message_label=null;host_label=null;code_label=null;actor_label=null;world_label=null;activity_label=null;ack_label=null;receipt_label=null;local_button=null;host_stop=null;host_resume=null
 	overlay.show()
 	if is_instance_valid(ui.shell):ui.shell.hide()
@@ -120,6 +139,7 @@ func open()->void:
 		"host":_show_host()
 		"guest":_show_guest()
 		"joining":_show_connecting()
+		"registering":_show_register()
 		_:_show_menu()
 
 func _show_menu()->void:
@@ -137,7 +157,7 @@ func _show_menu()->void:
 		var row:HBoxContainer=ui._h(body,10)
 		_button(row,"Создать совместный мир","host_form",func():local_error="";_show_host_form(),0,53)
 		_button(row,"Подключиться к хозяину","join_form",func():local_error="";_show_join(),0,53)
-		ui._text(body,"Хозяин управляет часами и своим героем. Гость получает отдельного назначенного героя этого мира и доступ к поддерживаемым действиям. Своя новая сборка героя и совместный бой одной группы пока не входят в прототип.",17,MUTED,true)
+		ui._text(body,"Хозяин управляет часами и своим героем. Гость создаёт собственного героя F2P в совместном мире. Пока доступны только проверяемые действия; совместные группы, гильдии и другие разделы ещё не подключены." if _custom_guest() else "Хозяин управляет часами и своим героем. Гость получает отдельного назначенного героя этого мира. Своя новая сборка героя и совместный бой одной группы пока не входят в прототип.",17,MUTED,true)
 	else:
 		ui._text(body,"Для выбора нового сетевого мира запустите игру заново. Текущий одиночный мир не переносится в сетевой автоматически.",17,MUTED,true)
 	_message(body);refresh()
@@ -172,7 +192,14 @@ func _show_join()->void:
 	_field(row,"АДРЕС ХОЗЯИНА","join_address",join_address,func(v):join_address=v,64)
 	_field(row,"ПОРТ","port",port_text,func(v):port_text=v,5)
 	_field(body,"КОД ПРИГЛАШЕНИЯ","code",invite_text,func(v):invite_text=v,64,true)
-	ui._text(body,"Гость управляет назначенным живым героем. Игровое время, действия и подтверждённые результаты определяет хозяин. Локальное одиночное сохранение не используется для гостя.",17,MUTED,true)
+	if _custom_guest():
+		_pull_credential(_status())
+		var account_row:HBoxContainer=ui._h(body,10)
+		_field(account_row,"ЛИЧНЫЙ ID (ПОВТОРНЫЙ ВХОД)","account_id",guest_account_id,func(v):guest_account_id=v,128)
+		_field(account_row,"ЛИЧНЫЙ КЛЮЧ","reconnect_token",guest_token,func(v):guest_token=v,128,true)
+		ui._text(body,"Новый герой: оставьте оба личных поля пустыми. Повторный вход: введите ваш ID и личный ключ вместе с актуальным кодом хозяина. Личный ключ не передавайте другим.",17,MUTED,true)
+	else:ui._text(body,"Гость управляет назначенным живым героем. Игровое время, действия и результаты определяет хозяин.",17,MUTED,true)
+	ui._text(body,"Локальное одиночное сохранение не используется для гостя.",17,MUTED,true)
 	_button(body,"Подключиться","join_start",_join_start,0,52,GOLD)
 	_button(body,"Назад","back",func():local_error="";_show_menu(),0,38,MUTED)
 	_message(body);refresh()
@@ -182,20 +209,70 @@ func _join_start()->void:
 	var p:=_port()
 	if p<0 or join_address.strip_edges().is_empty() or invite_text.strip_edges().is_empty():
 		local_error="Введите локальный адрес, порт 1024–65535 и код приглашения.";refresh();return
-	var r:Dictionary=session.join(join_address.strip_edges(),p,invite_text.strip_edges())
+	var r:Dictionary={}
+	if _custom_guest():
+		var account:String=guest_account_id.strip_edges();var secret:String=guest_token.strip_edges()
+		if account.is_empty()!=secret.is_empty():local_error="Для повторного входа нужны оба личных поля.";refresh();return
+		r=session.join(join_address.strip_edges(),p,invite_text.strip_edges(),account,secret)
+	else:r=session.join(join_address.strip_edges(),p,invite_text.strip_edges())
 	if not r.get("ok",false):_error(r,"Не удалось начать подключение.");return
 	_show_connecting()
 
 func _show_connecting()->void:
 	page="connecting"
-	var body:=_layout("Подключение к хозяину","Ожидаем сервер, проверку приглашения и назначение настоящего героя. До подтверждения игровая панель недоступна.")
+	var body:=_layout("Подключение к хозяину","Ожидаем проверку приглашения и личной записи. До подтверждения хозяином игровой мир недоступен." if _custom_guest() else "Ожидаем сервер, проверку приглашения и назначение настоящего героя. До подтверждения игровая панель недоступна.")
 	_button(body,"Отменить подключение","disconnect",_disconnect_guest,0,46,MUTED)
 	_message(body);refresh()
 
 func _disconnect_guest()->void:
+	_pull_credential(_status())
 	session.disconnect_session()
 	local_error=""
 	_show_join()
+
+func _show_register()->void:
+	page="registering"
+	var body:=_layout("Создание героя гостя","Соединение подтверждено хозяином. Герой будет создан в его настоящем мире и доступен после подтверждённого сохранения. Начальный бюджет F2P, настоящие платежи отключены.")
+	var row:HBoxContainer=ui._h(body,18)
+	var preview_col:VBoxContainer=ui._v(row,8)
+	guest_preview=ui._texture(preview_col,ui._hero_texture({"class_id":guest_class,"avatar":guest_avatar,"equipment":{}}),245,290)
+	guest_preview.set_meta("coop_guest_preview",true)
+	ui._text(preview_col,"Предпросмотр · герой ещё не создан",16,MUTED,true)
+	var arrows:HBoxContainer=ui._h(preview_col,5)
+	_button(arrows,"‹","avatar_prev",func():guest_avatar=posmod(guest_avatar-1,6);_refresh_register_preview(),40,37)
+	guest_avatar_label=ui._text(arrows,"",18,GOLD);guest_avatar_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	_button(arrows,"›","avatar_next",func():guest_avatar=posmod(guest_avatar+1,6);_refresh_register_preview(),40,37)
+	var form:VBoxContainer=ui._v(row,10);form.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	_field(form,"ИМЯ ГЕРОЯ","guest_nick",guest_nick,func(v):guest_nick=v,24)
+	ui._text(form,"КЛАСС",17,GOLD)
+	var playable:Array[String]=ui._available_classes()
+	if not playable.is_empty() and not guest_class in playable:guest_class=playable.front()
+	for key in playable:
+		var id:String=key
+		var b:Button=_button(form,ui._class({"class_id":id})+" · "+str(ui.CLASS_DESCRIPTIONS.get(id,"")),"guest_class_"+id,func():guest_class=id;_refresh_register_preview(),0,38,TEAL)
+		b.toggle_mode=true;guest_classes[id]=b
+	guest_create=_button(body,"Создать героя на хосте","guest_create",_register_start,0,50,GOLD)
+	_button(body,"Отменить подключение","disconnect",_disconnect_guest,0,38,MUTED)
+	_message(body);_refresh_register_preview();refresh()
+
+func _refresh_register_preview()->void:
+	if is_instance_valid(guest_preview):guest_preview.texture=ui._hero_texture({"class_id":guest_class,"avatar":guest_avatar,"equipment":{}})
+	if is_instance_valid(guest_avatar_label):guest_avatar_label.text="Облик %d / 6"%(guest_avatar+1)
+	for id in guest_classes:
+		if is_instance_valid(guest_classes[id]):guest_classes[id].set_pressed_no_signal(id==guest_class)
+
+func _register_start()->void:
+	local_error=""
+	var s:=_status()
+	if _mode(s)!="registering" or not _custom_guest() or _on(s.get("pending_command",false)):return
+	if guest_nick.strip_edges().is_empty() or not guest_class in ui._available_classes():
+		local_error="Введите имя и выберите доступный класс.";refresh();return
+	var r:Dictionary=session.create_guest_character(guest_nick.strip_edges(),guest_class,guest_avatar)
+	if not r.get("ok",false):_error(r,"Хозяин не принял создание героя.")
+	else:refresh()
+
+func _refresh_register(s:Dictionary)->void:
+	if is_instance_valid(guest_create):guest_create.disabled=_on(s.get("pending_command",false)) or _on(s.get("pending_save",false)) or guest_classes.is_empty()
 
 func _show_host()->void:
 	page="host_status"
@@ -216,9 +293,20 @@ func _show_host()->void:
 
 func _show_guest()->void:
 	page="guest"
-	var body:=_layout("Совместный мир · ваш герой","Ограниченный сетевой прототип. Скорость мира выбирает только хозяин. Новый настраиваемый герой и объединённый групповой бой пока не поддерживаются.")
+	var body:=_layout("Совместный мир · ваш герой","Ваш собственный сохранённый герой в мире хозяина. Сейчас доступны проверяемые действия; совместные группы и остальные разделы подключаются отдельными этапами. Скорость выбирает хозяин." if _custom_guest() else "Ограниченный сетевой прототип. Скорость мира выбирает только хозяин. Новый настраиваемый герой и объединённый групповой бой пока не поддерживаются.")
 	world_label=ui._text(body,"",19,TEAL,true);world_label.set_meta("coop_world",true)
 	actor_label=ui._text(body,"",22,IVORY,true);actor_label.set_meta("coop_actor",true)
+	if _custom_guest():
+		var credential_row:HBoxContainer=ui._h(body,8)
+		credential_label=ui._text(credential_row,"",16,MUTED,true);credential_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		_button(credential_row,"Копировать ID","copy_account_id",func():
+			_pull_credential(_status())
+			if not guest_account_id.is_empty():DisplayServer.clipboard_set(guest_account_id)
+		,142,36,MUTED)
+		_button(credential_row,"Копировать личный ключ","copy_reconnect_token",func():
+			_pull_credential(_status())
+			if not guest_token.is_empty():DisplayServer.clipboard_set(guest_token)
+		,208,36,MUTED)
 	activity_label=ui._text(body,"",17,MUTED,true);activity_label.set_meta("coop_activity",true)
 	var actions:HBoxContainer=ui._h(body,8)
 	action_buttons["rest5"]=_button(actions,"Отдых · 5 мин","rest5",func():_submit("rest",{"minutes":5}),0,48)
@@ -265,8 +353,11 @@ func _refresh_guest(s:Dictionary)->void:
 	world_label.text="Ожидаем состояние мира хозяина." if world.is_empty() else "%s · %s онлайн из %s\nВремя симуляции: %.2f мин · скорость хозяина ×%s"%[world.get("server_name","Мир хозяина"),world.get("online","—"),world.get("npc_count","—"),float(world.get("time_min",0.0)),world.get("speed","—")]
 	actor_label.text="Ожидаем подтверждённое состояние назначенного героя." if actor.is_empty() else "%s · %s · ур. %s\n%s золота · энергия %.0f/%.0f · рейтинг %s\nНазначенный ID: %s"%[actor.get("nick","Герой"),actor.get("class_id","—"),actor.get("level","—"),actor.get("gold","—"),float(actor.get("energy",0.0)),float(actor.get("max_energy",100.0)),actor.get("rating","—"),s.get("actor_id","—")]
 	var active:Dictionary=activity.get("active",{})
-	var busy:bool=_on(s.get("pending_save",false)) or _on(s.get("pending_command",false)) or _on(activity.get("busy",false)) or not active.is_empty()
-	activity_label.text="Ожидаем подтверждение сохранения хозяина." if _on(s.get("pending_save",false)) else ("Действие: %s · %s"%[active.get("kind","запрос"),active.get("status","ожидание")] if not active.is_empty() else ("Запрос ожидает ответа хозяина." if _on(s.get("pending_command",false)) else "Нет незавершённых запросов."))
+	_pull_credential(s)
+	if is_instance_valid(credential_label):credential_label.text="Личный ID: "+guest_account_id+" · сохраните ключ подключения отдельно" if not guest_account_id.is_empty() and not guest_token.is_empty() else "Ожидаем личные данные для повторного входа."
+	var clock_error:String=str(activity.get("clock_error",""))
+	var busy:bool=not clock_error.is_empty() or _on(s.get("pending_save",false)) or _on(s.get("pending_command",false)) or _on(activity.get("busy",false)) or not active.is_empty()
+	activity_label.text="Часы хозяина остановлены: "+clock_error if not clock_error.is_empty() else ("Ожидаем подтверждение сохранения хозяина." if _on(s.get("pending_save",false)) else ("Действие: %s · %s"%[active.get("kind","запрос"),active.get("status","ожидание")] if not active.is_empty() else ("Запрос ожидает ответа хозяина." if _on(s.get("pending_command",false)) else "Нет незавершённых запросов.")))
 	for key in action_buttons:
 		var action:String="rest" if str(key).begins_with("rest") else str(key)
 		var b:Button=action_buttons[key]
@@ -299,8 +390,10 @@ func refresh()->void:
 	if not is_instance_valid(overlay) or not overlay.visible:return
 	if mode=="guest" and page!="guest":_show_guest();return
 	if mode=="joining" and page!="connecting":_show_connecting();return
-	if mode=="choose" and page in ["connecting","guest"]:_show_join();return
+	if mode=="registering" and page!="registering":_show_register();return
+	if mode=="choose" and page in ["connecting","registering","guest"]:_show_join();return
 	if page=="host_status":_refresh_host(s)
+	if page=="registering":_refresh_register(s)
 	if page=="guest":_refresh_guest(s)
 	if is_instance_valid(message_label):
 		message_label.text=local_error if not local_error.is_empty() else str(s.get("message",""))

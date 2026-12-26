@@ -74,7 +74,7 @@ func _test_progression(cls: String, seed_value: int) -> void:
 				if cost > 0 and cost < p["gold"]/2 and item_score < score:
 					slot = i
 					score = item_score
-			if not slot.is_empty(): Economy.upgrade(p,p["equipment"][slot]["id"])
+			if not slot.is_empty(): Economy.upgrade(p,p["equipment"][slot]["id"],rng)
 		if progress.back() == 4:
 			break
 	print("Progress ", cls," seed ",seed_value,": ",progress," level=",p["level"]," losses=",losses,"/",fights)

@@ -46,7 +46,13 @@ func _run()->void:
 		else:
 			var idle:Texture2D=Art.base_sprite(a,288,0)
 			var pose:Texture2D=Art.sprite_pose(a,"attack",288,0)
-			check(idle.get_size()==pose.get_size() and _hash(idle)!=_hash(pose),"distinct idle/attack texture at identical render size tier "+str(tier))
+			# Authored wide lunge expands only horizontal canvas; same physical
+			# body/head scale and feet baseline, complete genuine blade.
+			check(idle.get_height()==pose.get_height() and _hash(idle)!=_hash(pose),"distinct same-height idle/attack texture tier "+str(tier))
+			var attack_layout:Dictionary=Art.hero_render_layout(a,288,0,"attack")
+			check(not attack_layout.is_empty() and not bool(attack_layout.get("clips",true)),"authored attack content does not clip tier "+str(tier))
+			var mask:Texture2D=Art.weapon_mask(a,288,0,"attack")
+			check(mask!=null and mask.get_size()==pose.get_size(),"exact weapon mask shares rectangular pose canvas tier "+str(tier))
 			check(pose.get_image().get_used_rect().has_area(),"visible attack texture tier "+str(tier))
 	var view:=View.new()
 	view.size=Vector2(960,476)

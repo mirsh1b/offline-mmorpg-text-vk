@@ -1,0 +1,170 @@
+extends RefCounted
+
+# Career and seasonal rankings share the shell's filters and navigation.
+# Only presentation moved here; the leaderboard is always the Game's result.
+var ui
+
+func _init(owner)->void:
+	ui=owner
+
+func _screen_rank() -> void:
+	ui._heading(ui.center,"Зал славы","Рейтинги всех %d жителей, вычисленные по их настоящим достижениям." % (ui.game.npcs.size()+1))
+	var tabs = ui._h(ui.center,5)
+	var rank_tabs=[["rating","Арена"],["season_rating","Сезон"],["power","Мощь"],["level","Уровень"],["donated","Донат"],["vip","VIP"],["wins","Победы"]]
+	if ui._has_gear_score():rank_tabs.insert(3,["gear_score","ГС"])
+	for pair in rank_tabs:
+		var b = ui._button(tabs,pair[1],func():ui.ranking_by=pair[0];ui.ranking_page=0;ui._render_center(),0,44)
+		ui._nav_skin(b)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.toggle_mode = true
+		b.set_pressed_no_signal(ui.ranking_by==pair[0])
+	ui._button(tabs,"Обновить",ui._render_center,114,44)
+	var board = ui.game.leaderboard(ui.ranking_by,ui.game.npcs.size()+1)
+	var player_id = str(ui._actor().get("id",""))
+	var your_rank = 0
+	var matching: Array = []
+	for i in range(board.size()):
+		var a = board[i]
+		if str(a.get("id",""))==player_id: your_rank=i+1
+		if ui.ranking_query.is_empty() or str(a.get("nick","")).to_lower().contains(ui.ranking_query.to_lower()): matching.append(i)
+	var pages = maxi(1,ceili(float(matching.size())/ui.RANK_PAGE_SIZE))
+	ui.ranking_page=clampi(ui.ranking_page,0,pages-1)
+	var search = ui._h(ui.center,6)
+	ui._text(search,"Ваше место: #%d из %d" % [your_rank,board.size()],21,ui.GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var input = LineEdit.new()
+	input.placeholder_text = "Поиск по нику"
+	input.text = ui.ranking_query
+	input.custom_minimum_size = Vector2(220,36)
+	input.text_submitted.connect(func(value):ui.ranking_query=value.strip_edges();ui.ranking_page=0;ui._render_center())
+	search.add_child(input)
+	ui._button(search,"Найти",func():ui.ranking_query=input.text.strip_edges();ui.ranking_page=0;ui._render_center(),83,36)
+	ui._button(search,"Моё место",func():ui.ranking_query="";ui.ranking_page=maxi(0,your_rank-1)/ui.RANK_PAGE_SIZE;ui._render_center(),118,36)
+	if not ui.ranking_query.is_empty(): ui._button(search,"Сброс",func():ui.ranking_query="";ui.ranking_page=0;ui._render_center(),87,36)
+	ui._button(search,"Таблица" if ui.ranking_portraits else "Портреты",func():ui.ranking_portraits=not ui.ranking_portraits;ui._render_center(),118,34,ui.TEAL)
+	if not ui.ranking_portraits:
+		_rank_table(board,matching,player_id)
+		_rank_pager(ui.center,pages,matching.size())
+		return
+	_rank_pager(ui.center,pages,matching.size())
+	var grid=GridContainer.new()
+	grid.columns=8
+	grid.add_theme_constant_override("h_separation",8)
+	grid.add_theme_constant_override("v_separation",8)
+	ui.center.add_child(grid)
+	if matching.is_empty():ui._text(ui.center,"По этому нику никого не найдено.",19,ui.MUTED)
+	for index in matching.slice(ui.ranking_page*ui.RANK_PAGE_SIZE,mini(matching.size(),(ui.ranking_page+1)*ui.RANK_PAGE_SIZE)):
+		var a=board[index]
+		var id=str(a.get("id",""))
+		var value="Elo %d" % a.get("rating",1000)
+		if ui.ranking_by=="donated":value="Донат %s ₽" % ui._fmt(a.get("donated",0))
+		elif ui.ranking_by=="vip":value="Траты %s ₽" % ui._fmt(a.get("donated",0))
+		elif ui.ranking_by=="wins":value="Побед %d · Elo %d" % [a.get("wins",0),a.get("rating",1000)]
+		elif ui.ranking_by=="gear_score":value="Elo %d" % a.get("rating",1000)
+		elif ui.ranking_by=="season_rating":value="Сезон Elo %d · побед %d" % [a.get("season",{}).get("rating",1000),a.get("season",{}).get("wins",0)]
+		ui._roster_card(grid,a,"#%d · VIP %d" % [index+1,a.get("vip",0)],str(a.get("nick","?"))+(" (вы)" if id==player_id else ""),"Ур. %d · %s" % [a.get("level",1),ui._class(a)],value,func():ui._profile(id),id==player_id,245)
+
+	_rank_pager(ui.center,pages,matching.size())
+
+func _rank_table(board:Array,matching:Array,player_id:String)->void:
+	var surface=ui._panel(ui.center,Color("18232c"),Color("414a4d"),0);var table=ui._v(surface,0)
+	var header=PanelContainer.new();header.add_theme_stylebox_override("panel",ui._flat_box(Color("29343a"),Color("6e614e"),6,2,true));table.add_child(header)
+	var h=ui._h(header,8)
+	_rank_cell(h,"#",48,13,ui.MUTED,true)
+	_rank_cell(h,"ГЕРОЙ",255,13,ui.MUTED,false,true)
+	for pair in [["КЛАСС",120],["УР.",60],["ELO",108],["СЕЗОН",108],["ГС",108],["МОЩЬ",112],["ПОБЕДЫ",95],["VIP",64],["ДОНАТ ₽",126]]:_rank_cell(h,pair[0],pair[1],13,ui.MUTED,true)
+	_rank_cell(h,"ПРОФИЛЬ",92,13,ui.MUTED,true)
+	for index in matching.slice(ui.ranking_page*ui.RANK_PAGE_SIZE,mini(matching.size(),(ui.ranking_page+1)*ui.RANK_PAGE_SIZE)):
+		var a=board[index];var id=str(a.get("id",""));var own=id==player_id
+		var card=PanelContainer.new();card.custom_minimum_size.y=37
+		var award=ui.GOLD if index==0 else (Color("c2d2db") if index==1 else (Color("caa17b") if index==2 else Color("39454a")))
+		var tone=Color("373a32") if own else (Color("1d2931") if index%2==0 else Color("18232c"))
+		if index<3:tone=tone.lerp(award,.08)
+		var style=ui._flat_box(tone,ui.GOLD if own else award,6,2,true);style.border_width_bottom=1;style.border_width_left=3 if index<3 or own else 0
+		card.add_theme_stylebox_override("panel",style)
+		table.add_child(card);card.set_meta("rank_actor_id",id)
+		var row=ui._h(card,8)
+		if index<3:_rank_chip(row,str(index+1),48,award)
+		else:_rank_cell(row,str(index+1),48,15,ui.GOLD,true)
+		var who=ui._h(row,6);who.custom_minimum_size.x=255;who.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		ui._portrait(who,a,30)
+		_rank_cell(who,str(a.get("nick","?"))+(" · вы" if own else ""),205,16,ui._nick_color(a),false,true)
+		_rank_cell(row,ui._class(a),120,15,ui._class_color(str(a.get("class_id","warrior"))),true)
+		for pair in [["level",str(a.get("level",1)),60],["rating",str(a.get("rating",1000)),108],["season_rating",str(a.get("season",{}).get("rating",1000)),108],["gear_score",ui._fmt(ui._gear_score(a)),108],["power",ui._fmt(ui._stat_power(a)),112],["wins",ui._fmt(a.get("wins",0)),95],["vip",str(a.get("vip",0)),64],["donated",ui._fmt(a.get("donated",0)),126]]:
+			if ui.ranking_by==pair[0]:_rank_chip(row,pair[1],pair[2],ui.GOLD)
+			else:_rank_cell(row,pair[1],pair[2],16,ui.IVORY,true)
+		ui._button(row,"Профиль",func():ui._profile(id),92,29,ui.TEAL)
+	if matching.is_empty():ui._text(table,"По этому нику никого не найдено.",17,ui.MUTED,true)
+
+func _rank_chip(parent:Control,value:String,width:int,accent:Color)->void:
+	var plate=PanelContainer.new();plate.custom_minimum_size=Vector2(width,25);plate.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+	plate.add_theme_stylebox_override("panel",ui._flat_box(Color("18222b").lerp(accent,.08),accent.darkened(.55),3,0))
+	parent.add_child(plate)
+	var label=ui._text(plate,value,15,accent);label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;label.vertical_alignment=VERTICAL_ALIGNMENT_CENTER;label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+
+func _rank_cell(parent:Control,value:String,width:int,sz:int,color:Color,centered:bool=false,expand:bool=false)->Label:
+	var label=ui._text(parent,value,sz,color);label.custom_minimum_size.x=width
+	label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;label.tooltip_text=value;label.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+	if centered:label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	if expand:label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	return label
+
+func _rank_pager(parent:Control,pages:int,count:int)->void:
+	var bar = ui._h(parent,6)
+	var prev = ui._button(bar,"‹ Назад",func():ui.ranking_page=maxi(0,ui.ranking_page-1);ui._render_center(),115,33)
+	prev.disabled=ui.ranking_page==0
+	var label = ui._text(bar,"Страница %d / %d · игроков: %d" % [ui.ranking_page+1,pages,count],16,ui.MUTED)
+	label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	var next = ui._button(bar,"Далее ›",func():ui.ranking_page=mini(pages-1,ui.ranking_page+1);ui._render_center(),115,33)
+	next.disabled=ui.ranking_page>=pages-1
+
+func _screen_seasons()->void:
+	ui._scene_banner("arena","Сезоны мира","У каждого сезона отдельный рейтинг, но герой, имущество, бюджеты и карьерный Elo сохраняются.",190)
+	var state=ui.game.get("season_state")
+	if not state is Dictionary or state.is_empty():
+		ui._text(ui.center,"Сезон только начинается. Рейтинг будет сформирован реальными матчами.",18,ui.MUTED,true)
+		return
+	var p=ui._actor()
+	var own=p.get("season",{})
+	var left=maxi(0,ceili(float(state.get("end",0))-float(ui.game.time_min)))
+	var card=ui._panel(ui.center,Color("183342"),Color("438da0"),11)
+	var v=ui._v(card,6)
+	ui._text(v,"СЕЗОН %d" % (int(state.get("index",0))+1),30,ui.GOLD)
+	ui._text(v,"До конца: %d д. %d ч. %d мин. · длительность %d д." % [left/1440,(left%1440)/60,left%60,state.get("days",7)],18,ui.TEAL,true)
+	ui._text(v,"Ваш сезонный Elo %d · побед %d · поражений %d · карьерный Elo %d" % [own.get("rating",1000),own.get("wins",0),own.get("losses",0),p.get("rating",1000)],18,ui.IVORY,true)
+	ui._text(v,"Добыто мифических: %d · открыто паков %d · PvE боёв %d · траты %s виртуальных ₽" % [own.get("mythic_drops",0),own.get("pack_opened",0),own.get("pve_attempts",0),ui._fmt(maxi(0,int(p.get("donated",0))-int(own.get("spent_start",0))))],16,ui.MUTED,true)
+	ui._button(v,"Рейтинг текущего сезона",func():ui.ranking_by="season_rating";ui.ranking_page=0;ui.ranking_query="";ui._go("ranking"),0,42,ui.TEAL)
+	ui._text(ui.center,"Лидеры сезона",23,ui.GOLD)
+	var grid=GridContainer.new()
+	grid.columns=4
+	grid.add_theme_constant_override("h_separation",7)
+	ui.center.add_child(grid)
+	var board=ui.game.leaderboard("season_rating",4)
+	for i in range(board.size()):
+		var a=board[i]
+		ui._roster_card(grid,a,"#%d" % (i+1),str(a.get("nick","?")),"Ур. %d · VIP %d" % [a.get("level",1),a.get("vip",0)],"Elo %d · %d побед" % [a.get("season",{}).get("rating",1000),a.get("season",{}).get("wins",0)],func():ui._profile(str(a.get("id",""))),false,210)
+	ui._text(ui.center,"Архив завершённых сезонов",23,ui.GOLD)
+	var history: Array=state.get("history",[])
+	if history.is_empty():ui._text(ui.center,"Первый сезон ещё не завершён. Архив появится после настоящих результатов.",17,ui.MUTED,true)
+	for i in range(history.size()-1,-1,-1):
+		var season=history[i]
+		var idx=int(season.get("index",i))
+		var box=ui._panel(ui.center,Color("142c39"),Color("36768a"),8)
+		var content=ui._v(box,5)
+		var row=ui._h(content,8)
+		var info=ui._v(row,2)
+		info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		ui._text(info,"Сезон %d · %d матчей арены" % [idx+1,season.get("matches",0)],21,ui.GOLD)
+		ui._text(info,"Траты %s ₽ · PvE %d · мифических %d" % [ui._fmt(season.get("spent",0)),season.get("pve_attempts",0),season.get("mythic_drops",0)],16,ui.MUTED,true)
+		ui._button(row,"Скрыть" if ui.expanded_season==idx else "Топ 20",func():ui.expanded_season=-1 if ui.expanded_season==idx else idx;ui._render_center(true),105,36)
+		if ui.expanded_season==idx:
+			var leaders=season.get("leaders",[])
+			for n in range(leaders.size()):
+				var old=leaders[n]
+				var r=ui._h(content,6)
+				ui._text(r,"#%d" % (n+1),16,ui.GOLD)
+				var label=ui._text(r,str(old.get("nick","?")),17,ui.IVORY)
+				label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+				ui._text(r,"Elo %d · Побед %d · %s ₽" % [old.get("rating",1000),old.get("wins",0),ui._fmt(old.get("spent",0))],16,ui.MUTED)
+				if not ui._find_actor(str(old.get("id",""))).is_empty():ui._button(r,"Профиль",func():ui._profile(str(old.get("id",""))),95,31)
+

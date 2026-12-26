@@ -165,6 +165,16 @@ static func _base_estimate(item: Dictionary) -> float:
 	if not str(item.get("set_id","")).is_empty():base*=1.65
 	if bool(item.get("unique",false)):base*=2.8
 	if not item.get("special_affix",{}).is_empty():base*=2.5
+	if rank>=7:
+		# Base valuation is not a recorded sale. For an unusually enhanced
+		# item, include a conservative fraction of its expected real finishing
+		# investment (sunk gold is not guaranteed resale value).
+		var staged: Dictionary = item.duplicate()
+		var investment: float = 0.0
+		for previous_rank in range(6,rank):
+			staged["upgrade"]=previous_rank
+			investment+=float(Economy.upgrade_cost(staged))/Economy.upgrade_chance(staged)
+		base+=investment*0.18
 	return base
 
 static func market_insights(game,item: Dictionary) -> Dictionary:
@@ -456,6 +466,24 @@ static func tick(game, _minutes: float = 0.0) -> void:
 			listing["error"] = str(result.get("error","Не удалось завершить лот."))
 	_recompute_expiry(state)
 
+# NPC price judgement uses actual observed trades and today's competing
+# asks. Expert builders are more accurate; novices have a wider judgement
+# range. This only sets a real seller's ask, never creates a fake settlement.
+static func npc_rare_quote(game, actor: Dictionary, item: Dictionary) -> Dictionary:
+	var fair: int = estimate_price(item,game)
+	var skill: float = clampf(float(actor.get("profile",{}).get("builds",0.5)),0.0,1.0)
+	var identity: Dictionary = actor.get("identity",{})
+	var careful: float = clampf(float(identity.get("frugality",0.5)),0.0,1.0)
+	if str(actor.get("archetype","")) == "Оптимизатор":
+		skill = maxf(skill,0.86)
+	var uncertainty: float = lerpf(0.35,0.07,skill)
+	var need: bool = int(actor.get("gold",0)) < Economy.npc_gold_reserve(actor)
+	var rng: RandomNumberGenerator = game.rng
+	var judged: float = float(fair)*rng.randf_range(1.0-uncertainty,1.0+uncertainty)
+	var start_price: int = clampi(roundi(judged * lerpf(0.72,0.90,careful)),1,MAX_PRICE)
+	var buy_price: int = clampi(roundi(judged * (0.99 if need else lerpf(1.12,1.20,careful))),start_price,MAX_PRICE)
+	return {"fair":fair,"start_price":start_price,"buy_now":buy_price,"cash_need":need}
+
 static func actor_action(game, actor: Dictionary) -> bool:
 	# NPCs use exactly the same listing, bidding and purchase functions.
 	# The decision source is individual taste, need, and a finite wallet.
@@ -491,22 +519,36 @@ static func actor_action(game, actor: Dictionary) -> bool:
 		var best: float = -INF
 		for i in range(mini(16,inventory.size())):
 			var item: Dictionary = inventory[rng.randi_range(0,inventory.size()-1)]
-			if int(item.get("rarity",0)) < 1:
+			if int(item.get("rarity",0)) < 1 and not Economy.npc_protected_loot(item):
 				continue
-			var current: Dictionary = equipment.get(str(item.get("slot","")),{})
-			var gain: float = Economy.item_score(item,cls)-Economy.item_score(current,cls)
-			if not str(item.get("set_id","")).is_empty() or not str(current.get("set_id","")).is_empty():
-				gain = float(Economy.compare_items(actor,item)["score_delta"])
-			if gain > 0.01 and int(item.get("level",1)) >= int(actor["level"])-2:
-				continue
+			if Economy.npc_protected_loot(item):
+				if Economy.npc_loot_intent(actor,item) != "market":
+					continue
+			else:
+				var current: Dictionary = equipment.get(str(item.get("slot","")),{})
+				var gain: float = Economy.item_score(item,cls)-Economy.item_score(current,cls)
+				if not str(current.get("set_id","")).is_empty():
+					gain = float(Economy.compare_items(actor,item)["score_delta"])
+				if gain > 0.01 and int(item.get("level",1)) >= int(actor["level"])-2:
+					continue
 			var appeal: float = float(estimate_price(item,game))*(0.6+risk*0.4)
 			if appeal > best:
 				best = appeal
 				selected = item
 		if not selected.is_empty():
 			var fair: int = estimate_price(selected,game)
-			var start_price: int = clampi(roundi(float(fair)*rng.randf_range(0.60,0.95)),1,MAX_PRICE)
-			var buy_price: int = clampi(roundi(float(fair)*rng.randf_range(1.0,1.35)),start_price,MAX_PRICE)
+			var start_price: int
+			var buy_price: int
+			var rare: bool = Economy.npc_protected_loot(selected)
+			var cash_need: bool = false
+			if rare:
+				var quote: Dictionary = npc_rare_quote(game,actor,selected)
+				start_price = int(quote["start_price"])
+				buy_price = int(quote["buy_now"])
+				cash_need = bool(quote["cash_need"])
+			else:
+				start_price = clampi(roundi(float(fair)*rng.randf_range(0.60,0.95)),1,MAX_PRICE)
+				buy_price = clampi(roundi(float(fair)*rng.randf_range(1.0,1.35)),start_price,MAX_PRICE)
 			var market: Array=state["listings"]
 			var comparable_key: String=_market_key(selected)
 			var competing: int=0
@@ -516,12 +558,12 @@ static func actor_action(game, actor: Dictionary) -> bool:
 					competing=int(other["buy_now"]) if competing==0 else mini(competing,int(other["buy_now"]))
 			# Actual current competing offers influence a more impatient seller,
 			# but are never treated as historical completed-sale prices.
-			if competing>0 and (gold<500 or risk<0.5):
+			if competing>0 and (cash_need or gold<500 or risk<0.5):
 				buy_price=clampi(mini(buy_price,maxi(start_price,roundi(float(competing)*0.97))),start_price,MAX_PRICE)
 			if gold >= listing_fee(start_price):
 				var posted: Dictionary = list_item(game,actor,str(selected["id"]),start_price,buy_price,180 if rng.randf()<0.65 else 360)
 				if posted.get("ok",false):
-					actor["activity"] = "Выставляет трофей на аукцион"
+					actor["activity"] = "Продаёт редкий трофей ради золота" if rare and cash_need else "Выставляет трофей на аукцион"
 					return true
 	var listings: Array = state["listings"]
 	if listings.is_empty() or gold < 100 or rng.randf() > 0.08+0.10*builds:
@@ -537,16 +579,27 @@ static func actor_action(game, actor: Dictionary) -> bool:
 		if not _active(listing) or _is_expired(game,listing) or str(listing["seller_id"]) == actor_id or str(listing["bidder_id"]) == actor_id:
 			continue
 		var item: Dictionary = listing["item"]
-		if int(item.get("level",1)) > int(actor["level"]):
+		var collection: bool = Economy.npc_collection_interest(actor,item)
+		if not Economy.can_equip_item(actor,item) and not collection:
 			continue
 		var old: Dictionary = equipment.get(str(item["slot"]),{})
 		var delta: float = Economy.item_score(item,cls)-Economy.item_score(old,cls)
 		if not str(item.get("set_id","")).is_empty() or not str(old.get("set_id","")).is_empty():
 			delta = float(Economy.compare_items(actor,item)["score_delta"])
-		if delta <= maxf(0.5,Economy.item_score(old,cls)*0.06):
+		var protected: bool = Economy.npc_protected_loot(item)
+		if protected and not collection and Economy.npc_loot_intent(actor,item) != "equip":
+			continue
+		if not collection and delta <= maxf(0.5,Economy.item_score(old,cls)*0.06):
 			continue
 		var fair: int = estimate_price(item,game)
 		var cap: int = mini(money,roundi(float(fair)*(0.80+0.55*risk)))
+		if protected:
+			# A collector can purchase a missing actual discovery, not another
+			# copy of a completed entry. Respect real reserves before bidding.
+			var rare_money: int = gold-maxi(reserve,Economy.npc_gold_reserve(actor))
+			cap = mini(cap,maxi(0,rare_money))
+			if collection:
+				delta = maxf(delta, maxf(4.0,Economy.item_score(old,cls)*0.18))
 		var bid_amount: int = _next_bid(listing)
 		var buy_price: int = int(listing["buy_now"])
 		var buy: bool = buy_price > 0 and buy_price <= cap and (rng.randf()<0.65 or bid_amount >= buy_price)

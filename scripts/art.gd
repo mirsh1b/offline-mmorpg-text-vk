@@ -2357,30 +2357,44 @@ static func hero_body_anchor(actor:Variant,skin:int=0,pose:String="idle")->Dicti
 
 static func _anchor_for_source(name:String,source_size:Vector2)->Dictionary:
 	var data=BodyAnchors.DATA.get(name,[])
-	if data.size()!=10 or int(data[0])!=int(source_size.x) or int(data[1])!=int(source_size.y):return {}
+	if data.size() not in [10,11] or int(data[0])!=int(source_size.x) or int(data[1])!=int(source_size.y):return {}
+	# Wide/crouched authored attack poses calibrate standing-equivalent
+	# anatomical height by the same character's measured head proportions.
+	# Their visible head-to-foot height is naturally shorter in a lunge.
+	var reference:float=float(data[10]) if data.size()==11 else float(data[4])-float(data[3])
+	if reference<=0.0:return {}
 	return {"source_size":Vector2i(data[0],data[1]),"body_x":float(data[2]),"head_top":float(data[3]),"feet":float(data[4]),"head_x":float(data[5]),
-		"crop":Rect2i(int(data[6]),int(data[7]),int(data[8]-data[6]),int(data[9]-data[7]))}
+		"crop":Rect2i(int(data[6]),int(data[7]),int(data[8]-data[6]),int(data[9]-data[7])),"reference_height":reference,"authored_pose":data.size()==11}
 
-## Shared exact placement for the real body sprite and its weapon-only mask.
-## Scale depends on body height alone, never the full wing/weapon extent.
-## Content is centered about body X as far as the viewport permits, feet are
-## on a common baseline, the full authored content rectangle remains in view.
+## Exact shared placement for body sprite and weapon-only mask. Idle always
+## uses the square viewport, actual head-to-foot height, and common sole.
+## Deep lunges use the standing-equivalent physical scale, NOT the shortened
+## crown-to-sole distance. Attack-only horizontal canvas expansion accounts
+## for a genuine wide sword/bow without shrinking or clipping the actor.
 static func _hero_layout(name:String,source_size:Vector2,size:int)->Dictionary:
 	var a:Dictionary=_anchor_for_source(name,source_size)
 	if a.is_empty():return {}
 	var crop:Rect2i=a.crop
 	var body_h:float=float(size)*HERO_BODY_HEIGHT_RATIO
-	var k:float=body_h/maxf(1.0,float(a.feet)-float(a.head_top))
+	var reference:float=float(a.reference_height)
+	var k:float=body_h/maxf(1.0,reference)
 	var wh:=Vector2i(maxi(1,roundi(crop.size.x*k)),maxi(1,roundi(crop.size.y*k)))
 	var baseline:int=size-maxi(2,roundi(float(size)*.025))
-	var px:int=roundi(float(size)*.5-(float(a.body_x)-crop.position.x)*k)
-	if wh.x<=size:px=clampi(px,0,size-wh.x)
+	var cw:int=size
+	var left:float=(float(a.body_x)-crop.position.x)*k
+	var right:float=(crop.end.x-float(a.body_x))*k
+	if bool(a.authored_pose) and name.ends_with("_attack"):
+		# Center the body anchor inside the wider texture, so Sprite2D's
+		# centered render does not move the real unit or HP/cosmetic positions.
+		if left>float(size)*.5 or right>float(size)*.5:
+			cw=maxi(size,ceili(2.0*maxf(left,right))+4)
+	var px:int=roundi(float(cw)*.5-left)
+	if wh.x<=cw:px=clampi(px,0,cw-wh.x)
 	var py:int=roundi(baseline-(float(a.feet)-crop.position.y)*k)
-	# We never lower the scale to make oversized wings fit. Strict QA rejects
-	# any source that would clip real content instead of pretending it passed.
 	return {"crop":crop,"wh":wh,"position":Vector2i(px,py),"scale":k,"baseline":baseline,"body_h":body_h,
-		"head_y":py+(float(a.head_top)-crop.position.y)*k,"feet_y":py+(float(a.feet)-crop.position.y)*k,
-		"clips":px<0 or py<0 or px+wh.x>size or py+wh.y>size}
+		"reference_height":reference,"visible_body_h":(float(a.feet)-float(a.head_top))*k,"canvas_size":Vector2i(cw,size),
+		"body_x_canvas":px+left,"head_y":py+(float(a.head_top)-crop.position.y)*k,"feet_y":py+(float(a.feet)-crop.position.y)*k,
+		"clips":px<0 or py<0 or px+wh.x>cw or py+wh.y>size}
 
 static func hero_render_layout(actor:Variant,size:int=144,skin:int=0,pose:String="idle")->Dictionary:
 	var key:String=_class_key(actor)
@@ -2436,7 +2450,8 @@ static func _fit_generated(tex:Texture2D,size:int,skin:int,source_name:String=""
 		pos=Vector2i((size-wh.x)/2,size-wh.y-2)
 	image.resize(wh.x,wh.y,Image.INTERPOLATE_LANCZOS)
 	_recolor_avatar(image,skin)
-	var dest:Image=_img(size,size)
+	var canvas:Vector2i=layout.get("canvas_size",Vector2i(size,size))
+	var dest:Image=_img(canvas.x,canvas.y)
 	dest.blend_rect(image,Rect2i(Vector2i.ZERO,wh),pos)
 	return ImageTexture.create_from_image(dest)
 
@@ -2539,7 +2554,8 @@ static func weapon_mask(actor:Variant,size:int=144,skin:int=0,pose:String="idle"
 		wh=Vector2i(maxi(1,roundi(im.get_width()*k)),maxi(1,roundi(im.get_height()*k)))
 		pos=Vector2i((size-wh.x)/2,size-wh.y-2)
 	alpha.resize(wh.x,wh.y,Image.INTERPOLATE_LANCZOS)
-	var dest:Image=_img(size,size)
+	var canvas:Vector2i=layout.get("canvas_size",Vector2i(size,size))
+	var dest:Image=_img(canvas.x,canvas.y)
 	dest.blend_rect(alpha,Rect2i(Vector2i.ZERO,wh),pos)
 	var rendered:=ImageTexture.create_from_image(dest)
 	_put_dynamic(cache_key,rendered)

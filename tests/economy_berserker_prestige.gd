@@ -31,11 +31,21 @@ func _piece(a: Dictionary, slot: String, level: int, rarity: int, rank: int = 0)
 	var item: Dictionary = Economy.generate_item(level,weights,rng,"QA exact gear fixture",slot,str(a["class_id"]))
 	check(Economy.assign_reward_item(a,item)["ok"],"fixture registers genuine item and owner ID")
 	check(Economy.equip(a,str(item["id"]))["ok"],"fixture equips actual owner item")
-	for i in range(rank):
+	_pay_to_rank(a,item,rank)
+	return item
+
+func _pay_to_rank(a: Dictionary, item: Dictionary, target: int) -> void:
+	var tries: int = 0
+	while int(item.get("upgrade",0))<target and tries<1000:
+		tries+=1
 		var cost: int = Economy.upgrade_cost(item)
 		var before: int = int(a["gold"])
-		check(Economy.upgrade(a,str(item["id"]))["ok"] and int(a["gold"])==before-cost,"fixture uses paid real upgrade")
-	return item
+		var previous: Dictionary = item.duplicate(true)
+		var result: Dictionary = Economy.upgrade(a,str(item["id"]),rng)
+		check(result["ok"] and int(a["gold"])==before-cost,"fixture uses paid real upgrade")
+		if not result["ok"]:break
+		if not result["upgraded"]:check(item==previous,"fixture failed enhancement preserves item and achieved rank")
+	check(int(item["upgrade"])==target,"fixture attains exact rank through real paid attempts")
 
 func _drop(a: Dictionary, slot: String, level: int, rarity: int, family: String = "") -> Dictionary:
 	var weights: Array = [0,0,0,0,0,0]
@@ -78,7 +88,7 @@ func _weapons_and_drops() -> void:
 		var before_upgrade_power: int = Combat.power(a)
 		var gold: int = int(a["gold"])
 		var price: int = Economy.upgrade_cost(shop)
-		check(Economy.upgrade(a,str(shop["id"]))["ok"] and int(a["gold"])==gold-price,"real paid upgrade")
+		check(Economy.upgrade(a,str(shop["id"]),rng)["ok"] and int(a["gold"])==gold-price,"real paid upgrade")
 		check(Economy.gear_score(a)>before_upgrade_gs and Combat.power(a)>before_upgrade_power,"weapon upgrade improves GS and combat power")
 		# All original cross-affinity behavior remains. A legacy weapon missing
 		# newly added metadata is still wearable by any original class.
@@ -229,7 +239,7 @@ func _visual_tiers(cls: String) -> void:
 	_piece(a,"gloves",70,3,5)
 	_check_tier(a,3,"epic relic alternative requires +6")
 	var epic: Dictionary=a["equipment"]["gloves"]
-	check(Economy.upgrade(a,str(epic["id"]))["ok"],"actual paid +6 epic relic alternative")
+	_pay_to_rank(a,epic,6)
 	a["tower"]=59
 	_check_tier(a,3,"real tier4 gear but no qualifying clear")
 	a["tower"]=60
@@ -257,7 +267,7 @@ func _visual_tiers(cls: String) -> void:
 	_piece(a,"amulet",90,5,7)
 	_check_tier(a,5,"all seven must have +8")
 	var second: Dictionary=a["equipment"]["amulet"]
-	check(Economy.upgrade(a,str(second["id"]))["ok"],"actual final paid +8 upgrade")
+	_pay_to_rank(a,second,8)
 	a["progress"]["heroic_4"]=3
 	_check_tier(a,5,"full heroic campaign required even with tower100")
 	a["progress"]["heroic_4"]=4

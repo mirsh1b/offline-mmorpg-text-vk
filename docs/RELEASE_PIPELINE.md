@@ -125,6 +125,14 @@ bundle. Тестовые синтетические PE/PCK — только гр
 XDG_DATA_HOME=/absolute/path/to/isolated/export-template-data   python3 -B release/prepare_release.py   --root "$PWD" --channel beta --commit "$(git rev-parse HEAD)"   --scratch /absolute/new/build-dir --output /absolute/new/bundle-dir   --godot /absolute/path/to/godot
 ```
 
+Обязательный game QA также проверяет настоящую заточку и решения NPC
+по редкому луту, рейтинговую 2v2/5v5 и её сохранение, причинные карьерные
+и гильдейские транзакции, точные body anchors, маски и свечение оружия.
+Dense UI smoke уже проверяет 1920×1080 и 2560×1440; отсутствие обязательного
+скрипта блокирует выпуск. Проверка существующих body anchors не выдаёт
+отсутствующий арт за готовый: полный strict production art gate остаётся
+обязательным для stable.
+
 Локальная подготовка не публикует ничего. Публикация инструмента требует
 контекста проверенного GitHub Actions job и его разрешений. Проверять
 реальную доступность после выпуска по точному публичному manifest URL и

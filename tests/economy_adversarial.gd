@@ -75,8 +75,18 @@ func _adversarial_values() -> void:
 	check(not Economy.equip(p, equip_id)["ok"], "second equip cannot clone item")
 	check(_actual_owned(p).size() == total_before, "equip conserved inventory/equipment count")
 	check(not Economy.sell(p, equip_id)["ok"], "equipped item cannot sell")
-	for i in range(Economy.MAX_UPGRADE):
-		check(Economy.upgrade(p, equip_id)["ok"], "valid consecutive enhancement")
+	var attempts: int = 0
+	var held: Dictionary = Economy.find_item(p,equip_id)
+	while int(held["upgrade"])<Economy.MAX_UPGRADE and attempts<1000:
+		attempts+=1
+		var before_rank: int = int(held["upgrade"])
+		var before_gold: int = int(p["gold"])
+		var cost: int = Economy.upgrade_cost(held)
+		var result: Dictionary = Economy.upgrade(p,equip_id,random)
+		check(result["ok"] and int(p["gold"])==before_gold-cost,"valid consecutive paid enhancement")
+		if not result["ok"]:break
+		check(int(held["upgrade"])==before_rank+(1 if result["upgraded"] else 0),"paid success or unchanged attained rank")
+	check(int(held["upgrade"])==Economy.MAX_UPGRADE,"cap reached solely via actual paid attempts")
 	snapshot = p.duplicate(true)
 	check(not Economy.upgrade(p,equip_id)["ok"] and p == snapshot, "upgrade cap prevents free extra enhancement")
 	var fake := _new_actor("assassin", random)
@@ -288,7 +298,7 @@ func _long_f2p(seed_value: int, cls: String) -> void:
 			var slot: String = Economy.SLOTS[random.randi_range(0,6)]
 			var item: Dictionary = p["equipment"].get(slot,{})
 			if not item.is_empty() and int(Economy.upgrade_cost(item)) < expected_gold/2:
-				var improved := Economy.upgrade(p,str(item["id"]))
+				var improved := Economy.upgrade(p,str(item["id"]),random)
 				if improved["ok"]:
 					expected_gold -= int(improved["cost"])
 		check(expected_gold == int(p["gold"]) and expected_gold >= 0, "long F2P gold conservation")

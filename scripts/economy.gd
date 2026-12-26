@@ -104,6 +104,9 @@ const UNIQUE_BOSS_ITEMS: Dictionary = {
 }
 const MAX_LEVEL: int = 100
 const MAX_UPGRADE: int = 10
+# Chances for attaining the next rank. The first three are safe; risk
+# consumes only ordinary earned gold, never gear, rank, or combat stats.
+const UPGRADE_CHANCES: Array[float] = [1.0,1.0,1.0,0.95,0.85,0.75,0.60,0.42,0.24,0.12]
 # Far below both int64 overflow and exact integer loss when exporting JSON.
 const MAX_BALANCE: int = 1000000000000
 const MAX_KEYS: int = 10000
@@ -1174,6 +1177,141 @@ static func unequip(p: Dictionary, slot: String) -> Dictionary:
 	p["equipment"].erase(slot)
 	return _success({"item":item, "slot":slot})
 
+# NPC goals affect only decisions about actual owned or auction items. They
+# never change item stats, availability, reward rolls or the player's equipment.
+static func npc_protected_loot(item: Dictionary) -> bool:
+	return int(item.get("rarity",0)) >= 4 or int(item.get("upgrade",0)) >= 7 or bool(item.get("unique",false)) or not item.get("special_affix",{}).is_empty() or not str(item.get("set_id","")).is_empty()
+
+static func npc_gold_reserve(actor: Dictionary) -> int:
+	var identity: Dictionary = actor.get("identity",{})
+	var frugality: float = clampf(float(identity.get("frugality",0.5)),0.0,1.0)
+	var reserve: int = roundi(float(shop_gear_price(actor)) * lerpf(1.5,4.0,frugality))
+	var favorite: Dictionary = actor.get("equipment",{}).get(str(identity.get("favorite_slot","weapon")),{})
+	# A cash goal is funding ordinary gear and the next affordable
+	# enhancement, not imaginary future cash or a donation balance.
+	if not favorite.is_empty():
+		var cost: int = upgrade_cost(favorite)
+		reserve = maxi(reserve,roundi(float(mini(cost,shop_gear_price(actor)*6))*frugality))
+	return reserve
+
+static func npc_upgrade_willing(actor: Dictionary, item: Dictionary) -> bool:
+	var cost: int = upgrade_cost(item)
+	var rank: int = int(item.get("upgrade",0))
+	var gold: int = int(actor.get("gold",0))
+	if cost <= 0 or cost > gold:
+		return false
+	if rank < 3:
+		return true
+	var profile: Dictionary = actor.get("profile",{})
+	var identity: Dictionary = actor.get("identity",{})
+	var kind: String = str(actor.get("archetype",""))
+	var risk: float = clampf(float(profile.get("risk",0.5)),0.0,1.0)
+	var ambition: float = clampf(float(identity.get("ambition",0.5)),0.0,1.0)
+	var frugal: float = clampf(float(identity.get("frugality",0.5)),0.0,1.0)
+	if gold-cost < npc_gold_reserve(actor):
+		return false
+	var level: int = int(item.get("level",1))
+	var rarity: int = int(item.get("rarity",0))
+	var favorite: bool = str(item.get("slot","")) == str(identity.get("favorite_slot",""))
+	var durable: bool = level >= int(actor.get("level",1))-10 or (level>=70 and rarity>=4)
+	# Do not risk expensive gold on an obsolete beginner piece. A long-lived
+	# favorite and an aggressive builder can commit more of a real wallet.
+	if rank >= 5 and not durable:
+		return false
+	if rank >= 7 and (level<65 or rarity<3):
+		return false
+	var wallet_fraction: float = lerpf(0.20,0.64,risk)*lerpf(1.0,0.70,frugal)
+	if favorite and kind in ["PvP-фанат","Задрот","Оптимизатор","Кит"]:
+		wallet_fraction = minf(0.82,wallet_fraction+0.18*ambition)
+	if rank >= 7 and kind in ["Экономный","Казуал","Новичок"]:
+		wallet_fraction *= 0.70
+	# High-end risk is nonzero for every actor with the necessary real
+	# resources; no NPC-only lucky rolls or honorary item ranks.
+	return float(cost) <= float(gold)*wallet_fraction
+
+static func npc_collection_interest(actor: Dictionary, item: Dictionary) -> bool:
+	if str(actor.get("archetype","")) != "Коллекционер":
+		return false
+	var book: Dictionary = actor.get("collections",{})
+	var unique_name: String = str(item.get("name",""))
+	if bool(item.get("unique",false)) and UNIQUE_BOSS_ITEMS.has(unique_name) and not book.get("unique",{}).has(unique_name):
+		return true
+	var special_name: String = str(item.get("special_affix",{}).get("name",""))
+	if not special_name.is_empty() and not book.get("special",{}).has(special_name):
+		return true
+	var slot: String = str(item.get("slot",""))
+	var set_id: String = str(item.get("set_id",""))
+	if SET_DEFINITIONS.has(set_id) and not book.get("sets",{}).get(set_id,{}).has(slot):
+		return true
+	return int(item.get("rarity",0)) >= 4 and not book.get("legendary",{}).has(slot)
+
+static func npc_loot_intent(actor: Dictionary, item: Dictionary) -> String:
+	# Return an intent, not an action: "equip" is a candidate for the real
+	# class/build comparison; "market" can only go through Auction custody.
+	# Holding a trophy gives no combat stats and does not create duplicates.
+	if item.is_empty():
+		return "hold"
+	if not npc_protected_loot(item):
+		return "equip" if can_equip_item(actor,item) else "hold"
+	var class_id: String = str(actor.get("class_id","warrior"))
+	var kind: String = str(actor.get("archetype",""))
+	var identity: Dictionary = actor.get("identity",{})
+	var profile: Dictionary = actor.get("profile",{})
+	var focus: String = str(actor.get("season",{}).get("focus",identity.get("preferred_activity","")))
+	var cash_goal: bool = kind in ["Экономный","Казуал"] or focus == "Экономика"
+	var cash_need: bool = int(actor.get("gold",0)) < npc_gold_reserve(actor)
+	var combat_focus: bool = kind in ["PvP-фанат","Задрот","PvE-фармер"] or focus in ["Арена","Подземелья","Башня"] and not cash_goal
+	var collector: bool = kind == "Коллекционер"
+	var slot: String = str(item.get("slot",""))
+	var current: Dictionary = actor.get("equipment",{}).get(slot,{})
+	var compatible: bool = _weapon_compatible(class_id,item)
+	var eligible: bool = can_equip_item(actor,item)
+	var gain: float = 0.0
+	if eligible:
+		gain = item_score(item,class_id) - item_score(current,class_id)
+		if not str(item.get("set_id","")).is_empty() or not str(current.get("set_id","")).is_empty():
+			gain = float(compare_items(actor,item)["score_delta"])
+	var ratio: float = gain / maxf(1.0,item_score(current,class_id))
+	var trophy: bool = bool(item.get("unique",false)) or not item.get("special_affix",{}).is_empty()
+	var favorite: bool = slot == str(identity.get("favorite_slot",""))
+	var family: String = str(item.get("set_id",""))
+	# Collectors keep named/special physical trophies, even when class or
+	# level prevents their use. They may wear a genuine major improvement.
+	if collector and trophy:
+		return "equip" if eligible and ratio > 0.10 else "hold"
+	if not compatible:
+		return "hold" if collector else "market"
+	if not eligible:
+		return "market" if cash_goal and cash_need and int(item.get("level",1)) > int(actor.get("level",1))+3 else "hold"
+	# Competitive builds equip even a small real gain instead of cashing it
+	# out; a cash-strapped trader sells marginal non-favorite upgrades.
+	if gain > 0.001:
+		var min_gain: float = lerpf(0.08,0.22,clampf(float(identity.get("frugality",0.5)),0.0,1.0))
+		if cash_goal and cash_need and not collector and not favorite and ratio < min_gain:
+			return "market"
+		return "equip"
+	if not family.is_empty():
+		# Protect a legitimate prospective set bundle; quick_equip still
+		# verifies that equipping a bundle makes the actual build stronger.
+		if collector and not cash_need:
+			return "equip"
+		for worn in actor.get("equipment",{}).values():
+			if str(worn.get("set_id","")) == family:
+				return "equip"
+		if combat_focus and float(profile.get("builds",0.5)) >= 0.72:
+			return "equip"
+	if collector and (trophy or int(item.get("rarity",0)) == 5):
+		return "hold"
+	# A collector retains a first physical legendary in each slot, but may
+	# trade genuine duplicates. Already recorded discoveries remain facts.
+	if collector and int(item.get("rarity",0)) >= 4:
+		if int(current.get("rarity",0)) < 4:
+			return "hold"
+	# Favor future use of an upgraded, long-lived favorite among builders.
+	if combat_focus and favorite and int(item.get("level",1)) >= int(actor.get("level",1))-2 and ratio > -0.05:
+		return "hold"
+	return "market"
+
 static func quick_equip(p: Dictionary) -> Dictionary:
 	_ensure_actor(p)
 	var class_id: String = str(p["class_id"])
@@ -1191,6 +1329,8 @@ static func quick_equip(p: Dictionary) -> Dictionary:
 			best_by_set[set_id][slot] = item
 	for item in p["inventory"]:
 		if not can_equip_item(p,item):
+			continue
+		if p.has("archetype") and str(p.get("id","")) != "player" and npc_protected_loot(item) and npc_loot_intent(p,item) != "equip":
 			continue
 		var slot: String = str(item.get("slot", ""))
 		var score: float = item_score(item, class_id)
@@ -1293,20 +1433,37 @@ static func upgrade_cost(item: Dictionary) -> int:
 	var level: int = clampi(int(item.get("level", 1)), 1, MAX_LEVEL)
 	return roundi((35.0 + float(level) * 9.0) * (1.0 + float(rarity) * 0.75) * pow(1.55, float(rank)))
 
-static func upgrade(p: Dictionary, item_id: String) -> Dictionary:
+static func upgrade_chance(item: Dictionary) -> float:
+	var rank: int = int(item.get("upgrade",0))
+	if item.is_empty() or rank < 0 or rank >= MAX_UPGRADE:
+		return 0.0
+	return UPGRADE_CHANCES[rank]
+
+static func upgrade(p: Dictionary, item_id: String, rng: RandomNumberGenerator = null) -> Dictionary:
 	_ensure_actor(p)
 	var item := find_item(p, item_id)
-	if item.is_empty():
+	if item.is_empty() or (item.has("owner_id") and str(item["owner_id"]) != str(p["id"])):
 		return _failure("Предмет не найден.")
+	var rank_before: int = int(item.get("upgrade",0))
+	var chance: float = upgrade_chance(item)
 	var cost: int = upgrade_cost(item)
-	if cost <= 0:
-		return _failure("Предмет полностью улучшен.")
+	if chance <= 0.0 or cost <= 0:
+		return _failure("Предмет полностью улучшен или недоступен.")
 	if int(p["gold"]) < cost:
 		return _failure("Недостаточно золота.")
+	# Safe early ranks consume no random draw. Risky ranks require the actual
+	# saved world RNG from the caller: never reroll using an ephemeral RNG.
+	if chance < 1.0 and rng == null:
+		return _failure("Недоступен генератор мира для заточки.")
 	p["gold"] = int(p["gold"]) - cost
-	item["upgrade"] = int(item.get("upgrade", 0)) + 1
-	_recompute_item(item)
-	return _success({"item":item, "cost":cost, "gold":-cost, "items":[item]})
+	var upgraded: bool = chance >= 1.0 or rng.randf() < chance
+	if upgraded:
+		item["upgrade"] = rank_before + 1
+		_recompute_item(item)
+	# A paid unsuccessful attempt is a completed economic transaction and
+	# must be persisted too. Item identity, rank and stats otherwise stay exact.
+	return _success({"item":item, "cost":cost, "gold":-cost, "items":[item],
+		"upgraded":upgraded, "rank_before":rank_before, "rank_after":int(item["upgrade"]), "chance":chance})
 
 static func pack_catalog() -> Array:
 	return PACKS.duplicate(true)

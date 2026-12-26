@@ -244,7 +244,7 @@ func _f2p_farm(random: RandomNumberGenerator, cls: String, battles: int = 180) -
 						best_slot = slot
 						lowest_score = item_score
 			if not best_slot.is_empty():
-				Economy.upgrade(p, str(p["equipment"][best_slot]["id"]))
+				Economy.upgrade(p, str(p["equipment"][best_slot]["id"]),random)
 		if step < 15:
 			min_first_power = maxi(min_first_power, Combat.power(p))
 	_check(int(p["donated"]) == 0 and int(p["vip"]) == 0, "F2P remains F2P")

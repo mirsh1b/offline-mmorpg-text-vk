@@ -6,6 +6,8 @@ const Economy = preload("res://scripts/economy.gd")
 const WeaponUpgradeVisual = preload("res://scripts/weapon_upgrade_visual.gd")
 const STAT_KEYS = ["hp", "atk", "matk", "def", "speed", "crit", "crit_dmg", "dodge", "lifesteal"]
 const MAX_ACTIONS: int = 72
+const TACTICS_VERSION: int = 1
+const TACTICAL_FORECAST_LIMIT: int = 7
 const BERSERKER_RAGE_MAX: int = 3
 const BERSERKER_PEN: float = 0.26
 const BERSERKER_EXPOSURE: float = 0.18
@@ -400,10 +402,23 @@ static func _summary(actor: Dictionary, st: Dictionary, include_visuals: bool=tr
 		"stats": st.duplicate(true),
 	}
 
+## Stable decision tendencies of this identity, not character stats. Separate
+## hash lanes deliberately have no mode, spending, VIP, gear, class or speed
+## input. An old world does not need a mutation/migration to derive them.
+static func tactical_profile(actor:Dictionary)->Dictionary:
+	var identity:String=str(actor.get("id",""))+"|"+str(actor.get("nick",actor.get("name","")))
+	var digest:PackedByteArray=("rubezh/tactics/v1/"+identity).sha256_buffer()
+	var quality:float=float(digest.decode_u16(0))/65535.0
+	var tempo:float=float(digest.decode_u16(10))/65535.0
+	return {"skill":quality,"decision_speed":tempo,
+		"skill_label":"Опытный тактик" if quality>=0.72 else ("Непостоянные решения" if quality<0.30 else "Уверенные решения"),
+		"decision_label":"Быстрый анализ" if tempo>=0.72 else ("Ограниченный анализ" if tempo<0.30 else "Размеренный анализ")}
+
 static func _state(actor: Dictionary, st: Dictionary, initiative: float, include_visuals: bool=true) -> Dictionary:
 	var result: Dictionary = {
 		"summary": _summary(actor, st, include_visuals), "stats": st, "hp": int(st["hp"]), "max_hp": int(st["hp"]),
 		"next_time": initiative, "actions": 0, "next_primary":3, "next_utility":5, "side":0,
+		"tactics":tactical_profile(actor),
 		"shield": roundi(float(st["hp"])*0.22) if "bulwark" in actor.get("traits",[]) else 0,
 		"shield_turns": 3 if "bulwark" in actor.get("traits",[]) else 0, "bleed_turns": 0,"phase_used":false,"wither_turns":0,
 		"bleed_damage": 0, "bleed_source":-1, "burn_turns": 0, "burn_damage": 0, "burn_source":-1, "stun_turns": 0, "guard_turns": 0,
@@ -767,6 +782,250 @@ static func _ai_target(ctx: Dictionary, actor_id: int,skill_id:String="auto") ->
 			best=int(id)
 	return best
 
+# Decision-only estimates: no RNG advance, no HP/stat/timer changes, no calls
+# to _act/_strike and no look-ahead into actual future random rolls. The same
+# resolver consumes the selected legal action for every human and NPC.
+static func _attack_base(f:Dictionary)->float:
+	return float(f["stats"]["matk"] if str(f["summary"]["class_id"])=="mage" else f["stats"]["atk"])*float(_alive_count(f))/maxf(1.0,float(f["summary"]["group_size"]))
+
+static func _attack_multiplier(f:Dictionary,t:Dictionary,skill:String)->float:
+	var cls:String=str(f["summary"]["class_id"])
+	if skill=="primary":
+		match cls:
+			"warrior":return 1.30
+			"assassin":return 1.20
+			"mage":return 1.50*(1.0+0.34*float(maxi(0,_alive_count(t)-1)))
+			"berserker":return BERSERKER_SWEEP*(1.0+0.25*float(maxi(0,_alive_count(t)-1)))
+	elif skill=="utility":
+		match cls:
+			"warrior":return 0.82
+			"assassin":return 1.08
+			"mage":return 0.62
+			"berserker":return BERSERKER_BURST
+	return 1.0
+
+static func _hit_estimate(f:Dictionary,t:Dictionary,skill:String)->Dictionary:
+	var cls:String=str(f["summary"]["class_id"])
+	var st:Dictionary=f["stats"];var dst:Dictionary=t["stats"]
+	var mult:float=_attack_multiplier(f,t,skill)
+	if cls=="assassin" and float(t["hp"])/maxf(1.0,float(t["max_hp"]))<0.30:mult*=1.12
+	if _trait(f,"fury") and float(f["hp"])<float(f["max_hp"])*0.50:mult*=1.25
+	var dodge:float=float(dst["dodge"])+(0.18 if int(t["shadow_turns"])>0 else 0.0)
+	if _trait(f,"precision"):dodge*=0.50
+	var hit:float=1.0-clampf(dodge,0.0,0.64)
+	var defense:float=float(dst["def"])*(0.72 if cls=="mage" else (1.0-BERSERKER_PEN if cls=="berserker" else 1.0))
+	var scale:float=110.0+7.0*float(t["summary"]["level"])
+	var normal:float=_attack_base(f)*mult*scale/(scale+1.7*defense)
+	if int(t["guard_turns"])>0:normal*=0.76
+	var crit:float=minf(0.83,float(st["crit"])+(BERSERKER_BURST_CRIT if cls=="berserker" and skill=="utility" else 0.0))
+	var critical:float=normal*float(st["crit_dmg"])
+	if _trait(t,"stone_skin"):
+		var threshold:float=float(t["max_hp"])*0.15
+		if normal>threshold:normal=threshold+(normal-threshold)*0.65
+		if critical>threshold:critical=threshold+(critical-threshold)*0.65
+	if int(t.get("exposed_turns",0))>0:normal*=1.0+BERSERKER_EXPOSURE;critical*=1.0+BERSERKER_EXPOSURE
+	var hp:float=float(t["hp"]);var shield:float=float(t["shield"])
+	# The mean and rough kill chance are estimates, not predictions of this
+	# fight's actual rolls (armor/rounding/phase can alter a near threshold).
+	var mean_hp:float=hit*((1.0-crit)*clampf(normal-shield,0.0,hp)+crit*clampf(critical-shield,0.0,hp))
+	var mean_shield:float=hit*((1.0-crit)*minf(normal,shield)+crit*minf(critical,shield))
+	var total_pool:float=hp+shield
+	var kill:float=hit*((1.0-crit)*clampf((1.10-total_pool/maxf(0.01,normal))/0.20,0.0,1.0)+crit*clampf((1.10-total_pool/maxf(0.01,critical))/0.20,0.0,1.0))
+	return {"hp":mean_hp,"shield":mean_shield,"raw":hit*((1.0-crit)*normal+crit*critical),"hit":hit,"kill":kill}
+
+static func _ready_skill_ids(f:Dictionary)->Array:
+	var ids:Array=["basic"]
+	if int(f["actions"])+1>=int(f.get("next_primary",3)):ids.append("primary")
+	if _utility_ready(f):ids.append("utility")
+	return ids
+
+static func _incoming_estimate(ctx:Dictionary,actor_id:int,enemy_ids:Array)->Vector2:
+	# Estimate the next one/two own turn intervals. In a team, uncertainty
+	# about who draws fire reduces predicted incoming damage; protected rear
+	# positions cannot be attacked by ordinary melee through a living front.
+	var a:Dictionary=ctx["fighters"][actor_id];var interval:float=100.0/float(a["stats"]["speed"])
+	var first:float=float(a["next_time"]);var second:float=first+interval
+	var allies:int=0;var front:int=99;var front_n:int=0
+	for f in ctx["fighters"]:
+		if int(f["side"])!=int(a["side"]) or int(f["hp"])<=0:continue
+		allies+=1
+		var row:int=int(f.get("formation_row",0))
+		if row<front:front=row;front_n=1
+		elif row==front:front_n+=1
+	var result:=Vector2.ZERO
+	for id in enemy_ids:
+		var foe:Dictionary=ctx["fighters"][id]
+		var cls:String=str(foe["summary"]["class_id"])
+		var primary_ready:bool=int(foe["actions"])+1>=int(foe.get("next_primary",3))
+		var ranged:bool=cls=="mage" or (cls=="assassin" and primary_ready)
+		if bool(ctx.get("formation_enabled",false)) and int(a.get("formation_row",0))>front and not ranged:continue
+		var step:float=100.0/float(foe["stats"]["speed"])
+		var time:float=float(foe["next_time"])+step*float(int(foe["stun_turns"]))
+		if time>second:continue
+		var n1:int=0 if time>first else mini(4,1+floori((first-time)/step))
+		var n2:int=mini(6,1+floori((second-time)/step))
+		var share:float=minf(1.0,1.25/float(maxi(1,allies if ranged else front_n)))
+		var skill:String="primary" if primary_ready else ("utility" if _utility_ready(foe) and cls=="berserker" else "basic")
+		var raw:float=0.0
+		if bool(ctx.get("mass_mode",false)):
+			# A cheap conservative mean for mass defense planning. The actual
+			# selected attack still runs the complete strike formula once.
+			var armor:float=110.0+7.0*float(a["summary"]["level"])
+			var defense:float=float(a["stats"]["def"])*(0.72 if cls=="mage" else (1.0-BERSERKER_PEN if cls=="berserker" else 1.0))
+			raw=_attack_base(foe)*_attack_multiplier(foe,a,skill)*armor/(armor+1.7*defense)*(1.0-float(a["stats"]["dodge"]))*share
+		else:raw=float(_hit_estimate(foe,a,skill)["raw"])*share
+		result.x+=raw*float(n1);result.y+=raw*float(n2)
+	return result
+
+static func _shortlist(ctx:Dictionary,actor_id:int,legal:Array,limit:int,legacy_target:int)->Array:
+	if legal.size()<=limit:return legal
+	var a:Dictionary=ctx["fighters"][actor_id]
+	var base:float=maxf(1.0,_attack_base(a));var rows:Array=[]
+	for id in legal:
+		var t:Dictionary=ctx["fighters"][id]
+		var pool:float=float(t["hp"])+float(t["shield"])
+		var score:float=1.5/(1.0+pool/base)+0.22*clampf(_attack_base(t)/base,0.0,3.0)+0.18*(1.0-float(t["hp"])/maxf(1.0,float(t["max_hp"])))
+		if int(t.get("exposed_turns",0))>0:score+=0.12
+		rows.append({"index":int(id),"score":score})
+	rows.sort_custom(func(x,y):return float(x["score"])>float(y["score"]) if not is_equal_approx(float(x["score"]),float(y["score"])) else int(x["index"])<int(y["index"]))
+	var result:Array=[]
+	# Retain the familiar candidate as well as the best cheap prefilter; the
+	# limited planner never adds a target outside the real formation rules.
+	if legacy_target in legal:result.append(legacy_target)
+	for row in rows:
+		if result.size()>=limit:break
+		if int(row["index"]) not in result:result.append(int(row["index"]))
+	return result
+
+static func _action_value(ctx:Dictionary,actor_id:int,target_id:int,skill:String,legal_count:int,enemy_count:int,incoming:Vector2)->Dictionary:
+	var f:Dictionary=ctx["fighters"][actor_id];var t:Dictionary=ctx["fighters"][target_id]
+	var cls:String=str(f["summary"]["class_id"])
+	var e:Dictionary=_hit_estimate(f,t,skill)
+	var base:float=maxf(1.0,_attack_base(f))
+	var damage:float=float(e["hp"])+float(e["shield"])*0.72
+	var kill:float=float(e["kill"])
+	var enemy_threat:float=clampf(_attack_base(t),0.0,base*2.7)
+	var imminent:bool=float(t["next_time"])<=float(f["next_time"]) and int(t["stun_turns"])==0
+	var score:float=damage+kill*enemy_threat*(0.65 if imminent else 0.42)
+	# Focus pressure and actual dangerous targets; absolute direct damage and
+	# finish chance matter more than empty attacks on high defense/large HP.
+	score+=float(e["hp"])*0.13*clampf(enemy_threat/base,0.0,2.0)
+	score+=float(e["hp"])*0.11*(1.0-float(t["hp"])/maxf(1.0,float(t["max_hp"])))
+	var reason:String="Ожидаемый урон по доступной цели."
+	var tactical_gain:float=0.0
+	if skill=="primary":
+		# Spending a recovered action on inevitable overkill is not always wise.
+		score-=base*0.075
+		if cls=="warrior" and int(t["stun_turns"])==0:
+			var potency:float=0.35 if _trait(t,"tenacity") else 0.70
+			var ready:bool=int(t["actions"])+1>=int(t.get("next_primary",3)) or _utility_ready(t)
+			tactical_gain=enemy_threat*potency*float(e["hit"])*(1.0-kill)*(1.04 if imminent else 0.70)*(1.2 if ready else 1.0)
+			if tactical_gain>base*0.15:reason="Контроль опасного следующего хода врага."
+		elif cls in ["mage","assassin"]:
+			var dot:String="burn" if cls=="mage" else "bleed"
+			var add:float=base*(0.18 if cls=="mage" else 0.26)*2.0
+			var existing:float=float(t.get(dot+"_turns",0))*float(t.get(dot+"_damage",0))
+			var survival:float=maxf(0.0,float(t["hp"])-float(e["hp"]))
+			tactical_gain=clampf(add-existing,0.0,survival)*float(e["hit"])*(1.0-kill)*0.78
+			if tactical_gain>base*0.10:reason="Время для нового периодического урона, без лишнего обновления."
+		var splash_n:int=0
+		var splash:float=0.0
+		if cls=="berserker":splash_n=mini(2,maxi(0,legal_count-1));splash=BERSERKER_SPLASH
+		elif cls=="mage":splash_n=mini(3,maxi(0,enemy_count-1)) if bool(ctx.get("mass_mode",false)) else maxi(0,enemy_count-1);splash=0.95
+		elif bool(f["summary"].get("boss",false)):splash_n=mini(3,maxi(0,enemy_count-1));splash=0.72
+		# Estimate only the count of existing legal secondary targets. The
+		# resolver chooses actual adjacent targets and deals all real hits.
+		if splash_n>0:
+			var splash_value:float=base*splash*float(splash_n)*0.58
+			tactical_gain+=splash_value
+			if splash_value>base*0.23:reason="Массовый удар по доступным целям строя."
+	elif skill=="utility":
+		score-=base*0.09
+		# Spending a defensive cooldown when no fire is expected sacrifices
+		# damage; actual defense remains the existing class ability.
+		var avoid:float=0.0
+		var remaining_threat:float=1.0-kill/maxf(1.0,float(enemy_count))
+		match cls:
+			"warrior":avoid=incoming.y*0.24*remaining_threat
+			"assassin":avoid=incoming.x*0.18*remaining_threat
+			"mage":avoid=minf(incoming.y*remaining_threat,maxf(0.0,float(f["max_hp"])*0.20-float(f["shield"])))
+			"berserker":
+				# Existing rage burst exposes the unit. Do not ignore a likely
+				# counterstrike, nor penalize a window after killing the foe.
+				tactical_gain-=incoming.x*BERSERKER_EXPOSURE*remaining_threat
+				reason="Полная ярость: натиск с учётом риска ответного удара."
+		if avoid>0.0:
+			var danger:float=1.0+0.55*clampf(incoming.x/maxf(1.0,float(f["hp"]))-0.55,0.0,1.0)
+			tactical_gain+=avoid*danger
+			if avoid>base*0.12:reason="Защитная способность перед вероятным ответным уроном."
+	elif cls=="berserker" and int(f.get("rage",0))<BERSERKER_RAGE_MAX:
+		tactical_gain+=base*0.13 if int(f.get("next_utility",5))-int(f["actions"])<=3 else base*0.045
+		reason="Обычная атака набирает ярость для следующего натиска."
+	score+=tactical_gain
+	if kill>=0.63:reason="Попытка добить цель до её ответа." if imminent else "Добить ослабленную цель."
+	elif skill=="basic" and cls!="berserker" and _ready_skill_ids(f).size()>1:reason="Сохранить готовую способность до более выгодного момента."
+	return {"score":score,"reason":reason}
+
+static func _legacy_action(ctx:Dictionary,actor_id:int)->Dictionary:
+	var selected:String=_auto_skill(ctx["fighters"][actor_id])
+	return {"skill":selected,"target":_ai_target(ctx,actor_id,selected),"reason":"Привычный приоритет готовых способностей и доступных целей.","options_count":1}
+
+static func _choose_action(ctx:Dictionary,actor_id:int)->Dictionary:
+	var a:Dictionary=ctx["fighters"][actor_id]
+	var legacy:Dictionary=_legacy_action(ctx,actor_id)
+	# Existing pending v4 manual journals have no policy version: completing
+	# their fights retains the exact former decision path. Scripted monster
+	# encounters keep their established AI and difficulty, not donor policy.
+	if int(ctx.get("tactics_version",0))!=TACTICS_VERSION or bool(a["summary"].get("is_enemy",false)):return legacy
+	var profile:Dictionary=a.get("tactics",{})
+	var quality:float=float(profile.get("skill",0.5));var tempo:float=float(profile.get("decision_speed",0.5))
+	var skills:Array=_ready_skill_ids(a);var enemies:Array=_enemy_indices(ctx,actor_id)
+	if enemies.is_empty():return legacy
+	if skills.size()==1 and enemies.size()==1:return legacy
+	# Pure turn-key variate, never consumes the shared combat RNG or depends
+	# on pausing/click speed. Lower quality more often uses the established
+	# legal heuristic, never invalid attacks, skipped turns or weaker stats.
+	var decision_roll:float=float(posmod(hash([str(ctx.get("rng_seed",0)),str(a["summary"]["id"]),int(a["actions"]),int(ctx["round"])]),10000))/10000.0
+	# In a duel, consider the small fixed menu so low tactical quality can
+	# make a genuine timing mistake even when habitual priority is strong.
+	# In teams a bounded habitual focus remains a reasonable cheap fallback.
+	if enemies.size()>1 and decision_roll>lerpf(0.30,0.97,quality):return legacy
+	# Decision tempo is actual breadth of analysis, not initiative. In mass
+	# battles examine at most 6 targets per ready skill, never simulate branches.
+	var limit:int=clampi(2+roundi(tempo*4.0),2,6)
+	if skills.size()==3 and tempo<0.22:
+		# A constrained thinker looks at two already-legal options in a duel,
+		# not three. Keep the habitual choice and basic as the fallback.
+		skills=["basic",str(legacy["skill"])]
+	var incoming:=_incoming_estimate(ctx,actor_id,enemies) if "utility" in skills else Vector2.ZERO
+	var best:Dictionary=legacy;var best_score:float=-INF;var second:Dictionary={};var second_score:float=-INF;var count:int=0
+	var ordinary_legal:Array=_legal_targets(ctx,actor_id,"basic")
+	var ordinary_shortlist:Array=_shortlist(ctx,actor_id,ordinary_legal,limit,int(legacy["target"]))
+	for skill in skills:
+		# Only the assassin's primary can differ from its own basic formation
+		# reach. Re-use the exact same cheap target prefilter for other skills.
+		var rear_bypass:bool=str(a["summary"]["class_id"])=="assassin" and skill=="primary"
+		var legal:Array=_legal_targets(ctx,actor_id,str(skill)) if rear_bypass else ordinary_legal
+		var shortlist:Array=_shortlist(ctx,actor_id,legal,limit,int(legacy["target"])) if rear_bypass else ordinary_shortlist
+		for target_id in shortlist:
+			var value:Dictionary=_action_value(ctx,actor_id,int(target_id),str(skill),legal.size(),enemies.size(),incoming)
+			var score:float=float(value["score"]);count+=1
+			if score>best_score:
+				second=best;second_score=best_score
+				best_score=score;best={"skill":str(skill),"target":int(target_id),"reason":str(value["reason"])}
+			elif score>second_score:
+				second_score=score;second={"skill":str(skill),"target":int(target_id),"reason":str(value["reason"])}
+	# Inexperienced players sometimes hesitate, mistime a cooldown or chase a
+	# plausible alternative. Only a genuinely considered legal runner-up within
+	# bounded estimated utility regret can be picked. No artificial miss, damage
+	# penalty, wasted turn, gear handicap, or influence on the battle RNG.
+	var hesitation:float=float(posmod(hash([str(ctx.get("rng_seed",0)),str(a["summary"]["id"]),int(a["actions"]),int(ctx["round"]),"timing"]),10000))/10000.0
+	var regret:float=lerpf(0.42,0.10,quality)
+	if not second.is_empty() and best_score>0.0 and second_score>=best_score*(1.0-regret) and hesitation<lerpf(0.60,0.035,quality):
+		best=second;best["reason"]="Другой допустимый вариант: "+str(best["reason"])
+	best["options_count"]=count
+	return best
+
 static func _strike(ctx: Dictionary, actor_id: int, target_id: int, rng: RandomNumberGenerator, skill: String, multiplier: float, ability: String, effect_scale: float = 1.0) -> void:
 	var actor: Dictionary=ctx["fighters"][actor_id]
 	var target: Dictionary=ctx["fighters"][target_id]
@@ -1015,9 +1274,10 @@ static func _advance_battle(ctx: Dictionary, rng: RandomNumberGenerator) -> void
 		if str(actor["summary"]["id"]) in ctx["controlled_ids"]:
 			ctx["pending_actor"]=actor_id
 			break
-		var target_id: int=_ai_target(ctx,actor_id)
+		var decision:Dictionary=_choose_action(ctx,actor_id)
+		var target_id:int=int(decision["target"])
 		if target_id>=0:
-			_act(ctx,actor_id,rng,target_id,_auto_skill(actor))
+			_act(ctx,actor_id,rng,target_id,str(decision["skill"]))
 	ctx["rng_state"]=rng.state
 
 static func begin_battle(left: Array, right: Array, rng: RandomNumberGenerator, controlled_ids: Array = [], detailed: bool = true, rule: String = "normal", starting_hp: Array = []) -> Dictionary:
@@ -1051,10 +1311,32 @@ static func begin_battle(left: Array, right: Array, rng: RandomNumberGenerator, 
 		"team_mode":left.size()>1 or right.size()>1,"mass_mode":left.size()>12 or right.size()>12,"formation_enabled":left.size()>1 or right.size()>1,"rule":rule,
 		"max_actions":MAX_ACTIONS*maxi(1,ceili(float(fighters.size())/2.0)),
 		"rng_state":rng.state,"rng_seed":rng.seed,
+		"tactics_version":TACTICS_VERSION,
 	}
 	ctx["initial_units"]=_unit_rows(ctx,true)
 	_advance_battle(ctx,rng)
 	return ctx
+
+static func _turn_forecast(session:Dictionary,actor_id:int)->Array:
+	var current:float=float(session.get("time",0.0));var rows:Array=[]
+	for i in session["fighters"].size():
+		var f:Dictionary=session["fighters"][i]
+		if int(f["hp"])<=0:continue
+		var pending:bool=i==actor_id
+		rows.append({"index":i,"side":int(f["side"]),"name":_nick(f),"eta":0.0 if pending else maxf(0.0,float(f["next_time"])-current),"current":pending,"stunned":int(f["stun_turns"])>0 and not pending,"ready_skills":_ready_skill_ids(f)})
+	rows.sort_custom(func(x,y):
+		if bool(x["current"])!=bool(y["current"]):return bool(x["current"])
+		return float(x["eta"])<float(y["eta"]) if not is_equal_approx(float(x["eta"]),float(y["eta"])) else int(x["index"])<int(y["index"]))
+	if rows.size()>TACTICAL_FORECAST_LIMIT:rows.resize(TACTICAL_FORECAST_LIMIT)
+	return rows
+
+static func _cooldown_view(actor:Dictionary)->Array:
+	var names:Array=CLASS_DATA[str(actor["summary"]["class_id"])]["skills"]
+	var next_action:int=int(actor["actions"])+1
+	var primary:int=maxi(0,int(actor.get("next_primary",3))-next_action)
+	var utility:int=maxi(0,int(actor.get("next_utility",5))-next_action)
+	return [{"id":"primary","name":str(names[0]["name"]),"actions_remaining":primary,"ready":primary==0,"rage_required":0},
+		{"id":"utility","name":str(names[1]["name"]),"actions_remaining":utility,"ready":_utility_ready(actor),"rage_required":BERSERKER_RAGE_MAX if _is_berserker(actor) else 0}]
 
 static func battle_choice(session: Dictionary) -> Dictionary:
 	if bool(session.get("finished",true)) or int(session.get("pending_actor",-1))<0:
@@ -1066,11 +1348,13 @@ static func battle_choice(session: Dictionary) -> Dictionary:
 		targets.append(_unit_row(session["fighters"][i],int(i)))
 	var skills:Array=_legal_skills(actor)
 	for skill in skills:skill["target_indices"]=_legal_targets(session,actor_id,str(skill["id"]))
-	var recommended:String=_auto_skill(actor)
+	var decision:Dictionary=_choose_action(session,actor_id)
 	var choice:Dictionary={
 		"waiting":true,"actor_index":actor_id,"actor_id":str(actor["summary"]["id"]),
 		"actor_name":_nick(actor),"targets":targets,"skills":skills,
-		"recommended_target":_ai_target(session,actor_id,recommended),"recommended_skill":recommended,
+		"recommended_target":int(decision["target"]),"recommended_skill":str(decision["skill"]),
+		"turn_order":_turn_forecast(session,actor_id),"cooldowns":_cooldown_view(actor),
+		"recommendation_reason":str(decision["reason"]),"decision_options_count":int(decision["options_count"]),
 	}
 	_rage_view(actor,choice)
 	return choice
@@ -1109,10 +1393,11 @@ static func battle_auto(session: Dictionary) -> Dictionary:
 	session["controlled_ids"]=[]
 	var actor_id: int=int(session.get("pending_actor",-1))
 	if actor_id>=0 and not bool(session.get("finished",false)):
-		var target_id: int=_ai_target(session,actor_id)
+		var decision:Dictionary=_choose_action(session,actor_id)
+		var target_id:int=int(decision["target"])
 		session["pending_actor"]=-1
 		if target_id>=0:
-			_act(session,actor_id,rng,target_id,_auto_skill(session["fighters"][actor_id]))
+			_act(session,actor_id,rng,target_id,str(decision["skill"]))
 	_advance_battle(session,rng)
 	return battle_result(session)
 
@@ -1135,7 +1420,7 @@ static func battle_snapshot(session: Dictionary) -> Dictionary:
 	return {
 		"ok":true,"units":_unit_rows(session,true),"initial_units":session["initial_units"].duplicate(true),
 		"events":session["events"].duplicate(true),"waiting":int(session.get("pending_actor",-1))>=0,
-		"finished":bool(session.get("finished",false)),"choice":battle_choice(session),"rounds":int(session["round"]),
+		"finished":bool(session.get("finished",false)),"choice":battle_choice(session),"rounds":int(session["round"]),"canonical_duration":maxf(0.0,float(session["time"])),"duration_unit":"initiative",
 		"team_mode":bool(session["team_mode"]),"mass_mode":bool(session.get("mass_mode",false)),"formation_enabled":bool(session.get("formation_enabled",session.get("mass_mode",false))),"a_hp":a["hp"],"b_hp":b["hp"],"a_max_hp":a["max_hp"],"b_max_hp":b["max_hp"],
 	}
 
@@ -1202,7 +1487,7 @@ static func battle_result(session: Dictionary) -> Dictionary:
 	var first_b: Dictionary=fighters[int(session["left_size"])]
 	var result: Dictionary={
 		"ok":true,"error":"","winner":winner,"won":winner==0,"reason":str(session["reason"]),"forfeit":str(session["reason"])=="forfeit",
-		"rounds":int(session["round"]),"turns":int(session["round"]),"duration":float(session["time"]),
+		"rounds":int(session["round"]),"turns":int(session["round"]),"duration":float(session["time"]),"canonical_duration":maxf(0.0,float(session["time"])),"duration_unit":"initiative",
 		"events":session["events"],"a":first_a["summary"],"b":first_b["summary"],"a_name":_nick(first_a),"b_name":_nick(first_b),
 		"a_hp":a_stats["hp"],"b_hp":b_stats["hp"],"a_max_hp":a_stats["max_hp"],"b_max_hp":b_stats["max_hp"],
 		"a_shield":a_stats["shield"],"b_shield":b_stats["shield"],"a_damage":a_stats["damage"],"b_damage":b_stats["damage"],

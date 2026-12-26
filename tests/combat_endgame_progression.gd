@@ -71,7 +71,7 @@ func _build(p:Dictionary,rng:RandomNumberGenerator,step:int,now:float)->void:
 					var efficiency:float=Economy.item_score(gear,str(p["class_id"]))/maxf(1.0,float(cost))
 					choices.append({"gear":gear,"efficiency":efficiency})
 		choices.sort_custom(func(a,b):return float(a["efficiency"])>float(b["efficiency"]))
-		for i in range(mini(3,choices.size())):Economy.upgrade(p,str(choices[i]["gear"]["id"]))
+		for i in range(mini(3,choices.size())):Economy.upgrade(p,str(choices[i]["gear"]["id"]),rng)
 
 func _run(cls:String,seed_value:int,limit:int)->void:
 	var rng:=RandomNumberGenerator.new()

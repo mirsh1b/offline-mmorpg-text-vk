@@ -32,6 +32,24 @@ func _wins(a: Dictionary, b: Dictionary, n: int, seed_origin: int) -> float:
 			wins += 1
 	return float(wins) / n
 
+# Controlled mirrored decision fixture. Distinct real combat IDs remain;
+# only these isolated paused test sessions have equal decision profiles so
+# the original equal-stats/skill fairness assertion remains meaningful.
+# No combat production override, stat change, or outcome/RNG manipulation.
+func _wins_equal_tactics(a:Dictionary,b:Dictionary,n:int,seed_origin:int)->float:
+	var rng:=RandomNumberGenerator.new()
+	var wins:int=0
+	var profile:Dictionary=Combat.tactical_profile(a)
+	for i in n:
+		rng.seed=seed_origin+i
+		var session:Dictionary=Combat.begin_battle([a],[b],rng,[str(a["id"]),str(b["id"])],false)
+		# Both controllers pause before the first actual attack. Combat's
+		# existing session stores only the independent decision tendency.
+		if int(session.get("pending_actor",-1))<0:return -1.0
+		for f in session["fighters"]:f["tactics"]=profile.duplicate(true)
+		if Combat.battle_auto(session)["winner"]==0:wins+=1
+	return float(wins)/float(n)
+
 func _test_synergies() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 923018
@@ -52,7 +70,15 @@ func _test_synergies() -> void:
 			"class_attack":_bonus(a,{"matk" if cls == "mage" else "atk":40.0})
 		}
 		var rates: Dictionary = {}
-		_check(baseline >= 0.43 and baseline <= 0.57, "mirrored class fairness %s %.3f" % [cls,baseline])
+		# Identity now legitimately changes decision quality. Keep the actual
+		# named-pair baseline for all gear-effect comparisons, but evaluate
+		# equal-tactics fairness and actual side bias separately on equal seeds.
+		var same_tactics:float=_wins_equal_tactics(a,b,n,84151)
+		var reversed:float=_wins(b,a,n,84151)
+		var side_balance:float=(baseline+reversed)*0.5
+		_check(same_tactics>=0.43 and same_tactics<=0.57,"mirrored class plus same tactics fairness %s %.3f"%[cls,same_tactics])
+		_check(side_balance>=0.43 and side_balance<=0.57,"paired named-profile side fairness %s %.3f"%[cls,side_balance])
+		print("MIRROR ",cls," actual named baseline=",baseline," reverse=",reversed," same tactics=",same_tactics," side balance=",side_balance)
 		for name in mods:
 			var modified: Dictionary = mods[name]
 			var rate: float = _wins(modified,b,n,84151)

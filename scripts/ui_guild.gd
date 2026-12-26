@@ -532,8 +532,10 @@ func _text_transfer_eligibility(parent:Control,data:Dictionary)->void:
 	var eligible=bool(data.get("score_passes",data.get("eligible",false)))
 	var text="Оценка отбора: %d / %d · %s" % [int(data.get("score",0)),int(data.get("threshold",0)),"порог пройден" if eligible else "ниже порога"]
 	if str(data.get("admission_mode",""))=="open":text+=" · открытый набор"
-	ui._text(parent,text,14,GREEN if eligible else MUTED,true)
-	if bool(data.get("can_accept_invite",false)):ui._text(parent,"Есть действительное приглашение",14,GREEN,true)
+	var label=ui._text(parent,text,14,GREEN if eligible else MUTED,not parent is HBoxContainer)
+	if parent is HBoxContainer:
+		label.size_flags_horizontal=Control.SIZE_EXPAND_FILL;label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;label.tooltip_text=text
+	if bool(data.get("can_accept_invite",false)):ui._text(parent,"Есть действительное приглашение",14,GREEN,not parent is HBoxContainer)
 
 
 func _render_calendar(guild:Dictionary,actor:Dictionary)->void:
@@ -1081,7 +1083,7 @@ func _render_public(guild:Dictionary,actor:Dictionary)->void:
 		if eligibility is Dictionary:
 			var info=ui._h(v,6)
 			_text_transfer_eligibility(info,eligibility)
-			ui._text(info,"Личная оценка для отбора в это братство, не гарантия приглашения.",14,MUTED,true)
+			ui._text(info,"Личная оценка для отбора в это братство, не гарантия приглашения.",14,MUTED).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var tools=ui._h(ui.center,8)
 	for pair in [["roster","Состав"],["history","Войны, рейды и достижения"]]:
 		var button=ui._button(tools,pair[1],func():public_section=pair[0];ui._render_center(),0,36)

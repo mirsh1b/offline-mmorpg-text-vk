@@ -13,11 +13,11 @@ func _initialize()->void:_run.call_deferred()
 func check(ok:bool,msg:String)->void:
 	checks+=1
 	if not ok:failures+=1;push_error("FAIL "+msg)
-func _upgrade_to(a:Dictionary,n:int)->bool:
+func _upgrade_to(a:Dictionary,n:int,rng:RandomNumberGenerator)->bool:
 	var id:String=str(a["equipment"]["weapon"]["id"])
 	for i in range(500):
 		if Visual.level(a)==n:return true
-		if Visual.level(a)>n or not Economy.upgrade(a,id).get("ok",false):return false
+		if Visual.level(a)>n or not Economy.upgrade(a,id,rng).get("ok",false):return false
 	return false
 func _run()->void:
 	var game:Node=root.get_node("Game");game.set_process(false);game.save_enabled=false
@@ -29,7 +29,7 @@ func _run()->void:
 	var snapshots:Dictionary={};var images:Array[Image]=[];var small_images:Array[Image]=[];var tiny_images:Array[Image]=[]
 	var checkpoints:Array[int]=[0,3,4,5,6,7,8,9,10]
 	for n in range(11):
-		check(_upgrade_to(p,n),"actual upgrade +%d"%n)
+		check(_upgrade_to(p,n,game.rng),"actual upgrade +%d"%n)
 		check(Visual.level(p)==n,"authoritative level +%d"%n)
 		p["weapon_upgrade"]=10-n
 		check(Visual.level(p)==n,"live item wins over supplied snapshot +%d"%n)
@@ -64,7 +64,7 @@ func _run()->void:
 	check(float(Visual.style(3).intensity)==0 and float(Visual.style(4).intensity)<float(Visual.style(8).intensity) and Visual.style(8).color.b>Visual.style(8).color.r and Visual.style(10).color.r>Visual.style(10).color.b,"palette thresholds silver-blue-deep-blue-top red")
 	# Actual persistent NPC with a different equipped rank; same save identity.
 	var npc:Dictionary=game.npcs[0];npc["gold"]=1000000000
-	check(_upgrade_to(npc,7),"NPC actual upgrade +7")
+	check(_upgrade_to(npc,7,game.rng),"NPC actual upgrade +7")
 	var npc_id:=str(npc["id"]);var before_player:Dictionary=p["equipment"]["weapon"].duplicate(true);var before_npc:Dictionary=npc["equipment"]["weapon"].duplicate(true)
 	game.save_enabled=true;check(game.save_game(),"actual save")
 	check(game.load_game(false),"actual reload")

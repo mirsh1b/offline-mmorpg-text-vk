@@ -110,6 +110,8 @@ func _summary(state:Dictionary,team:Dictionary)->void:
 		_value(row,"СОСТАВ","%d/%d"%[state.get("members",[]).size(),mode])
 		var ready=state.get("members",[]).filter(func(m):return bool(m.get("ready",false))).size()
 		_value(row,"ГОТОВЫ","%d/%d"%[ready,mode],"Только реальные готовые участники")
+		_value(row,"СЫГРАННОСТЬ / СПОРЫ","%d%% / %d%%"%[roundi(float(team.get("cohesion",0))*100.0),roundi(float(team.get("conflict",0))*100.0)],"Фактические показатели постоянной команды; серии побед, неудач, споры и совместные сессии меняют их.")
+		_value(row,"ПРОПУСКИ",str(team.get("missed_sessions",0)),"Пропущенные совместные сессии, учтённые движком")
 	ui._button(row,"Обновить",ui._render_center,114,34,TEAL)
 
 func _team(state:Dictionary,team:Dictionary)->void:
@@ -117,7 +119,7 @@ func _team(state:Dictionary,team:Dictionary)->void:
 		var card=ui._panel(ui.center,PANEL,EDGE,8);var v=ui._v(card,5)
 		var row=ui._h(v,8)
 		ui._text(row,"Основать %d×%d"%[mode,mode],22,GOLD)
-		var name=LineEdit.new();name.placeholder_text="Название постоянной команды";name.max_length=28;name.custom_minimum_size=Vector2(280,34);name.size_flags_horizontal=Control.SIZE_EXPAND_FILL;row.add_child(name)
+		var name=LineEdit.new();name.placeholder_text="Название постоянной команды";name.max_length=32;name.custom_minimum_size=Vector2(280,34);name.size_flags_horizontal=Control.SIZE_EXPAND_FILL;row.add_child(name)
 		var create=ui._button(row,"Создать",func():
 			if name.text.strip_edges().is_empty():ui._show_notice("Введите название команды.")
 			else:_action("team_arena_create",[mode,name.text.strip_edges()])
@@ -179,7 +181,7 @@ func _roster(state:Dictionary,team:Dictionary)->void:
 	var members:Array=state.get("members",[])
 	ui._text(ui.center,"Постоянный состав",22,GOLD)
 	var table=_table(ui.center);var header=_row(table,0,true)
-	for pair in [["ГЕРОЙ",245],["КЛАСС",120],["РОЛЬ",145],["УР.",60],["ГС",90],["МОЩЬ",115],["СВЯЗЬ",90],["ЭНЕРГИЯ",90],["ГОТОВНОСТЬ",220],["ПРОФИЛЬ",105]]:
+	for pair in [["ГЕРОЙ",245],["КЛАСС",120],["РОЛЬ",145],["УР.",60],["ГС",90],["МОЩЬ",115],["СВЯЗЬ",90],["ЭНЕРГИЯ",90],["НАДЁЖНОСТЬ",105],["ГОТОВНОСТЬ",220],["ПРОФИЛЬ",105]]:
 		_cell(header,pair[0],pair[1],13,MUTED,pair[0] in ["ГЕРОЙ","ГОТОВНОСТЬ"],pair[0]!="ГЕРОЙ")
 	for i in range(members.size()):
 		var m=members[i];var id=str(m.get("id",""));var online=bool(m.get("online",false));var ready=bool(m.get("ready",false))
@@ -194,6 +196,9 @@ func _roster(state:Dictionary,team:Dictionary)->void:
 		_cell(row,ui._fmt(m.get("power",0)),115,16,GOLD)
 		_cell(row,"В сети" if online else "Офлайн",90,15,GREEN if online else MUTED)
 		_cell(row,str(m.get("energy",0)),90,15,IVORY)
+		var reliability=roundi(float(m.get("reliability",0))*100.0)
+		var trust=_cell(row,"%d%%"%reliability,105,15,GREEN if reliability>=75 else MUTED)
+		trust.tooltip_text="Надёжность: %d%% · заслуги %d%% · участвовал %d · пропустил %d"%[reliability,roundi(float(m.get("merit",0))*100.0),m.get("attended",0),m.get("missed",0)]
 		_cell(row,"Готов" if ready else str(m.get("reason","Не готов")),220,15,GREEN if ready else MUTED,true)
 		var profile=ui._button(row,"Профиль",func():ui._profile(id),105,30,TEAL);profile.disabled=actor.is_empty()
 	if members.size()<mode:
@@ -231,7 +236,7 @@ func _recruit(state:Dictionary)->void:
 	var limit=5 if mode==5 else 7
 	var page=clampi(int(recruit_pages[mode]),0,maxi(0,ceili(float(candidates.size())/float(limit))-1));recruit_pages[mode]=page
 	var table=_table(ui.center);var h=_row(table,0,true)
-	for pair in [["КАНДИДАТ",240],["КЛАСС",110],["УР.",55],["ГС",85],["МОЩЬ",110],["СВЯЗЬ",90],["ОЦЕНКА",95],["УСЛОВИЯ",240],["ДЕЙСТВИЕ",130]]:
+	for pair in [["КАНДИДАТ",240],["КЛАСС",110],["УР.",55],["ГС",85],["МОЩЬ",110],["СВЯЗЬ",90],["ОЦЕНКА / ПОРОГ",125],["УСЛОВИЯ",240],["ДЕЙСТВИЕ",130]]:
 		_cell(h,pair[0],pair[1],13,MUTED,pair[0] in ["КАНДИДАТ","УСЛОВИЯ"],pair[0]!="КАНДИДАТ")
 	for i in range(page*limit,mini(candidates.size(),(page+1)*limit)):
 		var c=candidates[i];var id=str(c.get("id",""));var actor=ui._find_actor(id);var eligible=bool(c.get("eligible",false))
@@ -244,7 +249,8 @@ func _recruit(state:Dictionary)->void:
 		_cell(row,ui._fmt(c.get("gear_score",0)),85,15,TEAL)
 		_cell(row,ui._fmt(c.get("power",0)),110,16,GOLD)
 		_cell(row,"В сети" if c.get("online",false) else "Офлайн",90,15,GREEN if c.get("online",false) else MUTED)
-		_cell(row,str(snappedf(float(c.get("score",0)),.01)),95,15,IVORY)
+		var score=_cell(row,"%.2f / %.2f"%[float(c.get("score",0)),float(c.get("threshold",0))],125,15,GREEN if eligible else MUTED)
+		score.tooltip_text="Реальная оценка отбора %.2f / %.2f · надёжность %d%% · заслуги %d%%"%[float(c.get("score",0)),float(c.get("threshold",0)),roundi(100.0*float(c.get("reliability",0))),roundi(100.0*float(c.get("merit",0)))]
 		_cell(row,str(c.get("reason","")),240,15,GREEN if eligible else MUTED,true)
 		var invite=ui._button(row,"Пригласить",func():_action("team_arena_recruit",[mode,id]),130,30,GREEN);invite.disabled=not eligible or not _available();invite.tooltip_text=str(c.get("reason",""))
 	_pager(ui.center,page,candidates.size(),limit,func(n):recruit_pages[mode]=n;ui._render_center())
@@ -312,6 +318,11 @@ func _calendar(state:Dictionary,team:Dictionary)->void:
 	_value(row,"ОКНО","%02d:00 – %02d:00"%[start_hour,end_hour] if not schedule.is_empty() else "Не согласовано")
 	_value(row,"СОГЛАСИЕ","%d/%d"%[approval_count,mode],_names(approved))
 	_value(row,"СТАТУС","Утверждено" if schedule.get("approved",false) else "Ожидает согласия")
+	if not schedule.is_empty():
+		var days:PackedStringArray=[]
+		for day in range(7):
+			if int(schedule.get("days_mask",0)) & (1<<day):days.append(str(day+1))
+		ui._text(v,"Игровые дни недели: "+(", ".join(days) if not days.is_empty() else "—"),15,TEAL,true)
 	var captain=str(team.get("captain_id",""))==str(ui._actor().get("id",""))
 	if bool(state.get("can_schedule",false)) and not captain:
 		var approval=ui._button(v,"Подтвердить предложенное окно",func():_action("team_arena_schedule",[mode,start_hour,end_hour]),0,34,GREEN)
@@ -336,19 +347,22 @@ func _calendar(state:Dictionary,team:Dictionary)->void:
 			var line=ui._h(v,6);ui._text(line,"Подходящие окна",16,MUTED)
 			for choice in suggestions.slice(0,4):
 				var a=int(choice.get("start_hour",0));var b=int(choice.get("end_hour",0))
-				ui._button(line,"%02d:00–%02d:00"%[a,b],func():start.select(a);finish.select(b);update.call(0),126,30,TEAL)
+				var suggestion=ui._button(line,"%02d:00–%02d:00"%[a,b],func():start.select(a);finish.select(b);update.call(0),126,30,TEAL)
+				suggestion.tooltip_text="Доступных получасовых отрезков: %d · пересечений с отмеченными гильдейскими событиями: %d"%[choice.get("slots",[]).size(),choice.get("guild_conflicts",0)]
 	var upcoming:Array=state.get("upcoming",[]).duplicate()
 	upcoming.append_array(state.get("guild_upcoming",[]))
+	upcoming.sort_custom(func(a,b):return float(a.get("calendar_min",0))<float(b.get("calendar_min",0)))
 	if not upcoming.is_empty():
 		ui._text(left,"Ближайшие события",21,GOLD)
 		var table=_table(left)
-		for i in range(mini(8,upcoming.size())):
+		for i in range(mini(5,upcoming.size())):
 			var e=upcoming[i];var line=_row(table,i)
 			_cell(line,ui._time_string(float(e.get("calendar_min",ui._display_time()))),157,15,TEAL)
 			var col=ui._v(line,1);col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			ui._text(col,str(e.get("title","Событие")),16,IVORY,true)
 			ui._text(col,"Запланировано" if e.get("state","")=="planned" else "Доступно с этого времени",14,MUTED,true)
 			if bool(e.get("conflict",false)):_cell(line,"Пересечение",108,14,RED)
+		ui._button(left,"Все события · общий календарь",func():ui._go("calendar"),0,33,TEAL)
 	_defense(state,team,defense,right)
 
 func _names(ids)->String:
@@ -410,3 +424,17 @@ func _history(state:Dictionary,team:Dictionary)->void:
 		_cell(row,_names(e.get("members",[])),270,15,MUTED,true,false)
 	if events.is_empty():_cell(_row(table,0),"Пока нет завершённых матчей.",0,17,MUTED,true,false)
 	_pager(ui.center,page,events.size(),limit,func(n):history_pages[mode]=n;ui._render_center())
+	var logs=team.get("log",[])
+	if logs is Array and not logs.is_empty():
+		ui._button(ui.center,"Хроника состава · %d событий"%logs.size(),func():_show_log(logs),0,34,TEAL)
+
+func _show_log(logs:Array)->void:
+	var dialog=AcceptDialog.new();dialog.title="Хроника постоянной команды";dialog.ok_button_text="Закрыть"
+	var scroll=ScrollContainer.new();scroll.custom_minimum_size=Vector2(900,480);scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;dialog.add_child(scroll)
+	var body=ui._v(scroll,6);body.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	ui._text(body,"Только фактические изменения состава, согласования и события совместной игры.",16,MUTED,true)
+	for i in range(logs.size()-1,-1,-1):
+		var entry=logs[i];var r=ui._h(body,8)
+		_cell(r,ui._short_time(float(entry.get("time",0))),100,15,TEAL)
+		ui._text(r,str(entry.get("text","")),16,IVORY,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	ui.add_child(dialog);dialog.confirmed.connect(dialog.queue_free);dialog.canceled.connect(dialog.queue_free);dialog.popup_centered(Vector2i(940,530))

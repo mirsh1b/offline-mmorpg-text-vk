@@ -8,6 +8,7 @@ var team_view: Control
 const Art = preload("res://scripts/art.gd")
 const CosmeticRigScript=preload("res://scripts/cosmetic_rig.gd")
 const WeaponGlow=preload("res://scripts/weapon_glow.gd")
+const HUD=preload("res://scripts/battle_hud_skin.gd")
 const W: float = 960.0
 const H: float = 476.0
 const GOLD = Color("#dcb773")
@@ -70,16 +71,12 @@ class ArenaStage extends Node2D:
 	func _label(text: String,pos: Vector2,px: int,c: Color,width: float=-1, align: HorizontalAlignment=HORIZONTAL_ALIGNMENT_LEFT) -> void:
 		if font==null:
 			return
-		draw_string_outline(font,pos,text,align,width,px,3,Color("#110e18"))
+		draw_string_outline(font,pos,text,align,width,px,2,Color("#101820"))
 		draw_string(font,pos,text,align,width,px,c)
 	func _center(text: String,y: float,px: int,c: Color,x: float=0.0,width: float=960.0) -> void:
 		_label(text,Vector2(x,y),px,c,width,HORIZONTAL_ALIGNMENT_CENTER)
 	func _panel(r: Rect2,c: Color,edge: Color=GOLD) -> void:
-		draw_rect(r,c)
-		draw_rect(r,edge,false,2.0)
-		draw_rect(r.grow(-4),edge.darkened(.55),false,1.0)
-		for p in [r.position+Vector2(3,3),Vector2(r.end.x-3,r.position.y+3),Vector2(r.position.x+3,r.end.y-3),r.end-Vector2(3,3)]:
-			draw_rect(Rect2(p-Vector2(2,2),Vector2(4,4)),GOLD.lightened(.3))
+		HUD.plate(self,r,c,edge,true)
 	func _effect_color(effect: String) -> Color:
 		if effect.contains("Щит") or effect.contains("стойка") or effect.contains("кожа"):
 			return Color("#81b9dd")
@@ -91,42 +88,39 @@ class ArenaStage extends Node2D:
 			return Color("#efaa59")
 		return Color("#e1c572")
 	func _healthbar(j: int,x: float,y: float) -> void:
-		var r := Rect2(x,y,330,66)
-		_panel(r,Color(0.06,0.055,0.095,.94),GOLD.darkened(.18))
-		_label(names[j],Vector2(x+12,y+22),19,IVORY,250)
-		_label("Ур. %d"%levels[j],Vector2(x+254,y+22),17,GOLD,65,HORIZONTAL_ALIGNMENT_RIGHT)
-		draw_rect(Rect2(x+10,y+32,310,24),Color("#35202a"))
-		draw_rect(Rect2(x+10,y+32,310,24),Color("#bd8b5a"),false,1.0)
-		var hp_ratio: float = clampf(shown_hp[j]/float(max_hp[j]),0.0,1.0)
-		draw_rect(Rect2(x+12,y+34,306*hp_ratio,20),HEALTH if j==1 else Color("#528b69"))
-		draw_rect(Rect2(x+12,y+34,306*hp_ratio,5),Color("#d37974") if j==1 else Color("#87bb84"))
-		if shields[j]>0:
-			var ratio: float = clampf(float(shields[j])/max_hp[j],0.0,1.0)
-			draw_rect(Rect2(x+12,y+50,306*ratio,4),Color("#89c5ec"))
-		_label("%d / %d"%( [hp[j],max_hp[j]] ),Vector2(x+12,y+50),15,IVORY,306,HORIZONTAL_ALIGNMENT_CENTER)
-		var tx: float = x+2.0
+		var accent:Color=FRIEND if j==0 else ENEMY
+		var r:=Rect2(x,y,300,46)
+		_panel(r,HUD.INK,accent.darkened(.17))
+		_label(names[j],Vector2(x+8,y+18),16,IVORY,218)
+		_label("Ур. %d"%levels[j],Vector2(x+228,y+18),12,GOLD,64,HORIZONTAL_ALIGNMENT_RIGHT)
+		var bar:=Rect2(x+8,y+24,284,14)
+		var hp_ratio:float=clampf(shown_hp[j]/float(max_hp[j]),0.0,1.0)
+		var shield_ratio:float=clampf(float(shields[j])/max_hp[j],0.0,1.0)
+		HUD.health(self,bar,hp_ratio,accent,shield_ratio)
+		_label("%d / %d"%[hp[j],max_hp[j]],Vector2(bar.position.x,y+35),11,IVORY,bar.size.x,HORIZONTAL_ALIGNMENT_CENTER)
+		var tx:float=x+2.0
+		var sy:float=y+49.0
 		for e in effects[j]:
-			var status: String = str(e)
-			var col: Color = _effect_color(status)
-			var width: float = font.get_string_size(status,HORIZONTAL_ALIGNMENT_LEFT,-1,12).x+18.0
-			if tx+width>x+330:
-				break
-			draw_rect(Rect2(tx,y+72,width,25),Color("#25232e"))
-			draw_rect(Rect2(tx,y+72,width,25),col,false,1)
-			draw_texture_rect(Art.status_icon(status,16),Rect2(tx+2,y+77,12,12),false)
-			_label(status,Vector2(tx+15,y+89),12,col,width-15)
-			tx+=width+4.0
+			var status:String=str(e)
+			var col:Color=_effect_color(status)
+			var width:float=minf(296.0,font.get_string_size(status,HORIZONTAL_ALIGNMENT_LEFT,-1,11).x+20.0)
+			if tx+width>x+300:tx=x+2;sy+=18
+			var chip:=Rect2(tx,sy,width,16)
+			HUD.plate(self,chip,Color(.045,.065,.083,.87),col)
+			draw_texture_rect(Art.status_icon(status,16),Rect2(tx+2,sy+2,12,12),false)
+			_label(status,Vector2(tx+15,sy+12),11,col,width-15)
+			tx+=width+3.0
 		if groups[j]>1:
-			_label("Отряд %d/%d"%[alive[j],groups[j]],Vector2(x+6,y+117),15,GOLD)
+			if tx>x+2:sy+=18
+			_label("Отряд %d/%d"%[alive[j],groups[j]],Vector2(x+6,sy+13),12,GOLD)
 	func _draw() -> void:
 		if backdrop!=null:
 			draw_texture_rect(backdrop,Rect2(0,0,960,476),false)
 		else:
 			draw_rect(Rect2(0,0,960,476),Color("#252131"))
-		draw_rect(Rect2(0,0,960,100),Color(0.02,0.018,0.035,.42))
+		draw_rect(Rect2(0,0,960,72),Color(.02,.03,.045,.28))
 		draw_rect(Rect2(0,0,960,476),Color(0.04,0.032,0.05,.15))
-		draw_rect(Rect2(0,0,960,476),GOLD.darkened(.18),false,5.0)
-		draw_rect(Rect2(9,9,942,458),Color("#705638"),false,1.0)
+		draw_rect(Rect2(1,1,958,474),Color(.40,.49,.48,.78),false,1.0)
 		# combatant ground sigils, separate from the authoritative simulation.
 		for j in 2:
 			var x: float = 305.0 if j==0 else 655.0
@@ -136,15 +130,15 @@ class ArenaStage extends Node2D:
 			if shields[j]>0 and hp[j]>0:
 				draw_arc(Vector2.ZERO,54,_run_time*.6,_run_time*.6+PI*1.6,48,Color("#8ac8f3"),4.0,true)
 			draw_set_transform(Vector2.ZERO)
-		_healthbar(0,22,18)
-		_healthbar(1,608,18)
-		_panel(Rect2(396,18,168,60),Color(0.055,0.049,0.08,.94),GOLD.darkened(.23))
-		_center("РАУНД",39,14,GOLD,396,168)
-		_center("%02d / %02d"%[round_n,total_rounds],64,22,IVORY,396,168)
-		# Battle narration remains readable on top of the original scene.
-		_panel(Rect2(18,405,924,53),Color(0.06,0.047,0.08,.93),Color("#957143"))
-		_center(skill_text,426,17,GOLD_LIGHT(),18,924)
-		_center(log_text,447,14,IVORY,18,924)
+		_healthbar(0,18,12)
+		_healthbar(1,642,12)
+		_panel(Rect2(408,12,144,42),HUD.INK,GOLD.darkened(.20))
+		_center("РАУНД",27,11,GOLD,408,144)
+		_center("%02d / %02d"%[round_n,total_rounds],46,17,IVORY,408,144)
+		# The smaller narration plate leaves the illustrated arena visible.
+		_panel(Rect2(18,425,924,36),Color(.045,.065,.083,.90),Color("#9a895f"))
+		_center(skill_text,439,14,GOLD_LIGHT(),18,924)
+		_center(log_text,455,11,IVORY,18,924)
 		if energy>0.0:
 			draw_rect(Rect2(10,10,940,456),Color(1.0,.7,.35,energy*.13),false,6)
 	func GOLD_LIGHT() -> Color:
@@ -653,9 +647,9 @@ func _complete() -> void:
 	stage.skill_text="ПОБЕДА" if stage.win else "ПОРАЖЕНИЕ"
 	stage.log_text="%s · %d раундов · нанесено %d урона"%[champion,stage.round_n,int(result.get("a_damage",0))]
 	var card := PanelContainer.new()
-	card.position=Vector2(290,162)
-	card.size=Vector2(380,154)
-	card.add_theme_stylebox_override("panel",Art.box(Color(0.07,.055,.085,.96),GOLD if stage.win else Color("#a65d57"),3,14))
+	card.position=Vector2(310,171)
+	card.size=Vector2(340,126)
+	card.add_theme_stylebox_override("panel",HUD.result_style(GOLD if stage.win else Color("#a65d57"),10))
 	card.z_index=10
 	card.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	var content := VBoxContainer.new()
@@ -665,19 +659,19 @@ func _complete() -> void:
 	heading.text=stage.skill_text
 	heading.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	heading.add_theme_font_override("font",stage.font)
-	heading.add_theme_font_size_override("font_size",39)
+	heading.add_theme_font_size_override("font_size",30)
 	heading.add_theme_color_override("font_color",GOLD if stage.win else Color("#e68a81"))
 	content.add_child(heading)
 	var sub := Label.new()
 	sub.text="%s · %d раундов"%[champion,stage.round_n]
 	sub.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	sub.add_theme_font_size_override("font_size",19)
+	sub.add_theme_font_size_override("font_size",16)
 	sub.add_theme_color_override("font_color",IVORY)
 	content.add_child(sub)
 	var metric := Label.new()
 	metric.text="Ваш урон: %d    Лечение: %d"%[int(result.get("a_damage",0)),int(result.get("a_healing",0))]
 	metric.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	metric.add_theme_font_size_override("font_size",15)
+	metric.add_theme_font_size_override("font_size",13)
 	metric.add_theme_color_override("font_color",Color("#b7ad99"))
 	content.add_child(metric)
 	stage.add_child(card)

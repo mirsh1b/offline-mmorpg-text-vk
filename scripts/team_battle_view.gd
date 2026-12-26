@@ -6,6 +6,7 @@ signal target_selected(index:int)
 const Art=preload("res://scripts/art.gd")
 const CosmeticRigScript=preload("res://scripts/cosmetic_rig.gd")
 const WeaponGlow=preload("res://scripts/weapon_glow.gd")
+const HUD=preload("res://scripts/battle_hud_skin.gd")
 const W:float=960.0
 const H:float=476.0
 const ALLY=Color("#78d8cd")
@@ -63,7 +64,7 @@ class Field extends Node2D:
 					sp.position.y=float(sp.get_meta("base_y",0.0))+sin(elapsed*3.1+float(id)*1.3)*(1.1 if host.mass_mode else 2.1)
 		queue_redraw()
 	func _txt(s:String,x:float,y:float,px:int,c:Color,width:float=-1, align:HorizontalAlignment=HORIZONTAL_ALIGNMENT_LEFT)->void:
-		draw_string_outline(font,Vector2(x,y),s,align,width,px,3,Color("#101722"))
+		draw_string_outline(font,Vector2(x,y),s,align,width,px,2,Color("#101820"))
 		draw_string(font,Vector2(x,y),s,align,width,px,c)
 	func _center(s:String,x:float,y:float,w:float,px:int,c:Color)->void:
 		_txt(s,x-w*.5,y,px,c,w,HORIZONTAL_ALIGNMENT_CENTER)
@@ -74,7 +75,7 @@ class Field extends Node2D:
 		if background!=null:draw_texture_rect(background,Rect2(0,0,960,476),false)
 		else:draw_rect(Rect2(0,0,960,476),Color("#142b39"))
 		draw_rect(Rect2(0,0,960,476),Color(.02,.035,.055,.18))
-		draw_rect(Rect2(4,4,952,468),Color("#618c9a"),false,2.0)
+		draw_rect(Rect2(1,1,958,474),Color(.4,.49,.48,.78),false,1.0)
 		# Soft stage sigils and ambient motes. No outcome is invented here.
 		for i in range(24):
 			var x:float=fmod(float(i)*69.872+elapsed*(2.5+float(i%4)),950)+5
@@ -96,16 +97,15 @@ class Field extends Node2D:
 			var x:float=18.0 if side==0 else 658.0
 			var c:Color=ALLY if side==0 else FOE
 			var label:String="ВАШ ОТРЯД" if side==0 else "ПРОТИВНИКИ"
-			draw_rect(Rect2(x,12,284,46),Color(.035,.076,.108,.94))
-			draw_rect(Rect2(x,12,284,46),c.darkened(.28),false,1.0)
-			_txt(label,x+9,28,12,c)
-			_txt("%d/%d"%[alive[side],total[side]],x+223,28,12,TEXT,50,HORIZONTAL_ALIGNMENT_RIGHT)
-			draw_rect(Rect2(x+10,35,264,12),Color("#1a313b"))
-			draw_rect(Rect2(x+10,35,264*clampf(float(hps[side])/maxf(1,maxs[side]),0,1),12),c.darkened(.16))
-		draw_rect(Rect2(367,12,226,46),Color(.035,.062,.1,.94))
-		draw_rect(Rect2(367,12,226,46),GOLD.darkened(.18),false,1.0)
-		_center("ХОД  %02d / %02d"%[host.round_n,host.total_rounds],480,31,218,14,GOLD)
-		_center("МАССОВАЯ ВОЙНА" if host.mass_mode else "КОМАНДНЫЙ БОЙ",480,48,218,12,TEXT)
+			HUD.plate(self,Rect2(x,10,284,38),HUD.INK,c.darkened(.20),true)
+			_txt(label,x+8,24,12,c)
+			_txt("%d/%d"%[alive[side],total[side]],x+223,24,12,TEXT,50,HORIZONTAL_ALIGNMENT_RIGHT)
+			var bar:=Rect2(x+8,29,268,13)
+			HUD.health(self,bar,clampf(float(hps[side])/maxf(1,maxs[side]),0,1),c)
+			_center("%d / %d HP"%[hps[side],maxs[side]],x+142,39,268,10,TEXT)
+		HUD.plate(self,Rect2(389,10,182,38),HUD.INK,GOLD.darkened(.18),true)
+		_center("ХОД  %02d / %02d"%[host.round_n,host.total_rounds],480,25,176,13,GOLD)
+		_center("МАССОВАЯ ВОЙНА" if host.mass_mode else "КОМАНДНЫЙ БОЙ",480,40,176,10,TEXT)
 		# Ground marks plus independent health bars (one per global unit id).
 		for id in host.rows:
 			var row:Dictionary=host.rows[id]
@@ -124,11 +124,10 @@ class Field extends Node2D:
 				draw_arc(Vector2.ZERO,sz*.36,elapsed*1.1,elapsed*1.1+PI*1.8,28,Color("#9ae7ff"),3,true)
 			draw_set_transform(Vector2.ZERO)
 		# The status overlays belong in front of sprites, rendered by independent Canvas layer.
-		var r:=Rect2(18,414,924,44)
-		draw_rect(r,Color(.035,.06,.09,.96))
-		draw_rect(r,GOLD.darkened(.25),false,1.0)
-		_center(_short(host.title,95),480,432,906,15,GOLD)
-		_center(_short(host.narration,120),480,450,906,12,TEXT)
+		var r:=Rect2(18,425,924,36)
+		HUD.plate(self,r,Color(.045,.065,.083,.90),GOLD.darkened(.25),true)
+		_center(_short(host.title,95),480,439,906,14,GOLD)
+		_center(_short(host.narration,120),480,455,906,11,TEXT)
 
 class Overlay extends Node2D:
 	var host:TeamBattleView
@@ -164,8 +163,7 @@ class Overlay extends Node2D:
 					draw_circle(bar.end+Vector2(0,-5),2.6,Color.html(str(wing.get("color","a9f4f4"))))
 				if highlighted:
 					var box:=Rect2(clampf(pos.x-54,8.0,844.0),maxf(62.0,bar.position.y-36),108,31)
-					draw_rect(box,Color(.025,.055,.085,.96))
-					draw_rect(box,edge,false,1.5)
+					HUD.plate(self,box,HUD.INK,edge,true)
 					draw_string(font,box.position+Vector2(3,12),_clip(str(r.get("nick","Боец")),15),HORIZONTAL_ALIGNMENT_CENTER,102,11,TEXT)
 					draw_string(font,box.position+Vector2(3,24),"%d/%d"%[hp,r.get("max_hp",1)],HORIZONTAL_ALIGNMENT_CENTER,102,10,col)
 				continue
@@ -178,7 +176,7 @@ class Overlay extends Node2D:
 			if str(frame.get("style","none"))!="none" and not active:edge=Color.html(str(frame.get("color","d4b68f")))
 			var name_text:String=_clip(str(r.get("nick","Боец")),maxi(10,int(w/6)))
 			var name_pos:=Vector2(pos.x-w*.5,y-5)
-			draw_string_outline(font,name_pos,name_text,HORIZONTAL_ALIGNMENT_CENTER,w,12,3,Color("#081117"))
+			draw_string_outline(font,name_pos,name_text,HORIZONTAL_ALIGNMENT_CENTER,w,12,2,Color("#081117"))
 			draw_string(font,name_pos,name_text,HORIZONTAL_ALIGNMENT_CENTER,w,12,Color("#f4fcff"))
 			var bar:=Rect2(pos.x-w*.5,y,w,7)
 			draw_rect(bar.grow(1.3),Color(.012,.025,.037,.97))
@@ -190,7 +188,7 @@ class Overlay extends Node2D:
 			if active:
 				var hp_label:String="%d/%d"%[hp,r.get("max_hp",1)]
 				var num_pos:=Vector2(pos.x-w*.5,y+18)
-				draw_string_outline(font,num_pos,hp_label,HORIZONTAL_ALIGNMENT_CENTER,w,11,3,Color("#081117"))
+				draw_string_outline(font,num_pos,hp_label,HORIZONTAL_ALIGNMENT_CENTER,w,11,2,Color("#081117"))
 				draw_string(font,num_pos,hp_label,HORIZONTAL_ALIGNMENT_CENTER,w,11,Color("#ffffff"))
 			var wing:Dictionary=visuals.get("wing",{})
 			if str(wing.get("style","none"))!="none":
@@ -855,7 +853,7 @@ func _finish()->void:
 	var card:=PanelContainer.new()
 	card.position=Vector2(300,170)
 	card.size=Vector2(360,120)
-	card.add_theme_stylebox_override("panel",Art.box(Color(.035,.07,.10,.95),GOLD if won else FOE,2,13))
+	card.add_theme_stylebox_override("panel",HUD.result_style(GOLD if won else FOE,10))
 	card.z_index=30
 	card.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	var v:=VBoxContainer.new()
@@ -863,7 +861,7 @@ func _finish()->void:
 	var heading:=Label.new()
 	heading.text=title
 	heading.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	heading.add_theme_font_size_override("font_size",27)
+	heading.add_theme_font_size_override("font_size",24)
 	heading.add_theme_color_override("font_color",GOLD if won else FOE)
 	v.add_child(heading)
 	var sub:=Label.new()

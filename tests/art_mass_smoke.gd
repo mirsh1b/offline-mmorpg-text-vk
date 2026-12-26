@@ -49,9 +49,23 @@ func _run()->void:
 		assert(team.rows[id].hp==row.hp and team.rows[id].shield==row.shield and team.rows[id].nick==row.nick)
 	print("MASS 30v30 FULL REPLAY PASS: ",result.events.size(), " real events, 60 distinct actual actors, exact final HP and preserved metadata")
 	done=false
-	var s:Dictionary=Combat.begin_battle(l,r,rng,[l[0].id],true)
+	# Tactical AI can legitimately kill an arbitrarily selected late unit
+	# before its own turn. Find the first real left-side pending actor using
+	# a cloned test RNG, then replay that exact start with only that actor
+	# controlled. No production rule, RNG or fighter stat is changed.
+	var original_rng_state:int=rng.state
+	var fixture_rng=RandomNumberGenerator.new()
+	fixture_rng.seed=rng.seed
+	fixture_rng.state=original_rng_state
+	var left_ids:Array=l.map(func(actor):return str(actor["id"]))
+	var preview:Dictionary=Combat.begin_battle(l,r,fixture_rng,left_ids,true)
+	var preview_snapshot:Dictionary=Combat.battle_snapshot(preview)
+	assert(preview_snapshot.waiting)
+	var actor_id:String=str(preview_snapshot.choice.actor_id)
+	assert(actor_id in left_ids and rng.state==original_rng_state)
+	var s:Dictionary=Combat.begin_battle(l,r,rng,[actor_id],true)
 	var snap:Dictionary=Combat.battle_snapshot(s)
-	assert(snap.waiting)
+	assert(snap.waiting and str(snap.choice.actor_id)==actor_id)
 	v.show_snapshot(snap)
 	team=v.team_view
 	assert(team.mass_mode and team.bodies.size()==60)

@@ -1,0 +1,487 @@
+extends RefCounted
+## Isolated visual QA orchestration. Godot production export excludes this
+## file; the dedicated Visual QA executable loads it only after feature check.
+## All gameplay still uses the canonical Game API and existing NPC actors.
+const Economy=preload("res://scripts/economy.gd")
+const Guild=preload("res://scripts/guilds.gd")
+const Art=preload("res://scripts/art.gd")
+var game: Variant
+func _init(host: Variant)->void:game=host
+
+func run(mode: String) -> void:
+	game.save_enabled = false
+	game.save_path = OS.get_executable_path().get_base_dir().path_join("rubezh_qa_%d.save" % OS.get_process_id())
+	_qa_configure_capture_window()
+	await game.get_tree().process_frame
+	if mode == "creation":
+		await _qa_capture_visual(mode)
+		return
+	var qa_class = "berserker" if mode in ["berserker_hero", "berserker_battle", "berserker_manual"] else "warrior"
+	var qa_tier = -1
+	var gallery_mode = mode.begins_with("gallery_")
+	var strike_mode: bool = mode.begins_with("prestige_strike_")
+	if strike_mode:
+		var strike_parts := mode.split("_")
+		if strike_parts.size()!=4 or not strike_parts[2] in game.CLASSES or not strike_parts[3].is_valid_int() or int(strike_parts[3])<0 or int(strike_parts[3])>6:return
+		qa_class=strike_parts[2];qa_tier=int(strike_parts[3])
+	if gallery_mode:
+		qa_class = mode.trim_prefix("gallery_")
+		if not qa_class in game.CLASSES:
+			push_warning("QA: expected gallery_<class>")
+			return
+	if mode.begins_with("prestige_") and not strike_mode:
+		var parts = mode.split("_")
+		if parts.size() != 3 or not parts[1] in game.CLASSES or not parts[2].is_valid_int() or int(parts[2]) < 0 or int(parts[2]) > 6:
+			push_warning("QA: expected prestige_<class>_<0..6>")
+			return
+		qa_class = parts[1]
+		qa_tier = int(parts[2])
+	var qa_nick = "QA облик T%d" % qa_tier if qa_tier >= 0 else "Странник"
+	var qa_world = "Рубеж · визуальные фикстуры QA" if qa_tier >= 0 or mode == "guilds_mass" else "Рубеж · тестовый мир"
+	game.create_character(qa_nick, 2, qa_class, qa_world, "whale" if mode in ["packs", "cosmetics"] else "f2p", 5193781)
+	game.set_speed(0)
+	game.claim_daily()
+	var free_reward = Economy.open_pack(game.player, "free", 1, game.calendar_minutes(), game.rng)
+	game.notify_reward(game.player, free_reward)
+	for _i in range(3):
+		game.do_dungeon(game.player, 0, 1, false)
+	Economy.quick_equip(game.player)
+	game.advance_minutes(30, false)
+	game.changed.emit()
+	await game.get_tree().process_frame
+	if mode == "savecheck":
+		game.save_enabled = true
+		var first = game.save_game()
+		var old_gold = int(game.player["gold"])
+		var battle = game.do_dungeon(game.player, 0, 1, false)
+		var second = game.save_game()
+		var expected = game.player.duplicate(true)
+		game.player = {}
+		game.npcs.clear()
+		var loaded = game.load_game(false)
+		print("QA_WINDOWS_SAVE ", first, " ", second, " ", loaded, " ", game.player == expected, " ", game.npcs.size(), " gold delta ", int(game.player.get("gold", 0)) - old_gold, " battle ", battle.get("ok", false))
+		game.reset_game()
+		game.save_enabled = false
+		return
+	if mode == "async_savecheck":
+		game.save_enabled = true
+		var first = game.save_game()
+		game.advance_minutes(1, false)
+		var queue_one = game.request_save()
+		game.advance_minutes(1, false)
+		var queue_two = game.request_save()
+		var expected_clock = game.time_min
+		var expected_rng = game.rng.state
+		var limit = Time.get_ticks_msec() + 30000
+		while game._autosave_thread != null and Time.get_ticks_msec() < limit:
+			game._poll_autosave()
+			await game.get_tree().process_frame
+		var stored: Variant = game._read_save_data(game.save_path)
+		var coalesced: bool = stored is Dictionary and float(stored.get("time_min", -1.0)) == expected_clock and int(stored.get("rng_state", 0)) == expected_rng
+		game.advance_minutes(1, false)
+		game.request_save()
+		game.advance_minutes(1, false)
+		var sync_ok = game.save_game()
+		expected_clock = game.time_min
+		expected_rng = game.rng.state
+		while game._autosave_thread != null and Time.get_ticks_msec() < limit:
+			game._poll_autosave()
+			await game.get_tree().process_frame
+		stored = game._read_save_data(game.save_path)
+		var precedence: bool = stored is Dictionary and float(stored.get("time_min", -1.0)) == expected_clock and int(stored.get("rng_state", 0)) == expected_rng
+		print("QA_WINDOWS_ASYNC ", first, " ", queue_one, " ", queue_two, " ", coalesced, " ", sync_ok, " ", precedence, " NPC=", game.npcs.size())
+		game.reset_game()
+		game.save_enabled = false
+		return
+	var ui = game.get_tree().current_scene
+	if ui == null or not ui.has_method("_go"):
+		push_warning("QA UI not ready")
+		return
+	if qa_tier >= 0:
+		if not _qa_prepare_prestige_fixture(qa_tier):
+			push_warning("QA: prestige fixture did not meet the requested tier")
+			return
+		if strike_mode:
+			ui.call("_go", "dungeon")
+			game.player["energy"]=float(game.ENERGY_MAX);game.player["energy_time"]=game.time_min
+			var actual:Dictionary=game.player_dungeon(0,1)
+			if not bool(actual.get("ok",false)):return
+			# Wait for the real replay to display the actual strike pose. No
+			# arbitrary pose override, no fabricated action, no screenshot mock.
+			var deadline:int=Time.get_ticks_msec()+12000;var found:bool=false
+			while Time.get_ticks_msec()<deadline:
+				await game.get_tree().process_frame
+				var battle:Variant=ui.get("active_battle")
+				if not is_instance_valid(battle) or battle.group_sprites.is_empty() or battle.group_sprites[0].is_empty():continue
+				var sp:Sprite2D=battle.group_sprites[0][0]
+				var pose_size:int=int(sp.get_meta("pose_size",290))
+				var row:Dictionary=actual.get("a",{})
+				if Art.has_pose(row,"attack",int(row.get("avatar",0))) and sp.texture==Art.sprite_pose(row,"attack",pose_size,int(row.get("avatar",0))):found=true;break
+			if not found:
+				push_warning("QA: no actual same-tier attack pose was displayed")
+				if OS.get_cmdline_user_args().has("--rubezh-capture-quit"):game.get_tree().quit(1)
+				return
+			print("QA_ACTUAL_STRIKE class=",qa_class," tier=",qa_tier," exact pose displayed")
+		else:ui.call("_go", "hero")
+		print("QA_PRESTIGE_FIXTURE class=", game.player["class_id"], " requested=", qa_tier, " actual=", Economy.gear_visual_tier(game.player), " GS=", Economy.gear_score(game.player), " XP/gear/proof inputs are isolated QA fixtures")
+	elif gallery_mode:
+		ui.call("_go", "hero")
+		await game.get_tree().process_frame
+		await game.get_tree().process_frame
+		if is_instance_valid(ui.get("tier_gallery_view")) and is_instance_valid(ui.get("center_scroll")):
+			ui.get("center_scroll").ensure_control_visible(ui.get("tier_gallery_view"))
+	elif mode == "berserker_hero":
+		ui.call("_go", "hero")
+	elif mode in ["berserker_battle", "berserker_manual"]:
+		ui.call("_go", "dungeon")
+		var berserker_result = game.player_dungeon(0, 1, mode == "berserker_manual")
+		print("QA_BERSERKER actual battle=", berserker_result.get("ok", false), " class=", game.player.get("class_id"), " error=", berserker_result.get("error", ""))
+	elif mode in ["guild_public", "guild_public_history"]:
+		ui.call("_go", "guilds")
+		var largest: Dictionary = {}
+		for g in game.guilds:
+			if g.get("members", []).size() > largest.get("members", []).size(): largest = g
+		var guild_ui: Variant = ui.get("guild_ui")
+		if guild_ui == null or largest.is_empty(): return
+		guild_ui.call("_open_public", str(largest["id"]))
+		if mode == "guild_public_history": guild_ui.public_section = "history"; ui.call("_render_center")
+		print("QA_GUILD_PUBLIC actual roster=", largest.get("members", []).size())
+	elif mode.begins_with("weapon_glow_"):
+		var n = clampi(int(mode.get_slice("_", mode.get_slice_count("_")-1)), 0, Economy.MAX_UPGRADE)
+		# QA-only explicit resource fixture; only the real paid enhancement path
+		# sets item rank. No renderer override or arbitrary metadata.
+		game.player["gold"] = 1000000000
+		var item_id = str(game.player.get("equipment", {}).get("weapon", {}).get("id", ""))
+		for _attempt in 500:
+			if int(game.player["equipment"]["weapon"].get("upgrade", 0)) >= n: break
+			var attempt = game.upgrade(item_id)
+			if not bool(attempt.get("ok", false)): break
+		if int(game.player.get("equipment", {}).get("weapon", {}).get("upgrade", 0)) != n:
+			push_warning("QA: actual weapon rank not reached")
+			return
+		print("QA_WEAPON_GLOW fixture actual equipped +", n)
+		if mode.contains("battle"):
+			ui.call("_go", "dungeon")
+			game.player["energy"] = float(game.ENERGY_MAX);game.player["energy_time"] = game.time_min
+			var outcome = game.player_dungeon(0, 1)
+			if not bool(outcome.get("ok", false)): return
+			await game.get_tree().create_timer(.12).timeout
+		else: ui.call("_go", "hero")
+	elif mode.begins_with("guilds_"):
+		var requested = mode.trim_prefix("guilds_")
+		var section = "war" if requested == "mass" else "members" if requested == "member" else requested
+		if not section in ["members", "recruit", "raid", "war", "treasury", "log"] or not _qa_prepare_guild_screen(section, requested == "mass"):
+			push_warning("QA: could not prepare real guild screen")
+			return
+		var guild_ui: Variant = ui.get("guild_ui")
+		if guild_ui == null:return
+		guild_ui.section = section
+		guild_ui.mass_mode = requested == "mass"
+		ui.call("_go", "guilds")
+		print("QA_GUILD_SCREEN section=", section, " mass_fixture=", requested == "mass", " actual_members=", Guild.guild_of(game, game.player).get("members", []).size())
+	elif mode == "tour":
+		ui.call("_go", "city")
+		print("QA_VISUAL_READY city NPC=", game.npcs.size(), " time=", game.time_min)
+		await game.get_tree().create_timer(1.0).timeout
+		ui.call("_go", "arena")
+		print("QA_VISUAL_READY arena")
+		await game.get_tree().create_timer(1.0).timeout
+		ui.call("_go", "ranking")
+		print("QA_VISUAL_READY ranking")
+		await game.get_tree().create_timer(1.0).timeout
+		ui.call("_go", "dungeon")
+		game.player_dungeon(0, 1)
+		print("QA_VISUAL_READY battle")
+		await game.get_tree().create_timer(2.0).timeout
+		if ui.has_method("_go"):
+			ui.call("_go", "packs")
+		game.buy_pack("normal", 1)
+		game.open_pack("normal", 1)
+		print("QA_VISUAL_READY F2P normal pack actual spending=", game.player.get("donated"))
+	elif mode == "team" or mode == "manual_team":
+		ui.call("_go", "guilds")
+		var real_battle = _qa_find_team_match(mode == "manual_team")
+		print("QA_TEAM actual outcome/start=", real_battle.get("ok", false), " ", real_battle.get("error", ""), " context=", game.manual_pending.get("context", {}).get("kind", real_battle.get("kind", "")), " units=", real_battle.get("initial_units", real_battle.get("snapshot", {}).get("units", [])).size())
+	elif mode == "mass" or mode == "manual_mass" or mode == "mass_scoreboard":
+		ui.call("_go", "guilds")
+		var actual = _qa_mass_match(mode == "manual_mass")
+		print("QA_MASS fixture endgame actual outcome/start=", actual.get("ok", false), " ", actual.get("error", ""), " units=", actual.get("initial_units", actual.get("snapshot", {}).get("units", [])).size())
+		if mode == "mass_scoreboard" and bool(actual.get("ok", false)) and ui.has_method("_show_scoreboard"):
+			await game.get_tree().process_frame
+			ui.call("_show_scoreboard", actual)
+	elif mode == "party" or mode == "party_battle" or mode == "manual_party":
+		ui.call("_go", "party")
+		var module: Variant = game._party_script()
+		var created = game.party_create("Искатели Рассвета", true, 3)
+		var roster: Array = ["player"]
+		if bool(created.get("ok", false)) and module != null:
+			game.party_set_goal(0, 1, "normal", 3, true)
+			var pid = str(game.player.get("party_id", ""))
+			for npc in game.npcs:
+				if roster.size() >= 3: break
+				if not bool(npc.get("online", false)) or game.energy_of(npc) < 15 or not str(npc.get("party_id", "")).is_empty(): continue
+				var invite = game.party_invite(str(npc["id"]))
+				if bool(invite.get("ok", false)) and bool(module.respond_invite(game, npc, pid, true).get("ok", false)):
+					roster.append(str(npc["id"]))
+			game.changed.emit()
+			if mode != "party" and roster.size() >= 2:
+				var outcome = game.party_dungeon(0, 1, mode == "manual_party", "normal", roster)
+				print("QA_PARTY real result/start=", outcome.get("ok", false), " members=", roster.size(), " error=", outcome.get("error", ""), " units=", outcome.get("initial_units", outcome.get("snapshot", {}).get("units", [])).size())
+	elif mode == "battle" or mode == "manual":
+		ui.call("_go", "dungeon")
+		game.player_dungeon(0, 1, mode == "manual")
+	elif mode == "packs":
+		ui.call("_go", "packs")
+		game.buy_crystals("whale", 5)
+		game.buy_pack("mythic", 10)
+		game.open_pack("mythic", 10)
+	elif mode == "cosmetics":
+		game.buy_crystals("whale", 5)
+		game.equip_cosmetic("wing", "wing_vip8")
+		game.equip_cosmetic("aura", "aura_vip8")
+		game.equip_cosmetic("weapon_skin", "weapon_vip6")
+		ui.call("_go", "hero")
+		print("QA_COSMETICS real spent=", game.player.get("donated"), " actual equipped=", game.player.get("cosmetic_equipped"))
+	else:
+		ui.call("_go", mode)
+	print("QA_VISUAL_READY ", mode, " NPC=", game.npcs.size(), " time=", game.time_min)
+	await _qa_capture_visual(mode)
+
+func _qa_configure_capture_window() -> void:
+	# Capture is only reachable in the dedicated Visual QA export. Never
+	# resize/reskin a production player's window or inspect their save.
+	if not OS.has_feature("rubezh_qa") or not OS.get_cmdline_user_args().has("--rubezh-capture") or DisplayServer.get_name() == "headless":
+		return
+	for arg in OS.get_cmdline_user_args():
+		if not arg.begins_with("--rubezh-size="):
+			continue
+		var parts = arg.trim_prefix("--rubezh-size=").split("x")
+		if parts.size() != 2 or not parts[0].is_valid_int() or not parts[1].is_valid_int():
+			push_warning("QA: expected --rubezh-size=1920x1080")
+			return
+		var target = Vector2i(int(parts[0]), int(parts[1]))
+		if target.x < 640 or target.y < 480 or target.x > 3840 or target.y > 2160:
+			push_warning("QA: capture window outside supported bounds")
+			return
+		game.get_window().borderless = true
+		game.get_window().size = target
+		return
+
+func _qa_capture_visual(mode: String) -> void:
+	# This is a raw frame from the actual running renderer, not a mockup.
+	# Only the QA export may write a PNG beside its own executable.
+	var args = OS.get_cmdline_user_args()
+	if not OS.has_feature("rubezh_qa") or not args.has("--rubezh-capture"):
+		return
+	if DisplayServer.get_name() == "headless":
+		push_warning("QA: visual capture requires a live renderer")
+		if args.has("--rubezh-capture-quit"): game.get_tree().quit(1)
+		return
+	await game.get_tree().process_frame
+	await game.get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var frame = game.get_viewport().get_texture().get_image()
+	if frame == null or frame.is_empty():
+		push_warning("QA: live renderer returned no frame")
+		if args.has("--rubezh-capture-quit"): game.get_tree().quit(1)
+		return
+	var safe_mode = mode.validate_filename().left(64)
+	var size = frame.get_size()
+	var path = OS.get_executable_path().get_base_dir().path_join("rubezh_qa_frame_%s_%dx%d_%d.png" % [safe_mode, size.x, size.y, OS.get_process_id()])
+	var result = frame.save_png(path)
+	print("QA_RAW_FRAME mode=", mode, " size=", size, " file=", path, " result=", result)
+	if args.has("--rubezh-capture-quit"):
+		game.get_tree().quit(0 if result == OK else 1)
+
+func _qa_prepare_prestige_fixture(tier: int) -> bool:
+	# Explicit isolated visual fixture, never a production progression path.
+	# Populate prerequisites and real equipped owned items; do not set a visual tier.
+	if not OS.has_feature("rubezh_qa") or game.save_enabled or tier < 0 or tier > 6:
+		return false
+	if tier == 0:
+		return Economy.gear_visual_tier(game.player) == 0
+	var counts = [0, 3, 4, 5, 5, 6, 7]
+	var item_levels = [1, 20, 75, 40, 65, 80, 95]
+	var rarities = [0, 2, 3, 3, 4, 4, 4]
+	var ranks = [0, 0, 0, 0, 0, 5, 8]
+	game.player["level"] = item_levels[tier] if tier < 4 else [75, 90, 100][tier - 4]
+	game.player["xp"] = 0
+	game.player["gold"] = 1000000000 # QA-only upgrade budget; actual upgrade prices are still debited.
+	if tier >= 4:
+		for i in range(5):
+			game.player["progress"][str(i)] = 4
+			game.player["progress"]["elite_%d" % i] = 4
+	if tier >= 5:
+		game.player["progress"]["heroic_0"] = 4
+	if tier >= 6:
+		for i in range(5):
+			game.player["progress"]["heroic_%d" % i] = 4
+		game.player["tower"] = 100
+	for i in range(counts[tier]):
+		var slot: String = Economy.SLOTS[i]
+		var rarity: int = 5 if tier == 6 and i < 2 else rarities[tier]
+		var weights = [0, 0, 0, 0, 0, 0]
+		weights[rarity] = 100
+		var item = Economy.generate_item(item_levels[tier], weights, game.rng, "Визуальная фикстура QA", slot, str(game.player["class_id"]))
+		var receipt = "qa_prestige:%d:%s" % [tier, slot]
+		if not bool(Economy.assign_reward_item(game.player, item, receipt).get("ok", false)):
+			return false
+		if not bool(Economy.equip(game.player, str(item["id"])).get("ok", false)):
+			return false
+		var actual_id: String = str(item["id"])
+		for j in range(500):
+			if int(Economy.find_item(game.player, actual_id).get("upgrade", 0)) >= int(ranks[tier]): break
+			if not bool(Economy.upgrade(game.player, actual_id, game.rng).get("ok", false)):return false
+		if int(Economy.find_item(game.player, actual_id).get("upgrade", 0)) != int(ranks[tier]):return false
+	game.changed.emit()
+	return Economy.gear_visual_tier(game.player) == tier
+
+func _qa_prepare_guild_screen(section: String, mass_fixture: bool = false) -> bool:
+	# Screen-only QA uses actual actor IDs, actual guild founding and the
+	# shared membership API. Only the explicitly labeled mass fixture skips
+	# the long guild-level prerequisites; no production save is touched.
+	if not OS.has_feature("rubezh_qa") or game.save_enabled:return false
+	if Guild.guild_of(game, game.player).is_empty():
+		if not bool(game.guild_create("QA Стражи Рассвета", true).get("ok", false)):return false
+	var guild: Dictionary = Guild.guild_of(game, game.player)
+	if guild.is_empty():return false
+	if mass_fixture:guild["level"] = 9
+	var cap: int = Guild.capacity(guild)
+	game.guild_set_recruit_policy(cap, "mass" if mass_fixture else "balanced", true, 1)
+	var target: int = mini(cap, 30) if mass_fixture else mini(cap, 5 if section == "recruit" else 8)
+	for npc in game.npcs:
+		if guild["members"].size() >= target:break
+		if not str(npc.get("guild_id", "")).is_empty():continue
+		Guild.apply(game, npc, str(guild["id"]))
+	if section == "recruit":
+		# Real pending applications, via the same closed-guild route as play.
+		game.guild_set_recruit_policy(cap, "balanced", false, 1)
+		for npc in game.npcs:
+			if guild.get("applications", []).size() >= 3:break
+			if str(npc.get("guild_id", "")).is_empty():Guild.apply(game, npc, str(guild["id"]))
+	if section in ["treasury", "log"] and int(game.player.get("gold",0)) >= 25:
+		game.guild_contribute(25)
+	game.changed.emit()
+	return guild["members"].size() >= target
+
+func _qa_ready_guild_members(guild: Dictionary, include_player: bool) -> Array:
+	var result: Array = []
+	if include_player and str(game.player.get("guild_id", "")) == str(guild.get("id", "")) and game.energy_of() >= 15:
+		result.append(str(game.player["id"]))
+	for actor: Dictionary in Guild.members(game, str(guild.get("id", ""))):
+		if actor.get("id") != "player" and bool(actor.get("online", false)) and game.energy_of(actor) >= 15:
+			result.append(str(actor["id"]))
+	return result
+
+func _qa_war_ready(guild: Dictionary) -> bool:
+	return not guild.is_empty() and float(guild.get("next_war_at", 0.0)) <= game.time_min and str(guild.get("pending_war", "")).is_empty() and str(guild.get("pending_raid", "")).is_empty()
+
+func _qa_gear_candidates(require_online: bool = true, energy_floor: int = 15) -> Array:
+	# Visual QA selects existing genuinely equipped heroes; sorting their
+	# actual owned gear lets screenshots show progression without assigning
+	# a visual tier or item that this actor has not really earned.
+	var eligible: Array = []
+	for a in game.npcs:
+		if not str(a.get("guild_id", "")).is_empty(): continue
+		if require_online and (not bool(a.get("online", false)) or game.energy_of(a) < energy_floor): continue
+		eligible.append({"actor": a, "gear": Economy.gear_score(a), "tier": Economy.gear_visual_tier(a)})
+	eligible.sort_custom(func(a, b): return int(a["tier"]) > int(b["tier"]) if int(a["tier"]) != int(b["tier"]) else int(a["gear"]) > int(b["gear"]))
+	return eligible
+
+func _qa_find_team_match(manual: bool) -> Dictionary:
+	# Isolated visual QA: found real guilds using actual virtual gold and
+	# existing persistent NPC actors; let actual creation cooldown elapse,
+	# select online rested heroes and call the normal battle transaction.
+	# No synthetic actors, altered stats, forced online flags or fake outcome.
+	if Guild.guild_of(game, game.player).is_empty():
+		var founded = game.guild_create("Орден Странника", true)
+		if not bool(founded.get("ok", false)):
+			return founded
+	var own: Dictionary = Guild.guild_of(game, game.player)
+	var own_id = str(own["id"])
+	game.guild_set_recruit_policy(Guild.capacity(own), "mass", true, 1)
+	var enemy: Dictionary = {}
+	var chief: Dictionary = {}
+	for npc in game.npcs:
+		if not bool(npc.get("online", false)) or not str(npc.get("guild_id", "")).is_empty(): continue
+		if int(npc.get("gold", 0)) < 200: continue
+		var created: Dictionary = Guild.create(game, npc, "Союз Лазури", true)
+		if bool(created.get("ok", false)):
+			chief = npc
+			enemy = Guild.guild_of(game, chief)
+			Guild.set_recruit_policy(game, chief, Guild.capacity(enemy), "mass", true, 1)
+			break
+	if enemy.is_empty():
+		return {"ok": false, "error": "Не удалось основать гильдию для визуального теста."}
+	for window in range(24):
+		if not _qa_war_ready(own) or not _qa_war_ready(enemy):
+			game.advance_minutes(5, false)
+			continue
+		# Fill both real rosters from currently online and rested members. The
+		# enemy needs five ready defenders; the initiator's roster includes him.
+		for record in [{"guild": own, "leader": game.player, "human": true}, {"guild": enemy, "leader": chief, "human": false}]:
+			var g: Dictionary = record["guild"]
+			var leader: Dictionary = record["leader"]
+			var human = bool(record["human"])
+			for item: Dictionary in Guild.members(game, str(g["id"])):
+				if str(item["id"]) != str(leader["id"]):
+					Guild.kick(game, leader, str(item["id"]))
+			var chosen = _qa_ready_guild_members(g, human)
+			for candidate in _qa_gear_candidates():
+				if chosen.size() >= 5: break
+				var npc: Dictionary = candidate["actor"]
+				var joined: Dictionary = Guild.apply(game, npc, str(g["id"]))
+				if bool(joined.get("joined", false)):
+					chosen.append(str(npc["id"]))
+		var left = _qa_ready_guild_members(own, true)
+		var right = _qa_ready_guild_members(enemy, false)
+		if left.size() >= 5 and right.size() >= 5:
+			var result = game.guild_war(str(enemy["id"]), left.slice(0, 5), manual)
+			if bool(result.get("ok", false)):
+				return result
+		game.advance_minutes(5, false)
+	return {"ok": false, "error": "Не удалось собрать две реальные готовые команды по 5."}
+
+func _qa_mass_match(manual: bool) -> Dictionary:
+	# Endgame-only QA fixture, not a naturally elapsed server outcome. The 60
+	# units are distinct persistent real actors; level/energy prerequisites
+	# are prepared for testing. The normal shared battle, damage, results,
+	# guild roster and reward transaction run unchanged.
+	if not bool(game.guild_create("Стражи Рассвета", true).get("ok", false)):
+		return {"ok": false, "error": "Не создана тестовая гильдия."}
+	var own: Dictionary = Guild.guild_of(game, game.player)
+	var chief: Dictionary = {}
+	for a in game.npcs:
+		if str(a.get("guild_id", "")).is_empty() and int(a.get("gold", 0)) >= 200:
+			if bool(Guild.create(game, a, "Легион Сумерек", true).get("ok", false)):
+				chief = a
+				break
+	if chief.is_empty(): return {"ok": false, "error": "Не создана вторая тестовая гильдия."}
+	var enemy: Dictionary = Guild.guild_of(game, chief)
+	for g in [own, enemy]: g["level"] = 9
+	game.guild_set_recruit_policy(32, "mass", true, 1)
+	Guild.set_recruit_policy(game, chief, 32, "mass", true, 1)
+	var left: Array = ["player"]
+	var right: Array = [str(chief["id"])]
+	for candidate in _qa_gear_candidates(false, 0):
+		var npc: Dictionary = candidate["actor"]
+		if left.size() < 30 and left.size() <= right.size():
+			if bool(Guild.apply(game, npc, str(own["id"])).get("joined", false)):
+				left.append(str(npc["id"]))
+		elif right.size() < 30:
+			if bool(Guild.apply(game, npc, str(enemy["id"])).get("joined", false)):
+				right.append(str(npc["id"]))
+		else: break
+	if left.size() != 30 or right.size() != 30:
+		return {"ok": false, "error": "Не удалось собрать 60 постоянных акторов."}
+	game.time_min = maxf(game.time_min, maxf(float(own.get("next_mass_war_at", 0.0)), float(enemy.get("next_mass_war_at", 0.0))))
+	for id in left + right:
+		var a = game.get_actor(str(id))
+		a["level"] = 20
+		a["online"] = true
+		a["energy"] = 100.0
+		a["energy_time"] = game.time_min
+	# A durable manual test hero can survive multiple actual turns.
+	if manual: game.player["level"] = 40
+	return game.guild_mass_war(str(enemy["id"]), left, manual)
+

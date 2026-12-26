@@ -87,8 +87,11 @@ func _initialize() -> void:
 	Economy.quick_equip(p)
 	p["gold"]=100000000
 	for item in p["equipment"].values():
-		for i in range(5):
-			Economy.upgrade(p,str(item["id"]))
+		var attempts: int = 0
+		while int(item["upgrade"])<5 and attempts<100:
+			attempts+=1
+			if not Economy.upgrade(p,str(item["id"]),game.rng)["ok"]:break
+		check(int(item["upgrade"])==5,"actual fixture reached +5 through paid risk attempts")
 	p["energy"]=100.0
 	p["energy_time"]=game.time_min
 	var victory: Dictionary=game.player_dungeon(4,4,false,"heroic")

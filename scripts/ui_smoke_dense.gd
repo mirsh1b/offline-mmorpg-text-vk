@@ -146,6 +146,7 @@ func check_catalog()->void:
 		check(ui.guild_ui.public_guild_id==public_id,"public profile opens selected real guild")
 		var public_rows=nodes_with_meta(ui.center,"guild_public_member_row")
 		check(public_rows.size()==mini(actual.size(),16),"public roster exposes actual members")
+		check(visible_rows("guild_public_member_row")>=mini(actual.size(),13),"at least thirteen actual public roster rows visible if available")
 		check(public_rows.all(func(r):return actual.any(func(a):return str(a.get("id",""))==str(r.get_meta("guild_public_member_row")))),"no invented roster entries")
 		for private_action in ["Казна и трофеи","Набор и заявки","Выйти","Исключить","Ранг"]:
 			check(find_button(ui.center,private_action)==null,"no private action on public profile: "+private_action)
@@ -158,7 +159,11 @@ func check_catalog()->void:
 			if not equipment.is_empty():
 				var actor_id=str(equipment.front().get_meta("guild_public_actor_id"));equipment.front().pressed.emit();await frames()
 				check(ui.current_tab=="profile" and ui.selected_profile==actor_id and ui.profile_section=="gear","public member opens actual equipped hero")
-				ui._go("guilds");await frames()
+				var back_to_guild=find_button(ui.center,"‹ Гильдии")
+				check(back_to_guild!=null,"real return to originating guild")
+				if back_to_guild!=null:back_to_guild.pressed.emit();await frames()
+				else:ui._go("guilds");await frames()
+				check(ui.guild_ui.public_guild_id==public_id,"origin guild public page retained")
 		var history=find_button(ui.center,"Войны, рейды и достижения")
 		check(history!=null,"public history section available")
 		if history!=null:
@@ -252,6 +257,37 @@ func check_members()->void:
 	for subsection in ["career","calendar"]:
 		if guild_module.has_method("career_snapshot" if subsection=="career" else "upcoming_activities"):
 			ui.guild_ui.section=subsection;ui._render_center();await layout("guild_"+subsection)
+
+func check_class_skill_icons()->void:
+	ui._go("hero");await frames()
+	var icons=nodes_with_meta(ui.center,"class_skill_icon_id")
+	var ids:Dictionary={};var textures:Dictionary={}
+	for icon in icons:
+		ids[str(icon.get_meta("class_skill_icon_id"))]=true
+		if icon.texture!=null:textures[hash(icon.texture.get_image().get_data())]=true
+	check(ids.has("primary") and ids.has("utility") and ids.has("passive"),"actual active and passive class icon identities")
+	check(textures.size()>=3,"three visibly different class skill icon rasters")
+
+func check_upgrade_ui()->void:
+	var module=load("res://scripts/economy.gd")
+	if not module.has_method("upgrade_chance"):return
+	ui._go("hero");await frames()
+	var buttons=nodes_with_meta(ui.center,"upgrade_item_id")
+	check(not buttons.is_empty(),"actual upgrade controls are available")
+	if buttons.is_empty():return
+	for button in buttons:
+		var id=str(button.get_meta("upgrade_item_id"));var item=module.find_item(game.player,id)
+		if item.is_empty():continue
+		var chance=float(module.upgrade_chance(item))
+		check(button.tooltip_text.contains("шанс "+str(snappedf(chance*100.0,.1))+"%") or int(item.get("upgrade",0))>=10,"upgrade tooltip matches real chance")
+		if button.disabled:continue
+		var cost=int(module.upgrade_cost(item));var rank=int(item.get("upgrade",0));var gold=int(game.player.get("gold",0))
+		button.pressed.emit();await frames()
+		var actual=module.find_item(game.player,id)
+		check(not actual.is_empty() and int(game.player.get("gold",0))==gold-cost,"paid upgrade consumes real gold, item preserved")
+		var result_rank=int(actual.get("upgrade",0))
+		check(result_rank==rank+1 if chance>=1.0 else result_rank in [rank,rank+1],"upgrade UI submits real attempt once")
+		break
 
 func check_global_calendar()->void:
 	ui._go("calendar");await layout("world_calendar")
@@ -353,6 +389,8 @@ func run()->void:
 	check_heralds()
 	await check_catalog()
 	await check_rank()
+	await check_class_skill_icons()
+	await check_upgrade_ui()
 	for resolution in [Vector2i(1920,1080),Vector2i(2560,1440)]:
 		root.size=resolution;capture_size="%dx%d"%[resolution.x,resolution.y]
 		await frames()
@@ -377,6 +415,17 @@ func run()->void:
 	ui._battle_action("player_dungeon",[0,1]);await frames()
 	check(ui.current_tab=="manual","real manual battle view")
 	await layout("manual")
+	var choice=ui.manual_ui.state.get("choice",{})
+	if choice.has("turn_order"):
+		var queue=nodes_with_meta(ui.center,"tactic_turn_index")
+		check(queue.size()==mini(8,choice.get("turn_order",[]).size()),"real conditional turn order displayed")
+		for i in range(queue.size()):check(int(queue[i].get_meta("tactic_turn_index"))==int(choice.get("turn_order",[])[i].get("index",-1)),"initiative order mirrors authoritative choice")
+		var cooldowns=nodes_with_meta(ui.center,"tactic_cooldown_id")
+		check(cooldowns.size()==choice.get("cooldowns",[]).size(),"cooldowns include actually unavailable skills")
+		var help=find_button(ui.center,"Подсказка")
+		if help!=null:
+			help.pressed.emit();await layout("manual_tactical_hint")
+			if not str(choice.get("recommendation_reason","")).is_empty():check(not nodes_with_meta(ui.center,"tactic_recommendation").is_empty(),"real recommended reason displayed")
 	var auto=find_button(ui.center,"Завершить автобоем")
 	check(auto!=null and auto.get_global_rect().end.y<=ui.center_scroll.get_global_rect().end.y+2,"manual auto control visible")
 	if auto!=null and not auto.disabled:auto.pressed.emit();await frames()

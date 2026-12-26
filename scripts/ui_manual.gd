@@ -23,6 +23,8 @@ var target_options:Array[int]=[]
 var mass_visual=true
 var visual:Control
 var catchup_label:Label
+var tactical_visible=true
+var hint_visible=false
 
 func render(owner,snapshot:Dictionary)->void:
 	ui=owner
@@ -50,13 +52,22 @@ func render(owner,snapshot:Dictionary)->void:
 	if ui._catching_up():
 		catchup_label=ui._text(header,"",16,TEAL)
 		refresh_catchup()
+	var tactical=choice.has("turn_order") and choice.get("turn_order") is Array
+	if tactical:
+		var overview=ui._button(header,"Тактика" if tactical_visible else "Показать тактику",func():tactical_visible=not tactical_visible;ui._render_center(true),140,33,TEAL)
+		overview.toggle_mode=true;overview.set_pressed_no_signal(tactical_visible)
+		if choice.has("recommendation_reason"):
+			var hints=ui._button(header,"Подсказка",func():hint_visible=not hint_visible;ui._render_center(true),112,33,TEAL)
+			hints.toggle_mode=true;hints.set_pressed_no_signal(hint_visible)
+	target_widgets.clear()
+	if tactical and tactical_visible:_turn_order(choice,valid,available)
 	var field=ui._panel(ui.center,Color("18242d"),Color("5a6156"),3)
 	# Reserve room for the actual skill descriptions, target and action dock
 	# even when rage becomes available; keep every action visible in 1080p.
 	var logical_height=maxf(980.0,ui.center_scroll.size.y)
-	var field_height=clampi(int(logical_height)-338,560,710)
+	var tactical_height=(58 if tactical and tactical_visible else 0)+(33 if tactical and tactical_visible and not choice.get("cooldowns",[]).is_empty() else 0)+(25 if tactical and hint_visible else 0)
+	var field_height=clampi(int(logical_height)-338-tactical_height,510 if tactical else 560,710)
 	field.custom_minimum_size.y=field_height
-	target_widgets.clear()
 	var script=load("res://scripts/battle_view.gd")
 	visual=script.new() if script!=null and (not mass or mass_visual) else null
 	if mass and (not mass_visual or not is_instance_valid(visual)):
@@ -115,7 +126,7 @@ func render(owner,snapshot:Dictionary)->void:
 	selected_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	target_picker=null
 	target_options.clear()
-	if targets.size()>8:
+	if targets.size()>5:
 		target_picker=OptionButton.new()
 		target_picker.custom_minimum_size.x=300
 		target_picker.disabled=not available
@@ -136,6 +147,10 @@ func render(owner,snapshot:Dictionary)->void:
 			if not target_widgets.has(idx):target_widgets[idx]=[]
 			target_widgets[idx].append(b)
 
+	if tactical and tactical_visible:_cooldowns(body,choice,acting)
+	if tactical and hint_visible and not str(choice.get("recommendation_reason","")).is_empty():
+		var hint=ui._text(body,str(choice.get("recommendation_reason","")),15,GOLD,true)
+		hint.set_meta("tactic_recommendation",true);hint.tooltip_text="Рекомендация текущей логики автобоя, не обещание результата и не обязательное действие."
 	var skill_row=ui._h(body,7)
 	action_buttons.clear()
 	skill_targets.clear()
@@ -170,6 +185,82 @@ func render(owner,snapshot:Dictionary)->void:
 	ui._text(commands,"Решения NPC выполняются автоматически; результат боя не предрешён.",15,MUTED,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var log:Array=state.get("events",[])
 	if not log.is_empty():ui._text(body,"Последнее действие: "+_event_text(log.back()),14,MUTED,true)
+
+func _ability_name(cls:String,id:String)->String:
+	if id=="basic":return "Обычная атака"
+	if ui.Combat!=null and ui.Combat.has_method("skills"):
+		var active=ui.Combat.skills(cls).filter(func(skill):return str(skill.get("type",""))=="active")
+		var index=0 if id=="primary" else 1
+		if index<active.size():return str(active[index].get("name","Способность"))
+	return "Способность"
+
+func _turn_order(choice:Dictionary,valid:Array,available:bool)->void:
+	var rows:Array=choice.get("turn_order",[])
+	if rows.is_empty():return
+	var plate=ui._panel(ui.center,Color("202e35"),Color("75694f"),4);var bar=ui._h(plate,5)
+	var label=ui._v(bar,0)
+	ui._text(label,"ИНИЦИАТИВА",16,GOLD)
+	ui._text(label,"Прогноз · %d вариантов"%int(choice.get("decision_options_count",0)),13,MUTED).tooltip_text="Порядок может измениться из-за гибели, контроля и других событий боя."
+	var limit=mini(8,rows.size())
+	for i in range(limit):
+		var next=rows[i];var index=int(next.get("index",-1));var side=int(next.get("side",0));var stunned=bool(next.get("stunned",false))
+		var a:Dictionary={}
+		for fighter in state.get("units",[]):
+			if int(fighter.get("index",-2))==index:a=fighter;break
+		var current=bool(next.get("current",index==int(choice.get("actor_index",-1))))
+		var accent=GOLD if current else (TEAL if side==0 else RED)
+		var cell=ui._panel(bar,Color("202a31").lerp(accent,.07),accent.darkened(.44),3);cell.size_flags_horizontal=Control.SIZE_EXPAND_FILL;cell.custom_minimum_size.x=125
+		cell.set_meta("tactic_turn_index",index)
+		var h=ui._h(cell,4)
+		if not a.is_empty():ui._portrait(h,a,28)
+		var info=ui._v(h,0);info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		var name=str(next.get("name",a.get("nick","Боец")))
+		var can_target=available and index in valid
+		var nick:Control
+		if can_target:
+			var button=ui._button(info,"%d · %s"%[i+1,name],func():_select_target(index),0,24,accent)
+			button.flat=true;button.size_flags_horizontal=Control.SIZE_EXPAND_FILL;button.add_theme_font_size_override("font_size",14);button.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+			button.toggle_mode=true;button.set_pressed_no_signal(index==selected_target)
+			if not target_widgets.has(index):target_widgets[index]=[]
+			target_widgets[index].append(button)
+			nick=button
+		else:
+			var title=ui._text(info,"%d · %s"%[i+1,name],15,accent)
+			title.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;nick=title
+		var ready:PackedStringArray=[]
+		for skill in next.get("ready_skills",[]):ready.append(_ability_name(str(a.get("class_id","warrior")),str(skill)))
+		var status="Оглушён" if stunned else ("Текущий ход" if current else ("%d готовых"%ready.size()))
+		var icons=ui._h(info,3)
+		var line=ui._text(icons,status,13,RED if stunned else MUTED);line.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+		if ui.Art!=null and ui.Art.has_method("skill_icon") and not stunned:
+			for skill in next.get("ready_skills",[]).slice(0,3):
+				var icon=ui._texture(icons,ui.Art.skill_icon(str(a.get("class_id","warrior")),str(skill),24),15,15)
+				icon.tooltip_text=_ability_name(str(a.get("class_id","warrior")),str(skill))
+		var tip=name+" · "+status
+		if next.has("eta"):tip+=" · через "+str(snappedf(float(next.get("eta",0)),.01))+" ед. инициативы (не секунды)"
+		if not ready.is_empty():tip+=" · "+", ".join(ready)
+		tip+=". Прогноз условный: гибель и контроль меняют инициативу."
+		cell.tooltip_text=tip;nick.tooltip_text=tip;line.tooltip_text=tip
+	if rows.size()>limit:ui._text(bar,"+%d"%(rows.size()-limit),15,MUTED).tooltip_text="Другие бойцы в очереди; отображены ближайшие."
+
+func _cooldowns(parent:Control,choice:Dictionary,acting:Dictionary)->void:
+	var records=choice.get("cooldowns",[])
+	if not records is Array or records.is_empty():return
+	var bar=ui._h(parent,6)
+	ui._text(bar,"ВОССТАНОВЛЕНИЕ",13,MUTED)
+	for cd in records:
+		if not cd is Dictionary:continue
+		var id=str(cd.get("id",""));var count=maxi(0,int(cd.get("actions_remaining",0)));var ready=bool(cd.get("ready",false))
+		var name=str(cd.get("name",_ability_name(str(acting.get("class_id","warrior")),id)))
+		var card=ui._panel(bar,Color("17242c"),Color("526b65") if ready else Color("4a5357"),3)
+		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL;card.set_meta("tactic_cooldown_id",id)
+		var row=ui._h(card,5)
+		if ui.Art!=null and ui.Art.has_method("skill_icon"):ui._texture(row,ui.Art.skill_icon(str(acting.get("class_id","warrior")),id,28),24,24)
+		ui._text(row,name,15,IVORY).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		var status="Готова" if ready else ("Атак до готовности: %d"%count if count>0 else "Не готова")
+		var requirement=int(cd.get("rage_required",0))
+		if requirement>0 and not ready:status+=" · нужно %d ярости"%requirement
+		var info=ui._text(row,status,15,GREEN if ready else GOLD);info.tooltip_text="Фактическая готовность; счётчик показывает оставшиеся собственные атаки до открытия способности. При необходимости действует отдельное требование ярости."
 
 func refresh_catchup()->void:
 	if not is_instance_valid(catchup_label):return

@@ -886,6 +886,7 @@ static func _maybe_equip(game, a: Dictionary, force: bool = false) -> void:
 	for item in equipped.values()+a.get("inventory",[]):
 		var set_id=str(item.get("set_id",""))
 		if set_id.is_empty() or not Economy.can_equip_item(a,item):continue
+		if not is_same(equipped.get(str(item.get("slot","")),{}),item) and Economy.npc_loot_intent(a,item)!="equip":continue
 		if not set_slots.has(set_id):set_slots[set_id]={}
 		set_slots[set_id][str(item.get("slot",""))]=true
 	for slots in set_slots.values():
@@ -896,12 +897,24 @@ static func _maybe_equip(game, a: Dictionary, force: bool = false) -> void:
 			return
 	for item in a.get("inventory",[]):
 		if not Economy.can_equip_item(a,item):continue
+		if Economy.npc_protected_loot(item) and Economy.npc_loot_intent(a,item)!="equip":continue
 		var slot=str(item.get("slot",""))
 		var best:Dictionary=candidates.get(slot,equipped.get(slot,{}))
 		if _build_score(a,item)>_build_score(a,best)*1.002:
 			candidates[slot]=item
 	for slot in candidates:
 		Economy.equip(a,str(candidates[slot]["id"]))
+
+static func _sell_ordinary_npc_rarity(a: Dictionary, rarity: int) -> void:
+	var inv: Array = a.get("inventory",[])
+	for item in inv:
+		if int(item.get("rarity",0)) == rarity and Economy.npc_protected_loot(item):
+			# Exceptional high-rank common trophy; retain it and sell only junk.
+			for discard in inv.duplicate():
+				if int(discard.get("rarity",0)) == rarity and not Economy.npc_protected_loot(discard):
+					Economy.sell(a,str(discard["id"]))
+			return
+	Economy.sell_rarity(a,rarity)
 
 static func _try_maintenance(game, a: Dictionary) -> bool:
 	var profile: Dictionary = a["profile"]
@@ -925,22 +938,23 @@ static func _try_maintenance(game, a: Dictionary) -> bool:
 	# legitimately earned gold on long-lived pieces before vendor maintenance
 	# occasionally so rank progression is not starved by constant selling.
 	if late_build and rng.randf()<0.20+0.20*float(profile["builds"]):
-		if _try_equipment_upgrade(a,true,true):return true
+		if _try_equipment_upgrade(game,a,true,true):return true
 	if inv.size() > 25 or (inv.size() > 8 and rng.randf() < 0.13):
 		_maybe_equip(game, a, true)
 		var before = int(a.get("gold", 0))
-		Economy.sell_rarity(a, 0)
+		# NPC bulk cleanup must not vendor an unusually high-rank common item.
+		_sell_ordinary_npc_rarity(a,0)
 		if inv.size() > 25:
-			Economy.sell_rarity(a, 1)
-			# Sell real obsolete alternatives instead of accumulating endless junk.
-			# Collectors keep high rarities, and everybody keeps recent useful gear.
+			_sell_ordinary_npc_rarity(a,1)
+			# Sell only real obsolete ordinary alternatives. Rare/unique/set or
+			# highly enhanced gear is held or traded through actual auction custody,
+			# never silently destroyed as vendor clutter.
 			var candidates: Array = a.get("inventory", []).duplicate()
-			var collector = str(a.get("archetype", "")) == "Коллекционер"
 			for item in candidates:
 				if a.get("inventory", []).size() <= 18:
 					break
 				var equipped: Dictionary = a.get("equipment", {}).get(str(item.get("slot", "")), {})
-				if equipped.is_empty() or int(item.get("rarity", 0)) >= (4 if collector else 5) or not str(item.get("set_id","")).is_empty():
+				if equipped.is_empty() or Economy.npc_protected_loot(item):
 					continue
 				# Eligibility includes actor level. Keep future-level alternatives
 				# through this score-based cleanup rather than treating them as zero value.
@@ -971,10 +985,10 @@ static func _try_maintenance(game, a: Dictionary) -> bool:
 				_maybe_equip(game, a, true)
 				return true
 	if gold >= 250 and not equip.is_empty() and rng.randf() < 0.09 + float(profile["builds"]) * 0.13 + (0.10 if late_build else 0.0):
-		return _try_equipment_upgrade(a,late_build)
+		return _try_equipment_upgrade(game,a,late_build)
 	return false
 
-static func _try_equipment_upgrade(a:Dictionary,late_build:bool,stable_only:bool=false)->bool:
+static func _try_equipment_upgrade(game,a:Dictionary,late_build:bool,stable_only:bool=false)->bool:
 	var choices:Array=[]
 	var gold:int=int(a.get("gold",0))
 	for it in a.get("equipment",{}).values():
@@ -982,8 +996,12 @@ static func _try_equipment_upgrade(a:Dictionary,late_build:bool,stable_only:bool
 		var cost:int=Economy.upgrade_cost(it)
 		if cost<=0 or (late_build and cost>gold):continue
 		if stable_only and (int(it.get("level",0))<70 or int(it.get("rarity",0))<3):continue
+		if int(it.get("upgrade",0))>=3 and not Economy.npc_upgrade_willing(a,it):continue
 		choices.append(it)
-	var fav=str(a.get("identity",{}).get("favorite_slot",""))
+	var identity:Dictionary=a.get("identity",{})
+	var fav=str(identity.get("favorite_slot",""))
+	var chase:float=float(a.get("profile",{}).get("risk",0.5))*float(identity.get("ambition",0.5))
+	var specialist:bool=str(a.get("archetype","")) in ["PvP-фанат","Задрот","Оптимизатор","Кит"]
 	choices.sort_custom(func(x,y):
 		var sx=int(x.get("upgrade",0)) - (2 if str(x.get("slot",""))==fav else 0)
 		var sy=int(y.get("upgrade",0)) - (2 if str(y.get("slot",""))==fav else 0)
@@ -991,11 +1009,20 @@ static func _try_equipment_upgrade(a:Dictionary,late_build:bool,stable_only:bool
 			# Do not first sink ranks into obsolete items from act one.
 			sx-=int(x.get("rarity",0))*2+int(int(x.get("level",1))/15)
 			sy-=int(y.get("rarity",0))*2+int(int(y.get("level",1))/15)
+			# Some ambitious specialists genuinely chase a long-lived favorite;
+			# other residents balance ranks across all pieces.
+			if specialist and int(x.get("level",1))>=70 and int(x.get("rarity",0))>=4 and str(x.get("slot",""))==fav:
+				sx-=roundi(5.0*chase)
+			if specialist and int(y.get("level",1))>=70 and int(y.get("rarity",0))>=4 and str(y.get("slot",""))==fav:
+				sy-=roundi(5.0*chase)
 		return sx<sy)
 	if choices.is_empty():return false
-	var result:Dictionary=Economy.upgrade(a,str(choices[0]["id"]))
+	var result:Dictionary=Economy.upgrade(a,str(choices[0]["id"]),game.rng)
 	if bool(result.get("ok",false)):
-		a["activity"]="Улучшает экипировку"
+		if bool(result.get("upgraded",false)):
+			a["activity"]="Улучшает экипировку до +%d"%int(result["rank_after"])
+		else:
+			a["activity"]="Неудачная заточка: потрачено золото"
 		return true
 	return false
 

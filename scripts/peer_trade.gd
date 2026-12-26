@@ -179,7 +179,7 @@ func _ready(ctx:Dictionary,actor:Dictionary)->bool:
 func _pair(ctx:Dictionary,offer:Dictionary,require_ready:bool=true)->Array:
 	if ctx.now_ms>=offer.expires_at or ctx.sessions.get(offer.actor_a)!=offer.session_a or ctx.sessions.get(offer.actor_b)!=offer.session_b:return []
 	var a:Dictionary=_actor(ctx,offer.actor_a);var b:Dictionary=_actor(ctx,offer.actor_b)
-	if a.is_empty() or b.is_empty() or is_same(a,b) or is_same(a.inventory,b.inventory):return []
+	if a.is_empty() or b.is_empty() or is_same(a,b) or is_same(a.inventory,b.inventory) or is_same(a.equipment,b.equipment):return []
 	if require_ready and (not _ready(ctx,a) or not _ready(ctx,b)):return []
 	return [a,b]
 
@@ -208,7 +208,7 @@ func open_offer(auth_actor_id:String,target_id:Variant)->Dictionary:
 	if ctx.is_empty():return _bad("unavailable")
 	_prune(ctx)
 	var a:Dictionary=_actor(ctx,auth_actor_id);var b:Dictionary=_actor(ctx,target_id)
-	if a.is_empty() or b.is_empty() or not _ready(ctx,a) or not _ready(ctx,b) or is_same(a,b) or is_same(a.inventory,b.inventory):return _bad("unavailable")
+	if a.is_empty() or b.is_empty() or not _ready(ctx,a) or not _ready(ctx,b) or is_same(a,b) or is_same(a.inventory,b.inventory) or is_same(a.equipment,b.equipment):return _bad("unavailable")
 	for offer in _offers.values():
 		if _member(offer,auth_actor_id) or _member(offer,target_id):return _bad("trade_busy")
 	if _offers.size()>=MAX_OPEN or _next_offer>=MAX_SEQ:return _bad("trade_limit")

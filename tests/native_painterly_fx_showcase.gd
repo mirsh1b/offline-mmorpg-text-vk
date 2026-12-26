@@ -167,7 +167,7 @@ func _skip_anticipation(shell:Control)->void:
 	view.visible_events_changed.connect(func(n:int,_terminal:bool):count[0]=n)
 	view.set_speed(1.0);view.play(raw)
 	var deadline:int=Time.get_ticks_msec()+10000
-	while not bool(started[0]) and view.running and Time.get_ticks_msec()<deadline:await process_frame
+	while (not bool(started[0]) or cue_clip(view,ndx,"windup").is_empty()) and view.running and int(count[0])<=ndx and Time.get_ticks_msec()<deadline:await process_frame
 	check(started[0] and int(count[0])==ndx and not cue_clip(view,ndx,"windup").is_empty(),"skip during actual pre-impact anticipation")
 	view.skip();await process_frame
 	check(view._ability_layer.clips.is_empty() and view._prototype_active_actor==-1 and view.completed,"skip clears actual active approach/brush")
@@ -260,7 +260,7 @@ func _run()->void:
 		while not bool(state.impact_proof) and not bool(state.terminal) and Time.get_ticks_msec()<deadline:
 			await process_frame
 			var now:int=Time.get_ticks_msec()
-			if int(state.started)>=0 and int(state.impact)<0 and not bool(state.windup) and now-int(state.started)>=70:
+			if int(state.started)>=0 and int(state.impact)<0 and not bool(state.windup) and not cue_clip(view,event_index,"windup").is_empty():
 				var c:Dictionary=cue_clip(view,event_index,"windup")
 				check(not c.is_empty() and Painterly.enabled(c.get("cue",{})),cls+" actual painterly windup")
 				if not c.is_empty():
@@ -268,11 +268,11 @@ func _run()->void:
 					check(view._prototype_active_actor==0 and is_equal_approx(view.fighters[0].position.y,358.0),cls+" actual grounded actor")
 					check(int(state.count)==event_index,cls+" windup has not exposed future event")
 					if str(expected.style)!="fire_wave":check(c.has("body"),cls+" windup follows actual body")
-					if cls in ["mage","berserker"]:
+					if cls=="mage":check(float(c.cue.get("visual_release_alpha",0.0))>=.44,"mage release on actual forward arm-height opaque contour (visual hand checked in native)")
+					if cls=="berserker":
 						var sprite:Sprite2D=view._prototype_sprite(0)
-						var mask:Texture2D=Art.weapon_mask(raw.a,int(sprite.get_meta("pose_size",290)),int(raw.a.get("avatar",0)),"attack" if cls=="berserker" else "idle")
-						var mode:String="blade" if cls=="berserker" else "staff"
-						check(mask!=null and Painterly._anchors.has("%d:%s"%[mask.get_instance_id(),mode]),cls+" actual fitted weapon alpha-mask anchor measured")
+						var mask:Texture2D=Art.weapon_mask(raw.a,int(sprite.get_meta("pose_size",290)),int(raw.a.get("avatar",0)),"attack")
+						check(mask!=null and Painterly._anchors.has("%d:blade"%mask.get_instance_id()),cls+" actual fitted weapon alpha-mask anchor measured")
 					print("PAINTERLY_ANCHOR ",cls," from=",c.a," to=",c.b," actual_body=",view.fighters[0].position," phase=windup")
 				shadow_checks(view,cls+" windup")
 				state.windup=true;await capture(cls,"windup")

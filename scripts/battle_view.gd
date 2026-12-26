@@ -592,6 +592,8 @@ func _painted_ranged(cue:Dictionary,ev:Dictionary,actor:int,target:int,start:Vec
 			# Exactly one real existing arrow per recorded direct event;
 			# same release/target/span as painted tail, no future crit color.
 			var arrow:Node2D=BowVFX.make(a,b,false)
+			# Render-node proof identity only, never persisted combat metadata.
+			arrow.set_meta("solo_arrow_event",index-1)
 			stage.add_child(arrow);_impact_nodes.append(arrow)
 			var t:Tween=_track(create_tween().set_speed_scale(speed_multiplier))
 			t.tween_property(arrow,"position",b,float(p.strike));t.tween_callback(arrow.queue_free)

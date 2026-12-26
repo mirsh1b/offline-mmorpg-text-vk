@@ -8,6 +8,7 @@ const Guild=preload("res://scripts/guilds.gd")
 const S=preload("res://scripts/activity_scheduler.gd")
 const W=preload("res://scripts/activity_combat_worker.gd")
 const X=preload("res://scripts/tactics_experience.gd")
+const Roles=preload("res://scripts/guild_tactics.gd")
 const SaveWorker=preload("res://scripts/save_worker.gd")
 const Modes=["guild_war","guild_mass_war"]
 var game:Node
@@ -16,6 +17,7 @@ var failures:=0
 var good_path:=""
 var own_id:=""
 var rival_id:=""
+var commander_id:=""
 func _initialize()->void:_run.call_deferred()
 func check(ok:bool,msg:String,detail:Variant="")->bool:
 	checks+=1
@@ -41,6 +43,19 @@ func actors()->Dictionary:
 	return ids
 func digest()->String:
 	return W.digest([game.player,game.npcs,game.guilds,game.parties,game.team_arena_data,game.activity_data,game.season_tournaments,game.season_state,game.rng.state,game.time_min])
+func negative_digest()->String:
+	# Separate negative transaction snapshot: failed requests must not even
+	# advance a save generation, manual mirror, clock/seed or disk bytes.
+	# Reload comparisons use digest() instead because their save generation
+	# and lease bookkeeping legitimately advance.
+	var path:String=ProjectSettings.globalize_path(good_path)
+	return W.digest([digest(),game.manual_pending,game.time_scale,game.farm_enabled,game._activity_unsaved,game._activity_clock_error,game._save_generation,game._save_committed_generation,game._save_expected_path,game._save_expected_hash,game._journal_expected_hash,game._save_expected_stamp,game.rng.seed,game.save_path,game.offline_catchup_active,game.player_resting,game._file_identity(path),game._file_identity(path+".manual"),game.last_action,game.last_battle,game.events,game.chat,game.rare_drops])
+func willing(a:Dictionary)->bool:
+	# Exactly the existing actual offer and per-battle decision rules, not a
+	# changed personality, seed search or forced response.
+	var p:Dictionary=a.get("profile",{});var identity:Dictionary=a.get("identity",{})
+	var social:float=float(p.get("sociability",0.5));var builds:float=float(p.get("builds",0.5));var ambition:float=float(identity.get("ambition",0.5))
+	return social*0.40+builds*0.20+ambition*0.40>=0.43 and social*0.45+builds*0.25+ambition*0.30>=0.35
 func current_row(kind:String)->Dictionary:
 	var c:=T._cycle(game)
 	return c["modes"][kind]["rounds"][0][0]
@@ -57,11 +72,11 @@ func rejected(label:String,action:Callable,before:String)->bool:
 	var result:Variant=action.call()
 	# All deliberately mixed requests must reject before any actual debit,
 	# reservation, Guild change, RNG advance, or bracket binding.
-	return check(result is Dictionary and not result.get("ok",false) and digest()==before,label+" rejected + exact full state unchanged",str(result.get("error","")).left(240) if result is Dictionary else str(typeof(result)))
-func parameter_negatives(kind:String,p:Dictionary)->bool:
-	var before:=digest()
+	return check(result is Dictionary and not result.get("ok",false) and negative_digest()==before,label+" rejected + exact transaction/save/RNG/disk unchanged",str(result.get("error","")).left(240) if result is Dictionary else str(typeof(result)))
+func parameter_negatives(kind:String,p:Dictionary,ordinary_seal:String)->bool:
+	var before:=negative_digest()
 	var alternatives:Array=[]
-	for bad_seal in [null,"","f".repeat(64)]:
+	for bad_seal in [null,"","f".repeat(64),ordinary_seal]:
 		var bad:Dictionary=p.duplicate(true);bad["tactic_seal"]=bad_seal
 		alternatives.append(["tactic_seal present "+str(typeof(bad_seal))+":"+str(bad_seal).left(4),bad])
 	for missing in ["tournament","tournament_enemy_ids"]:
@@ -90,13 +105,13 @@ func parameter_negatives(kind:String,p:Dictionary)->bool:
 	# A normal actual raid on the same roster is preparable. Adding genuine
 	# tournament caller tags must never route into this ordinary raid fallback.
 	var raid:Dictionary={"raid_id":0,"member_ids":p["member_ids"].slice(0,3),"attend_human":true}
-	if not check(Guild.prepare_scheduled(game,game.player,"guild_raid",raid,false).get("ok",false) and digest()==before,"ordinary actual raid preparation available, read-only"):return false
+	if not check(Guild.prepare_scheduled(game,game.player,"guild_raid",raid,false).get("ok",false) and negative_digest()==before,"ordinary actual raid preparation available, read-only"):return false
 	raid["tournament"]=p["tournament"].duplicate(true);raid["tournament_enemy_ids"]=p["tournament_enemy_ids"].duplicate()
 	if not rejected(kind+" raid with genuine tournament tags",func():return Guild.start_scheduled(game,game.player,"guild_raid",raid,false),before):return false
 	return true
 
 func scheduler_negatives(kind:String,prepared:Dictionary)->bool:
-	var before:=digest()
+	var before:=negative_digest()
 	var ctx:Dictionary=prepared["context"].duplicate(true)
 	var opts:Dictionary=prepared["options"].duplicate(true)
 	if not check(ctx.has("tournament") and ctx.has("tournament_joined_ms") and not ctx.has("tactic_plan") and not bool(opts.get("manual",false)) and opts["controlled_ids"].is_empty(),"real ordinary automatic prepared context with current tenure, no tactic plan"):return false
@@ -164,7 +179,7 @@ func corrupt_pending(kind:String,id:String)->bool:
 	return true
 
 func corrupt_timed_raw(kind:String,id:String)->bool:
-	var before:=digest()
+	var before:=negative_digest()
 	for key in ["tactic_events","tactic_seal","tactic_ended_by"]:
 		var bad:Dictionary=game.activity_data.duplicate(true)
 		var j:Dictionary=bad["jobs"][id]
@@ -172,17 +187,17 @@ func corrupt_timed_raw(kind:String,id:String)->bool:
 		# so rejection isn't merely a checksum discrepancy.
 		j["result"][key]=[] if key=="tactic_events" else ""
 		j["digest"]=W.digest(j["result"])
-		if not check(not S.validate_loaded(bad,actor_ids(),game.manual_pending,S.now_ms(game)) and not B.validate_loaded(game.season_tournaments,actor_ids(),bad,S.now_ms(game),actors()) and digest()==before,"actual completed ordinary worker result rejects copied empty hybrid metadata "+key):return false
+		if not check(not S.validate_loaded(bad,actor_ids(),game.manual_pending,S.now_ms(game)) and not B.validate_loaded(game.season_tournaments,actor_ids(),bad,S.now_ms(game),actors()) and negative_digest()==before,"actual completed ordinary worker result rejects copied empty hybrid metadata "+key):return false
 	return true
 
 func corrupt_receipts(kind:String,id:String)->bool:
-	var before:=digest()
+	var before:=negative_digest()
 	var forged:Dictionary={"issuer_id":"player","seal":"a".repeat(64),"source":"human","xp":0,"target_key":kind+":"+rival_id,"executed_count":0,"reason":"no_credit","ended_by":""}
 	for val in [null,{},forged]:
 		var bad:Dictionary=game.activity_data.duplicate(true)
 		for r in bad["receipts"]:
 			if r["id"]==id:r["tactics"]=val
-		if not check(not B.validate_loaded(game.season_tournaments,actor_ids(),bad,S.now_ms(game),actors()) and digest()==before,"retained actual tournament receipt rejects any tactic field in corrupt copy"):return false
+		if not check(not B.validate_loaded(game.season_tournaments,actor_ids(),bad,S.now_ms(game),actors()) and negative_digest()==before,"retained actual tournament receipt rejects any tactic field in corrupt copy"):return false
 	return true
 
 func actual_ordinary(kind:String)->bool:
@@ -194,11 +209,17 @@ func actual_ordinary(kind:String)->bool:
 	var num:int=B.MODES[kind]
 	if not check(left.size()==num and right.size()==num and left[0]=="player","actual full eligible current-tenure player-left roster "+kind):return false
 	var params:Dictionary={"target_guild_id":rival_id,"member_ids":left,"tournament_enemy_ids":right,"tournament":{"epoch":T._cycle(game)["id"],"match_id":row["id"]},"attend_human":true}
-	var before:=digest()
-	if not check(game.tournament_authorize_reservation(game.player,kind,params).get("ok",false) and digest()==before,"actual exact tournament authority valid before negative tests"):return false
+	var before:=negative_digest()
+	if not check(commander_id in left and Roles.active(game,mine).get("npc_id")==commander_id and FileAccess.file_exists(ProjectSettings.globalize_path(good_path)),"real accepted current commander included in both tournament rosters; existing committed isolated bytes"):return false
+	# Positive comparator: real current role can give an otherwise-valid
+	# ordinary same-target exact-left-roster quote under fresh battle consent.
+	# Its seal is not permission to book or to combine it with tournament RSVP.
+	var ordinary:Dictionary=game.guild_tactics_preview(kind,rival_id,left,false)
+	if not check(ordinary.get("ok",false) and ordinary.get("plan",{}).get("issuer_id")==commander_id and ordinary["plan"]["left_ids"]==left and ordinary["plan"]["consents"].get(commander_id)==true and ordinary["plan"]["consents"].get("player")==true and negative_digest()==before,"real active role and otherwise-valid same-target ordinary preview quote, read-only",ordinary.get("error","")):return false
+	if not check(game.tournament_authorize_reservation(game.player,kind,params).get("ok",false) and negative_digest()==before,"actual exact tournament authority valid before negative tests"):return false
 	var prepared:=Guild.prepare_scheduled(game,game.player,kind,params,false)
-	if not check(prepared.get("ok",false) and digest()==before,"actual ordinary tournament preparation read-only and legal"):return false
-	if not parameter_negatives(kind,params) or not scheduler_negatives(kind,prepared):return false
+	if not check(prepared.get("ok",false) and negative_digest()==before,"actual ordinary tournament preparation read-only and legal"):return false
+	if not parameter_negatives(kind,params,str(ordinary["plan"]["seal"])) or not scheduler_negatives(kind,prepared):return false
 	var xp_before:=tactical_fields(left+right)
 	game.save_enabled=true
 	if not check(T._start(game,T._cycle(game),kind,row,left,right),"actual ordinary-only single durable tournament reservation "+kind):return false
@@ -238,13 +259,28 @@ func _run()->void:
 	# QA readiness only: deterministic seed order and thirty actual IDs.
 	mine["rating"]=1200;mine["mass_rating"]=1200;enemy["rating"]=1000;enemy["mass_rating"]=1000
 	own_id=mine["id"];rival_id=enemy["id"]
+	var pool:Array=game.npcs.filter(func(a):return str(a.get("guild_id","")).is_empty() and not S.is_busy(game,str(a["id"])))
+	pool.sort_custom(func(a,b):return str(a["id"])<str(b["id"]))
+	# Choose first actual willing profile deterministically, no seed reroll or
+	# personality edit. Put this actual member among the first ready IDs of
+	# the 5x5 and 30x30 roster by the declared fixture recruitment policy.
+	for a in pool:
+		if willing(a):commander_id=str(a["id"]);break
+	if not check(not commander_id.is_empty(),"actual existing willing NPC for role/consent comparator"):finish();return
 	for g in [mine,enemy]:
 		g["level"]=9;g["recruit_target"]=32;g["next_war_at"]=0.0;g["next_mass_war_at"]=0.0;g["next_raid_at"]=0.0
-		for a in game.npcs:
+		if g==mine:
+			var candidate:Dictionary=game.get_actor(commander_id)
+			readiness(candidate);Guild._join(game,candidate,g)
+		for a in pool:
 			if g["members"].size()>=30:break
-			if str(a.get("guild_id","")).is_empty():readiness(a);Guild._join(game,a,g)
+			if str(a.get("guild_id","")).is_empty() and (g!=mine or str(a["id"])>commander_id):readiness(a);Guild._join(game,a,g)
 		if not check(g["members"].size()==30,"thirty distinct actual guild actors in synthetic readiness fixture"):finish();return
 		for a in Guild.members(game,str(g["id"])):readiness(a)
+	game.save_enabled=true
+	if not check(game.guild_tactics_offer(commander_id).get("ok",false) and Roles.active(game,mine).is_empty() and Roles.status(game,mine)["offer"].get("npc_id")==commander_id,"real durable leader offer, no implied acceptance"):finish();return
+	if not check(Guild.actor_action(game,game.get_actor(commander_id)) and Roles.active(game,mine).get("npc_id")==commander_id,"actual NPC independently accepts via existing actor decision rule"):finish();return
+	if not check(game.save_game(),"save real accepted role before tournament registration and negatives"):finish();return
 	for kind in Modes:
 		if not check(game.tournament_register(kind).get("ok",false) and T._register(game,T._cycle(game),game.get_actor(str(enemy["leader_id"])),kind),"genuine own/rival manager registration "+kind):finish();return
 	var c:=T._cycle(game)

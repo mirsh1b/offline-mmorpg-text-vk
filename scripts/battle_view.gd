@@ -300,6 +300,7 @@ func play(battle_result: Dictionary) -> void:
 			sp.flip_h = j==1
 			sp.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
 			sp.set_meta("base_y",sp.position.y)
+			sp.set_meta("pose_size",max_size*2)
 			if g>=stage.alive[j]:sp.modulate.a=.15
 			container.add_child(sp)
 			var rig=CosmeticRigScript.new()
@@ -355,6 +356,24 @@ func _track(t: Tween) -> Tween:
 	time_tweens.append(t)
 	return t
 
+func _berserker_pose(actor: int, pose: String) -> bool:
+	if actor < 0 or actor >= fighters.size():return false
+	var data:Dictionary=result.get("a",{}) if actor==0 else result.get("b",{})
+	if str(data.get("class_id",""))!="berserker":return false
+	var skin:int=int(data.get("avatar",0))
+	if pose!="idle" and not Art.has_pose(data,pose,skin):return false
+	for sp in group_sprites[actor]:
+		if not is_instance_valid(sp):continue
+		var size:int=int(sp.get_meta("pose_size",290))
+		sp.texture=Art.base_sprite(data,size,skin) if pose=="idle" else Art.sprite_pose(data,pose,size,skin)
+	# The static cosmetic weapon overlay must not resemble a second blade
+	# during a swing. Wings/aura and the actor's earned outfit are unaffected.
+	for child in fighters[actor].get_children():
+		if child.has_method("set_speed"):
+			var weapon:Variant=child.get("weapon")
+			if is_instance_valid(weapon):weapon.visible=pose=="idle"
+	return true
+
 func _step() -> void:
 	if not running or completed:
 		return
@@ -376,13 +395,17 @@ func _step() -> void:
 	var caster: bool = str(actor_data.get("class_id","warrior"))=="mage"
 	event_tween=create_tween().set_speed_scale(speed_multiplier)
 	var g: int = _generation
+	var posed:bool=false
 	if kind in ["attack","miss"] and actor!=target and not caster:
+		posed=_berserker_pose(actor,"attack")
 		event_tween.tween_property(fighters[actor],"position",start+Vector2(64*direction,-10),.12).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+		if posed:event_tween.parallel().tween_property(fighters[actor],"rotation",direction*.075,.12)
 		event_tween.tween_callback(func(): 
 			if g==_generation and running:
 				_impact(ev)
 		)
 		event_tween.tween_property(fighters[actor],"position",start,.19).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		if posed:event_tween.parallel().tween_property(fighters[actor],"rotation",0.0,.19)
 		event_tween.tween_interval(.16 if crit else .08)
 	elif kind in ["attack","miss"] and actor!=target and caster:
 		event_tween.tween_callback(func(): 
@@ -405,6 +428,7 @@ func _step() -> void:
 		event_tween.tween_interval(.31 if kind in ["status","shield","heal","stun"] else .23)
 	event_tween.tween_callback(func():
 		if g==_generation and running:
+			if posed:_berserker_pose(actor,"idle")
 			_step()
 	)
 
@@ -615,6 +639,8 @@ func _complete() -> void:
 		var count: int=clampi(ceili(float(stage.hp[j])*stage.groups[j]/stage.max_hp[j]),0,stage.groups[j])
 		stage.alive[j]=count
 		fighters[j].position=Vector2(305,358) if j==0 else Vector2(655,358)
+		fighters[j].rotation=0.0
+		_berserker_pose(j,"idle")
 		fighters[j].modulate=Color.WHITE
 		for n in group_sprites[j].size():
 			var sp: Sprite2D=group_sprites[j][n]

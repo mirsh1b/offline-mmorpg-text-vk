@@ -418,6 +418,18 @@ func show_snapshot(snapshot:Dictionary)->void:
 			var at:Vector2=positions[id]-Vector2(0,float(sizes[id])*.48)
 			_damage(label,at,_color(kind,crit),crit)
 			_burst(at,_color(kind,crit),10)
+		# A strike can be followed by reflection, lifesteal or status events
+		# in the same actual action. Find its recorded attack, not a fictional
+		# swing inferred from the final damage label or a prior round.
+		var last_round:int=int(ev.get("round",-1))
+		if last_round>=0:
+			for i in range(es.size()-1,-1,-1):
+				var recent:Dictionary=es[i]
+				if int(recent.get("round",-1))!=last_round:break
+				var actor:int=int(recent.get("actor",-1))
+				if str(recent.get("kind","")) in ["attack","miss"] and rows.has(actor) and str(rows[actor].get("class_id",""))=="berserker":
+					_mass_actor_motion(recent)
+					break
 
 func set_target(index:int)->void:
 	if index in _valid_targets:
@@ -484,6 +496,21 @@ func _track(t:Tween)->Tween:
 	_tweens.append(t)
 	return t
 
+func _berserker_pose(id:int,pose:String)->bool:
+	if not rows.has(id) or not bodies.has(id) or str(rows[id].get("class_id",""))!="berserker":return false
+	var sprite:Sprite2D=bodies[id].get_node_or_null("BaseSprite")
+	if not is_instance_valid(sprite):return false
+	var row:Dictionary=rows[id]
+	var skin:int=int(row.get("avatar",0))
+	if pose!="idle" and not Art.has_pose(row,pose,skin):return false
+	var size:int=roundi(float(sizes[id])*2)
+	sprite.texture=Art.base_sprite(row,size,skin) if pose=="idle" else Art.sprite_pose(row,pose,size,skin)
+	var rig:Node=bodies[id].get_node_or_null("EquippedCosmetics")
+	if is_instance_valid(rig):
+		var weapon:Variant=rig.get("weapon")
+		if is_instance_valid(weapon):weapon.visible=pose=="idle"
+	return true
+
 func _step()->void:
 	if mass_mode:
 		_mass_step()
@@ -510,8 +537,11 @@ func _step()->void:
 	var g:int=_generation
 	_t=create_tween().set_speed_scale(speed_multiplier)
 	var pose:String="cast" if caster else "attack"
-	if kind in ["attack","miss"] and is_instance_valid(sprite) and Art.has_pose(rows[active_index],pose,int(rows[active_index].get("avatar",0))):
-		sprite.texture=Art.sprite_pose(rows[active_index],pose,roundi(float(sizes[active_index])*2),int(rows[active_index].get("avatar",0)))
+	var berserker:bool=str(rows[active_index].get("class_id",""))=="berserker"
+	if kind in ["attack","miss"] and is_instance_valid(sprite):
+		if berserker:_berserker_pose(active_index,"attack")
+		elif Art.has_pose(rows[active_index],pose,int(rows[active_index].get("avatar",0))):
+			sprite.texture=Art.sprite_pose(rows[active_index],pose,roundi(float(sizes[active_index])*2),int(rows[active_index].get("avatar",0)))
 	if kind in ["attack","miss"] and active_index!=target_index and not caster:
 		_t.tween_property(actor,"position",start-move*9.0,.07)
 		_t.parallel().tween_property(actor,"scale",Vector2(.94,1.02),.07)
@@ -538,7 +568,8 @@ func _step()->void:
 	_t.tween_callback(func():
 		if g!=_generation or not running:return
 		if is_instance_valid(sprite) and rows.has(active_index):
-			sprite.texture=Art.base_sprite(rows[active_index],roundi(float(sizes[active_index])*2),int(rows[active_index].get("avatar",0)))
+			if berserker:_berserker_pose(active_index,"idle")
+			else:sprite.texture=Art.base_sprite(rows[active_index],roundi(float(sizes[active_index])*2),int(rows[active_index].get("avatar",0)))
 		_step()
 	)
 
@@ -609,9 +640,19 @@ func _mass_actor_motion(ev:Dictionary)->void:
 	if str(rows[actor].get("class_id",""))=="mage":
 		_projectile(start-Vector2(0,float(sizes[actor])*.52),dest-Vector2(0,float(sizes[target])*.47),str(ev.get("skill","")).contains("Огн"))
 	else:
+		var posed:bool=_berserker_pose(actor,"attack")
+		var move:Vector2=(dest-start).normalized()
+		var travel:float=17.0 if mass_mode else 45.0
+		var g:int=_generation
 		var t:Tween=_track(create_tween().set_speed_scale(speed_multiplier))
-		t.tween_property(body,"position",start+(dest-start).normalized()*17.0,.09)
+		t.tween_property(body,"position",start+move*travel,.09)
+		if posed:t.parallel().tween_property(body,"rotation",signf(move.x)*.075,.09)
 		t.tween_property(body,"position",start,.12)
+		if posed:
+			t.parallel().tween_property(body,"rotation",0.0,.12)
+			t.tween_callback(func():
+				if g==_generation and is_instance_valid(body):_berserker_pose(actor,"idle")
+			)
 
 func _update_rows(snap:Array,instant:bool=false)->void:
 	for row in snap:
@@ -796,6 +837,7 @@ func _finish()->void:
 	complete=true
 	_update_rows(result.get("units",[]),true)
 	for id in bodies:
+		_berserker_pose(int(id),"idle")
 		bodies[id].position=positions[id]
 		bodies[id].scale=Vector2.ONE
 	active_index=-1

@@ -134,8 +134,31 @@ func render(owner) -> void:
 
 func timing_signature()->String:
 	if ui==null or Guild==null:return ""
-	var guild=Guild.get_guild(ui.game,public_guild_id) if not public_guild_id.is_empty() else Guild.guild_of(ui.game,ui._actor())
-	return str([guild.get("id",""),Timing.group_signature(ui.game,guild),guild.get("level",0),guild.get("treasury",0),hash(guild.get("applications",[])),hash(guild.get("log",[])),hash(guild.get("activity_plan",{})),hash(guild.get("members",[])),hash(guild.get("tactics_appointment",{})),int(Time.get_ticks_msec()/5000.0)])
+	var actor:Dictionary=ui._actor()
+	var guild:Dictionary=Guild.get_guild(ui.game,public_guild_id) if not public_guild_id.is_empty() else Guild.guild_of(ui.game,actor)
+	# Real presented state only. The previous wall-clock 5s bucket destroyed
+	# live controls even while world time was paused and nothing had changed.
+	var members:Array=[]
+	for member in Guild.members(ui.game,str(guild.get("id",""))):
+		var progress:Dictionary=member.get("tactics_experience",{})
+		members.append([member.get("id",""),member.get("nick",""),member.get("guild_rank",""),member.get("level",1),member.get("online",false),ui._energy(member),Timing.busy(ui.game,str(member["id"])),member.get("rating",1000),hash(member.get("equipment",{})),member.get("guild_contrib",0),member.get("combat_formation","auto"),progress.get("xp",0),progress.get("battles",0)])
+	var peers:Array=[]
+	if public_guild_id.is_empty() and (guild.is_empty() or browse_mode or section in ["war","career"]):
+		for rival in ui.game.guilds:
+			var metrics:Array=[]
+			if guild.is_empty() or browse_mode:
+				for member in Guild.members(ui.game,str(rival.get("id",""))):
+					metrics.append([member.get("id",""),member.get("nick",""),member.get("level",1),member.get("rating",1000),hash(member.get("equipment",{})),member.get("online",false)])
+			elif section=="war" and mass_mode and int(rival.get("level",1))>=9:
+				var ready:Dictionary=Guild.mass_ready(ui.game,str(rival.get("id","")),false)
+				metrics=[ready.get("count",0),ready.get("ready",false)]
+			peers.append([rival.get("id",""),rival.get("name",""),rival.get("leader_id",""),rival.get("level",0),rival.get("rating",1000),rival.get("mass_rating",1000),rival.get("wins",0),rival.get("open",false),rival.get("min_level",1),rival.get("recruit_target",0),hash(rival.get("members",[])),hash(rival.get("applications",[])),hash(rival.get("invitations",[])),Timing.pending_record(rival),rival.get("next_war_at",0),rival.get("next_mass_war_at",0),hash(metrics)])
+	var own_display:Array=[guild.get("id",""),guild.get("name",""),guild.get("leader_id",""),guild.get("strategy",""),guild.get("level",0),guild.get("xp",0),guild.get("rating",1000),guild.get("treasury",0),guild.get("open",false),guild.get("min_level",1),guild.get("recruit_target",0),guild.get("loot_policy",""),guild.get("next_raid_at",0),guild.get("next_war_at",0),guild.get("next_mass_war_at",0),hash(guild.get("applications",[])),hash(guild.get("invitations",[])),hash(guild.get("bank",[])),hash(guild.get("log",[])),hash(guild.get("activity_plan",{})),hash(guild.get("members",[])),hash(guild.get("tactics_appointment",{}))]
+	for key in ["last_raid","last_war","last_mass_war"]:
+		own_display.append(hash(guild.get(key,{}).get("tactic_command",{})))
+	# Cooldowns/calendar depend on actual game minutes, not elapsed wall time.
+	var minute:int=int(ui.game.time_min) if section in ["raid","war","calendar","career"] and public_guild_id.is_empty() and not browse_mode else -1
+	return str([own_display,Timing.group_signature(ui.game,guild),hash(members),hash(peers),minute,actor.get("gold",0),actor.get("level",1),actor.get("guild_rank",""),ui.game.activity_status().get("clock_error","")])
 
 func _guild_stat(parent:Control,caption:String,value:String,tip:String)->void:
 	var v=ui._v(parent,1)

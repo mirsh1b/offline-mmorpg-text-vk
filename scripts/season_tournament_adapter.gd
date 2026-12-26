@@ -318,6 +318,7 @@ static func status(game,kind:String,epoch_id:String="")->Dictionary:
 				ui_row["can_rsvp"]=active_allowed and row["status"]=="waiting" and now<int(row["close_ms"]) and _eligible(game.player,own,kind)
 			if row["status"]=="running":
 				var job:=Scheduler.job(game,str(row["job_id"]))
+				ui_row["job_id"]=str(job.get("id",""))
 				ui_row["started_ms"]=int(job.get("start_ms",-1));ui_row["ended_ms"]=int(job.get("end_ms",-1))
 			elif row["status"]=="settled":
 				ui_row["receipt"]=str(e["id"]);ui_row["ended_ms"]=int(e["end_ms"]);ui_row["started_ms"]=Scheduler.to_ms(float(row["context"]["started_at"]))

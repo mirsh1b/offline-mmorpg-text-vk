@@ -6,6 +6,8 @@ extends RefCounted
 const Scheduler=preload("res://scripts/activity_scheduler.gd")
 const Worker=preload("res://scripts/activity_combat_worker.gd")
 const Bracket=preload("res://scripts/season_tournament.gd")
+const Guild=preload("res://scripts/guilds.gd")
+const TimedEconomy=preload("res://scripts/economy_timing.gd")
 const GameScript=preload("res://scripts/game.gd")
 const TACTICS_PATH="res://scripts/tactics_experience.gd"
 const BATTLE_CAP:int=18
@@ -200,6 +202,8 @@ static func _actual_positive(game:Node,xp:Variant,id:String)->Dictionary:
 	if job.get("status")!="timed" or bool(job.get("manual",false)) or bool(job.get("legacy",false)) or not job.get("kind") in ["guild_raid","guild_war","guild_mass_war"] or "player" in job.get("real_ids",[]) or ctx.has("tournament") or plan.get("mode")!="npc" or plan.get("authorization",{}).get("source")!="npc_leader":return {}
 	var issuer:String=str(plan.get("issuer_id",""));var actor:Dictionary=game.get_actor(issuer)
 	if actor.is_empty() or issuer=="player" or not issuer in job.get("real_ids",[]) or not bool(xp.valid_bound(plan,ctx,job["left"],job["right"],false)) or Worker.digest(job["result"])!=job.get("digest") or job["result"].get("tactic_seal")!=plan.get("seal"):return {}
+	var guild:Dictionary=Guild.guild_of(game,actor)
+	if guild.is_empty() or guild.get("id")!=ctx.get("guild_id"):return {}
 	var award:Dictionary=xp.qualified(plan,job["result"])
 	var diagnostic:Dictionary=xp.diagnostics(plan,job["result"])
 	var view:Dictionary=xp.view(actor);var expected:int=mini(int(award.get("xp",0)),int(xp.MAX_XP)-int(view["xp"]))
@@ -207,7 +211,8 @@ static func _actual_positive(game:Node,xp:Variant,id:String)->Dictionary:
 	for prior in view["recent"]:
 		if prior.get("id")==id or (prior.get("target_key")==target_key and Scheduler.to_minutes(int(job["end_ms"]))-float(prior["time"])<float(xp.REPEAT_MINUTES)):return {}
 	if expected<1 or expected>BATTLE_CAP:return {} # zero is never positive proof
-	return {"id":id,"job":job,"issuer":issuer,"expected":expected,"before":int(view["xp"]),"target_key":target_key,"awards":xp.trim_awards(award["awards"],expected),"diagnostic":diagnostic}
+	var record_key:String="last_raid" if job["kind"]=="guild_raid" else ("last_mass_war" if job["kind"]=="guild_mass_war" else "last_war")
+	return {"id":id,"job":job,"issuer":issuer,"guild_id":guild["id"],"record_key":record_key,"expected":expected,"before":int(view["xp"]),"target_key":target_key,"awards":xp.trim_awards(award["awards"],expected),"diagnostic":diagnostic}
 
 static func _actual_award(game:Node,xp:Variant,expectation:Dictionary)->Dictionary:
 	var id:String=expectation["id"];var j:Dictionary=expectation["job"]
@@ -218,7 +223,12 @@ static func _actual_award(game:Node,xp:Variant,expectation:Dictionary)->Dictiona
 	var r:Dictionary=matches[0];var c:Dictionary=canonical[0];var t:Dictionary=c.get("tactics",{})
 	if c.size()!=6 or t.size()!=8 or c.get("kind")!=j["kind"] or c.get("seq")!=j["seq"] or c.get("end_ms")!=j["end_ms"] or c.get("digest")!=j["digest"] or t.get("issuer_id")!=expectation["issuer"] or t.get("source")!="npc" or t.get("reason")!="earned" or t.get("xp")!=expectation["expected"] or t.get("seal")!=j["context"]["tactic_plan"]["seal"] or t.get("target_key")!=expectation["target_key"] or t.get("executed_count")!=expectation["diagnostic"]["executed_count"] or t.get("ended_by")!=expectation["diagnostic"]["ended_by"]:return {}
 	if r.get("issuer_id")!=t["issuer_id"] or r.get("source")!=t["source"] or r.get("seal")!=t["seal"] or r.get("xp")!=t["xp"] or r.get("target_key")!=t["target_key"] or r.get("result_digest")!=j["digest"] or Scheduler.to_ms(float(r["time"]))!=int(j["end_ms"]) or r.get("awards")!=expectation["awards"]:return {}
-	return {"actor_receipt":r.duplicate(true),"canonical_receipt":c.duplicate(true)}
+	var guild:Dictionary=Guild.guild_of(game,actor);var record:Dictionary=guild.get(expectation["record_key"],{})
+	var summary:Dictionary=record.get("tactic_command",{})
+	if guild.get("id")!=expectation["guild_id"] or record.get("tactics_receipt")!=r or summary.size()!=11 or summary.get("receipt_id")!=id or summary.get("result_digest")!=j["digest"] or summary.get("diagnostic")!=expectation["diagnostic"]:return {}
+	for key in ["issuer_id","seal","source","xp","target_key","executed_count","reason","ended_by"]:
+		if summary.get(key)!=t.get(key):return {}
+	return {"actor_receipt":r.duplicate(true),"canonical_receipt":c.duplicate(true),"guild_summary":summary.duplicate(true)}
 
 static func _pending_isolated(game:Node,generation:int)->bool:
 	return not game._activity_unsaved.is_empty() and game._activity_unsaved.get("generation")==generation and game._activity_unsaved.get("presentations",[]).is_empty()
@@ -233,9 +243,14 @@ static func pending_two_positive(game:Node,first_id:String,second_id:String,repo
 	var first:Dictionary=_actual_positive(game,xp,first_id);var second:Dictionary=_actual_positive(game,xp,second_id)
 	if not _expect(report,not first.is_empty() and not second.is_empty() and first_id!=second_id,"both predeclared actual timed NPC jobs qualify positive XP; missing/zero is BLOCKED, never fabricated"):return false
 	var end1:int=int(first["job"]["end_ms"]);var end2:int=int(second["job"]["end_ms"])
-	if not _expect(report,first["issuer"]!=second["issuer"] and end1<end2 and Scheduler.now_ms(game)<end1 and game.activity_data["jobs"].size()==2 and game.manual_pending.is_empty(),"two distinct issuer jobs, strictly ordered true boundaries, no unrelated settlement or manual job"):return false
+	if not _expect(report,first["issuer"]!=second["issuer"] and first["guild_id"]!=second["guild_id"] and end1<end2 and Scheduler.now_ms(game)<end1 and game.activity_data["jobs"].size()==2 and game.manual_pending.is_empty(),"two distinct issuer/guild jobs, strictly ordered true boundaries, no unrelated settlement or manual job"):return false
 	for aid in first["job"]["real_ids"]:
 		if not _expect(report,not aid in second["job"]["real_ids"],"actual independent occupied rosters"):return false
+	# Observe actual independent market due clock; do not clear auctions,
+	# postpone/prune events or adjust the fixture time to manufacture readiness.
+	var market_before:String=_state_digest(game)
+	var market_due:int=TimedEconomy.next_passive_ms(game)
+	if not _expect(report,(market_due<0 or market_due>end2) and _state_digest(game)==market_before,"actual independent market clock has no due passive event within fault/retry horizon; read-only preflight"):return false
 	# Drain unrelated autosave BEFORE baseline. A controlled genuine earlier
 	# auto snapshot is started only AFTER the first failed positive settlement,
 	# capturing first receipt plus the still-timed second job.
@@ -283,7 +298,9 @@ static func pending_two_positive(game:Node,first_id:String,second_id:String,repo
 		if old is Dictionary:
 			var old_data:Dictionary=old["activity_data"];var old_actors:Dictionary=_actor_map(old)
 			var old_ring:Array=old_data["receipts"]
-			shape=not old_data["jobs"].has(first_id) and old_data["jobs"].get(second_id)==second["job"] and old_ring.filter(func(r):return r.get("id")==first_id)==[award1["canonical_receipt"]] and old_ring.all(func(r):return r.get("id")!=second_id) and xp.view(old_actors[first["issuer"]])["recent"].has(award1["actor_receipt"]) and int(xp.view(old_actors[second["issuer"]])["xp"])==int(second["before"])
+			var old_guilds:Array=old["guilds"].filter(func(g):return g.get("id")==first["guild_id"])
+			var old_record:Dictionary=old_guilds[0].get(first["record_key"],{}) if old_guilds.size()==1 else {}
+			shape=not old_data["jobs"].has(first_id) and old_data["jobs"].get(second_id)==second["job"] and old_ring.filter(func(r):return r.get("id")==first_id)==[award1["canonical_receipt"]] and old_ring.all(func(r):return r.get("id")!=second_id) and xp.view(old_actors[first["issuer"]])["recent"].has(award1["actor_receipt"]) and int(xp.view(old_actors[second["issuer"]])["xp"])==int(second["before"]) and old_record.get("tactics_receipt")==award1["actor_receipt"] and old_record.get("tactic_command")==award1["guild_summary"]
 		ok=_expect(report,shape and not old_hash.is_empty() and old_hash!=original_hash and int(game._save_committed_generation)==first_pending and int(game._save_generation)==first_pending and _pending_isolated(game,pending_generation) and _actual_award(game,xp,first)==award1 and _actual_award(game,xp,second)==award2,"actual older async writes first-only snapshot, cannot clear newer pending barrier or in-memory second award")
 	else:
 		# Stop only our isolated real worker; preserve failed fixture evidence.

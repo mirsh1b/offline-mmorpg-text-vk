@@ -825,6 +825,35 @@ static func attendance_windows(game,actor_id:String,horizon_minutes:float=180.0)
 		if float(a["time_min"])!=float(b["time_min"]):return float(a["time_min"])<float(b["time_min"])
 		return int(a["size"])<int(b["size"]))
 	return rows
+static func recurring_spans(game,actor_id:String,horizon_minutes:float=10080.0)->Array:
+	# Read-only weekly projection of the SAME fully approved contiguous
+	# half-hour intervals as attendance_windows. No RSVP keys on this API:
+	# only attendance_windows(...,1440) can grant concrete actions.
+	var data:Variant=game.get("team_arena_data")
+	if not data is Dictionary or data.is_empty() or not is_finite(horizon_minutes):return []
+	var actor:Dictionary=game.get_actor(actor_id)
+	if not _canonical(game,actor):return []
+	var calendar:float=_calendar(game);var horizon:float=clampf(horizon_minutes,0.0,10080.0)
+	var current:int=floori(calendar/30.0);var limit:int=ceili((calendar+horizon)/30.0)
+	var out:Array=[]
+	for size in MODES:
+		var t:=_team_of(data,size,actor_id)
+		if t.is_empty() or not _full(t) or not _approved(t["schedule"],t["members"]) or not actor_id in t["members"] or _roster(game,t).size()!=size:continue
+		var slots:Array=t["schedule"]["slots"];var n:int=current-12
+		while n<=limit:
+			if not posmod(n,336) in slots:n+=1;continue
+			if posmod(n-1,336) in slots:n+=1;continue
+			var end_slot:int=n+1
+			while end_slot<n+12 and posmod(end_slot,336) in slots:end_slot+=1
+			var start_calendar:float=float(n*30);var end_calendar:float=float(end_slot*30)
+			if end_calendar>calendar and start_calendar<=calendar+horizon:
+				out.append({"id":"recurrence:%s:%d:%d"%[t["id"],n,end_slot],"team_id":t["id"],"team_name":t["name"],"size":size,"kind":kind(size),"start_slot":n,"end_slot":end_slot,"start_calendar_min":start_calendar,"end_calendar_min":end_calendar,"approved_members":t["members"].duplicate(),"revision":int(t["revision"])})
+			n=end_slot
+	out.sort_custom(func(a,b):
+		if a["start_slot"]!=b["start_slot"]:return int(a["start_slot"])<int(b["start_slot"])
+		return int(a["size"])<int(b["size"]))
+	return out
+
 static func _rsvp_interval(game,entry:Dictionary)->Array:
 	return [_now(game)+float(int(entry["start_slot"])*30)-_calendar(game),_now(game)+float(int(entry["end_slot"])*30)-_calendar(game)]
 static func attendance_conflict(game,actor_id:String,start_min:float,end_min:float,except_team_id:String="")->bool:

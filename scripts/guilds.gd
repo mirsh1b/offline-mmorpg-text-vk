@@ -1805,17 +1805,20 @@ static func prepare_scheduled(game,actor:Dictionary,kind:String,parameters:Dicti
 	var tournament:Variant=parameters.get("tournament")
 	var exact_enemy:Variant=parameters.get("tournament_enemy_ids")
 	var approved:Dictionary={}
-	if tournament!=null or exact_enemy!=null:
-		if kind=="guild_raid" or manual or not tournament is Dictionary or not tournament.get("epoch") is String or not tournament.get("match_id") is String or not exact_enemy is Array:return _bad("Некорректный турнирный состав.")
+	var is_tournament:bool=TacticExperience.has_tournament_metadata(parameters)
+	if is_tournament:
+		if kind=="guild_raid" or manual or parameters.has("manual") or parameters.has("controlled_ids") or parameters.has("tournament_joined_ms") or TacticExperience.has_tactical_metadata(parameters) or not parameters.has("tournament") or not parameters.has("tournament_enemy_ids") or not tournament is Dictionary or not tournament.get("epoch") is String or not tournament.get("match_id") is String or not exact_enemy is Array:return _bad("Турнир доступен только в обычном автоматическом режиме с двумя точными составами.")
 		var size:int=30 if kind=="guild_mass_war" else 5
 		if member_ids.size()!=size or exact_enemy.size()!=size:return _bad("В турнире нужны два полных состава.")
 		if not game.has_method("tournament_authorize_reservation"):return _bad("Нет разрешённого турнира.")
 		approved=game.tournament_authorize_reservation(actor,kind,parameters)
 		if not approved.get("ok",false):return approved
+	for key in ["tactic_plan","tactic_events","tactic_ended_by","tactic_disabled","tactic_command","tactics_receipt","tactics"]:
+		if parameters.has(key):return _bad("Некорректное происхождение плана.")
 	var plan:Dictionary=_prepare_raid(game,actor,int(parameters.get("raid_id",-1)),member_ids,human,true) if kind=="guild_raid" else _prepare_war(game,actor,str(parameters.get("target_guild_id","")),member_ids,kind=="guild_mass_war",human,true,exact_enemy)
 	if not plan.get("ok",false):return plan
 	var ctx:Dictionary=plan["context"];var rollback:Dictionary={}
-	if tournament!=null:
+	if is_tournament:
 		ctx["tournament"]=tournament.duplicate(true)
 		ctx["tournament_joined_ms"]=approved["joined_ms"].duplicate(true)
 		if ctx["left_ids"]!=member_ids or ctx["right_ids"]!=exact_enemy:return _bad("Реальный состав турнира изменился.")
@@ -1833,12 +1836,12 @@ static func prepare_scheduled(game,actor:Dictionary,kind:String,parameters:Dicti
 	plan["right"]=plan["right"].map(func(a):return Worker.project_actor(a))
 	plan["costs"]=costs
 	plan["options"]={"controlled_ids":[str(actor["id"])] if manual else [],"detailed":human,"rule":"raid" if kind=="guild_raid" else "normal","starting_hp":[]}
-	if parameters.has("tactic_seal"):
+	if not is_tournament and parameters.has("tactic_seal"):
 		var quoted:Dictionary=Tactics.preview(game,guild_of(game,actor),actor,plan,manual)
 		if not quoted.get("ok",false):return quoted
 		if not parameters["tactic_seal"] is String or parameters["tactic_seal"]!=quoted["plan"]["seal"]:return _bad("Состав, цель, согласия или подготовка изменились. Запросите новый план.")
 		ctx["tactic_plan"]=quoted["plan"].duplicate(true)
-	elif manual and str(actor["id"])=="player":
+	elif not is_tournament and manual and str(actor["id"])=="player":
 		# A human explicitly controls only their own turns; no claim to the
 		# other fighters' ordinary AI. The canonical booking seals that right.
 		ctx["tactic_plan"]=TacticExperience.seal(ctx,plan["left"],plan["right"],true,"player","human",0,{"player":true},{})
@@ -1846,7 +1849,7 @@ static func prepare_scheduled(game,actor:Dictionary,kind:String,parameters:Dicti
 
 static func tactics_preview(game,actor:Dictionary,kind:String,parameters:Dictionary={},manual:bool=false)->Dictionary:
 	if not _timed(game):return _bad("План командования доступен только в каноническом расписании боёв.")
-	if parameters.has("tactic_seal"):return _bad("Нужен новый предварительный план.")
+	if TacticExperience.has_tournament_metadata(parameters) or TacticExperience.has_tactical_metadata(parameters):return _bad("Нужен отдельный предварительный план обычного боя.")
 	var prepared:Dictionary=prepare_scheduled(game,actor,kind,parameters,manual)
 	if not prepared.get("ok",false):return prepared
 	return Tactics.preview(game,guild_of(game,actor),actor,prepared,manual)
@@ -1898,6 +1901,7 @@ static func settle_scheduled(game,packet:Dictionary)->Dictionary:
 	for aid in expected:
 		if int(j.get("costs",{}).get(aid,-1))!=int(ctx.get("reserved_energy",-2)):return _bad("Неверная энергия участника.")
 	var original:Dictionary=packet["result"]
+	if not TacticExperience.valid_mode_context(kind,ctx,bool(j.get("manual",false)),bool(j.get("legacy",false)),j.get("options",{}).get("controlled_ids",[])) or (TacticExperience.has_tournament_metadata(ctx) and TacticExperience.has_mode_metadata(original)):return _bad("Турнирный и тактический результат нельзя объединять.")
 	var plan:Dictionary=ctx.get("tactic_plan",{})
 	var legacy:bool=bool(j.get("legacy",false))
 	if not legacy and (not TacticExperience.valid_bound(plan,ctx,j["left"],j["right"],bool(j["manual"])) or original.get("tactic_seal","")!=plan.get("seal","") or not TacticExperience.valid_evidence(plan,original.get("tactic_events",[]))):return _bad("Неверное происхождение тактических решений.")
@@ -2125,6 +2129,7 @@ static func settle_scheduled_action(game,packet:Dictionary)->Dictionary:
 static func _valid_combat_context(by_id:Dictionary,ctx:Variant,actor_ids:Dictionary,job:Dictionary={},legacy:bool=false)->bool:
 	if not ctx is Dictionary or not ctx.get("kind") in COMBAT_KINDS or not ctx.get("nonce") is String or str(ctx["nonce"]).is_empty() or not ctx.get("left_ids") is Array or not ctx.get("right_ids") is Array:return false
 	var kind:String=ctx["kind"];var guild:Dictionary=by_id.get(str(ctx.get("guild_id","")),{})
+	if not TacticExperience.valid_mode_context(kind,ctx,bool(job.get("manual",false)),legacy or job.is_empty(),job.get("options",{}).get("controlled_ids",[])):return false
 	if guild.is_empty() or guild.get(_combat_pending_key(kind))!=ctx["nonce"] or not ctx.get("actor_id") in ctx["left_ids"] or ctx.get("participants")!=ctx["left_ids"]:return false
 	var minimum:int=3;var maximum:int=5;var energy:int=15
 	var rival:Dictionary={}

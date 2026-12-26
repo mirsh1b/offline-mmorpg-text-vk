@@ -9,6 +9,7 @@ const MAX_ENTRIES=40
 const LIMIT=24
 const TERMINAL=["settled","void"]
 const Worker=preload("res://scripts/activity_combat_worker.gd")
+const Tactics=preload("res://scripts/tactics_experience.gd")
 const Scheduler=preload("res://scripts/activity_scheduler.gd")
 const MAX_RAW_BYTES=131072
 const MAX_TOTAL_RAW_BYTES=2*1024*1024
@@ -148,7 +149,7 @@ static func consented(row:Dictionary,guild_id:String,actor_id:String,joined_ms:i
 	return bool(reply.get("yes",false)) and reply.get("joined_ms")==joined_ms and int(reply.get("at_ms",-1))>=joined_ms
 
 static func attach(row:Dictionary,job:Dictionary,context:Dictionary)->bool:
-	if row["status"]!="waiting" or not job.get("id") is String or job.get("context")!=context:return false
+	if row["status"]!="waiting" or not job.get("id") is String or job.get("context")!=context or not Tactics.has_tournament_metadata(context) or not Tactics.valid_mode_context(str(job.get("kind","")),context,bool(job.get("manual",false)),bool(job.get("legacy",false)),job.get("options",{}).get("controlled_ids",[])):return false
 	row["status"]="running";row["job_id"]=job["id"];row["context"]=context.duplicate(true)
 	return true
 
@@ -221,6 +222,7 @@ static func _valid_roster(ids:Variant,size:int,actor_ids:Dictionary)->bool:
 
 static func _valid_context(row:Dictionary,c:Dictionary,kind:String,actor_ids:Dictionary)->bool:
 	var ctx:Dictionary=row["context"]
+	if not Tactics.valid_mode_context(kind,ctx,false,false):return false
 	if not (ctx.get("started_at") is int or ctx.get("started_at") is float) or not is_finite(float(ctx["started_at"])):return false
 	var started:int=roundi(float(ctx["started_at"])*60000.0)
 	if started<int(row["open_ms"]) or started>=int(row["close_ms"]):return false
@@ -254,6 +256,7 @@ static func _valid_match(row:Variant,expected:Dictionary,c:Dictionary,kind:Strin
 	seen_jobs[row["job_id"]]=true
 	var job:Dictionary=activity.get("jobs",{}).get(row["job_id"],{})
 	if row["status"]=="running":
+		if job.is_empty() or not Tactics.valid_mode_context(kind,row["context"],bool(job.get("manual",false)),bool(job.get("legacy",false)),job.get("options",{}).get("controlled_ids",[])) or Tactics.has_mode_metadata(job.get("result",{})) or Tactics.has_mode_metadata(job.get("session",{})):return false
 		for aid in row["context"]["tournament_joined_ms"]:
 			if not actors_by_id.is_empty():
 				var a:Dictionary=actors_by_id.get(aid,{})
@@ -273,10 +276,10 @@ static func _valid_match(row:Variant,expected:Dictionary,c:Dictionary,kind:Strin
 	if not e.get("proof_digest") is String or e["proof_digest"]!=proof_digest(e):return false
 	if e.has("combat_result"):
 		var canonical:Variant=e["combat_result"]
-		if not canonical is Dictionary or not bool(canonical.get("ok",false)) or combat_summary(canonical)!=summary or Worker.digest(canonical)!=e["digest"] or var_to_bytes(canonical).size()>MAX_RAW_BYTES:return false
+		if not canonical is Dictionary or Tactics.has_mode_metadata(canonical) or not bool(canonical.get("ok",false)) or combat_summary(canonical)!=summary or Worker.digest(canonical)!=e["digest"] or var_to_bytes(canonical).size()>MAX_RAW_BYTES:return false
 	for receipt in activity.get("receipts",[]):
 		if receipt["id"]==e["id"]:
-			return receipt["kind"]==kind and receipt["seq"]==e["seq"] and receipt["end_ms"]==e["end_ms"] and receipt["digest"]==e["digest"]
+			return receipt.size()==5 and not receipt.has("tactics") and receipt["kind"]==kind and receipt["seq"]==e["seq"] and receipt["end_ms"]==e["end_ms"] and receipt["digest"]==e["digest"]
 	# Long-running worlds compact the global journal; retain old canonical
 	# receipt evidence in the bracket but never allow a missing recent receipt.
 	var receipts:Array=activity.get("receipts",[])
@@ -318,7 +321,15 @@ static func validate_loaded(state:Variant,actor_ids:Dictionary,activity:Dictiona
 				if final_row["status"]=="settled" and int(final_row["result"]["end_ms"])<int(c["end_ms"]):champion=final_row["winner"]
 			if b["champion"]!=champion:return false
 	for id in activity.get("jobs",{}):
-		if activity["jobs"][id].get("context",{}).has("tournament") and not seen_jobs.has(id):return false
+		if Tactics.has_tournament_metadata(activity["jobs"][id].get("context",{})) and not seen_jobs.has(id):return false
+	# Tournament proof may outlive the global receipt ring. No actor portfolio
+	# may reuse a retained bracket job ID, even after raw replay compaction.
+	for a in actors_by_id.values():
+		if not a is Dictionary:return false
+		var portfolio:Variant=a.get("tactics_experience",{})
+		if not portfolio is Dictionary or not portfolio.get("receipts",[]) is Array:return false
+		for receipt in portfolio.get("receipts",[]):
+			if not receipt is Dictionary or seen_jobs.has(receipt.get("id","")):return false
 	return true
 
 static func valid_calendar(state:Dictionary,season:Dictionary,clock:int)->bool:

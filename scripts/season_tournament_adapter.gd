@@ -5,6 +5,7 @@ const Bracket=preload("res://scripts/season_tournament.gd")
 const Guild=preload("res://scripts/guilds.gd")
 const Scheduler=preload("res://scripts/activity_scheduler.gd")
 const Worker=preload("res://scripts/activity_combat_worker.gd")
+const Tactics=preload("res://scripts/tactics_experience.gd")
 
 static func _bad(message:String)->Dictionary:return {"ok":false,"error":message}
 
@@ -174,6 +175,7 @@ static func authorize(game,actor:Dictionary,kind:String,parameters:Dictionary)->
 	# Guild calls this before any scheduler reservation or energy debit. Never
 	# trust a caller-provided typed tag, even when both arrays have the right size.
 	if not game.activity_scheduler_enabled() or not game._activity_clock_error.is_empty() or not game._activity_unsaved.is_empty():return _bad("Дождитесь безопасного сохранения и часов мира.")
+	if not parameters.has("tournament") or not parameters.has("tournament_enemy_ids") or parameters.has("tournament_joined_ms") or parameters.has("manual") or parameters.has("controlled_ids") or Tactics.has_tactical_metadata(parameters):return _bad("Турнир доступен только в обычном автоматическом режиме.")
 	var tag:Variant=parameters.get("tournament")
 	if not tag is Dictionary or tag.size()!=2 or not Bracket.MODES.has(kind):return _bad("Нет разрешённого турнира.")
 	var c:=Bracket.find_cycle(game.season_tournaments,str(tag.get("epoch","")))
@@ -193,6 +195,7 @@ static func authorize(game,actor:Dictionary,kind:String,parameters:Dictionary)->
 static func bind(game,id:String)->bool:
 	var job:=Scheduler.job(game,id)
 	var ctx:Dictionary=job.get("context",{})
+	if not Tactics.valid_mode_context(str(job.get("kind","")),ctx,bool(job.get("manual",false)),bool(job.get("legacy",false)),job.get("options",{}).get("controlled_ids",[])):return false
 	var row:=_locate(game,ctx)
 	if row.is_empty() or row.get("status")!="waiting" or job.get("status")!="reserved" or ctx.get("guild_id")!=row["guild_ids"][0] or ctx.get("enemy_guild_id")!=row["guild_ids"][1]:return false
 	# Authority and energy reservation were already verified synchronously.
@@ -216,7 +219,8 @@ static func unbind(game,id:String,ctx:Dictionary)->bool:
 
 static func completion_evidence(game,packet:Dictionary)->Dictionary:
 	var ctx:Dictionary=packet.get("context",{})
-	if not ctx.has("tournament"):return {"ok":true,"evidence":{}}
+	if not Tactics.has_tournament_metadata(ctx):return {"ok":true,"evidence":{}}
+	if not ctx.has("tournament") or not Tactics.valid_mode_context(str(packet.get("kind","")),ctx,bool(packet.get("manual",false)),bool(packet.get("legacy",false))) or Tactics.has_mode_metadata(packet.get("result",{})):return _bad("Турнирный и тактический результат нельзя объединять.")
 	var row:=_locate(game,ctx)
 	var id:String=str(packet.get("job_id",""))
 	var job:=Scheduler.job(game,id)

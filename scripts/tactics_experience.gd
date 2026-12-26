@@ -93,9 +93,39 @@ static func valid(plan:Variant,left:Array,right:Array)->bool:
 	else:return false
 	return true
 
+static func has_tournament_metadata(value:Dictionary)->bool:
+	return value.has("tournament") or value.has("tournament_joined_ms") or value.has("tournament_enemy_ids")
+
+static func has_tactical_metadata(value:Dictionary)->bool:
+	for key in ["tactic_plan","tactic_seal","tactic_events","tactic_ended_by","tactic_disabled","tactic_command","tactics_receipt","tactics"]:
+		if value.has(key):return true
+	return false
+
+static func has_mode_metadata(value:Dictionary)->bool:
+	return has_tournament_metadata(value) or has_tactical_metadata(value)
+
+static func valid_mode_context(kind:String,context:Dictionary,manual:bool,legacy:bool,controlled:Variant=[])->bool:
+	# Caller-only parameter keys must never be persisted in an engine context.
+	# Presence matters even for null/empty values; a hybrid cannot silently
+	# fall back to ordinary AI or the legacy path.
+	if context.has("tournament_enemy_ids") or context.has("tactic_seal"):return false
+	if has_tournament_metadata(context):
+		return kind in ["guild_war","guild_mass_war"] and context.get("tournament") is Dictionary and context.get("tournament_joined_ms") is Dictionary and not manual and not legacy and controlled is Array and controlled.is_empty() and not context.has("manual") and not context.has("controlled_ids") and not has_tactical_metadata(context)
+	for key in ["tactic_events","tactic_ended_by","tactic_disabled","tactic_command","tactics_receipt","tactics"]:
+		if context.has(key):return false
+	if context.has("tactic_plan"):
+		return kind in ["guild_raid","guild_war","guild_mass_war"] and not legacy and context["tactic_plan"] is Dictionary and not context["tactic_plan"].is_empty()
+	return true
+
+static func valid_legacy_manual(context:Dictionary,session:Dictionary)->bool:
+	# No older source had a tournament or tactical XP contract. Preserve
+	# the actual old combat without inventing retrospective provenance.
+	return not has_mode_metadata(context) and not has_mode_metadata(session)
+
 static func valid_bound(plan:Variant,context:Dictionary,left:Array,right:Array,manual:bool)->bool:
 	if not valid(plan,left,right):return false
 	if plan.is_empty():return true
+	if has_tournament_metadata(context):return false
 	if not context.get("nonce") is String or str(context["nonce"]).is_empty() or not context.get("kind") in ["guild_raid","guild_war","guild_mass_war"] or context.get("left_ids")!=_ids(left) or context.get("right_ids")!=_ids(right):return false
 	if context.get("guild_id")!=plan["authorization"]["guild_id"] or context.get("actor_id")!=plan["authorization"]["authorized_by"]:return false
 	if context["kind"]=="guild_raid":

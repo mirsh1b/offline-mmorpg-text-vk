@@ -230,6 +230,7 @@ static func _commit_reservation(game,data:Dictionary,j:Dictionary)->Dictionary:
 	return _ok({"job_id":j["id"],"seq":j["seq"],"kind":j["kind"],"started_ms":j["start_ms"],"due_ms":j["due_ms"],"manual":j["manual"],"previous_speed":j["previous_speed"]})
 static func reserve_combat(game,kind:String,context:Dictionary,left:Array,right:Array,costs:Dictionary,opts:Dictionary={})->Dictionary:
 	if not kind in MODES or not _plain_context(context) or not Worker.plain(opts):return _bad("Неизвестное или непереносимое действие.")
+	if not Tactics.valid_mode_context(kind,context,false,false,opts.get("controlled_ids",[])) or (Tactics.has_tournament_metadata(context) and (opts.has("manual") or Tactics.has_mode_metadata(opts))):return _bad("Турнир и тактическое командование нельзя объединять.")
 	var data=ensure_data(game);var lanes=_snapshot_lanes(game,left,right)
 	if not lanes["ok"]:return lanes
 	var participants:Array=lanes["real_ids"]
@@ -257,7 +258,7 @@ static func reserve_combat(game,kind:String,context:Dictionary,left:Array,right:
 static func reserve_activity(game,kind:String,context:Dictionary,participants:Array,costs:Dictionary={},units:int=1)->Dictionary:
 	# Non-combat adapter validates/reserves gold/items/etc in the SAME start
 	# transaction. The scheduler owns only energy, occupation and completion.
-	if not kind in NONCOMBAT or not _plain_context(context):return _bad("Некорректное действие.")
+	if not kind in NONCOMBAT or not _plain_context(context) or not Tactics.valid_mode_context(kind,context,false,false):return _bad("Некорректное действие.")
 	var data=ensure_data(game);var charge=_prepare_costs(game,data,participants,costs,kind)
 	if not charge["ok"]:return charge
 	var duration=noncombat_duration_ms(kind,units)
@@ -340,6 +341,7 @@ static func _ids_from_side(side:Array)->Array:
 		out.append(a["id"])
 	return out
 static func _session_matches(j:Dictionary,session:Dictionary)->bool:
+	if Tactics.has_tournament_metadata(j["context"]) or (bool(j.get("legacy",false)) and not Tactics.valid_legacy_manual(j["context"],session)):return false
 	var plan:Dictionary=j["context"].get("tactic_plan",{})
 	if not j["legacy"] and not Tactics.valid_bound(plan,j["context"],j["left"],j["right"],j["manual"]):return false
 	if session.get("tactic_plan",{})!=plan or not Tactics.valid_evidence(plan,session.get("tactic_events",[])):return false
@@ -348,6 +350,7 @@ static func _session_matches(j:Dictionary,session:Dictionary)->bool:
 	if session["initial_units"].size()!=session["fighters"].size():return false
 	return _ids_from_units(session["initial_units"],0)==_ids_from_side(j["left"]) and _ids_from_units(session["initial_units"],1)==_ids_from_side(j["right"]) and duration_ms(session)>0
 static func _result_matches(j:Dictionary,result:Dictionary)->bool:
+	if not Tactics.valid_mode_context(str(j["kind"]),j["context"],j["manual"],j["legacy"],j["options"].get("controlled_ids",[])) or ((Tactics.has_tournament_metadata(j["context"]) or bool(j["legacy"])) and Tactics.has_mode_metadata(result)):return false
 	var plan:Dictionary=j["context"].get("tactic_plan",{})
 	if not j["legacy"] and not Tactics.valid_bound(plan,j["context"],j["left"],j["right"],j["manual"]):return false
 	if result.get("tactic_seal","")!=plan.get("seal","") or not Tactics.valid_evidence(plan,result.get("tactic_events",[])):return false
@@ -566,7 +569,7 @@ static func adopt_legacy_manual(game,kind:String,context:Dictionary,session:Dict
 	# Additive old v4 journal migration. Legacy manual start already charged
 	# energy and applied mode locks in the old Game; never charge again, reroll
 	# or invent elapsed wall-clock time. Retain the exact old tactical session.
-	if not kind in MODES or not Worker.plain(context) or not Worker.plain(session) or not bool(session.get("ok",false)) or not session.get("rng_seed") is int or not session.get("initial_units") is Array:return _bad("Невозможно восстановить старый ручной бой.")
+	if not kind in MODES or not Tactics.valid_legacy_manual(context,session) or not Worker.plain(context) or not Worker.plain(session) or not bool(session.get("ok",false)) or not session.get("rng_seed") is int or not session.get("initial_units") is Array:return _bad("Невозможно восстановить старый ручной бой.")
 	var data=ensure_data(game);var participants:Array=[];var lanes:Array=[[],[]];var seen:Dictionary={}
 	var logical=duration_ms(session)
 	if logical<0:return _bad("Некорректное старое игровое время.")
@@ -696,6 +699,9 @@ static func _valid_job(j:Variant,id:Variant,data:Dictionary,actor_ids:Dictionary
 	for field in ["options","session","result"]:
 		if not j.get(field) is Dictionary:return false
 	if not j.get("digest") is String:return false
+	if not Tactics.valid_mode_context(str(j.get("kind","")),j["context"],j["manual"],j["legacy"],j["options"].get("controlled_ids",[])):return false
+	if Tactics.has_tournament_metadata(j["context"]) and (Tactics.has_mode_metadata(j["options"]) or j["options"].has("manual") or Tactics.has_mode_metadata(j["session"]) or Tactics.has_mode_metadata(j["result"])):return false
+	if j["category"]=="noncombat" and (Tactics.has_mode_metadata(j["session"]) or Tactics.has_mode_metadata(j["result"]) or Tactics.has_mode_metadata(j["options"])):return false
 	if j["category"]=="noncombat":
 		if str(j.get("kind","")) not in NONCOMBAT or j["status"]!="timed" or j["manual"] or j["legacy"] or not j["left"].is_empty() or not j["right"].is_empty() or not j["session"].is_empty() or not _passives(j).is_empty():return false
 		if _rest_kind(j["kind"]):
@@ -735,6 +741,11 @@ static func validate_loaded(value:Variant,actor_ids:Dictionary,manual:Dictionary
 	# authoritative and is adopted once by the Game adapter after load; this
 	# validator never touches actors, timers, rewards, RNG, or the save itself.
 	if not value is Dictionary:return false
+	if not manual.is_empty():
+		if not manual.get("context") is Dictionary or not manual.get("session") is Dictionary:return false
+		if manual.has("activity_job_id"):
+			if Tactics.has_tournament_metadata(manual["context"]) or Tactics.has_tournament_metadata(manual["session"]):return false
+		elif not Tactics.valid_legacy_manual(manual["context"],manual["session"]):return false
 	if value.is_empty():return not manual.has("activity_job_id")
 	if not Worker.plain(value):return false
 	var data:Dictionary=value
@@ -767,5 +778,5 @@ static func validate_loaded(value:Variant,actor_ids:Dictionary,manual:Dictionary
 	if manual.has("activity_job_id"):
 		if str(manual["activity_job_id"])!=manual_id or manual_id.is_empty():return false
 		var j:Dictionary=data["jobs"][manual_id]
-		if manual.has("session") and j["status"] in ["manual_turn","manual_wait"] and manual["session"]!=j["session"]:return false
+		if manual["context"]!=j["context"] or not j["status"] in ["manual_turn","manual_wait"] or manual["session"]!=j["session"]:return false
 	return true

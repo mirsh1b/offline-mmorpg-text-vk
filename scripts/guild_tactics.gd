@@ -118,6 +118,7 @@ static func preview(game,g:Dictionary,leader:Dictionary,prepared:Dictionary,manu
 	var appointment:Dictionary=active(game,g)
 	if appointment.is_empty():return _bad("Нет принятого назначения командира.")
 	var context:Dictionary=prepared["context"];var left:Array=prepared["left"];var right:Array=prepared["right"]
+	if Experience.has_tournament_metadata(context):return _bad("Турнир нельзя использовать для нового командования.")
 	var issuer:String=str(appointment["npc_id"])
 	if not issuer in context["left_ids"]:return _bad("Назначенный командир должен быть в точном готовом составе.")
 	var npc:Dictionary=game.get_actor(issuer)

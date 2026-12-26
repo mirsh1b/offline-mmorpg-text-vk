@@ -2470,7 +2470,7 @@ func _save_manual_journal() -> bool:
 func _apply_manual_journal() -> void:
 	# Ignore stale or foreign journals, including one left after a successfully
 	# settled battle. Only the exact reserved pending encounter may resume.
-	if manual_pending.is_empty() or str(manual_pending.get("nonce", "")).is_empty():
+	if manual_pending.is_empty() or manual_pending.has("activity_job_id") or str(manual_pending.get("nonce", "")).is_empty():
 		return
 	var path := _manual_journal_path()
 	if not FileAccess.file_exists(path):
@@ -2485,6 +2485,7 @@ func _apply_manual_journal() -> void:
 	if data.get("context", {}) != manual_pending.get("context", {}) or not data.get("session") is Dictionary:
 		return
 	var session: Dictionary = data["session"]
+	if Tactics.has_mode_metadata(data) or not Tactics.valid_legacy_manual(manual_pending["context"],session):return
 	var baseline: Dictionary = manual_pending.get("session", {})
 	if bool(session.get("finished", false)) or not session.get("fighters") is Array or session.get("initial_units", []) != baseline.get("initial_units", []) or session.get("fighters", []).size() != baseline.get("fighters", []).size():
 		return

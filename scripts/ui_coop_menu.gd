@@ -342,9 +342,14 @@ func _show_guest()->void:
 		,208,36,MUTED)
 	activity_label=ui._text(body,"",17,MUTED,true);activity_label.set_meta("coop_activity",true)
 	var actions:HBoxContainer=ui._h(body,8)
-	action_buttons["rest5"]=_button(actions,"Отдых · 5 мин","rest5",func():_submit("rest",{"minutes":5}),0,48)
-	action_buttons["rest15"]=_button(actions,"Отдых · 15 мин","rest15",func():_submit("rest",{"minutes":15}),0,48)
-	if _custom_guest():action_buttons["sleep"]=_button(actions,"Сон · 7 ч","sleep",func():_submit("sleep",{"minutes":420}),0,48)
+	action_buttons["rest5"]=_button(actions,"Отдых · 5 мин","rest5",func():_submit("rest",{"minutes":5}),0,42)
+	if _custom_guest():action_buttons["rest10"]=_button(actions,"10 мин","rest10",func():_submit("rest",{"minutes":10}),0,42)
+	action_buttons["rest15"]=_button(actions,"Отдых · 15 мин","rest15",func():_submit("rest",{"minutes":15}),0,42)
+	if _custom_guest():
+		var sleep_row:HBoxContainer=ui._h(body,8)
+		for hours in [6,7,8]:
+			var minutes:int=int(hours)*60;var key:String="sleep%d"%minutes
+			action_buttons[key]=_button(sleep_row,"Сон · %d ч"%hours,key,func():_submit("sleep",{"minutes":minutes}),0,42)
 	var battles:HBoxContainer=ui._h(body,8)
 	action_buttons["dungeon"]=_button(battles,"Подземелье I","dungeon",func():_submit("dungeon",{}),0,48,GOLD)
 	action_buttons["tower"]=_button(battles,"Башня · следующий этаж","tower",func():_submit("tower",{}),0,48,GOLD)
@@ -402,7 +407,7 @@ func _refresh_guest(s:Dictionary)->void:
 	var busy:bool=not clock_error.is_empty() or _on(s.get("pending_save",false)) or _on(s.get("pending_command",false)) or _on(activity.get("busy",false)) or not active.is_empty()
 	activity_label.text="Часы хозяина остановлены: "+clock_error if not clock_error.is_empty() else ("Ожидаем подтверждение сохранения хозяина." if _on(s.get("pending_save",false)) else ("Действие: %s · %s"%[active.get("kind","запрос"),active.get("status","ожидание")] if not active.is_empty() else ("Запрос ожидает ответа хозяина." if _on(s.get("pending_command",false)) else "Нет незавершённых запросов.")))
 	for key in action_buttons:
-		var action:String="rest" if str(key).begins_with("rest") else str(key)
+		var action:String="rest" if str(key).begins_with("rest") else ("sleep" if str(key).begins_with("sleep") else str(key))
 		var b:Button=action_buttons[key]
 		b.disabled=not connected or actor.is_empty() or busy or not action in s.get("supported_actions",[])
 	var ack:Dictionary=s.get("last_ack",{})

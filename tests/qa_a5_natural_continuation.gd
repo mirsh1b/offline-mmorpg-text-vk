@@ -11,14 +11,20 @@ const Relations=preload("res://scripts/world_relations.gd")
 const Scheduler=preload("res://scripts/activity_scheduler.gd")
 const Worker=preload("res://scripts/activity_combat_worker.gd")
 const BASELINE="2818d86f30c80dff24ff360db5aeb5658d89504f"
-const POLICY="natural V2, preserved real 72h save; 2h morning optionally relocated to actual approved 5v5 window; 18–23 and 23–07 sleep; at most 84 decision slots/day incl boundary; active 5v5, guild, assigned party, real companion replies; visible top5 solo foe not repeated within60m"
+const ORIGINAL_SHA="53028577301ebf1b4a58394934abc9cd1799ff4da291ca41c834647b9589a784"
+const CHUNK_MINUTES:int=360
+const POLICY_VERSION:int=2
+const POLICY="natural V2 checkpoint-restart policy, preserved real 72h save; 2h morning optionally relocated to actual approved 5v5 window; 18–23 and 23–07 sleep; at most 84 decision slots/day incl boundary; active 5v5, guild, assigned party, real companion replies; visible top5 solo foe not repeated within60m"
 var game:Node
 var out:FileAccess
 var actor_file:FileAccess
 var started_ms:int
 var checks:int=0
 var failures:int=0
-var minutes:int=0
+var total_minutes:int=0
+var chunk_start:int=-1
+var prior_policy_sha:String=""
+var prior_archive_sha:String=""
 var attempts:int=0
 var slots:int=0
 var latest_equip_xp:int=-1
@@ -392,45 +398,144 @@ func snapshot(label:String)->void:
 func gates()->Dictionary:
 	return {"new_active_2v2":active2_completed,"new_active_5v5":active5_completed,"guild_member_ever":guild_member_ever,"new_active_party_dungeon":party_completed,"full_friend_ever":not first_full_friend.is_empty()}
 
+func policy_state(save_sha:String,end:int)->Dictionary:
+	return {"version":POLICY_VERSION,"policy":POLICY,"source":exact_source,"original_sha":ORIGINAL_SHA,"save_sha":save_sha,"total_minutes":total_minutes,"added_minutes":end,"prior_archive_sha":prior_archive_sha,"state":{"checks":checks, "attempts":attempts, "slots":slots, "latest_equip_xp":latest_equip_xp, "seen_receipts":seen_receipts, "counts":counts, "player_ids":player_ids, "previous_receipt_time":previous_receipt_time, "pending_seen":pending_seen, "last_fought_dungeon":last_fought_dungeon, "last_team_lookup":last_team_lookup, "last_guild_try":last_guild_try, "last_party_try":last_party_try, "last_upgrade_try":last_upgrade_try, "last_team_try":last_team_try, "forecast_count":forecast_count, "dialog_count":dialog_count, "first_full_friend":first_full_friend, "active5_completed":active5_completed, "active2_completed":active2_completed, "passive_asset_observations":passive_asset_observations, "passive_asset_ambiguous":passive_asset_ambiguous, "baseline_total":baseline_total, "baseline_history_count":baseline_history_count, "new_receipts":new_receipts, "base_day":base_day, "planned_sessions":planned_sessions, "daily_slots":daily_slots, "guild_attempted":guild_attempted, "guild_member_ever":guild_member_ever, "party_completed":party_completed}}
+
+func restore_policy(path:String)->bool:
+	if FileAccess.get_sha256(path)!=prior_policy_sha:return false
+	var file:FileAccess=FileAccess.open(path,FileAccess.READ)
+	if file==null:return false
+	var raw:Variant=file.get_var(false);file.close()
+	if not raw is Dictionary:return false
+	if raw.get("version")!=POLICY_VERSION or raw.get("policy")!=POLICY or raw.get("source")!=exact_source or raw.get("original_sha")!=ORIGINAL_SHA or raw.get("save_sha")!=expected_sha or raw.get("total_minutes")!=total_minutes or raw.get("added_minutes")!=chunk_start:return false
+	if not raw.get("state") is Dictionary:return false
+	var state:Dictionary=raw["state"]
+	if not state.get("checks") is int:return false
+	if not state.get("attempts") is int:return false
+	if not state.get("slots") is int:return false
+	if not state.get("latest_equip_xp") is int:return false
+	if not state.get("seen_receipts") is Dictionary:return false
+	if not state.get("counts") is Dictionary:return false
+	if not state.get("player_ids") is Array:return false
+	if not (state.get("previous_receipt_time") is float or state.get("previous_receipt_time") is int) or not is_finite(float(state["previous_receipt_time"])):return false
+	if not state.get("pending_seen") is Dictionary:return false
+	if not state.get("last_fought_dungeon") is Dictionary:return false
+	if not state.get("last_team_lookup") is Dictionary:return false
+	if not (state.get("last_guild_try") is float or state.get("last_guild_try") is int) or not is_finite(float(state["last_guild_try"])):return false
+	if not (state.get("last_party_try") is float or state.get("last_party_try") is int) or not is_finite(float(state["last_party_try"])):return false
+	if not (state.get("last_upgrade_try") is float or state.get("last_upgrade_try") is int) or not is_finite(float(state["last_upgrade_try"])):return false
+	if not state.get("last_team_try") is Dictionary:return false
+	if not state.get("forecast_count") is int:return false
+	if not state.get("dialog_count") is int:return false
+	if not state.get("first_full_friend") is Dictionary:return false
+	if not state.get("active5_completed") is int:return false
+	if not state.get("active2_completed") is int:return false
+	if not state.get("passive_asset_observations") is int:return false
+	if not state.get("passive_asset_ambiguous") is int:return false
+	if not state.get("baseline_total") is int:return false
+	if not state.get("baseline_history_count") is int:return false
+	if not state.get("new_receipts") is int:return false
+	if not state.get("base_day") is int:return false
+	if not state.get("planned_sessions") is Dictionary:return false
+	if not state.get("daily_slots") is Dictionary:return false
+	if not state.get("guild_attempted") is Dictionary:return false
+	if not state.get("guild_member_ever") is bool:return false
+	if not state.get("party_completed") is int:return false
+	if state["player_ids"].size()!=1000 or state["checks"]<0 or state["new_receipts"]<0 or state["baseline_total"]<state["baseline_history_count"]:return false
+	checks+=int(state["checks"])
+	attempts=state["attempts"]
+	slots=state["slots"]
+	latest_equip_xp=state["latest_equip_xp"]
+	seen_receipts=state["seen_receipts"]
+	counts=state["counts"]
+	player_ids=state["player_ids"]
+	previous_receipt_time=state["previous_receipt_time"]
+	pending_seen=state["pending_seen"]
+	last_fought_dungeon=state["last_fought_dungeon"]
+	last_team_lookup=state["last_team_lookup"]
+	last_guild_try=state["last_guild_try"]
+	last_party_try=state["last_party_try"]
+	last_upgrade_try=state["last_upgrade_try"]
+	last_team_try=state["last_team_try"]
+	forecast_count=state["forecast_count"]
+	dialog_count=state["dialog_count"]
+	first_full_friend=state["first_full_friend"]
+	active5_completed=state["active5_completed"]
+	active2_completed=state["active2_completed"]
+	passive_asset_observations=state["passive_asset_observations"]
+	passive_asset_ambiguous=state["passive_asset_ambiguous"]
+	baseline_total=state["baseline_total"]
+	baseline_history_count=state["baseline_history_count"]
+	new_receipts=state["new_receipts"]
+	base_day=state["base_day"]
+	planned_sessions=state["planned_sessions"]
+	daily_slots=state["daily_slots"]
+	guild_attempted=state["guild_attempted"]
+	guild_member_ever=state["guild_member_ever"]
+	party_completed=state["party_completed"]
+	return true
+
+func write_policy(path:String,save_sha:String,end:int)->bool:
+	var file:FileAccess=FileAccess.open(path,FileAccess.WRITE)
+	if file==null:return false
+	var state:Dictionary=policy_state(save_sha,end)
+	file.store_var(state,false);file.flush();file.close()
+	file=FileAccess.open(path,FileAccess.READ)
+	if file==null:return false
+	var readback:Variant=file.get_var(false);file.close()
+	return readback==state and not FileAccess.get_sha256(path).is_empty()
+
 func _run()->void:
 	started_ms=Time.get_ticks_msec();game=root.get_node("Game");game.set_process(false);game.activity_worker_count=1
 	for arg in OS.get_cmdline_user_args():
-		if arg.begins_with("--minutes="):minutes=int(arg.trim_prefix("--minutes="))
+		if arg.begins_with("--total-minutes="):total_minutes=int(arg.trim_prefix("--total-minutes="))
+		if arg.begins_with("--chunk-start="):chunk_start=int(arg.trim_prefix("--chunk-start="))
+		if arg.begins_with("--prior-policy-sha="):prior_policy_sha=arg.trim_prefix("--prior-policy-sha=")
+		if arg.begins_with("--prior-archive-sha="):prior_archive_sha=arg.trim_prefix("--prior-archive-sha=")
 		if arg.begins_with("--expected-sha="):expected_sha=arg.trim_prefix("--expected-sha=")
 		if arg.begins_with("--source="):exact_source=arg.trim_prefix("--source=")
 		if arg.begins_with("--origin="):base_origin=arg.trim_prefix("--origin=")
-	if minutes not in [1440,2880] or expected_sha.length()!=64 or exact_source.length()!=40 or base_origin.is_empty():printerr("Refusing: wrapper, exact synthetic checkpoint and explicit bounded duration required");quit(2);return
+	if total_minutes not in [1440,2880] or chunk_start<0 or chunk_start%CHUNK_MINUTES!=0 or chunk_start+CHUNK_MINUTES>total_minutes or expected_sha.length()!=64 or exact_source.length()!=40 or base_origin.is_empty():printerr("Refusing: wrapper, exact synthetic checkpoint and explicit bounded duration required");quit(2);return
+	if (chunk_start==0 and (expected_sha!=ORIGINAL_SHA or not prior_policy_sha.is_empty() or not prior_archive_sha.is_empty())) or (chunk_start>0 and (prior_policy_sha.length()!=64 or prior_archive_sha.length()!=64)):printerr("Refusing noncontiguous or unverifiable checkpoint input");quit(2);return
 	game.save_enabled=true;game.save_path="user://qa-a5-continuation.save"
 	out=FileAccess.open("user://qa-a5-continuation.log.jsonl",FileAccess.WRITE)
 	actor_file=FileAccess.open("user://qa-a5-continuation.actors.jsonl",FileAccess.WRITE)
 	if out==null or actor_file==null:printerr("Cannot write separate disk evidence");quit(2);return
 	var working:String=ProjectSettings.globalize_path(game.save_path)
-	check(FileAccess.get_sha256(working)==expected_sha and FileAccess.get_sha256(base_origin)==expected_sha,"working and protected exact synthetic base SHA match before load")
+	check(FileAccess.get_sha256(working)==expected_sha and FileAccess.get_sha256(base_origin)==ORIGINAL_SHA,"working and independently protected original synthetic SHA match before load")
 	if failures>0 or not game.load_game(false):
 		log_row("load_blocked",{"error":game.save_load_error,"expected_sha":expected_sha},true);game.save_enabled=false;quit(2);return
-	check(is_equal_approx(float(game.time_min),4320.0) and is_equal_approx(float(game.calendar_minutes()),5400.0),"actual 72-hour checkpoint, no offline advancement")
+	check(is_equal_approx(float(game.time_min),4320.0+chunk_start) and is_equal_approx(float(game.calendar_minutes()),5400.0+chunk_start),"exact contiguous checkpoint world clock, no offline advancement")
 	check(game.activity_scheduler_enabled(),"canonical timing enabled")
 	check(game.npcs.size()==1000,"exact 1000 real saved NPC identities")
 	check(int(game.player.get("budget",-1))==0 and int(game.player.get("donated",-1))==0 and int(game.player.get("vip",-1))==0,"saved ordinary F2P wallet mode")
-	check(FileAccess.get_sha256(base_origin)==expected_sha and FileAccess.get_sha256(working)==expected_sha,"original and work copy still exact after non-offline load")
+	check(FileAccess.get_sha256(base_origin)==ORIGINAL_SHA and FileAccess.get_sha256(working)==expected_sha,"original and work copy still exact after non-offline load")
 	if failures>0:game.save_enabled=false;quit(2);return
-	var start:float=float(game.time_min);base_day=calendar_day(game.calendar_minutes())
-	# V1 ended at 18:00 exactly; the day's previous 2h morning used 24 slots.
-	daily_slots[base_day]=24;planned_sessions[base_day]=480
-	player_ids=ids();latest_equip_xp=int(game.player.get("total_items",0))
-	baseline_total=int(game.player.get("combat_stats_totals",{}).get("battles",0))
-	var old:Array=game.player.get("combat_stats_history",[])
-	baseline_history_count=old.size()
-	for row in old:
-		var receipt:String=str(row.get("receipt",""))
-		check(not receipt.is_empty() and not seen_receipts.has(receipt),"baseline recent receipt identities are real and unique")
-		seen_receipts[receipt]=true;previous_receipt_time=maxf(previous_receipt_time,float(row.get("time",-1)))
-	check(baseline_total>=baseline_history_count,"baseline career total includes bounded old history")
+	var start:float=float(game.time_min)
+	if chunk_start==0:
+		base_day=calendar_day(game.calendar_minutes())
+		# V1 ended at 18:00; previous 2h morning used 24 slots.
+		daily_slots[base_day]=24;planned_sessions[base_day]=480
+		player_ids=ids();latest_equip_xp=int(game.player.get("total_items",0))
+		baseline_total=int(game.player.get("combat_stats_totals",{}).get("battles",0))
+		var old:Array=game.player.get("combat_stats_history",[])
+		baseline_history_count=old.size()
+		for row in old:
+			var receipt:String=str(row.get("receipt",""))
+			check(not receipt.is_empty() and not seen_receipts.has(receipt),"baseline recent receipt identities are real and unique")
+			seen_receipts[receipt]=true;previous_receipt_time=maxf(previous_receipt_time,float(row.get("time",-1)))
+		check(baseline_total>=baseline_history_count,"baseline career total includes bounded old history")
+	else:
+		check(restore_policy(ProjectSettings.globalize_path("user://qa-a5-prior-policy.bin")),"exact prior controller state restored, never injected into Game")
+		check(player_ids==ids(),"original real NPC IDs/classes at restart")
+		check(int(game.player.get("combat_stats_totals",{}).get("battles",0))-baseline_total==new_receipts,"same-world cumulative receipt delta at restart")
+		for row in game.player.get("combat_stats_history",[]):check(seen_receipts.has(str(row.get("receipt",""))),"no new/unseen receipt on non-offline load")
+	if failures>0:game.save_enabled=false;quit(2);return
 	game.activity_completed.connect(completed)
-	log_row("base_loaded",{"expected_sha":expected_sha,"source":exact_source,"baseline":BASELINE,"runtime_change_not_asserted_identical":true,"old_career_total":baseline_total,"old_recent_history":baseline_history_count},true)
-	snapshot("start_continuation")
+	log_row("base_loaded",{"expected_sha":expected_sha,"source":exact_source,"baseline":BASELINE,"runtime_change_not_asserted_identical":true,"chunk_start":chunk_start,"prior_archive_sha":prior_archive_sha,"old_career_total":baseline_total,"old_recent_history":baseline_history_count},true)
+	snapshot("chunk_start_"+str(chunk_start))
 	var sim:int=0
-	while sim<minutes and failures==0:
+	while sim<CHUNK_MINUTES and failures==0:
 		if sim%5==0:decide()
 		var pre_wallet:Array=stable_wallet();var pre_active:bool=Scheduler.active_busy(game,"player")
 		game.advance_minutes(1,false);sim+=1
@@ -449,16 +554,21 @@ func _run()->void:
 				for id in game.player.get("relations",{}):
 					if str(game.player["relations"][id].get("kind",""))=="Друг":friendship_snapshot();break
 		if pre_wallet!=stable_wallet():log_row("wallet_delta",{"before":pre_wallet,"after":stable_wallet(),"active_battle_receipts":tick_new_active,"passive_battle_receipts":tick_new_passive})
-		if sim%60==0:log_row("hour_checkpoint",{"added_minutes":sim,"player":assets(),"energy":game.energy_of(),"online":game.online_count(),"gates":gates(),"counts":counts.duplicate()},true)
-		if sim%360==0 or sim==minutes:
+		if sim%60==0:log_row("hour_checkpoint",{"added_minutes":chunk_start+sim,"player":assets(),"energy":game.energy_of(),"online":game.online_count(),"gates":gates(),"counts":counts.duplicate()},true)
+		if sim==CHUNK_MINUTES:
 			check(ids()==player_ids,"all original 1000 identities and classes persist")
-			check(FileAccess.get_sha256(base_origin)==expected_sha,"protected input unchanged")
+			check(FileAccess.get_sha256(base_origin)==ORIGINAL_SHA,"protected input unchanged")
 			check(game.save_game(),"actual durable continuation checkpoint")
 			log_row("disk_checkpoint",{"sha256":FileAccess.get_sha256(working),"added_minutes":sim},true)
-			snapshot("added_"+str(sim))
+			snapshot("added_"+str(chunk_start+sim))
 	check(int(game.player.get("combat_stats_totals",{}).get("battles",0))-baseline_total==new_receipts,"new receipt count equals actual career total delta, never reclassify V1")
-	check(FileAccess.get_sha256(base_origin)==expected_sha,"protected exact input retained at final")
+	check(FileAccess.get_sha256(base_origin)==ORIGINAL_SHA,"protected exact input retained at final")
 	for day in daily_slots:check(int(daily_slots[day])<=84,"at most 84 chosen decision slots per calendar day including V1 boundary")
-	var final:Dictionary={"source":exact_source,"baseline":BASELINE,"actual_added_minutes":sim,"required_added_minutes":minutes,"attempts":attempts,"new_receipts":new_receipts,"baseline_career_total":baseline_total,"counts":counts,"gates":gates(),"daily_slots":daily_slots,"passive_asset_unchanged":passive_asset_observations,"passive_asset_ambiguous":passive_asset_ambiguous,"checks":checks,"failures":failures,"complete":sim==minutes and failures==0,"durable_actions":true}
+	var save_sha:String=FileAccess.get_sha256(working)
+	var policy_path:String=ProjectSettings.globalize_path("user://qa-a5-policy-state.bin")
+	var completed_chunk:bool=sim==CHUNK_MINUTES and failures==0
+	if completed_chunk:check(write_policy(policy_path,save_sha,chunk_start+sim),"exact controller state checkpoint write/readback")
+	completed_chunk=sim==CHUNK_MINUTES and failures==0
+	var final:Dictionary={"source":exact_source,"baseline":BASELINE,"original_sha":ORIGINAL_SHA,"input_save_sha":expected_sha,"prior_archive_sha":prior_archive_sha,"output_save_sha":save_sha,"output_policy_sha":FileAccess.get_sha256(policy_path) if completed_chunk else "","chunk_start":chunk_start,"actual_added_minutes":chunk_start+sim,"required_added_minutes":total_minutes,"chunk_minutes":sim,"attempts":attempts,"new_receipts":new_receipts,"baseline_career_total":baseline_total,"counts":counts,"gates":gates(),"daily_slots":daily_slots,"passive_asset_unchanged":passive_asset_observations,"passive_asset_ambiguous":passive_asset_ambiguous,"checks":checks,"failures":failures,"chunk_complete":completed_chunk,"complete":completed_chunk and chunk_start+sim==total_minutes,"durable_actions":true}
 	log_row("final",final,true);out.close();actor_file.close();game.save_enabled=false
-	quit(0 if failures==0 and sim==minutes else 1)
+	quit(0 if completed_chunk else 1)

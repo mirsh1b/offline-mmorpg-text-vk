@@ -127,6 +127,9 @@ func _trap_focus(shade:Control)->void:
 
 func _modal(title:String,tag:String,confirm_text:String,confirm_meta:String,height:int=470,allow_cancel:bool=true)->Dictionary:
 	var prior:Control=ui.get_viewport().gui_get_focus_owner()
+	# The live guild refresh may free the focus owner while this modal is open.
+	# Capture a WeakRef rather than a freed Object in the deferred tree signal.
+	var prior_ref:WeakRef=weakref(prior) if is_instance_valid(prior) else null
 	var shade=ColorRect.new();shade.color=Color(0.03,0.07,0.10,0.77);shade.mouse_filter=Control.MOUSE_FILTER_STOP;shade.focus_mode=Control.FOCUS_ALL;shade.z_index=100;shade.set_meta(tag,true)
 	ui.add_child(shade);shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var center=CenterContainer.new();center.mouse_filter=Control.MOUSE_FILTER_IGNORE;shade.add_child(center);center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -143,7 +146,8 @@ func _modal(title:String,tag:String,confirm_text:String,confirm_meta:String,heig
 		var cancel=ui._button(footer,"Отмена",shade.queue_free,120,40,MUTED);cancel.set_meta("tactics_modal_cancel",true);cancel.add_theme_font_size_override("font_size",18)
 	var ok=ui._button(footer,confirm_text,func():pass,220,43,GOLD);ok.set_meta(confirm_meta,true);ok.add_theme_font_size_override("font_size",18)
 	shade.tree_exited.connect(func():
-		if is_instance_valid(prior) and prior.is_inside_tree() and prior.is_visible_in_tree():prior.grab_focus()
+		var previous:Control=prior_ref.get_ref() as Control if prior_ref!=null else null
+		if is_instance_valid(previous) and previous.is_inside_tree() and previous.is_visible_in_tree():previous.grab_focus()
 	)
 	shade.grab_focus()
 	_trap_focus(shade)

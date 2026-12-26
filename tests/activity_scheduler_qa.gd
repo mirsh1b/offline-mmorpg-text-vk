@@ -134,6 +134,8 @@ func _atomic()->void:
 	_check(not Scheduler.validate_loaded({},g.ids(),{"context":{"kind":"arena"},"session":null}),"old context-only preflight rejects malformed supplied session")
 	_check(not Scheduler.validate_loaded({},g.ids(),{"context":{"kind":"arena"},"session":{"tactic_events":[]}}),"old unlinked supplied session rejects tactical field presence")
 	_check(not Scheduler.validate_loaded({},g.ids(),{"context":{"kind":"arena","tournament":null}}),"old context-only preflight rejects tournament field presence")
+	_check(not Scheduler.validate_loaded({},g.ids(),{"context":{"kind":"arena"},"tactic_plan":null}),"old context-only preflight rejects envelope tactic key presence")
+	_check(not Scheduler.validate_loaded(g.activity_data,g.ids(),{"context":{"kind":"arena"}}),"context-only exception is limited to absent scheduler data")
 	var rest=Scheduler.reserve_activity(g,"rest",{},["player"],{},15)
 	_check(rest["ok"] and Scheduler.job(g,rest["job_id"])["duration_ms"]==900000,"rest exact 15 canonical minutes")
 	_check(not Scheduler.reserve_activity(g,"equip",{},["player"],{},1)["ok"],"cannot equip while resting")

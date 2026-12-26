@@ -1,6 +1,6 @@
 # Stage 2 NPC-only automatic positive save boundary QA (C06)
 
-**Source-only; parser/runtime NOT_RUN.** Additive isolated QA child of exact corrected Stage 2 `8bb12851a476c58001dc1af6b38b28791d55048d` / tree `01bbcb886e79b886d353ff79f383739e56275972`, no production/core/UI code changes. New runner `tests/stage2_npc_automatic_save_qa.gd` exact source `02be340e6da16451987757aebb4c3f14c1777054`, blob `565d298b8e27d434c2ee90f77133196ba55cbde0` (additive replay of initial QA-only c27aff on corrected parent; prior branch retained, no force). No stage1/main/release merge. Actual baseline ordinary tactical mechanics proven separately, this test specifically verifies new Stage 2 positive NPC-only same-completion persistence instead of masking it with explicit fixture saves.
+**Exact parser actual PASS; fixture/runtime NOT_RUN.** Additive isolated QA child of exact corrected Stage 2 `8bb12851a476c58001dc1af6b38b28791d55048d` / tree `01bbcb886e79b886d353ff79f383739e56275972`, no production/core/UI code changes. New runner `tests/stage2_npc_automatic_save_qa.gd` exact source `02be340e6da16451987757aebb4c3f14c1777054`, blob `565d298b8e27d434c2ee90f77133196ba55cbde0` (additive replay of initial QA-only c27aff on corrected parent; prior branch retained, no force). No stage1/main/release merge. Actual baseline ordinary tactical mechanics proven separately, this test specifically verifies new Stage 2 positive NPC-only same-completion persistence instead of masking it with explicit fixture saves.
 
 ## Authorization and setup
 
@@ -27,4 +27,4 @@ The separate zero case uses the exact three-fighter actual NPC-led raid0 configu
 
 05 owns the separate two-positive pending-writer fault/async generation gate (actual second NPC positive not presumed). This runner does not duplicate that fault.
 
-No engine, parser execution, actual IO measurement or PASS claim was performed for this source checkpoint.
+Separate resource-owner-approved exact source parser check on Godot 4.8 official: `--headless --check-only --script res://tests/stage2_npc_automatic_save_qa.gd`, exit 0. No scene/world/fixture execution or actual IO measurement. Raw 71-byte output `docs/qa/stage2-c06-autosave-02be340-parser.log`, SHA256 b869eb13ba027841af39c37bee0267042beb30fec6fe9e0bd5b86a48383cb573, exact Git blob2519d965f728cefead7132a546cfd520684e0e6e. Actual positive/unsealed/zero and performance controls remain NOT_RUN.

@@ -1798,10 +1798,12 @@ func _world_metrics() -> Dictionary:
 	for npc in npcs:
 		totals["donated"] += int(npc.get("donated", 0))
 		totals["packs"] += int(npc.get("total_packs", 0))
-		# Arena participation per actor is a real fight from that actor's perspective.
-		var metrics: Dictionary = npc.get("metrics", {})
-		totals["fights"] += int(npc.get("wins", 0)) + int(npc.get("losses", 0))
-		totals["fights"] += int(metrics.get("pve_attempts", 0))
+		# All settled battle kinds record one canonical stat per actual participant.
+		# Use cumulative totals: history is clipped and mode-specific counters omit
+		# team arena and guild PvP. Legacy saves without stats start at zero;
+		# the offline summary uses only the difference across the catch-up interval.
+		var battle_totals: Dictionary = npc.get("combat_stats_totals", {})
+		totals["fights"] += int(battle_totals.get("battles", 0))
 		totals["levels"] += int(npc.get("level", 1))
 	return totals
 

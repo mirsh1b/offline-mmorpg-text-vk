@@ -213,7 +213,7 @@ func _rpc_hello(version:int,code:String)->void:
 	# An already authenticated peer cannot reset authority/sequence by
 	# replaying a hello. A new peer gets no state before exact validation.
 	if sender==_guest_peer_id:return
-	if version!=PROTOCOL or code!=_invite_code or not _bind_real_world() or bool(game.activity_status().get("pending_save",false)) or not _pending_receipts.is_empty() or _guest_peer_id!=0:
+	if version!=PROTOCOL or code!=_invite_code or not _bind_real_world() or _custody_blocked() or _guest_peer_id!=0:
 		_peer.disconnect_peer(sender);return
 	var a:Dictionary=_choose_guest()
 	if a.is_empty():
@@ -243,18 +243,22 @@ func _world_view()->Dictionary:
 func _pending_save()->bool:
 	var game:Node=_g()
 	return _game_ready() and bool(game.activity_status().get("pending_save",false))
+func _custody_blocked()->bool:
+	var game:Node=_g()
+	return _pending_save() or not _pending_receipts.is_empty() or (is_instance_valid(game) and not game._activity_clock_error.is_empty())
+
 func _send_snapshot()->void:
 	if not _authority() or _guest_peer_id<=1:return
 	if not _bind_real_world():
 		# An unexpectedly replaced world cannot be exposed under the old
 		# authentication/session identity.
 		disconnect_session();_message="Мир хоста изменён. Нужна новая сессия.";status_changed.emit();return
-	var game:Node=_g();var pending:bool=_pending_save() or not _pending_receipts.is_empty()
+	var game:Node=_g();var pending:bool=_custody_blocked()
 	var a:Dictionary=game.get_actor(_guest_actor_id)
 	if a.is_empty():return
 	_revision+=1
 	if not pending:_guest_cache=_actor_view(a)
-	var info:Dictionary={"actor":_guest_cache.duplicate(true),"world":_world_view(),"activity":game.activity_status(_guest_actor_id),"pending_save":pending,"last_receipt":_last_receipt.duplicate(true),"supported_actions":ACTIONS.duplicate(),"message":"Результат ожидает сохранения." if pending else ""}
+	var info:Dictionary={"actor":_guest_cache.duplicate(true),"world":_world_view(),"activity":game.activity_status(_guest_actor_id),"pending_save":pending,"last_receipt":_last_receipt.duplicate(true),"supported_actions":ACTIONS.duplicate(),"message":str(game._activity_clock_error) if not game._activity_clock_error.is_empty() else ("Результат ожидает сохранения." if pending else "")}
 	_rpc_snapshot.rpc_id(_guest_peer_id,_session_id,_epoch,_revision,info)
 @rpc("authority","call_remote","reliable")
 func _rpc_snapshot(session:String,epoch:String,revision:int,info:Dictionary)->void:
@@ -399,7 +403,7 @@ func status()->Dictionary:
 	if mode in ["host","solo"] and _game_ready():
 		info["actor"]=_actor_view(game.player);info["world"]=_world_view();info["activity"]=game.activity_status();info["pending_save"]=_pending_save()
 		if mode=="host" and not _guest_actor_id.is_empty():
-			if not _pending_save() and _pending_receipts.is_empty():_guest_cache=_actor_view(game.get_actor(_guest_actor_id))
+			if not _custody_blocked():_guest_cache=_actor_view(game.get_actor(_guest_actor_id))
 			info["guest_actor"]=_guest_cache.duplicate(true)
 	elif mode=="guest":
 		for key in ["actor","world","activity","pending_save"]:

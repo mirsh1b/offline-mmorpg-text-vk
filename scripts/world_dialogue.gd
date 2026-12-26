@@ -44,16 +44,31 @@ static func _audience(game,speaker:String,target:String,kind:String)->Dictionary
 	var g:Dictionary=_guild(game,str(a["guild_id"]))
 	var members:Array=_members(game,g)
 	if not speaker in members or not target in members:return {}
-	return {"kind":"guild","guild_id":g["id"],"members":members}
+	var tenures:Dictionary={}
+	for id in members:
+		var joined:Variant=_actor(game,id).get("guild_joined_at")
+		if not _number(joined) or float(joined)>float(game.time_min):return {}
+		tenures[id]=float(joined)
+	return {"kind":"guild","guild_id":g["id"],"members":members,"tenures":tenures}
 static func _valid_audience(a:Variant,speaker:String,target:String)->bool:
-	if not a is Dictionary or a.size()!=3 or not a.get("kind") in ["direct","world","trade","guild"] or not a.get("members") is Array or not a.get("guild_id") is String:return false
+	if not a is Dictionary or not a.get("kind") in ["direct","world","trade","guild"] or not a.get("members") is Array or not a.get("guild_id") is String:return false
+	if a.get("kind")!="guild" and a.size()!=3:return false
+	if a.get("kind")=="guild" and not a.size() in [3,4]:return false
 	var seen:Dictionary={}
 	for id in a["members"]:
 		if not _text(id) or seen.has(id):return false
 		seen[id]=true
 	match a["kind"]:
 		"direct":return a["guild_id"]=="" and a["members"].size()==2 and speaker in a["members"] and target in a["members"]
-		"guild":return _text(a["guild_id"]) and speaker in a["members"] and target in a["members"]
+		"guild":
+			if not _text(a["guild_id"]) or not speaker in a["members"] or not target in a["members"]:return false
+			# Old candidate typed rows without tenure remain structurally
+			# readable but cannot disclose historical private messages.
+			if a.size()==3:return true
+			if not a.get("tenures") is Dictionary or a["tenures"].size()!=a["members"].size():return false
+			for member_id in a["members"]:
+				if not _number(a["tenures"].get(member_id)):return false
+			return true
 		_:return a["guild_id"]=="" and a["members"].is_empty()
 static func allowed(game,viewer:String,audience:Dictionary,speaker:String,target:String)->bool:
 	if _actor(game,viewer).is_empty() or not _valid_audience(audience,speaker,target):return false
@@ -62,7 +77,10 @@ static func allowed(game,viewer:String,audience:Dictionary,speaker:String,target
 		"guild":
 			if not viewer in audience["members"]:return false
 			var guild:Dictionary=_guild(game,audience["guild_id"])
-			return viewer in _members(game,guild)
+			if not viewer in _members(game,guild) or not audience.get("tenures") is Dictionary:return false
+			var recorded:Variant=audience["tenures"].get(viewer)
+			var actual:Variant=_actor(game,viewer).get("guild_joined_at")
+			return _number(recorded) and _number(actual) and float(recorded)==float(actual)
 		_:return true
 static func _source(game,intent_id:String,speaker:String,target:String,source_id:String,scope:Dictionary)->Dictionary:
 	var actor:Dictionary=_actor(game,target);var now:float=float(game.time_min)

@@ -154,10 +154,10 @@ func dialogue_messages(game)->Array:
 	var membership:Array=[]
 	for guild in game.guilds:
 		if guild.get("id")==guild_id:
-			for id in guild.get("members",[]):membership.append([id,game.get_actor(str(id)).get("guild_id","")])
+			for id in guild.get("members",[]):membership.append([id,game.get_actor(str(id)).get("guild_id",""),game.get_actor(str(id)).get("guild_joined_at",-1.0)])
 			break
 	var tip:String=str(entries.back()["seal"]) if not entries.is_empty() else ""
-	var key:String=Worker.digest([state["world_nonce"],tip,guild_id,membership])
+	var key:String=Worker.digest([state["world_nonce"],tip,guild_id,game.player.get("guild_joined_at",-1.0),membership])
 	if key==_dialogue_cache_key:return _dialogue_cache.duplicate(true)
 	var rows:Array=[]
 	var visible:Array=Dialogue.visible(game,state["dialogue"],"player")

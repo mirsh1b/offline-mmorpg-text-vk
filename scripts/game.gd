@@ -16,6 +16,7 @@ const GroupTiming = preload("res://scripts/group_timing.gd")
 const ActiveCareer = preload("res://scripts/activity_career_history.gd")
 const GameBattleReports = preload("res://scripts/game_battle_reports.gd")
 const GameProvenance = preload("res://scripts/game_provenance.gd")
+const WorldChatPolicy = preload("res://scripts/world_chat.gd")
 # Integration branch only: all mode adapters and global chronology must pass
 # before this constant becomes true in a user-facing build. Tests explicitly
 # enable the staged bridge; there is no production UI toggle for partial timing.
@@ -404,6 +405,10 @@ func add_chat(nick: String, message: String, channel: String = "Мир", details
 		if details.has(key):
 			var value: Variant = details[key]
 			record[key] = value.duplicate(true) if value is Array or value is Dictionary else value
+	if channel=="Гильдия":
+		var audience:Dictionary=WorldChatPolicy.capture_guild_audience(self,str(record.get("guild_id","")),str(record.get("actor_id","")))
+		if audience.is_empty():return # no private message without actual source membership
+		record["guild_audience_tenure"]=audience
 	chat.append(record)
 	if chat.size() > MAX_CHAT:
 		# Protect the newest 20 system messages from busy public chatter.
@@ -421,10 +426,19 @@ func add_chat(nick: String, message: String, channel: String = "Мир", details
 		if not removed:
 			chat.pop_front()
 
+func chat_entry_visible(entry: Dictionary, channel: String) -> bool:
+	return WorldChatPolicy.legacy_visible(self,entry,"player",channel)
+
 func chat_replies(channel: String = "Мир", target_id: String = "", context: Dictionary = {}) -> Array:
 	var module: Variant = World
 	if player.is_empty() or not module.has_method("chat_replies"):
 		return []
+	if context.has("dialogue_receipt"):
+		var found:bool=false
+		for row in _provenance.dialogue_messages(self):
+			if row==context and row.get("channel")==channel:found=true;break
+		if not found:return []
+	elif not WorldChatPolicy.context_access(self,context,channel):return []
 	var existing: Array = module.chat_replies(self, channel, target_id, context)
 	if not activity_scheduler_enabled() or not _activity_unsaved.is_empty(): return existing
 	var typed: Array = _provenance.dialogue_options(self,channel,target_id,context)
@@ -2597,6 +2611,8 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 		return false
 	var loaded_actor_map: Dictionary = {"player":loaded_player}
 	for a in loaded_npcs: loaded_actor_map[str(a["id"])] = a
+	if not WorldChatPolicy.validate_guild_chat_rows(data.get("chat",[]),seen_ids,float(data.get("time_min",0.0))):
+		return _save_problem("Некорректная аудитория личных записей гильдии.")
 	if not ActivityScheduler.validate_loaded(data.get("activity_data", {}), seen_ids, pending, ActivityScheduler.to_ms(float(data.get("time_min",0.0)))):
 		return false
 	var loaded_world_id:=str(data.get("world_nonce", "legacy_%s" % data.get("rng_seed", 0)))

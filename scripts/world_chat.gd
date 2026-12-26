@@ -148,14 +148,78 @@ static func idle(game,a:Dictionary)->void:
 	var channel="Торговля" if focus=="Экономика" and game.rng.randf()<0.45 else ("Гильдия" if focus=="Гильдия" and not str(a.get("guild_id","")).is_empty() else "Мир")
 	say(game,a,str(messages[game.rng.randi_range(0,messages.size()-1)]),0.60,channel,{"kind":"plan","focus":focus})
 
-static func _context(game,entry:Dictionary)->Dictionary:
-	if entry.is_empty():return {}
+static func _clock(value:Variant)->bool:
+	return (value is int or value is float) and is_finite(float(value)) and float(value)>=0.0
+
+static func _channel(value:String)->String:
+	return "Система" if value in ["Системные","Системный"] else value
+
+static func capture_guild_audience(game,guild_id:String,speaker_id:String)->Dictionary:
+	# New private row: actual roster and each member's current continuous
+	# tenure at the emission instant. No random draw or extra conversation.
+	var speaker:Dictionary=game.get_actor(speaker_id)
+	var guild:Dictionary=_guild(game,speaker)
+	if guild_id.is_empty() or guild.get("id")!=guild_id or not speaker_id in guild.get("members",[]):return {}
+	var audience:Dictionary={}
+	for id in guild.get("members",[]):
+		var member:Dictionary=game.get_actor(str(id))
+		var joined:Variant=member.get("guild_joined_at")
+		if member.get("guild_id")!=guild_id or not _clock(joined) or float(joined)>float(game.time_min):continue
+		audience[str(id)]=float(joined)
+	return audience if audience.has(speaker_id) else {}
+
+static func legacy_visible(game,entry:Dictionary,viewer_id:String,channel:String)->bool:
+	# Read policy for actual legacy chat/event rows. Source channel never
+	# changes just because a caller requests it in a different UI tab.
+	var stored:String=_channel(str(entry.get("channel","Мир")))
+	if _channel(channel)!=stored:return false
+	if stored!="Гильдия":return stored in ["Мир","Торговля","Система"]
+	var id:Variant=entry.get("guild_id");var at:Variant=entry.get("time")
+	var viewer:Dictionary=game.get_actor(viewer_id);var guild:Dictionary=_guild(game,viewer)
+	var tenure:Variant=viewer.get("guild_joined_at")
+	if not id is String or id.is_empty() or guild.get("id")!=id or not viewer_id in guild.get("members",[]) or not _clock(at) or not _clock(tenure) or float(tenure)>float(at):return false
+	var speaker_id:String=str(entry.get("actor_id",""))
+	if entry.has("guild_audience_tenure"):
+		var captured:Variant=entry["guild_audience_tenure"]
+		return captured is Dictionary and captured.has(viewer_id) and captured.has(speaker_id) and _clock(captured[viewer_id]) and _clock(captured[speaker_id]) and float(captured[viewer_id])==float(tenure) and float(captured[speaker_id])<=float(at)
+	# Old v4 row has no exact source audience. Never backfill one. Only
+	# current uninterrupted membership of both the reader and author strictly
+	# before the row can justify visibility, not an ambiguous same-time join.
+	var speaker:Dictionary=game.get_actor(speaker_id)
+	var speaker_tenure:Variant=speaker.get("guild_joined_at")
+	return speaker.get("guild_id")==id and speaker_id in guild.get("members",[]) and _clock(speaker_tenure) and float(speaker_tenure)<float(at) and float(tenure)<float(at)
+
+static func validate_guild_chat_rows(rows:Array,actor_ids:Dictionary,clock:float)->bool:
+	# Staged save load, before any live data replacement. Historical guilds
+	# may have disbanded; their old messages are simply inaccessible.
+	for row in rows:
+		if not row is Dictionary:return false
+		if not row.has("guild_audience_tenure"):continue
+		var audience:Variant=row["guild_audience_tenure"]
+		if row.get("channel")!="Гильдия" or not row.get("guild_id") is String or str(row["guild_id"]).is_empty() or not _clock(row.get("time")) or float(row["time"])>clock or not audience is Dictionary or audience.is_empty() or audience.size()>actor_ids.size() or not audience.has(row.get("actor_id","")):return false
+		for id in audience:
+			if not id is String or not actor_ids.has(id) or not _clock(audience[id]) or float(audience[id])>float(row["time"]):return false
+	return true
+
+static func _context(game,entry:Dictionary,channel:String)->Dictionary:
+	if entry.is_empty():return {"row":{},"denied":false}
+	var private_claim:bool=_channel(str(entry.get("channel","Мир"))) in ["Гильдия","Личное"]
 	for source in [game.chat,game.events]:
 		for i in range(source.size()-1,-1,-1):
 			var actual:Dictionary=source[i]
-			if float(actual.get("time",-1))==float(entry.get("time",-2)) and str(actual.get("text",""))==str(entry.get("text","_")) and str(actual.get("actor_id",""))==str(entry.get("actor_id","")):
-				return actual
-	return {}
+			if float(actual.get("time",-1))!=float(entry.get("time",-2)) or str(actual.get("text",""))!=str(entry.get("text","_")) or str(actual.get("actor_id",""))!=str(entry.get("actor_id","")):continue
+			if actual==entry:
+				if not legacy_visible(game,actual,"player",channel):return {"row":{},"denied":true}
+				return {"row":actual,"denied":false}
+			# A modified/stripped private row must not become a generic
+			# public reply. Identify its actual stored source, not a spoofed
+			# channel supplied by the UI/caller.
+			if _channel(str(actual.get("channel","Мир")))=="Гильдия":
+				private_claim=true
+	return {"row":{},"denied":private_claim}
+
+static func context_access(game,entry:Dictionary,channel:String)->bool:
+	return not _context(game,entry,channel)["denied"]
 
 static func _context_kind(entry:Dictionary)->String:
 	var payload:Variant=entry.get("context",{})
@@ -171,7 +235,7 @@ static func _target(game,channel:String,target_id:String,context:Dictionary)->Di
 	# Read-only choice is deterministic: querying the UI never consumes RNG.
 	for i in range(game.chat.size()-1,-1,-1):
 		var entry:Dictionary=game.chat[i]
-		if str(entry.get("channel","Мир"))!=channel:continue
+		if str(entry.get("channel","Мир"))!=channel or not legacy_visible(game,entry,"player",channel):continue
 		var a:Dictionary=game.get_actor(str(entry.get("actor_id","")))
 		if _online(game,a,channel):return a
 	var best:Dictionary={}
@@ -202,7 +266,9 @@ static func _listing(game,a:Dictionary)->Dictionary:
 
 static func replies(game,channel:String="Мир",target_id:String="",entry:Dictionary={})->Array:
 	if game.player.is_empty() or channel not in CHANNELS or channel=="Система" or game.offline_catchup_active:return []
-	var actual=_context(game,entry)
+	var resolved:Dictionary=_context(game,entry,channel)
+	if resolved["denied"]:return []
+	var actual:Dictionary=resolved["row"]
 	var target=_target(game,channel,target_id,actual)
 	if target.is_empty():return [{"id":"none","label":"Игрок не в сети","target_id":"","channel":channel,"context":{},"enabled":false,"cooldown_remaining":0.0}]
 	var context_actor=str(actual.get("actor_id",""))

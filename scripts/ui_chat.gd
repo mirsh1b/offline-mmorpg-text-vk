@@ -73,7 +73,9 @@ func _entries()->Array:
 		var ch=str(msg.get("channel","Мир"))
 		if channel=="Система" and ch in ["Системные","Системный"]:ch="Система"
 		if ch==channel:
-			if channel=="Гильдия" and (str(ui._actor().get("guild_id","")).is_empty() or str(msg.get("guild_id",""))!=str(ui._actor().get("guild_id",""))):continue
+			if ui.game.has_method("chat_entry_visible"):
+				if not ui.game.chat_entry_visible(msg,channel):continue
+			elif channel=="Гильдия" and (str(ui._actor().get("guild_id","")).is_empty() or str(msg.get("guild_id",""))!=str(ui._actor().get("guild_id",""))):continue
 			entries.append(msg)
 	# Receipt-confirmed typed messages are not copied into the global chat.
 	# The Game view already enforces both source and current private audience.

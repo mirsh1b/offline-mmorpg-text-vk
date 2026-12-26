@@ -149,11 +149,14 @@ func _market_dialogue()->void:
 		check(refusal.get("ok",false) and D.visible(g,refusal["state"],"npc_c").is_empty(),"durable refusal is not public or fake chat")
 	# Controlled structural membership fixture, not a generated guild plan.
 	g.guilds=[{"id":"guild_fixture","members":["player","npc_a","npc_b"],"bank":[]}]
-	for id in ["player","npc_a","npc_b"]:g.get_actor(id)["guild_id"]="guild_fixture"
+	for id in ["player","npc_a","npc_b"]:
+		g.get_actor(id)["guild_id"]="guild_fixture";g.get_actor(id)["guild_joined_at"]=maxf(0.0,g.time_min-1.0)
 	var audience:Dictionary=D._audience(g,"player","npc_a","guild")
 	check(D.allowed(g,"npc_b",audience,"player","npc_a") and not D.allowed(g,"npc_c",audience,"player","npc_a"),"captured guild membership")
-	g.guilds[0]["members"]=["player","npc_a","npc_c"];g.get_actor("npc_b")["guild_id"]="";g.get_actor("npc_c")["guild_id"]="guild_fixture"
+	g.guilds[0]["members"]=["player","npc_a","npc_c"];g.get_actor("npc_b")["guild_id"]="";g.get_actor("npc_c")["guild_id"]="guild_fixture";g.get_actor("npc_c")["guild_joined_at"]=g.time_min
 	check(not D.allowed(g,"npc_b",audience,"player","npc_a") and not D.allowed(g,"npc_c",audience,"player","npc_a"),"former and newly joined members cannot read old private audience")
+	g.guilds[0]["members"].append("npc_b");g.get_actor("npc_b")["guild_id"]="guild_fixture";g.get_actor("npc_b")["guild_joined_at"]=g.time_min
+	check(not D.allowed(g,"npc_b",audience,"player","npc_a"),"same guild rejoin with new tenure cannot read old typed audience")
 func _material()->void:
 	var g=Fixture.new()
 	check(M.validate_loaded(g.materials,g.activity_data,g.actors),"empty legacy migration, no backdated grants")

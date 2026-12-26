@@ -2,6 +2,8 @@ extends RefCounted
 ## Persistent guilds. Membership is owned by actual actor IDs, the bank holds actual
 ## Economy items, and raid/war results are real gauntlets through Combat.
 const Combat = preload("res://scripts/combat.gd")
+const Tactics=preload("res://scripts/guild_tactics.gd")
+const TacticExperience=preload("res://scripts/tactics_experience.gd")
 const Economy = preload("res://scripts/economy.gd")
 const Seasons = preload("res://scripts/world_seasons.gd")
 const Relations = preload("res://scripts/world_relations.gd")
@@ -431,6 +433,7 @@ static func set_rank(game, actor: Dictionary, target_id: String, rank: String,se
 	if target.is_empty() or str(target.get("guild_id",""))!=str(guild["id"]) or not rank in RANKS or target_id==str(actor["id"]):
 		return _bad("Неверное назначение.")
 	if rank=="leader":
+		Tactics.member_departed(guild,str(actor["id"]),float(game.time_min))
 		actor["guild_rank"]="officer"
 		guild["leader_id"]=target_id
 	target["guild_rank"]=rank
@@ -471,6 +474,7 @@ static func leave(game, actor: Dictionary,settling_job_id:String="") -> Dictiona
 		guild["leader_id"]=str(successor["id"])
 		successor["guild_rank"]="leader"
 		_log(game,guild,"Ранги","%s становится главой после ухода %s." % [_nick(successor),_nick(actor)])
+	Tactics.member_departed(guild,id,float(game.time_min))
 	guild["members"].erase(id)
 	_membership(actor,"","",0.0)
 	_log(game,guild,"Состав","%s покинул «%s»." % [_nick(actor),guild["name"]])
@@ -490,6 +494,7 @@ static func kick(game,actor: Dictionary,target_id: String,settling_job_id:String
 		return _bad("Офицер может исключить только новичка или участника.")
 	if not str(guild.get("pending_war","")).is_empty() or not str(guild.get("pending_raid","")).is_empty():
 		return _bad("Групповой бой ещё не завершён.")
+	Tactics.member_departed(guild,target_id,float(game.time_min))
 	guild["members"].erase(target_id)
 	_membership(target,"","",0.0)
 	_log(game,guild,"Состав","%s исключил %s из «%s»." % [_nick(actor),_nick(target),guild["name"]])
@@ -1357,12 +1362,30 @@ static func _dispute_exit_chance(game,actor:Dictionary,guild:Dictionary)->float:
 	var loyalty:int=int(_guild_fit(game,actor,guild)["components"]["loyalty"])
 	return 0.018+0.022*clampf(float(actor.get("profile",{}).get("aggression",0.5)),0.0,1.0) if loyalty<75 else 0.0
 
+static func tactics_status(game,actor:Dictionary)->Dictionary:
+	var g:Dictionary=guild_of(game,actor)
+	return Tactics.status(game,g) if _real_actor(game,actor) and not g.is_empty() else {}
+static func tactics_candidates(game,actor:Dictionary)->Array:
+	var g:Dictionary=guild_of(game,actor)
+	return Tactics.candidates(game,g) if _real_actor(game,actor) and _is_leader(g,actor) else []
+static func tactics_offer(game,actor:Dictionary,id:String)->Dictionary:
+	return Tactics.offer(game,guild_of(game,actor),actor,id)
+static func tactics_respond(game,actor:Dictionary,accept:bool)->Dictionary:
+	return Tactics.respond(game,guild_of(game,actor),actor,accept)
+static func tactics_revoke(game,actor:Dictionary)->Dictionary:
+	return Tactics.revoke(game,guild_of(game,actor),actor)
+static func tactics_resign(game,actor:Dictionary)->Dictionary:
+	return Tactics.resign(game,guild_of(game,actor),actor)
+
 static func actor_action(game, actor: Dictionary) -> bool:
 	if not _real_actor(game,actor) or game.guilds.is_empty() or actor["id"]=="player" or not bool(actor.get("online",false)) or _actor_busy(game,actor):
 		return false
 	var profile: Dictionary=actor.get("profile",{})
 	var guild: Dictionary=guild_of(game,actor)
 	var id: String=str(actor["id"])
+	if _timed(game) and not guild.is_empty():
+		if Tactics.consider_offer(game,guild,actor) or Tactics.consider_resignation(game,guild,actor) or Tactics.consider_leader_offer(game,guild,actor):
+			return true
 	var offer:Dictionary=_choose_offer(game,actor,guild)
 	if not offer.is_empty():
 		var accept_chance:float=0.45+0.45*float(profile.get("sociability",0.5))
@@ -1668,6 +1691,13 @@ static func _plan_team(game,guild:Dictionary,manager:Dictionary,plan:Dictionary,
 		var a:Dictionary=_actor(game,str(id))
 		if str(id) in chosen_ids or a.is_empty() or guild_of(game,a)!=guild or not _available(game,a,min_level,energy,true):continue
 		chosen.append(a);chosen_ids.append(str(id))
+	# A ready commander may fill an unreserved automatic slot; never
+	# displace an explicit RSVP or override a refusal.
+	if _timed(game) and _is_leader(guild,manager) and chosen.size()<maximum:
+		var appointed:Dictionary=Tactics.active(game,guild)
+		var commander:Dictionary=_actor(game,str(appointed.get("npc_id","")))
+		if not commander.is_empty() and not commander["id"] in chosen_ids and _available(game,commander,min_level,energy,false) and (str(commander.get("last_guild_rsvp_decision",""))!=str(plan["id"]) or commander["id"] in plan.get("reserved_ids",[])):
+			chosen.append(commander);chosen_ids.append(str(commander["id"]))
 	var automatic:Array=_team(game,guild,manager,[],1,maximum,min_level,energy,false)
 	for a in automatic:
 		if chosen.size()>=maximum:break
@@ -1701,10 +1731,22 @@ static func _execute_plan(game,guild:Dictionary,manager:Dictionary)->bool:
 	if chosen.is_empty():return true
 	var ids:Array=_ids(chosen);var human:bool="player" in ids
 	var result:Dictionary={}
-	match kind:
-		"raid":result=raid(game,manager,int(plan["raid_id"]),ids,human)
-		"war":result=war(game,manager,str(plan["enemy_id"]),ids,human)
-		"mass_war":result=mass_war(game,manager,str(plan["enemy_id"]),ids,human)
+	if _timed(game) and _is_leader(guild,manager) and manager["id"]!="player" and not Tactics.active(game,guild).is_empty():
+		var battle_kind:String="guild_"+kind
+		var params:Dictionary={"member_ids":ids,"attend_human":human}
+		if kind=="raid":params["raid_id"]=int(plan["raid_id"])
+		else:params["target_guild_id"]=str(plan["enemy_id"])
+		var quote:Dictionary=tactics_preview(game,manager,battle_kind,params,false)
+		if quote.get("ok",false):
+			params["tactic_seal"]=quote["plan"]["seal"]
+			result=start_scheduled(game,manager,battle_kind,params,false)
+	# If assent or the exact roster does not hold, ordinary battle remains
+	# available without commander credit.
+	if not result.get("ok",false):
+		match kind:
+			"raid":result=raid(game,manager,int(plan["raid_id"]),ids,human)
+			"war":result=war(game,manager,str(plan["enemy_id"]),ids,human)
+			"mass_war":result=mass_war(game,manager,str(plan["enemy_id"]),ids,human)
 	if bool(result.get("ok",false)):
 		manager["activity"]=_plan_title(plan)
 		if _timed(game):
@@ -1791,7 +1833,23 @@ static func prepare_scheduled(game,actor:Dictionary,kind:String,parameters:Dicti
 	plan["right"]=plan["right"].map(func(a):return Worker.project_actor(a))
 	plan["costs"]=costs
 	plan["options"]={"controlled_ids":[str(actor["id"])] if manual else [],"detailed":human,"rule":"raid" if kind=="guild_raid" else "normal","starting_hp":[]}
+	if parameters.has("tactic_seal"):
+		var quoted:Dictionary=Tactics.preview(game,guild_of(game,actor),actor,plan,manual)
+		if not quoted.get("ok",false):return quoted
+		if not parameters["tactic_seal"] is String or parameters["tactic_seal"]!=quoted["plan"]["seal"]:return _bad("Состав, цель, согласия или подготовка изменились. Запросите новый план.")
+		ctx["tactic_plan"]=quoted["plan"].duplicate(true)
+	elif manual and str(actor["id"])=="player":
+		# A human explicitly controls only their own turns; no claim to the
+		# other fighters' ordinary AI. The canonical booking seals that right.
+		ctx["tactic_plan"]=TacticExperience.seal(ctx,plan["left"],plan["right"],true,"player","human",0,{"player":true},{})
 	return plan
+
+static func tactics_preview(game,actor:Dictionary,kind:String,parameters:Dictionary={},manual:bool=false)->Dictionary:
+	if not _timed(game):return _bad("План командования доступен только в каноническом расписании боёв.")
+	if parameters.has("tactic_seal"):return _bad("Нужен новый предварительный план.")
+	var prepared:Dictionary=prepare_scheduled(game,actor,kind,parameters,manual)
+	if not prepared.get("ok",false):return prepared
+	return Tactics.preview(game,guild_of(game,actor),actor,prepared,manual)
 
 static func start_scheduled(game,actor:Dictionary,kind:String,parameters:Dictionary={},manual:bool=false)->Dictionary:
 	if not _real_actor(game,actor):return _bad("Герой недоступен.")
@@ -1839,7 +1897,38 @@ static func settle_scheduled(game,packet:Dictionary)->Dictionary:
 	if j.get("real_ids")!=expected:return _bad("Неверный резерв гильдии.")
 	for aid in expected:
 		if int(j.get("costs",{}).get(aid,-1))!=int(ctx.get("reserved_energy",-2)):return _bad("Неверная энергия участника.")
-	return _settle_combat(game,ctx,packet["result"].duplicate(true),id,int(j["reward_seed"]),bool(j.get("legacy",false)))
+	var original:Dictionary=packet["result"]
+	var plan:Dictionary=ctx.get("tactic_plan",{})
+	var legacy:bool=bool(j.get("legacy",false))
+	if not legacy and (not TacticExperience.valid_bound(plan,ctx,j["left"],j["right"],bool(j["manual"])) or original.get("tactic_seal","")!=plan.get("seal","") or not TacticExperience.valid_evidence(plan,original.get("tactic_events",[]))):return _bad("Неверное происхождение тактических решений.")
+	var settled:Dictionary=_settle_combat(game,ctx,original.duplicate(true),id,int(j["reward_seed"]),legacy)
+	if settled.get("ok",false) and not legacy and not plan.is_empty():
+		var issuer:Dictionary=_actor(game,str(plan["issuer_id"]))
+		if not issuer.is_empty():
+			var target_key:String=kind+":"+str(ctx.get("raid_id",ctx.get("enemy_guild_id","")))
+			var diagnostic:Dictionary=TacticExperience.diagnostics(plan,original)
+			var receipt:Dictionary=TacticExperience.award(issuer,plan,original,id,target_key,float(game.time_min))
+			var reason:String=str(diagnostic["qualification"])
+			if not receipt.is_empty():reason="earned"
+			elif reason=="qualified":
+				if int(TacticExperience.view(issuer)["xp"])>=TacticExperience.MAX_XP:reason="cap"
+				else:
+					reason="no_credit"
+					for prior in issuer.get("tactics_experience",{}).get("receipts",[]):
+						if prior.get("target_key")==target_key and float(game.time_min)-float(prior.get("time",0.0))<TacticExperience.REPEAT_MINUTES:
+							reason="repeat";break
+			var summary:Dictionary={"issuer_id":plan["issuer_id"],"source":plan["mode"],"seal":plan["seal"],"result_digest":j["digest"],"receipt_id":id,"xp":int(receipt.get("xp",0)),"target_key":target_key,"reason":reason,"executed_count":int(diagnostic["executed_count"]),"ended_by":diagnostic["ended_by"],"diagnostic":diagnostic}
+			var g:Dictionary=get_guild(game,str(ctx["guild_id"]))
+			var record_key:String="last_raid" if kind=="guild_raid" else ("last_mass_war" if kind=="guild_mass_war" else "last_war")
+			var record:Dictionary=g.get(record_key,{})
+			# Actual zero-XP commands remain visible and auditable; no claim of
+			# experience solely from the appointment or matching ordinary AI.
+			settled["tactic_command"]=summary
+			record["tactic_command"]=summary.duplicate(true)
+			if not receipt.is_empty():
+				settled["tactics_receipt"]=receipt
+				record["tactics_receipt"]=receipt.duplicate(true)
+	return settled
 
 # Strictly typed, immutable noncombat quotes. Actor and affected guild locks
 # hold the actual spend/custody inputs; no membership, currency, ledger, item
@@ -2078,6 +2167,18 @@ static func _valid_combat_context(by_id:Dictionary,ctx:Variant,actor_ids:Diction
 			var old:Variant=ctx["rollback_guilds"].get(gid)
 			if not old is Dictionary or not old.get("pending_activity_present") is bool or old.get("pending_activity")!="" or not (old.get("cooldown") is float or old.get("cooldown") is int) or not is_finite(float(old["cooldown"])):return false
 	if not legacy and kind=="guild_raid" and not ctx.get("loot_policy") in ["need_contribution","need","contribution","leader_share"]:return false
+	var plan:Variant=ctx.get("tactic_plan",{})
+	if not legacy and not TacticExperience.valid_bound(plan,ctx,job.get("left",[]),job.get("right",[]),bool(job.get("manual",false))):return false
+	if not legacy and not plan.is_empty() and plan["mode"]=="npc":
+		# Loaded custody must not assert a future/nonexistent appointment.
+		# Later revocation or replacement is legal; retain frozen authority.
+		var state:Dictionary=guild.get("tactics_appointment",{})
+		if int(state.get("revision",0))<int(plan["revision"]):return false
+		var active:Dictionary=state.get("active",{})
+		if int(state.get("revision",0))==int(plan["revision"]) and active!=plan["authorization"]["appointment"]:return false
+		if active.get("revision")==plan["revision"] and active!=plan["authorization"]["appointment"]:return false
+		var last:Dictionary=state.get("last",{})
+		if last.get("kind") in ["revoked","resigned"] and last.get("npc_id") in [plan["issuer_id"],ctx["actor_id"]] and float(last.get("time",0.0))<float(ctx.get("started_at",0.0)) and int(state.get("revision",0))>int(plan["revision"]):return false
 	return true
 
 static func _valid_action_job(by_id:Dictionary,job:Dictionary,actor_ids:Dictionary,actors_by_id:Dictionary)->bool:

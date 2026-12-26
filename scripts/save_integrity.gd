@@ -1,4 +1,6 @@
 extends RefCounted
+const TacticExperience=preload("res://scripts/tactics_experience.gd")
+const GuildTactics=preload("res://scripts/guild_tactics.gd")
 ## Validation of authoritative ownership, before any loaded world is installed.
 ## Historical snapshots (manual fighters, combat/career reports, loot news,
 ## collection and receipt ledgers) intentionally repeat item IDs and are not
@@ -23,6 +25,7 @@ static func _inventory(items:Variant,place:String,seen:Dictionary)->String:
 
 static func _actor(actor:Dictionary,seen:Dictionary)->String:
 	var who:=str(actor.get("id",""))
+	if not TacticExperience.valid_state(actor):return "Повреждён опыт тактики (%s)."%who
 	var error:=_inventory(actor.get("inventory",[]),who+"/inventory",seen)
 	if not error.is_empty():return error
 	var gear:Variant=actor.get("equipment",{})
@@ -50,7 +53,11 @@ static func validate(data:Dictionary)->String:
 		if not npc is Dictionary:return "Повреждён виртуальный игрок."
 		error=_actor(npc,seen)
 		if not error.is_empty():return error
+	if not TacticExperience.valid_receipt_links([hero]+npcs,data.get("activity_data",{})):return "Квитанции опыта тактики не соответствуют завершённым боям."
+	var actors_by_id:Dictionary={}
+	for a in [hero]+npcs:actors_by_id[a.get("id","")]=a
 	for guild:Dictionary in data.get("guilds",[]):
+		if not GuildTactics.valid_state(guild,actors_by_id):return "Повреждено назначение командира (%s)."%guild.get("id","")
 		error=_inventory(guild.get("bank",[]),str(guild.get("id",""))+"/bank",seen)
 		if not error.is_empty():return error
 	var auction:Variant=data.get("auction_state",{})

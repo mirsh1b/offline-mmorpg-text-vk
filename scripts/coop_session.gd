@@ -169,10 +169,27 @@ func _team_member(id:String)->bool:
 	for membership in game.team_arena_data.get("membership",{}).values():
 		if membership is Dictionary and membership.has(id):return true
 	return false
+func _has_membership_request(id:String)->bool:
+	# A guild manager can accept an existing application asynchronously
+	# without reserving the applicant. Never assign such a hero to a guest.
+	# Party/team acceptance also reserves its actual applicant in GroupTiming.
+	var game:Node=_g()
+	for guild in game.guilds:
+		for request in guild.get("applications",[]):
+			if request is Dictionary and request.get("actor_id")==id:return true
+	for party in game.parties:
+		for request in party.get("applications",[]):
+			if request is Dictionary and request.get("actor_id")==id:return true
+	for teams in game.team_arena_data.get("teams",{}).values():
+		if not teams is Dictionary:continue
+		for team in teams.values():
+			for request in team.get("applications",[]):
+				if request is Dictionary and request.get("actor_id")==id:return true
+	return false
 func _eligible(a:Dictionary,reconnect:bool=false)->bool:
 	var game:Node=_g();var id:String=str(a.get("id",""))
 	if id.is_empty() or id=="player" or not bool(a.get("online",false)) or not str(a.get("guild_id","")).is_empty() or not str(a.get("party_id","")).is_empty() or _team_member(id):return false
-	if game.actor_in_manual_battle(id):return false
+	if game.actor_in_manual_battle(id) or _has_membership_request(id):return false
 	if not reconnect and (game.activity_busy(id) or game.energy_of(a)<10):return false
 	return true
 func _choose_guest()->Dictionary:
@@ -370,7 +387,7 @@ func host_saved(generation:int,snapshot:Dictionary)->void:
 		_message="Не удалось подтвердить сохранённую квитанцию гостя."
 		_g()._activity_clock_error="Нарушена связь квитанции гостя и сохранённого мира."
 
-func local_world_actions_allowed()->bool:return mode in ["solo","host"]
+func local_world_actions_allowed()->bool:return mode=="solo" or (mode=="host" and _g()!=null and _g().save_enabled)
 func world_replacement_allowed()->bool:
 	# A live client cannot load an unrelated local Game. Host keeps its
 	# world until all attached/pending guest custody is resolved.

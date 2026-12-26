@@ -28,6 +28,7 @@ func render(owner)->void:
 	period.item_selected.connect(func(idx):horizon=360 if idx==0 else 1440;page=0;ui._render_center())
 	ui._button(toolbar,"Обновить",ui._render_center,114,33,TEAL)
 	Timing.mount(ui,ui.center)
+	if filter in ["all","guild"]:_tournament_calendar()
 	var all=_collect()
 	var rows=all.filter(func(row):return filter=="all" or filter==str(row.get("group","")))
 	var count=rows.size();var limit=12 if not ui.chat_expanded else 9
@@ -199,3 +200,28 @@ func _open(event:Dictionary)->void:
 			elif kind.begins_with("team_") or kind=="arena":ui._go("arena")
 			elif kind in ["dungeon","tower","boss"]:ui._go(kind)
 			else:ui._go("city")
+
+func _tournament_calendar()->void:
+	if not ui.game.has_method("tournament_status"):return
+	var panel=ui._panel(ui.center,Color("20323b"),Color("776448"),7)
+	panel.set_meta("tournament_calendar",true)
+	var body=ui._v(panel,4)
+	ui._text(body,"Гильдейские турниры · ближайшие подтверждённые окна",19,GOLD,true)
+	for kind in ["guild_war","guild_mass_war"]:
+		var data:Dictionary=ui.game.tournament_status(kind)
+		var row=ui._h(body,8)
+		var col=ui._v(row,1);col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		ui._text(col,"5×5" if kind=="guild_war" else "30×30",16,TEAL)
+		var next:Dictionary=data.get("next",{})
+		if data.get("available",false) and not next.is_empty():
+			var opens:float=float(next["open_ms"])/60000.0+float(ui.game.clock_origin_min)
+			var closes:float=float(next["close_ms"])/60000.0+float(ui.game.clock_origin_min)
+			ui._text(col,"%s · %s · окно %s — %s"%[next["names"][0],next["names"][1],ui._time_string(opens),ui._time_string(closes)],15,IVORY,true)
+			ui._text(col,"Бой идёт" if next["status"]=="running" else "Старт только после согласия и полной готовности обоих составов.",13,MUTED,true)
+		elif data.get("registration_open",false):
+			var close:float=float(data["registration_end_ms"])/60000.0+float(ui.game.clock_origin_min)
+			ui._text(col,"Регистрация до "+ui._time_string(close)+" · сетка появится после настоящих заявок.",15,MUTED,true)
+		else:ui._text(col,"Нет предстоящего подтверждённого матча.",15,MUTED,true)
+		ui._button(row,"Сетка / участие",func():
+			ui.rankings_ui.season_panel=kind
+			ui._go("seasons"),145,32,TEAL)

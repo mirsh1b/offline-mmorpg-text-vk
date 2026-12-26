@@ -18,6 +18,15 @@ static func _cycle(game)->Dictionary:
 static func _eligible(a:Dictionary,g:Dictionary,kind:String)->bool:
 	return not a.is_empty() and a.get("guild_id")==g.get("id") and a.get("id") in g.get("members",[]) and int(a.get("level",0))>=(20 if kind=="guild_mass_war" else 1)
 
+static func _joined_ms(a:Dictionary)->int:
+	var t:Variant=a.get("guild_joined_at",0.0)
+	return Scheduler.to_ms(float(t)) if (t is int or t is float) and is_finite(float(t)) and float(t)>=0 else -1
+
+static func rsvp_actor(game,row:Dictionary,kind:String,gid:String,actor:Dictionary,yes:bool)->bool:
+	var g:=Guild.get_guild(game,gid)
+	if g.is_empty() or not Guild._real_actor(game,actor) or not _eligible(actor,g,kind):return false
+	return Bracket.rsvp(row,gid,str(actor["id"]),yes,Scheduler.now_ms(game),_joined_ms(actor))
+
 static func _registration_problem(game,c:Dictionary,a:Dictionary,kind:String)->String:
 	if c.is_empty() or not Bracket.MODES.has(kind):return "Турнир недоступен."
 	var now:int=Scheduler.now_ms(game)
@@ -65,7 +74,7 @@ static func rsvp_player(game,kind:String,match_id:String,yes:bool)->Dictionary:
 		game.season_tournaments=before
 		return _bad("Нет подходящей гильдии.")
 	var row:=Bracket.match_by_id(c,kind,match_id)
-	if not Bracket.rsvp(row,str(g["id"]),"player",yes,Scheduler.now_ms(game)):
+	if not rsvp_actor(game,row,kind,str(g["id"]),game.player,yes):
 		game.season_tournaments=before
 		return _bad("Запись на этот матч закрыта.")
 	if game.save_enabled and not game.save_game():
@@ -78,12 +87,12 @@ static func _npc_rsvp(game,row:Dictionary,g:Dictionary,kind:String)->void:
 	var decisions:Dictionary=row["rsvp"].get(g["id"],{})
 	for a in Guild.members(game,str(g["id"])):
 		var aid:String=str(a["id"])
-		if aid=="player" or decisions.has(aid) or not _eligible(a,g,kind) or not bool(a.get("online",false)) or Scheduler.is_busy(game,aid):continue
+		if aid=="player" or (decisions.has(aid) and decisions[aid].get("joined_ms")==_joined_ms(a)) or not _eligible(a,g,kind) or not bool(a.get("online",false)) or Scheduler.is_busy(game,aid):continue
 		# Independent deterministic response; not a captain's implicit opt-in.
 		var profile:Dictionary=a.get("profile",{})
 		var chance:float=clampf(0.55+0.20*float(profile.get("sociability",0.5))+0.18*float(a.get("identity",{}).get("ambition",0.5))+(0.08 if Guild._can_manage(g,a) else 0.0),0.05,0.98)
-		var roll:float=float((str(row["id"])+":"+aid).sha256_text().substr(0,7).hex_to_int())/268435455.0
-		Bracket.rsvp(row,str(g["id"]),aid,roll<chance,Scheduler.now_ms(game))
+		var roll:float=float((str(row["id"])+":"+aid+":"+str(_joined_ms(a))).sha256_text().substr(0,7).hex_to_int())/268435455.0
+		rsvp_actor(game,row,kind,str(g["id"]),a,roll<chance)
 
 static func _ready(game,row:Dictionary,g:Dictionary,kind:String)->Array:
 	var roster:Array=[]
@@ -91,7 +100,7 @@ static func _ready(game,row:Dictionary,g:Dictionary,kind:String)->Array:
 	var energy:int=25 if kind=="guild_mass_war" else 15
 	var level:int=20 if kind=="guild_mass_war" else 1
 	for a in Guild.members(game,str(g["id"])):
-		if not Bracket.consented(row,str(g["id"]),str(a["id"])) or not _eligible(a,g,kind) or not Guild._available(game,a,level,energy,true):continue
+		if not Bracket.consented(row,str(g["id"]),str(a["id"]),_joined_ms(a)) or not _eligible(a,g,kind) or not Guild._available(game,a,level,energy,true):continue
 		if Guild._can_manage(g,a):managers.append(str(a["id"]))
 		else:roster.append(str(a["id"]))
 	managers.sort();roster.sort()
@@ -114,7 +123,7 @@ static func _start(game,c:Dictionary,kind:String,row:Dictionary,left:Array,right
 	if not bool(result.get("ok",false)):return false
 	var id:String=result["job_id"]
 	var job:=Scheduler.job(game,id)
-	if not Bracket.attach(row,job,job["context"]):
+	if row.get("status")!="running" or row.get("job_id")!=id or row.get("context")!=job.get("context"):
 		Guild.rollback_scheduled_start(game,id)
 		return false
 	if game.save_enabled and not game.offline_catchup_active and not game.save_game():
@@ -130,6 +139,7 @@ static func tick(game)->void:
 	var c:=_cycle(game)
 	var now:int=Scheduler.now_ms(game)
 	for recorded in game.season_tournaments["cycles"]:Bracket.advance(recorded,now)
+	Bracket.compact(game.season_tournaments,now)
 	if c.is_empty():return
 	if now<Bracket.registration_end(c):
 		if now%3600000!=0:return
@@ -160,6 +170,49 @@ static func _locate(game,ctx:Dictionary)->Dictionary:
 	if c.is_empty():return {}
 	return Bracket.match_by_id(c,str(ctx.get("kind","")),str(tag.get("match_id","")))
 
+static func authorize(game,actor:Dictionary,kind:String,parameters:Dictionary)->Dictionary:
+	# Guild calls this before any scheduler reservation or energy debit. Never
+	# trust a caller-provided typed tag, even when both arrays have the right size.
+	var tag:Variant=parameters.get("tournament")
+	if not tag is Dictionary or tag.size()!=2 or not Bracket.MODES.has(kind):return _bad("Нет разрешённого турнира.")
+	var c:=Bracket.find_cycle(game.season_tournaments,str(tag.get("epoch","")))
+	var now:int=Scheduler.now_ms(game)
+	if c.is_empty() or now<int(c["start_ms"]) or now>=int(c["end_ms"]):return _bad("Нет текущей сетки турнира.")
+	var row:=Bracket.match_by_id(c,kind,str(tag.get("match_id","")))
+	if row.is_empty() or row.get("status")!="waiting" or now<int(row["open_ms"]) or now>=int(row["close_ms"]):return _bad("Матч не открыт.")
+	var a:=Guild.get_guild(game,str(row["guild_ids"][0]))
+	var b:=Guild.get_guild(game,str(row["guild_ids"][1]))
+	if a.is_empty() or b.is_empty() or parameters.get("target_guild_id")!=b["id"]:return _bad("Соперник не соответствует сетке.")
+	var left:=_ready(game,row,a,kind);var right:=_ready(game,row,b,kind)
+	if left.is_empty() or right.is_empty() or actor.get("id")!=left[0] or left!=parameters.get("member_ids") or right!=parameters.get("tournament_enemy_ids") or bool(parameters.get("attend_human",false))!=("player" in left or "player" in right):return _bad("Отсутствуют два точных состава с актуальным согласием.")
+	var joins:Dictionary={}
+	for id in left+right:joins[id]=_joined_ms(game.get_actor(id))
+	return {"ok":true,"joined_ms":joins}
+
+static func bind(game,id:String)->bool:
+	var job:=Scheduler.job(game,id)
+	var ctx:Dictionary=job.get("context",{})
+	var row:=_locate(game,ctx)
+	if row.is_empty() or row.get("status")!="waiting" or job.get("status")!="reserved" or ctx.get("guild_id")!=row["guild_ids"][0] or ctx.get("enemy_guild_id")!=row["guild_ids"][1]:return false
+	# Authority and energy reservation were already verified synchronously.
+	# Confirm the same membership epoch after reservation, before job escapes.
+	var joins:Dictionary=ctx.get("tournament_joined_ms",{})
+	for side in [0,1]:
+		var ids:Array=ctx.get("left_ids" if side==0 else "right_ids",[])
+		for aid in ids:
+			var a:Dictionary=game.get_actor(str(aid))
+			if a.is_empty() or joins.get(aid)!=_joined_ms(a) or not Bracket.consented(row,row["guild_ids"][side],aid,_joined_ms(a)):return false
+	return Bracket.attach(row,job,ctx)
+
+static func can_unbind(game,id:String,ctx:Dictionary)->bool:
+	var row:=_locate(game,ctx)
+	if row.is_empty():return false
+	if row.get("status")=="waiting":return row.get("job_id")=="" and row.get("context",{}).is_empty()
+	return row.get("status")=="running" and row.get("job_id")==id and row.get("context")==ctx
+
+static func unbind(game,id:String,ctx:Dictionary)->bool:
+	return Bracket.unbind(_locate(game,ctx),id,ctx)
+
 static func completion_evidence(game,packet:Dictionary)->Dictionary:
 	var ctx:Dictionary=packet.get("context",{})
 	if not ctx.has("tournament"):return {"ok":true,"evidence":{}}
@@ -170,7 +223,9 @@ static func completion_evidence(game,packet:Dictionary)->Dictionary:
 	if row.is_empty() or row.get("status")!="running" or row.get("job_id")!=id or row.get("context")!=ctx or job.get("status")!="settling" or job.get("context")!=ctx or job.get("result")!=result or job.get("digest")!=Worker.digest(result) or packet.get("receipt")!=id or packet.get("ended_ms")!=job.get("end_ms") or Scheduler.now_ms(game)!=int(packet.get("ended_ms",-1)):return _bad("Резерв турнирного матча не подтверждён.")
 	var winner:Variant=result.get("winner")
 	if not winner is int or not winner in [0,1] or bool(result.get("won",false))!=(winner==0):return _bad("Результат турнира противоречив.")
-	return {"ok":true,"evidence":{"id":id,"kind":str(job["kind"]),"seq":int(job["seq"]),"end_ms":int(job["end_ms"]),"digest":job["digest"],"context_digest":Worker.digest(ctx),"winner":winner,"forfeit":bool(result.get("forfeit",false)),"combat_result":result.duplicate(true)}}
+	var evidence:=Bracket.evidence(job,ctx,result)
+	if evidence["summary"].is_empty():return _bad("Отсутствует подлинная сводка боя.")
+	return {"ok":true,"evidence":evidence}
 
 static func record(game,ctx:Dictionary,evidence:Dictionary)->void:
 	if evidence.is_empty():return
@@ -183,6 +238,7 @@ static func record(game,ctx:Dictionary,evidence:Dictionary)->void:
 		return
 	var c:=Bracket.find_cycle(game.season_tournaments,str(ctx["tournament"]["epoch"]))
 	Bracket.advance(c,Scheduler.now_ms(game))
+	Bracket.compact(game.season_tournaments,Scheduler.now_ms(game))
 
 static func view(game)->Dictionary:
 	return game.season_tournaments.duplicate(true)
@@ -196,7 +252,7 @@ static func _ready_count(game,row:Dictionary,gid:String,kind:String)->int:
 	if g.is_empty():return 0
 	var count:=0
 	for a in Guild.members(game,gid):
-		if Bracket.consented(row,gid,str(a["id"])) and _eligible(a,g,kind) and Guild._available(game,a,20 if kind=="guild_mass_war" else 1,25 if kind=="guild_mass_war" else 15,true):count+=1
+		if Bracket.consented(row,gid,str(a["id"]),_joined_ms(a)) and _eligible(a,g,kind) and Guild._available(game,a,20 if kind=="guild_mass_war" else 1,25 if kind=="guild_mass_war" else 15,true):count+=1
 	return count
 
 static func status(game,kind:String,epoch_id:String="")->Dictionary:
@@ -246,12 +302,14 @@ static func status(game,kind:String,epoch_id:String="")->Dictionary:
 			var gids:Array=row["guild_ids"];var e:Dictionary=row["result"]
 			var ui_row:Dictionary={"id":row["id"],"guild_ids":gids.duplicate(),"names":[_name(b,gids[0]),_name(b,gids[1])],"status":row["status"],"open_ms":row["open_ms"],"close_ms":row["close_ms"],"winner":row["winner"],"winner_name":_name(b,row["winner"]) if not row["winner"].is_empty() else "","consent":[0,0],"ready":[0,0],"own":not own_id.is_empty() and own_id in gids,"rsvp":"","can_rsvp":false,"receipt":"","started_ms":-1,"ended_ms":-1}
 			for side in [0,1]:
-				for response in row["rsvp"].get(gids[side],{}).values():
-					if bool(response.get("yes",false)):ui_row["consent"][side]+=1
+				for aid in row["rsvp"].get(gids[side],{}):
+					var response:Dictionary=row["rsvp"][gids[side]][aid]
+					var still_current:bool=not is_current or row["status"]!="waiting" or (game.get_actor(aid).get("guild_id")==gids[side] and response.get("joined_ms")==_joined_ms(game.get_actor(aid)))
+					if bool(response.get("yes",false)) and still_current:ui_row["consent"][side]+=1
 				if is_current and row["status"]=="waiting" and now>=int(row["open_ms"]) and now<int(row["close_ms"]):ui_row["ready"][side]=_ready_count(game,row,gids[side],kind)
 			if ui_row["own"]:
 				var reply:Dictionary=row["rsvp"].get(own_id,{}).get("player",{})
-				ui_row["rsvp"]="yes" if reply.get("yes")==true else ("no" if reply.get("yes")==false else "")
+				ui_row["rsvp"]=("yes" if reply.get("yes")==true else ("no" if reply.get("yes")==false else "")) if reply.get("joined_ms")==_joined_ms(game.player) else ""
 				ui_row["can_rsvp"]=active_allowed and row["status"]=="waiting" and now<int(row["close_ms"]) and _eligible(game.player,own,kind)
 			if row["status"]=="running":
 				var job:=Scheduler.job(game,str(row["job_id"]))

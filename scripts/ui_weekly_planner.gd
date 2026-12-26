@@ -76,6 +76,20 @@ func _open(row:Dictionary)->void:
 	elif kind in ["tower","dungeon","boss"]:ui._go(kind)
 	else:ui._go("city")
 
+func _submit(id:String,expected:Dictionary,revision:int,membership_epoch:int)->bool:
+	# A view can outlive a roster revision or clock/consent boundary. Resolve
+	# the exact fresh legal action again immediately before dispatch.
+	var fresh:Dictionary=ui.game.weekly_planner()
+	for row in fresh.get("rows",[]):
+		if row.get("id")!=id:continue
+		var actual:Dictionary=row.get("action",{})
+		if actual.is_empty() or actual!=expected or int(row.get("revision",-1))!=revision or int(row.get("membership_epoch",-1))!=membership_epoch:break
+		var result:Variant=ui._action(str(actual["method"]),actual["args"].duplicate(true))
+		return result is Dictionary and bool(result.get("ok",false))
+	ui._show_notice("Окно или состав изменились. Календарь обновлён; действие не начато.")
+	ui._render_center(true)
+	return false
+
 func _show_row(parent:Control,row:Dictionary,day:Dictionary,now:float,unknown:bool=false)->void:
 	var accent:=_tone(row)
 	var card=ui._panel(parent,Color("26343b") if row["reserved"] else PANEL,accent.darkened(.4),6)
@@ -98,7 +112,9 @@ func _show_row(parent:Control,row:Dictionary,day:Dictionary,now:float,unknown:bo
 	# Continuation on following day is the same record, not another booking.
 	var first_day:int=floori(maxf(now,float(row["start"]))/1440.0)
 	if not action.is_empty() and first_day==int(day["day"]):
-		var btn=ui._button(controls,str(action["label"]),func():ui._action(str(action["method"]),action["args"].duplicate(true)),145,34,TEAL)
+		var expected:Dictionary=action.duplicate(true);var id:String=str(row["id"])
+		var revision:int=int(row.get("revision",-1));var epoch:int=int(row.get("membership_epoch",-1))
+		var btn=ui._button(controls,str(action["label"]),func():_submit(id,expected,revision,epoch),145,34,TEAL)
 		btn.set_meta("weekly_action",action.duplicate(true))
 		btn.tooltip_text="Только точное существующее игровое окно. Результат после фактического завершения и сохранения операции."
 	if not str(row["kind"]) in ["work","clock","save"]:

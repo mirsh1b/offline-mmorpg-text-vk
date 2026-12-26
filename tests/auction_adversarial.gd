@@ -142,9 +142,13 @@ func _initialize() -> void:
 	npc_seller["level"] = 15
 	npc_buyer["gold"] = 25000
 	npc_buyer["level"] = 15
-	var strong := _loot(game,npc_seller,15,4,"weapon")
-	Economy.equip(npc_seller,str(strong["id"]))
-	var surplus := _loot(game,npc_seller,15,2,"weapon")
+	# The marketplace custody test is class-neutral. A generated weapon can
+	# now be a class-incompatible two-handed sword, so use a real shared slot
+	# and verify that the stronger item was actually equipped. The separate
+	# berserker economy test verifies ownership/trade of restricted weapons.
+	var strong := _loot(game,npc_seller,15,4,"ring")
+	check(Economy.equip(npc_seller,str(strong["id"]))["ok"] and is_same(npc_seller["equipment"]["ring"],strong),"real NPC equips the stronger ring")
+	var surplus := _loot(game,npc_seller,15,2,"ring")
 	var auction_before: int = state["listings"].size()
 	for i in range(300):
 		Auction.actor_action(game,npc_seller)

@@ -81,6 +81,12 @@ var _last_boss_warning := -1
 func _ready() -> void:
 	rng.randomize()
 	_last_tick_ms = Time.get_ticks_msec()
+	# The separately exported QA/beta executable defaults to its own save
+	# slot. A player may explicitly copy a closed v4 save into that slot;
+	# normal beta play never opens or replaces the production save.
+	if OS.has_feature("rubezh_qa"):
+		save_path = "user://rubezh_beta_v4.save"
+		get_window().title = "Рубеж — Бета (незавершённая графика)"
 	for arg in OS.get_cmdline_user_args():
 		if OS.has_feature("rubezh_qa") and arg.begins_with("--rubezh-visual="):
 			# QA export only. Never open or overwrite a player's production save.

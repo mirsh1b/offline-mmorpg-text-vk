@@ -134,7 +134,7 @@ func _show_menu()->void:
 		else:_error(r,"Не удалось открыть одиночный мир.")
 	,0,53,GOLD)
 	if mode=="choose":
-		var row:=ui._h(body,10)
+		var row:HBoxContainer=ui._h(body,10)
 		_button(row,"Создать совместный мир","host_form",func():local_error="";_show_host_form(),0,53)
 		_button(row,"Подключиться к хозяину","join_form",func():local_error="";_show_join(),0,53)
 		ui._text(body,"Хозяин управляет часами и своим героем. Гость получает отдельного назначенного героя этого мира и доступ к поддерживаемым действиям. Своя новая сборка героя и совместный бой одной группы пока не входят в прототип.",17,MUTED,true)
@@ -145,7 +145,7 @@ func _show_menu()->void:
 func _show_host_form()->void:
 	page="host_form"
 	var body:=_layout("Совместный мир · хозяин","Отдельное сохранение хозяина. Укажите адрес своего сетевого интерфейса и порт. Слушатель не открывается в Интернет автоматически.")
-	var row:=ui._h(body,10)
+	var row:HBoxContainer=ui._h(body,10)
 	_field(row,"АДРЕС ХОЗЯИНА","bind_address",bind_address,func(v):bind_address=v,64)
 	_field(row,"ПОРТ","port",port_text,func(v):port_text=v,5)
 	ui._text(body,"127.0.0.1 — только этот компьютер. Для другого компьютера в своей локальной сети укажите свой локальный частный IPv4. Код приглашения будет доступен только хозяину.",17,MUTED,true)
@@ -168,7 +168,7 @@ func _host_start()->void:
 func _show_join()->void:
 	page="join_form"
 	var body:=_layout("Подключиться к хозяину","Прямое соединение с локальным адресом. Нужен код приглашения от хозяина; не используется вход в чужой аккаунт.")
-	var row:=ui._h(body,10)
+	var row:HBoxContainer=ui._h(body,10)
 	_field(row,"АДРЕС ХОЗЯИНА","join_address",join_address,func(v):join_address=v,64)
 	_field(row,"ПОРТ","port",port_text,func(v):port_text=v,5)
 	_field(body,"КОД ПРИГЛАШЕНИЯ","code",invite_text,func(v):invite_text=v,64,true)
@@ -201,14 +201,14 @@ func _show_host()->void:
 	page="host_status"
 	var body:=_layout("Совместный мир · хозяин","Только хозяин продвигает время и сохраняет свой сетевой мир. Гость получает подтверждённое состояние от хозяина.")
 	host_label=ui._text(body,"",20,IVORY,true);host_label.set_meta("coop_host_status",true)
-	var code_row:=ui._h(body,8)
+	var code_row:HBoxContainer=ui._h(body,8)
 	code_label=ui._text(code_row,"",24,GOLD,true);code_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL;code_label.set_meta("coop_invite",true)
 	_button(code_row,"Копировать код","copy_code",func():
 		var s:=_status()
 		if _mode(s)=="host" and not str(s.get("invite_code","")).is_empty():DisplayServer.clipboard_set(str(s["invite_code"]))
 	,150,44,MUTED)
 	local_button=_button(body,"Войти в мир хозяина","host_world",func():_close_local(true),0,52,GOLD)
-	var row:=ui._h(body,8)
+	var row:HBoxContainer=ui._h(body,8)
 	host_stop=_button(row,"Остановить слушатель","stop_host",func():session.disconnect_session();local_error="";refresh(),0,42,MUTED)
 	host_resume=_button(row,"Настроить и включить","resume_host",func():local_error="";_show_host_form(),0,42,TEAL)
 	ui._text(body,"Остановка слушателя оставляет сетевой мир хозяина на этом компьютере. Одиночный мир не заменяется.",17,MUTED,true)
@@ -220,10 +220,10 @@ func _show_guest()->void:
 	world_label=ui._text(body,"",19,TEAL,true);world_label.set_meta("coop_world",true)
 	actor_label=ui._text(body,"",22,IVORY,true);actor_label.set_meta("coop_actor",true)
 	activity_label=ui._text(body,"",17,MUTED,true);activity_label.set_meta("coop_activity",true)
-	var actions:=ui._h(body,8)
+	var actions:HBoxContainer=ui._h(body,8)
 	action_buttons["rest5"]=_button(actions,"Отдых · 5 мин","rest5",func():_submit("rest",{"minutes":5}),0,48)
 	action_buttons["rest15"]=_button(actions,"Отдых · 15 мин","rest15",func():_submit("rest",{"minutes":15}),0,48)
-	var battles:=ui._h(body,8)
+	var battles:HBoxContainer=ui._h(body,8)
 	action_buttons["dungeon"]=_button(battles,"Подземелье I","dungeon",func():_submit("dungeon",{}),0,48,GOLD)
 	action_buttons["tower"]=_button(battles,"Башня · следующий этаж","tower",func():_submit("tower",{}),0,48,GOLD)
 	ack_label=ui._text(body,"",17,MUTED,true);ack_label.set_meta("coop_ack",true)

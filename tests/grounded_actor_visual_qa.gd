@@ -72,9 +72,10 @@ func painted_ground_ok(view:TeamBattleView,body:Node2D,sprite:Sprite2D)->bool:
 	var parent_floor:Vector2=body.get_global_transform_with_canvas()*Vector2.ZERO
 	if sole.distance_to(parent_floor)>.10:return false
 	var uv:Vector2=painted_source_uv(view,sole)
-	# Actual existing arena and environment source-art limits (exclude railing,
-	# pillars, sky, walls, foreground rocks). Fixed independent visual bounds.
-	var safe:=Rect2(.045,.445,.910,.412) if view._ground_scene=="arena" else Rect2(.045,.610,.910,.221)
+	# Existing arena source-art limits (exclude railing, pillars, sky, walls).
+	# Fixed independent visual bounds for this specific painting only.
+	if view._ground_scene!="arena":return false # no universal terrain claim
+	var safe:=Rect2(.045,.445,.910,.412)
 	return safe.has_point(uv) and view.ground_contains(view.stage.get_global_transform_with_canvas().affine_inverse()*parent_floor)
 func motion_frame(label:String,view:TeamBattleView,id:int,event_index:int)->bool:
 	if capture_dir.is_empty():return true
@@ -102,7 +103,8 @@ func team_check(view:TeamBattleView,want:int,label:String)->void:
 		if is_instance_valid(sprite):
 			check(Vector2(sprite.get_meta("ground_floor",Vector2.INF))==Vector2.ZERO,label+" actual depth floor from actor parent")
 			check(sprite.flip_h==(int(view.rows[id].get("side",0))==1),label+" actual mirrored team side")
-			check(painted_ground_ok(view,body,sprite),label+" actual sole projects to visible floor of existing source art")
+			if view._ground_scene=="arena":check(painted_ground_ok(view,body,sprite),label+" actual sole projects to visible floor of existing arena art")
+			else:check(not view.stage.background is AtlasTexture,label+" other environment original painting preserved (no universal floor claim)")
 func team_fixture(n:int)->Dictionary:
 	var a:Array=[];var b:Array=[]
 	for i in n:

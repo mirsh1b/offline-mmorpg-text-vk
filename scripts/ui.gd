@@ -85,6 +85,9 @@ var ranking_query = ""
 const RANK_PAGE_SIZE = 16
 var last_view_signature = ""
 var last_view_refresh = 0
+# A live Guild refresh must never destroy the Control between mouse down/up.
+var guild_pointer_down:bool=false
+var guild_refresh_pending:bool=false
 var selected_item = ""
 var selected_dungeon = 0
 var selected_difficulty="normal"
@@ -212,10 +215,25 @@ func _ready() -> void:
 	refresh_timer.timeout.connect(_refresh_live)
 	add_child(refresh_timer)
 	refresh_timer.start()
+	# Losing native window focus can suppress the corresponding mouse release.
+	get_window().focus_exited.connect(_release_guild_pointer)
 	manual_timer=Timer.new()
 	manual_timer.wait_time=1.0
 	manual_timer.timeout.connect(_manual_auto_tick)
 	add_child(manual_timer)
+
+func _input(event:InputEvent)->void:
+	if not event is InputEventMouseButton or event.button_index!=MOUSE_BUTTON_LEFT:return
+	if event.pressed:
+		if current_tab=="guilds":guild_pointer_down=true
+	else:_release_guild_pointer()
+
+func _release_guild_pointer()->void:
+	var pending:bool=guild_refresh_pending
+	guild_pointer_down=false;guild_refresh_pending=false
+	# Mouse up still has to dispatch through GUI's actual target. Flush the
+	# authoritative signature only afterwards, never in front of that event.
+	if pending and current_tab=="guilds":call_deferred("_refresh_current_tab",true)
 
 func _session_created() -> void:
 	current_tab = "city"
@@ -1716,7 +1734,7 @@ func _view_signature()->String:
 		return base+_activity_render_signature()+group_signature
 	return base
 
-func _refresh_current_tab() -> void:
+func _refresh_current_tab(force_after_pointer:bool=false) -> void:
 	if not is_instance_valid(center) or is_instance_valid(modal) or ActivityUI.flag(_timing_status().get("pending_save",false)): return
 	# Avoid replacing live input while the player is editing a search/form or
 	# choosing a dropdown. Data refresh resumes as soon as the control closes.
@@ -1725,7 +1743,9 @@ func _refresh_current_tab() -> void:
 	if focused_control is OptionButton and focused_control.get_popup().visible:return
 	var signature = _view_signature()
 	if signature.is_empty() or signature==last_view_signature: return
-	if Time.get_ticks_msec()-last_view_refresh<1400: return
+	if current_tab=="guilds" and guild_pointer_down:
+		guild_refresh_pending=true;return
+	if Time.get_ticks_msec()-last_view_refresh<1400 and not (force_after_pointer and current_tab=="guilds"):return
 	_render_center(true)
 
 func _render_center(preserve_scroll: bool = false) -> void:

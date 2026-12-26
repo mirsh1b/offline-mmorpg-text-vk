@@ -3,12 +3,15 @@ extends RefCounted
 ## Only the Game adapter may attach a canonical scheduler job and receipt.
 const DAY_MS=86400000
 const DAYS=30
-const VERSION=1
+const VERSION=2
 const MODES={"guild_war":5,"guild_mass_war":30}
 const MAX_ENTRIES=40
 const LIMIT=24
 const TERMINAL=["settled","void"]
 const Worker=preload("res://scripts/activity_combat_worker.gd")
+const Scheduler=preload("res://scripts/activity_scheduler.gd")
+const MAX_RAW_BYTES=131072
+const MAX_TOTAL_RAW_BYTES=2*1024*1024
 
 static func fresh()->Dictionary:
 	return {"version":VERSION,"cycles":[]}
@@ -131,21 +134,66 @@ static func open_rows(c:Dictionary,kind:String,now:int)->Array:
 			if row["status"]=="waiting" and now>=int(row["open_ms"]) and now<int(row["close_ms"]):out.append(row)
 	return out
 
-static func rsvp(row:Dictionary,guild_id:String,actor_id:String,yes:bool,now:int)->bool:
+static func rsvp(row:Dictionary,guild_id:String,actor_id:String,yes:bool,now:int,joined_ms:int)->bool:
 	# Open registration for a particular bracket fixture well before the battle
 	# window. Changing one's mind is allowed until genuine reservation.
-	if row.is_empty() or row.get("status")!="waiting" or now>=int(row["close_ms"]) or not guild_id in row["guild_ids"] or actor_id.is_empty():return false
+	if row.is_empty() or row.get("status")!="waiting" or now>=int(row["close_ms"]) or not guild_id in row["guild_ids"] or actor_id.is_empty() or joined_ms<0 or joined_ms>now:return false
 	if not row["rsvp"].has(guild_id):row["rsvp"][guild_id]={}
-	row["rsvp"][guild_id][actor_id]={"yes":yes,"at_ms":now}
+	row["rsvp"][guild_id][actor_id]={"yes":yes,"at_ms":now,"joined_ms":joined_ms}
 	return true
 
-static func consented(row:Dictionary,guild_id:String,actor_id:String)->bool:
-	return bool(row.get("rsvp",{}).get(guild_id,{}).get(actor_id,{}).get("yes",false))
+static func consented(row:Dictionary,guild_id:String,actor_id:String,joined_ms:int)->bool:
+	var reply:Dictionary=row.get("rsvp",{}).get(guild_id,{}).get(actor_id,{})
+	return bool(reply.get("yes",false)) and reply.get("joined_ms")==joined_ms and int(reply.get("at_ms",-1))>=joined_ms
 
 static func attach(row:Dictionary,job:Dictionary,context:Dictionary)->bool:
 	if row["status"]!="waiting" or not job.get("id") is String or job.get("context")!=context:return false
 	row["status"]="running";row["job_id"]=job["id"];row["context"]=context.duplicate(true)
 	return true
+
+static func unbind(row:Dictionary,id:String,ctx:Dictionary)->bool:
+	if row.is_empty():return false
+	if row.get("status")=="waiting":return row.get("job_id")=="" and row.get("context",{}).is_empty()
+	if row.get("status")!="running" or row.get("job_id")!=id or row.get("context")!=ctx:return false
+	row["status"]="waiting";row["job_id"]="";row["context"]={};row["result"]={};row["winner"]=""
+	return true
+
+static func combat_summary(result:Dictionary)->Dictionary:
+	# Bounded projection from the genuine validated Combat output.
+	var left:Array=[];var right:Array=[]
+	if not result.get("initial_units") is Array or not result.get("scoreboard") is Array:return {}
+	for unit in result["initial_units"]:
+		if not unit is Dictionary or not unit.get("side") in [0,1] or not unit.get("id") is String:return {}
+		(left if unit["side"]==0 else right).append(unit["id"])
+	return {"left_ids":left,"right_ids":right,"winner":result.get("winner"),"forfeit":bool(result.get("forfeit",false)),"duration_ms":Scheduler.duration_ms(result),"scoreboard_count":result["scoreboard"].size(),"won":bool(result.get("won",false))}
+
+static func proof_digest(e:Dictionary)->String:
+	var proof:Dictionary={}
+	for k in ["id","kind","seq","end_ms","digest","context_digest","winner","forfeit","summary"]:proof[k]=e.get(k)
+	return Worker.digest(proof)
+
+static func evidence(job:Dictionary,ctx:Dictionary,result:Dictionary)->Dictionary:
+	var e:Dictionary={"id":job["id"],"kind":job["kind"],"seq":job["seq"],"end_ms":job["end_ms"],"digest":job["digest"],"context_digest":Worker.digest(ctx),"winner":result["winner"],"forfeit":bool(result.get("forfeit",false)),"summary":combat_summary(result)}
+	e["proof_digest"]=proof_digest(e)
+	if var_to_bytes(result).size()<=MAX_RAW_BYTES:e["combat_result"]=result.duplicate(true)
+	return e
+
+static func compact(state:Dictionary,now:int)->void:
+	# Raw replay bytes are optional bounded diagnostic evidence. The canonical
+	# receipt, exact context digest, true outcome and compact proof survive.
+	var kept:Array=[];var total:=0
+	for c in state["cycles"]:
+		for b in c["modes"].values():
+			for round_rows in b["rounds"]:
+				for row in round_rows:
+					var e:Dictionary=row["result"]
+					if not e.has("combat_result"):continue
+					if now>=int(c["end_ms"]):e.erase("combat_result");continue
+					var bytes:int=var_to_bytes(e["combat_result"]).size()
+					kept.append({"result":e,"bytes":bytes});total+=bytes
+	while total>MAX_TOTAL_RAW_BYTES and not kept.is_empty():
+		var oldest:Dictionary=kept.pop_front()
+		oldest["result"].erase("combat_result");total-=int(oldest["bytes"])
 
 static func settle(row:Dictionary,evidence:Dictionary)->bool:
 	if row["status"]=="settled":return row["result"]==evidence
@@ -174,13 +222,15 @@ static func _valid_context(row:Dictionary,c:Dictionary,kind:String,actor_ids:Dic
 	var size:int=MODES[kind]
 	if not _valid_roster(ctx.get("left_ids"),size,actor_ids) or not _valid_roster(ctx.get("right_ids"),size,actor_ids):return false
 	if not ctx.get("actor_id") in ctx["left_ids"] or ctx.get("participants")!=ctx["left_ids"]:return false
+	var joins:Variant=ctx.get("tournament_joined_ms")
+	if not joins is Dictionary or joins.size()!=size*2:return false
 	for aid in ctx["left_ids"]:
-		if aid in ctx["right_ids"] or not consented(row,row["guild_ids"][0],aid) or int(row["rsvp"][row["guild_ids"][0]][aid]["at_ms"])>started:return false
+		if aid in ctx["right_ids"] or not joins.get(aid) is int or not consented(row,row["guild_ids"][0],aid,int(joins[aid])) or int(row["rsvp"][row["guild_ids"][0]][aid]["at_ms"])>started:return false
 	for aid in ctx["right_ids"]:
-		if not consented(row,row["guild_ids"][1],aid) or int(row["rsvp"][row["guild_ids"][1]][aid]["at_ms"])>started:return false
+		if not joins.get(aid) is int or not consented(row,row["guild_ids"][1],aid,int(joins[aid])) or int(row["rsvp"][row["guild_ids"][1]][aid]["at_ms"])>started:return false
 	return true
 
-static func _valid_match(row:Variant,expected:Dictionary,c:Dictionary,kind:String,actor_ids:Dictionary,activity:Dictionary,clock:int,seen_jobs:Dictionary)->bool:
+static func _valid_match(row:Variant,expected:Dictionary,c:Dictionary,kind:String,actor_ids:Dictionary,activity:Dictionary,clock:int,seen_jobs:Dictionary,actors_by_id:Dictionary)->bool:
 	if not row is Dictionary:return false
 	for k in ["id","guild_ids","open_ms","close_ms"]:
 		if row.get(k)!=expected[k]:return false
@@ -190,7 +240,7 @@ static func _valid_match(row:Variant,expected:Dictionary,c:Dictionary,kind:Strin
 		if not gid in row["guild_ids"] or not row["rsvp"][gid] is Dictionary:return false
 		for aid in row["rsvp"][gid]:
 			var reply:Variant=row["rsvp"][gid][aid]
-			if not actor_ids.has(aid) or not reply is Dictionary or not reply.get("yes") is bool or not reply.get("at_ms") is int or int(reply["at_ms"])<int(c["start_ms"]) or int(reply["at_ms"])>=int(row["close_ms"]) or int(reply["at_ms"])>clock:return false
+			if not actor_ids.has(aid) or not reply is Dictionary or not reply.get("yes") is bool or not reply.get("at_ms") is int or not reply.get("joined_ms") is int or int(reply["joined_ms"])<0 or int(reply["joined_ms"])>int(reply["at_ms"]) or int(reply["at_ms"])<int(c["start_ms"]) or int(reply["at_ms"])>=int(row["close_ms"]) or int(reply["at_ms"])>clock:return false
 	if row["status"]=="void" and expected["status"]=="waiting" and clock<int(row["close_ms"]):return false
 	if row["status"] in ["waiting","void"]:
 		return row["job_id"]=="" and row["context"].is_empty() and row["result"].is_empty() and row["winner"]==""
@@ -198,33 +248,37 @@ static func _valid_match(row:Variant,expected:Dictionary,c:Dictionary,kind:Strin
 	seen_jobs[row["job_id"]]=true
 	var job:Dictionary=activity.get("jobs",{}).get(row["job_id"],{})
 	if row["status"]=="running":
-		return not job.is_empty() and not bool(job.get("legacy",false)) and job.get("kind")==kind and job.get("context")==row["context"] and int(job.get("start_ms",-1))>=int(row["open_ms"]) and int(job.get("start_ms",-1))<int(row["close_ms"]) and row["result"].is_empty() and row["winner"]==""
+		for aid in row["context"]["tournament_joined_ms"]:
+			if not actors_by_id.is_empty():
+				var a:Dictionary=actors_by_id.get(aid,{})
+				if a.is_empty() or Scheduler.to_ms(float(a.get("guild_joined_at",0.0)))!=row["context"]["tournament_joined_ms"][aid]:return false
+		return not job.is_empty() and not bool(job.get("legacy",false)) and not bool(job.get("manual",false)) and job.get("kind")==kind and job.get("context")==row["context"] and int(job.get("start_ms",-1))>=int(row["open_ms"]) and int(job.get("start_ms",-1))<int(row["close_ms"]) and row["result"].is_empty() and row["winner"]==""
 	var e:Dictionary=row["result"]
 	if not job.is_empty() or e.get("id")!=row["job_id"] or e.get("kind")!=kind or not e.get("seq") is int or int(e["seq"])<1 or int(e["seq"])>int(activity.get("seq",0)) or e["id"]!="activity_job:%d"%e["seq"]:return false
 	if not e.get("digest") is String or str(e["digest"]).length()!=64 or not e.get("context_digest") is String or e["context_digest"]!=Worker.digest(row["context"]):return false
 	if not e.get("end_ms") is int or e["end_ms"]<row["open_ms"] or e["end_ms"]>clock or e["end_ms"]>int(activity.get("last_completed_ms",-1)) or not e.get("winner") is int or not e["winner"] in [0,1] or not e.get("forfeit") is bool:return false
 	if row["winner"]!=("" if e["forfeit"] else row["guild_ids"][e["winner"]]):return false
-	var canonical:Variant=e.get("combat_result")
-	if not canonical is Dictionary or not bool(canonical.get("ok",false)) or canonical.get("winner")!=e["winner"] or bool(canonical.get("forfeit",false))!=e["forfeit"] or Worker.digest(canonical)!=e["digest"]:return false
-	var left:Array=[];var right:Array=[]
-	if not canonical.get("initial_units") is Array:return false
-	for unit in canonical["initial_units"]:
-		if not unit is Dictionary or not unit.get("side") in [0,1] or not unit.get("id") is String:return false
-		(left if unit["side"]==0 else right).append(unit["id"])
-	if left!=row["context"]["left_ids"] or right!=row["context"]["right_ids"]:return false
+	var summary:Variant=e.get("summary")
+	if not summary is Dictionary or summary.get("winner")!=e["winner"] or summary.get("forfeit")!=e["forfeit"] or summary.get("won")!=(e["winner"]==0) or summary.get("left_ids")!=row["context"]["left_ids"] or summary.get("right_ids")!=row["context"]["right_ids"] or summary.get("scoreboard_count")!=2*int(MODES[kind]):return false
+	if not summary.get("duration_ms") is int or int(summary["duration_ms"])<1 or int(e["end_ms"])!=Scheduler.to_ms(float(row["context"]["started_at"]))+int(summary["duration_ms"]):return false
+	if not e.get("proof_digest") is String or e["proof_digest"]!=proof_digest(e):return false
+	if e.has("combat_result"):
+		var canonical:Variant=e["combat_result"]
+		if not canonical is Dictionary or not bool(canonical.get("ok",false)) or combat_summary(canonical)!=summary or Worker.digest(canonical)!=e["digest"] or var_to_bytes(canonical).size()>MAX_RAW_BYTES:return false
 	for receipt in activity.get("receipts",[]):
 		if receipt["id"]==e["id"]:
 			return receipt["kind"]==kind and receipt["seq"]==e["seq"] and receipt["end_ms"]==e["end_ms"] and receipt["digest"]==e["digest"]
 	# Long-running worlds compact the global journal; retain old canonical
 	# receipt evidence in the bracket but never allow a missing recent receipt.
 	var receipts:Array=activity.get("receipts",[])
-	return not receipts.is_empty() and int(e["end_ms"])<int(receipts[0]["end_ms"])
+	return receipts.size()==Scheduler.RECEIPT_LIMIT and int(e["end_ms"])<=int(receipts[0]["end_ms"])
 
-static func validate_loaded(state:Variant,actor_ids:Dictionary,activity:Dictionary,clock:int)->bool:
+static func validate_loaded(state:Variant,actor_ids:Dictionary,activity:Dictionary,clock:int,actors_by_id:Dictionary={})->bool:
 	if not state is Dictionary or not Worker.plain(state) or state.get("version")!=VERSION or not state.get("cycles") is Array or state["cycles"].size()>LIMIT+1:return false
 	var prev_end:int=-1
 	var prev_index:int=-1
 	var seen_jobs:Dictionary={}
+	var raw_bytes:=0
 	for c in state["cycles"]:
 		if not c is Dictionary or not c.get("index") is int or not c.get("start_ms") is int or not c.get("end_ms") is int or c.get("id")!=epoch(c["index"],c["start_ms"]) or c["index"]<=prev_index or c["start_ms"]<0 or c["start_ms"]<prev_end or c["start_ms"]>clock or c["end_ms"]!=c["start_ms"]+DAYS*DAY_MS or not c.get("modes") is Dictionary or c["modes"].size()!=MODES.size():return false
 		prev_end=c["end_ms"];prev_index=c["index"]
@@ -244,7 +298,10 @@ static func validate_loaded(state:Variant,actor_ids:Dictionary,activity:Dictiona
 				var expected:=_create_round(c,kind,rebuilt)
 				if expected.is_empty() or rows.size()!=expected.size():return false
 				for i in rows.size():
-					if not _valid_match(rows[i],expected[i],c,kind,actor_ids,activity,clock,seen_jobs):return false
+					if not _valid_match(rows[i],expected[i],c,kind,actor_ids,activity,clock,seen_jobs,actors_by_id):return false
+					if rows[i]["result"].has("combat_result"):
+						raw_bytes+=var_to_bytes(rows[i]["result"]["combat_result"]).size()
+						if raw_bytes>MAX_TOTAL_RAW_BYTES:return false
 				rebuilt["rounds"].append(rows)
 			var champion:String=""
 			if not b["rounds"].is_empty() and b["rounds"][-1].size()==1:

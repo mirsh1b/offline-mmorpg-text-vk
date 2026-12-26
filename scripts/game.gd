@@ -1902,6 +1902,20 @@ func tournament_view()->Dictionary:
 func tournament_status(kind:String,epoch_id:String="")->Dictionary:
 	return TournamentAdapter.status(self,kind,epoch_id)
 
+# Internal bridge invoked by Guild before any reservation and while the
+# exact canonical start/rollback owns all actors. No UI calls these methods.
+func tournament_authorize_reservation(actor:Dictionary,kind:String,parameters:Dictionary)->Dictionary:
+	return TournamentAdapter.authorize(self,actor,kind,parameters)
+
+func tournament_bind_reservation(id:String)->bool:
+	return TournamentAdapter.bind(self,id)
+
+func tournament_can_unbind_reservation(id:String,ctx:Dictionary)->bool:
+	return TournamentAdapter.can_unbind(self,id,ctx)
+
+func tournament_unbind_reservation(id:String,ctx:Dictionary)->bool:
+	return TournamentAdapter.unbind(self,id,ctx)
+
 func raid_presentation_view(raid_id:int,combat:Dictionary,visible_events:int=-1)->Dictionary:
 	return RaidPresentation.project(raid_id,combat,visible_events)
 
@@ -2555,7 +2569,7 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 	if not ActivityScheduler.validate_loaded(data.get("activity_data", {}), seen_ids, pending, ActivityScheduler.to_ms(float(data.get("time_min",0.0)))):
 		return false
 	var loaded_tournaments:Variant=data.get("season_tournaments",SeasonTournament.fresh())
-	if not SeasonTournament.validate_loaded(loaded_tournaments,seen_ids,data.get("activity_data",{}),ActivityScheduler.to_ms(float(data.get("time_min",0.0)))) or not SeasonTournament.valid_calendar(loaded_tournaments,data.get("season_state",{}),ActivityScheduler.to_ms(float(data.get("time_min",0.0)))):
+	if not SeasonTournament.validate_loaded(loaded_tournaments,seen_ids,data.get("activity_data",{}),ActivityScheduler.to_ms(float(data.get("time_min",0.0))),loaded_actor_map) or not SeasonTournament.valid_calendar(loaded_tournaments,data.get("season_state",{}),ActivityScheduler.to_ms(float(data.get("time_min",0.0)))):
 		return _save_problem("Некорректная запись турнирной сетки.")
 	var loaded_world_id:=str(data.get("world_nonce", "legacy_%s" % data.get("rng_seed", 0)))
 	var loaded_reports:Variant=data.get("battle_reports",GameBattleReports.empty_archive(loaded_world_id))

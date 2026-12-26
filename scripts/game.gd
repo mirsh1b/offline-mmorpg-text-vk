@@ -23,6 +23,7 @@ const GameProvenance = preload("res://scripts/game_provenance.gd")
 const MarketCustody = preload("res://scripts/market_provenance.gd")
 const WorldChatPolicy = preload("res://scripts/world_chat.gd")
 const CoopAccounts = preload("res://scripts/coop_accounts.gd")
+const CoopEconomy = preload("res://scripts/coop_economy.gd")
 # Integration branch only: all mode adapters and global chronology must pass
 # before this constant becomes true in a user-facing build. Tests explicitly
 # enable the staged bridge; there is no production UI toggle for partial timing.
@@ -200,7 +201,7 @@ func coop_create_peer_actor(id:String,token_hash:String,nick:String,class_id:Str
 	var actor:=make_actor(clean,class_id,avatar,budget_mode,id)
 	actor["online"]=false
 	peer_actors.append(actor)
-	coop_accounts[id]={"actor_id":id,"token_hash":token_hash,"created_ms":ActivityScheduler.now_ms(self),"jobs":{},"receipt":{}}
+	coop_accounts[id]={"actor_id":id,"token_hash":token_hash,"created_ms":ActivityScheduler.now_ms(self),"jobs":{},"receipt":{},"market_events":[]}
 	_rebuild_actor_index()
 	if not save_game():
 		# Failed registration is never presented as a durable identity.
@@ -1260,12 +1261,16 @@ func _activity_settle(packet: Dictionary) -> Dictionary:
 	if actor.is_empty(): return {"ok":false,"error":"Нет подтверждённого участника."}
 	if TimedEconomy.supported(kind):
 		var prior := {"vip":int(actor.get("vip",0)),"donated":int(actor.get("donated",0))}
+		var market_before:Dictionary=CoopEconomy.capture_active(self,packet) if _coop_v5 else {}
 		var economy_result := TimedEconomy.settle_scheduled(self,packet)
 		if bool(economy_result.get("ok",false)):
 			economy_result["prior"] = prior
 			economy_result["category"] = "economy"
 			var origin: Dictionary = _provenance.capture_reward(self,packet,economy_result.get("result",{}),actor_id)
 			if not origin.is_empty():economy_result["_origin_capture"]=origin
+			if _coop_v5 and kind in TimedEconomy.MARKET_KINDS:
+				economy_result["_coop_market_before"]=market_before
+				economy_result["_coop_market_changed"]=true
 		return economy_result
 	if kind in Guild.ACTION_KINDS:
 		var guild_action_result := Guild.settle_scheduled_action(self,packet)
@@ -1411,13 +1416,23 @@ func _activity_after_complete(completion: Dictionary) -> void:
 	outcome["job_id"]=id
 	var affects_human:bool="player" in completion.get("restored_actor_ids",[]) or "player" in completion.get("released_defense_ids",[])
 	var coop:Node=get_node_or_null("/root/CoopSession")
+	var market_before:Dictionary=outcome.get("_coop_market_before",{})
+	var market_changed:bool=bool(outcome.get("_coop_market_changed",false))
+	outcome.erase("_coop_market_before");outcome.erase("_coop_market_changed")
+	var market_completion:bool=false
+	if _coop_v5 and market_changed and coop!=null:
+		coop.note_market_change()
+		market_completion=bool(coop.observe_market_completion(completion,market_before))
 	var guest_completion:bool=coop!=null and coop.has_method("observe_guest_completion") and bool(coop.observe_guest_completion(completion))
 	var positive_npc:bool=not human and not affects_human and category=="combat" and _activity_positive_npc_tactic_award(completion,action,result)
-	if (positive_npc or guest_completion) and save_enabled and not offline_catchup_active and not _activity_unsaved.is_empty():
-		# Another genuine award or guest completion during a pending write
-		# belongs in the next snapshot; older in-flight saves cannot clear it.
+	var external_due:bool=positive_npc or guest_completion or market_completion
+	if external_due and save_enabled and not offline_catchup_active and not _activity_unsaved.is_empty():
+		# Another real award, peer receipt or market event belongs in the
+		# newest frozen generation. Never let an older async write clear it.
 		_activity_unsaved["generation"]=maxi(int(_activity_unsaved.get("generation",0)),_save_generation+1)
-	if (affects_human or action.has("tournament") or ((positive_npc or guest_completion) and _activity_unsaved.is_empty())) and save_enabled and not offline_catchup_active:
+		if _coop_v5 and (guest_completion or market_completion) and not affects_human and not action.has("tournament"):
+			changed.emit();return
+	if (affects_human or action.has("tournament") or (external_due and _activity_unsaved.is_empty())) and save_enabled and not offline_catchup_active:
 		if not save_game():
 			var buffer:Array=_activity_unsaved.get("presentations",[])
 			if human:buffer.append(outcome.duplicate(true))
@@ -1429,6 +1444,26 @@ func _activity_after_complete(completion: Dictionary) -> void:
 		# save_enabled=false is only an explicit in-memory QA mode; production
 		# completion signals always follow the successful atomic write.
 		_activity_present_outcome(outcome,save_enabled)
+
+func coop_market_passive_before(at_ms:int)->Dictionary:
+	return CoopEconomy.capture_passive(self,at_ms) if _coop_v5 else {}
+
+func coop_after_market_passive(before:Dictionary,at_ms:int)->void:
+	if not _coop_v5:return
+	var coop:Node=get_node_or_null("/root/CoopSession")
+	if coop==null:return
+	coop.note_market_change()
+	if not coop.observe_market_passive(before,at_ms):return
+	# Actual passive claim/expiry has no Scheduler receipt. Persist the
+	# separate peer market event in the same verified host generation.
+	if not save_enabled or offline_catchup_active:return
+	if not _activity_unsaved.is_empty():
+		_activity_unsaved["generation"]=maxi(int(_activity_unsaved.get("generation",0)),_save_generation+1)
+		changed.emit();return
+	if not save_game():
+		_activity_unsaved={"generation":_save_generation+1,"presentations":[]}
+		notice.emit("Изменение рынка ожидает сохранения совместного мира.")
+		changed.emit()
 
 func _activity_flush_pending(generation:int) -> void:
 	if _activity_unsaved.is_empty() or generation<int(_activity_unsaved.get("generation",0)):return
@@ -2580,7 +2615,7 @@ func _coop_save_proof(snapshot:Dictionary)->Dictionary:
 	for acc in accounts.values():
 		for id in acc.get("jobs",{}):
 			jobs[id]=activity.get("jobs",{}).get(id,{}).duplicate(true)
-	return {"world_nonce":snapshot.get("world_nonce",""),"receipts":activity.get("receipts",[]).duplicate(true),"accounts":accounts,"peer_ids":peer_ids,"jobs":jobs}
+	return {"world_nonce":snapshot.get("world_nonce",""),"receipts":activity.get("receipts",[]).duplicate(true),"accounts":accounts,"peer_ids":peer_ids,"jobs":jobs,"views":CoopEconomy.frozen_views(snapshot)}
 
 func _commit_save_blob(temp_absolute: String, destination_absolute: String, generation: int, clear_journal: bool = false, verified_hash: String = "", report_snapshot: Dictionary = {}, provenance_snapshot: Dictionary = {}, coop_snapshot:Dictionary={}) -> bool:
 	# Old background snapshots can never overwrite a newer synchronous save.
@@ -2953,6 +2988,9 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 	player = loaded_player
 	npcs.assign(loaded_npcs)
 	peer_actors.assign(loaded_peers);coop_accounts=loaded_accounts
+	# StageA v5 had no market event ledger; an empty additive field is not a backfilled transaction.
+	for account in coop_accounts.values():
+		if not account.has("market_events"):account["market_events"]=[]
 	_coop_controlled_actor_id="";_coop_dispatch_actor_id=""
 	_rebuild_actor_index()
 	guilds.assign(data.get("guilds", []))

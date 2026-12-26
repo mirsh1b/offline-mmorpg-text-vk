@@ -483,9 +483,18 @@ def reviewed_ref(channel: str, commit: str, token: str | None) -> None:
     ref = os.environ.get("GITHUB_REF")
     if event == "workflow_dispatch":
         require(ref == "refs/heads/main", "Manual releases must run from reviewed main")
-    elif event == "push":
-        require(channel == "beta" and ref == f"refs/heads/release-request/beta-{commit}",
+    elif event == "create":
+        branch = f"release-request/beta-{commit}"
+        require(channel == "beta" and ref == f"refs/heads/{branch}",
                 "Only an explicit beta request branch at the reviewed SHA may publish")
+        payload_path = os.environ.get("GITHUB_EVENT_PATH", "")
+        require(bool(payload_path), "Missing trusted create-event payload")
+        payload = strict_json(Path(payload_path).read_bytes())
+        require(payload.get("ref_type") == "branch" and payload.get("ref") == branch
+                and payload.get("repository", {}).get("full_name") == REPO, "Unexpected create-event reference")
+        request_ref = api(f"/git/ref/heads/{branch}", token=token)
+        require(request_ref is not None and request_ref.get("object", {}).get("type") == "commit"
+                and request_ref["object"]["sha"] == commit, "Approved beta request ref moved or disappeared")
     else:
         raise ReleaseError("Untrusted release trigger")
     main_ref = api("/git/ref/heads/main", token=token)

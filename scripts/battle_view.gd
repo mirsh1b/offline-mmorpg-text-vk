@@ -563,7 +563,7 @@ func _painted_melee(cue:Dictionary,ev:Dictionary,actor:int,target:int,start:Vect
 		var origin:Vector2=_prototype_origin(actor,cue);var contact:Vector2=_prototype_contact(target,cue)
 		if not exact_pose:_lean_actor(actor,back_lean)
 		var whiff:bool=str(cue.kind)=="miss"
-		var gap:float=maxf(20.0,float(p.gap)) if whiff else float(p.gap)
+		var gap:float=maxf(40.0,float(p.gap)) if whiff else float(p.gap)
 		var distance:float=clampf((contact.x-origin.x)*direction-gap,0.0 if whiff else 18.0,295.0)
 		key.from=body.position;key.to=body.position+Vector2(direction*distance,0)
 		_ability_emit(cue,"windup")

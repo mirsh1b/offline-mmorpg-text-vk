@@ -217,8 +217,9 @@ static func silhouette_contact(stage:Node2D,sprite:Sprite2D,desired:Vector2,faci
 	return {"point":best,"alpha":best_alpha}
 
 # Deterministic near miss on the attacker-facing side, outside the entire
-# actual projected opaque raster bounds. A ranged trajectory ends here, not
-# at the target, and a melee whiff leaves even more clearance. No hit flash.
+# actual projected opaque raster bounds. Conservative 44px clearance covers
+# the FULL forward envelope of the warm plume/arrow/whiff brush, not just
+# their centerline; melee leaves additional clearance. No hit flash.
 static func miss_endpoint(stage:Node2D,sprite:Sprite2D,desired:Vector2,facing:float)->Dictionary:
 	var fallback:Vector2=desired-Vector2(facing*32.0,14.0)
 	if not is_instance_valid(stage) or not is_instance_valid(sprite) or sprite.texture==null:return {"point":fallback,"alpha":-1.0,"clearance":0.0,"verified":false}
@@ -233,7 +234,7 @@ static func miss_endpoint(stage:Node2D,sprite:Sprite2D,desired:Vector2,facing:fl
 		var p:Vector2=stage.to_local(sprite.to_global(q))
 		low=Vector2(minf(low.x,p.x),minf(low.y,p.y));high=Vector2(maxf(high.x,p.x),maxf(high.y,p.y))
 	var edge:float=low.x if facing>0 else high.x
-	var end:=Vector2(edge-facing*17.0,clampf(desired.y-14.0,low.y,high.y))
+	var end:=Vector2(edge-facing*44.0,clampf(desired.y-14.0,low.y,high.y))
 	var local:Vector2=sprite.to_local(stage.to_global(end))
 	if sprite.flip_h:local.x=-local.x
 	if sprite.flip_v:local.y=-local.y

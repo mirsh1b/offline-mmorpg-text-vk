@@ -143,7 +143,7 @@ func _speed_replay(shell:Control,raw:Dictionary,ndx:int,rate:float,label:String)
 			check(cue_clip(view,ndx,"windup").is_empty(),label+" no stale windup after contact")
 			if str(ev.kind)=="miss":
 				check(not c.cue.contact and c.cue.label=="ПРОМАХ",label+" actual miss has no contact")
-				check(bool(c.cue.get("visual_miss_verified",false)) and float(c.cue.get("visual_miss_alpha",-1.0))<.01 and float(c.cue.get("visual_miss_clearance",0.0))>=16.0,label+" actual off-silhouette miss endpoint")
+				check(bool(c.cue.get("visual_miss_verified",false)) and float(c.cue.get("visual_miss_alpha",-1.0))<.01 and float(c.cue.get("visual_miss_clearance",0.0))>=43.9,label+" actual off-silhouette miss endpoint")
 			if int(ev.damage)==0 and int(ev.absorbed)>0:check(c.cue.contact and c.cue.label=="БЛОК %d"%ev.absorbed and not c.cue.crit,label+" true full block, no fake HP loss")
 			if int(ev.damage)>0 and int(ev.absorbed)>0:check(c.cue.contact and str(c.cue.label).contains(str(ev.damage)),label+" partial block keeps actual HP value")
 			if int(ev.damage)>0 and bool(ev.crit):check(c.cue.crit and str(c.cue.label).begins_with("КРИТ!"),label+" actual crit")

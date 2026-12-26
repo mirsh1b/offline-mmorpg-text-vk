@@ -146,10 +146,24 @@ func support_delta(view:BattleView,actor:int,raw:Dictionary)->float:
 func check_miss(view:BattleView,clip:Dictionary,ranged:bool)->void:
 	var target:Sprite2D=view._prototype_sprite(int(clip.cue.target))
 	check(not clip.cue.contact and clip.cue.damage==0 and clip.cue.label=="ПРОМАХ","actual miss no hit or HP damage")
-	check(bool(clip.cue.get("visual_miss_verified",false)) and float(clip.cue.get("visual_miss_clearance",0))>=16.0 and alpha_at(view,target,target.texture,clip.b)<.01,"actual off-silhouette endpoint sampled transparent")
+	check(bool(clip.cue.get("visual_miss_verified",false)) and float(clip.cue.get("visual_miss_clearance",0))>=43.9 and alpha_at(view,target,target.texture,clip.b)<.01,"actual off-silhouette endpoint sampled transparent")
+	# Independently project the real target's actual opaque bounding rectangle.
+	# Check the ENTIRE forward pigment envelope, not only centerline samples.
+	var im:Image=qa_image(target.texture);var used:Rect2i=im.get_used_rect()
+	var face:float=float(clip.cue.visual_facing);var edge:float=INF if face>0.0 else -INF
+	for corner in [Vector2(used.position),Vector2(used.end.x,used.position.y),Vector2(used.position.x,used.end.y),Vector2(used.end)]:
+		var q:Vector2=corner-target.texture.get_size()*.5
+		if target.flip_h:q.x=-q.x
+		if target.flip_v:q.y=-q.y
+		var x:float=view.stage.to_local(target.to_global(q)).x
+		edge=minf(edge,x) if face>0.0 else maxf(edge,x)
+	var scale_factor:float=float(clip.get("size",1.0));var forward:float=38.0*scale_factor if str(clip.cue.style)=="fire_wave" else 28.0*scale_factor
+	check((edge-Vector2(clip.b).x)*face>=forward,"actual target opaque bbox excludes entire projected forward plume/whiff envelope")
 	if ranged:
 		for j in 9:check(alpha_at(view,target,target.texture,Vector2(clip.a).lerp(Vector2(clip.b),float(j)/8.0))<.01,"actual ranged miss segment stays outside target raster")
-	else:check(alpha_at(view,target,target.texture,clip.a)<.01,"actual melee whiff weapon tip stays outside target raster")
+	else:
+		check(alpha_at(view,target,target.texture,clip.a)<.01,"actual melee whiff weapon tip stays outside target raster")
+		check((edge-Vector2(clip.a).x)*face>=70.0*scale_factor,"actual melee miss leaves the whole broad pigment sweep off target")
 
 func actual_frame(view:BattleView,cls:String,index:int,style:String,phase:String)->bool:
 	if headless_only:return true
@@ -336,6 +350,59 @@ func mirror_checks(shell:Control)->void:
 	if not ranged_miss.is_empty():await mirror_replay(shell,ranged_miss.raw,int(ranged_miss.index),"actual mirrored ranged miss")
 	check(mirror_proofs==4 and ranged_miss_proofs>=1,"actual mirrored mask and off-silhouette ranged miss coverage")
 
+# One bounded real native fire-wave miss (mirror mage vs actual assassin),
+# to show the full warm plume stays beside the target, not a centerline-only
+# numerical pass. This is diagnostic footage after the 15 actual styles.
+func native_fire_miss(shell:Control)->void:
+	var chosen:Dictionary={};var earliest:int=100000
+	for n in 24:
+		var raw:Dictionary=mirror_fixture("mage",2,93811+n)
+		for j in raw.get("events",[]).size():
+			var ev:Dictionary=raw.events[j]
+			if int(ev.actor)==1 and str(ev.skill)=="Огненная волна" and str(ev.kind)=="miss" and j<earliest:chosen={"raw":raw,"index":j};earliest=j;break
+		if earliest<=6:break
+	check(not chosen.is_empty(),"actual native mage fire-wave miss fixture found")
+	if chosen.is_empty():return
+	var raw:Dictionary=chosen.raw;var ndx:int=int(chosen.index);var before:String=Worker.digest(raw)
+	var view:=Probe.new();view.size_flags_vertical=Control.SIZE_EXPAND_FILL;shell.add_child(view)
+	var state:Dictionary={"released":false,"hit":false,"wind_frame":false,"impact_frame":false,"target_position":Vector2.ZERO,"target_modulate":Color.WHITE}
+	view.actual_event_started.connect(func(i:int,ev:Dictionary):
+		heading.text="QA · МАГ · "+str(ev.skill)+( " · реальный промах" if i==ndx else "")
+	)
+	view.actual_windup_started.connect(func(i:int,_cue:Dictionary):
+		if i!=ndx:return
+		var clip:Dictionary=cue_clip(view,i,"windup")
+		check(not clip.is_empty(),"native actual fire miss windup")
+		if clip.is_empty():return
+		check_miss(view,clip,true);state.released=true
+		state.target_position=view.fighters[int(clip.cue.target)].position;state.target_modulate=view.fighters[int(clip.cue.target)].modulate
+		print("GROUNDED_FIRE_MISS_RELEASE actual_event=",i," clear=",clip.cue.visual_miss_clearance," from=",clip.a," to=",clip.b," elapsed=",Time.get_ticks_msec()-video_start)
+	)
+	view.actual_impact_finished.connect(func(i:int,ev:Dictionary):
+		if i!=ndx:return
+		var clip:Dictionary=cue_clip(view,i,"impact")
+		check(not clip.is_empty(),"native actual fire miss impact boundary")
+		if clip.is_empty():return
+		check_miss(view,clip,true)
+		var target:Node2D=view.fighters[int(ev.target)]
+		check(target.position==state.target_position and target.modulate==state.target_modulate,"actual fire miss causes no target hurt or recoil")
+		state.hit=true
+	)
+	view.set_speed(1.0);view.play(raw)
+	var deadline:int=Time.get_ticks_msec()+18000
+	while view.running and Time.get_ticks_msec()<deadline:
+		await process_frame
+		if bool(state.released) and not bool(state.wind_frame):
+			var wind:Dictionary=cue_clip(view,ndx,"windup")
+			if not wind.is_empty() and float(wind.age)/float(wind.span)>=.50:
+				state.wind_frame=await actual_frame(view,"mage_actual_miss",ndx,"fire_wave","windup")
+		if bool(state.hit) and not bool(state.impact_frame):state.impact_frame=await actual_frame(view,"mage_actual_miss",ndx,"fire_wave","impact")
+		if bool(state.hit) and bool(state.impact_frame):break
+	check(bool(state.released) and bool(state.hit) and bool(state.wind_frame) and bool(state.impact_frame),"actual native full-size fire plume miss and noncontact whiff frames captured")
+	view.skip();await process_frame
+	check(Worker.digest(raw)==before and ground_ok(view),"actual native fire miss raw immutable and grounded reset")
+	view.queue_free();await process_frame
+
 func _run()->void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--ready="):ready_path=arg.trim_prefix("--ready=")
@@ -370,7 +437,9 @@ func _run()->void:
 	for rate in ([8.0,16.0] if headless_only else [1.0]):
 		for i in CLASSES.size():await replay_class(shell,raw_results[i],CLASSES[i],rate)
 	if headless_only:await mirror_checks(shell)
-	else:check(native_windup_markers==15,"15 actual native windup event markers, continuous recorder review")
+	else:
+		check(native_windup_markers==15,"15 actual native windup event markers, continuous recorder review")
+		await native_fire_miss(shell)
 	check(visible_styles.size()==(30 if headless_only else 15),"all 15 actual direct styles per requested replay speed")
 	check(game.rng.state==initial_rng,"visual-only Game RNG unchanged")
 	check(Painterly._stamps.size()==4 and Painterly._anchors.size()<=96 and Painterly._contact_images.size()<=8,"bounded painterly caches")

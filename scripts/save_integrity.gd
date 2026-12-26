@@ -50,6 +50,15 @@ static func validate(data:Dictionary)->String:
 		if not npc is Dictionary:return "Повреждён виртуальный игрок."
 		error=_actor(npc,seen)
 		if not error.is_empty():return error
+	if int(data.get("version",0))==5:
+		var peers:Variant=data.get("peer_actors")
+		if not peers is Array:return "Повреждён список реальных героев совместного мира."
+		for peer in peers:
+			if not peer is Dictionary:return "Повреждён герой совместного мира."
+			error=_actor(peer,seen)
+			if not error.is_empty():return error
+			for item in peer.get("inventory",[])+peer.get("equipment",{}).values():
+				if item is Dictionary and not item.is_empty() and (item.get("owner_id")!=peer.get("id") or not item.get("ownership_assigned",false)):return "Предмет совместного героя имеет неверного владельца."
 	for guild:Dictionary in data.get("guilds",[]):
 		error=_inventory(guild.get("bank",[]),str(guild.get("id",""))+"/bank",seen)
 		if not error.is_empty():return error

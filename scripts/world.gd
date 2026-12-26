@@ -1731,6 +1731,7 @@ static func _all_actors(game) -> Array:
 	if not game.player.is_empty():
 		all.append(game.player)
 	all.append_array(game.npcs)
+	if game.has_method("coop_real_human"):all.append_array(game.peer_actors)
 	return all
 
 static func leaderboard(game, by: String = "rating", limit: int = 20) -> Array:
@@ -1762,6 +1763,9 @@ static func online_count(game) -> int:
 	for actor in game.npcs:
 		if bool(actor.get("online", false)):
 			count += 1
+	if game.has_method("coop_real_human"):
+		for actor in game.peer_actors:
+			if bool(actor.get("online",false)):count+=1
 	return count
 
 static func _league_index(rating: int) -> int:

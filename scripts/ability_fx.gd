@@ -3,6 +3,7 @@ extends Node2D
 ## random numbers, future event arrays, targeting or reward state. One layer
 ## per arena, bounded clips, no reusable textures dependent on external art.
 ## Draw under nameplates so the 60-member view stays legible at x1/x8/x16.
+const Painterly=preload("res://scripts/ability_painterly_fx.gd")
 const MAX_CLIPS=24
 const RANGED=["arcane_orb","fire_wave","arcane_bolt","arrow","aim_arrow","volley_arrow"]
 const BLADES=["steel_slice","guard_cut","quick_blade","hidden_blade","shadow_cut","great_swing","cleave","blood_rush","hit"]
@@ -15,13 +16,26 @@ func _ready()->void:
 func set_speed(value:float)->void:speed=clampf(value,.25,16.0)
 func clear()->void:
 	clips.clear();set_process(false);queue_redraw()
-func add_cue(cue:Dictionary,from:Vector2,to:Vector2,phase:String,scale_factor:float=1.0)->void:
+func add_cue(cue:Dictionary,from:Vector2,to:Vector2,phase:String,scale_factor:float=1.0,visual_body:Node2D=null)->void:
 	if cue.is_empty() or phase not in ["windup","impact","full"] or not from.is_finite() or not to.is_finite():return
 	if phase=="windup" and not cue.get("direct",false):return
+	var painted:bool=Painterly.enabled(cue) and not mass and phase!="full"
+	if painted:
+		Painterly.prepare()
+		# The actual impact consumes its matching windup. This also keeps
+		# compressed high-speed replay from showing past projectiles as new.
+		if phase=="impact":
+			for j in range(clips.size()-1,-1,-1):
+				var old:Dictionary=clips[j]
+				if old.phase=="windup" and Painterly.enabled(old.cue) and old.cue.get("visual_event_index",-1)==cue.get("visual_event_index",-2):clips.remove_at(j)
 	var cap:int=12 if mass else MAX_CLIPS
 	while clips.size()>=cap:clips.pop_front()
 	var span:float=.30 if phase=="windup" else (.48 if phase=="full" else .42)
-	clips.append({"cue":cue.duplicate(true),"a":from,"b":to,"phase":phase,"age":0.0,"span":span,"size":clampf(scale_factor,.42,1.5)})
+	if painted:span=.24 if phase=="windup" else .48
+	var clip:Dictionary={"cue":cue.duplicate(true),"a":from,"b":to,"phase":phase,"age":0.0,"span":span,"size":clampf(scale_factor,.42,1.5)}
+	if painted and phase=="windup" and is_instance_valid(visual_body):
+		clip["body"]=weakref(visual_body);clip["body_origin"]=visual_body.position
+	clips.append(clip)
 	set_process(true);queue_redraw()
 func _process(delta:float)->void:
 	# High replay speed compresses movement, but a cue has at least ~100 ms
@@ -157,6 +171,17 @@ func _draw()->void:
 		var t:float=clampf(float(clip.age)/float(clip.span),0.0,1.0);var fade:float=1.0-t
 		var phase:String=clip.phase;var dir:Vector2=(b-a).normalized()
 		var is_miss:bool=kind=="miss";var direct:bool=cue.direct
+		if Painterly.enabled(cue) and not mass and phase!="full":
+			if phase=="windup":
+				var body_ref:WeakRef=clip.get("body")
+				var body:Node2D=body_ref.get_ref() if body_ref!=null else null
+				if is_instance_valid(body):a+=body.position-Vector2(clip.body_origin)
+				Painterly.windup(self,cue,a,b,t,s)
+			else:
+				for passive in cue.get("passives",[]):
+					if passive is Dictionary:_draw_passive(passive,a if passive.get("at")=="actor" else b,t,s)
+				Painterly.impact(self,cue,a,b,t,s)
+			continue
 		# Windup never draws a future hit, block, crit, status or damage.
 		if phase=="windup" or (phase=="full" and direct and t<.44):
 			var progress:float=t if phase=="windup" else t/.44

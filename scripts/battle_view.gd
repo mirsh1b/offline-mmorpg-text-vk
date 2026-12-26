@@ -17,6 +17,8 @@ const BowVFX=preload("res://scripts/bow_projectile_fx.gd")
 const HUD=preload("res://scripts/battle_hud_skin.gd")
 const AbilityPresentation=preload("res://scripts/ability_event_presentation.gd")
 const AbilityFX=preload("res://scripts/ability_fx.gd")
+const Painterly=preload("res://scripts/ability_painterly_fx.gd")
+var _prototype_active_actor:int=-1
 var _ability_layer:Node2D
 var _manual_fx_cursor=AbilityPresentation.new()
 var _presentation_rows:Dictionary={}
@@ -79,7 +81,8 @@ class ArenaStage extends Node2D:
 				for n in host.group_sprites[j].size():
 					var sp:Sprite2D=host.group_sprites[j][n]
 					if is_instance_valid(sp) and sp.modulate.a>.5:
-						sp.position.y=float(sp.get_meta("base_y",sp.position.y))+sin(_run_time*2.7+j*1.3+n*.8)*1.8
+						var base_y:float=float(sp.get_meta("base_y",sp.position.y))
+						sp.position.y=base_y if host._prototype_active_actor==j else base_y+sin(_run_time*2.7+j*1.3+n*.8)*1.8
 		queue_redraw()
 	func _label(text: String,pos: Vector2,px: int,c: Color,width: float=-1, align: HorizontalAlignment=HORIZONTAL_ALIGNMENT_LEFT) -> void:
 		if font==null:
@@ -134,14 +137,17 @@ class ArenaStage extends Node2D:
 		draw_rect(Rect2(0,0,960,72),Color(.02,.03,.045,.28))
 		draw_rect(Rect2(0,0,960,476),Color(0.04,0.032,0.05,.15))
 		draw_rect(Rect2(1,1,958,474),Color(.40,.49,.48,.78),false,1.0)
-		# combatant ground sigils, separate from the authoritative simulation.
+		# Ground contact follows the moving real body. Soft layered shadow
+		# instead of a fixed, floating disc; no position enters combat data.
 		for j in 2:
-			var x: float = 305.0 if j==0 else 655.0
-			draw_set_transform(Vector2(x,358),0.0,Vector2(1.0,.22))
-			draw_circle(Vector2.ZERO,47,Color(0.01,0.01,0.02,.54))
-			draw_arc(Vector2.ZERO,49,0,TAU,48,FRIEND.darkened(.4) if j==0 else ENEMY.darkened(.4),3.0,true)
+			var x:float=305.0 if j==0 else 655.0
+			if host.fighters.size()>j and is_instance_valid(host.fighters[j]):x=host.fighters[j].position.x
+			draw_set_transform(Vector2(x,358),0.0,Vector2(1.0,.23))
+			for i in 6:draw_circle(Vector2.ZERO,58.0-float(i)*6.0,Color(.012,.016,.023,.08+float(i)*.025))
+			# A fine side accent retains tactical identity, not a closed neon ring.
+			draw_arc(Vector2.ZERO,35,PI*.11,PI*.89,24,Color(FRIEND if j==0 else ENEMY,.38),1.6,true)
 			if shields[j]>0 and hp[j]>0:
-				draw_arc(Vector2.ZERO,54,_run_time*.6,_run_time*.6+PI*1.6,48,Color("#8ac8f3"),4.0,true)
+				for i in 3:draw_arc(Vector2.ZERO,41.0+float(i)*3.0,_run_time*.6+PI*.22,_run_time*.6+PI*1.40,36,Color(.45,.76,.87,.19-float(i)*.045),3.0,true)
 			draw_set_transform(Vector2.ZERO)
 		_healthbar(0,18,12)
 		_healthbar(1,642,12)
@@ -210,6 +216,7 @@ func _scene_for(actor: Dictionary) -> String:
 	return "arena"
 
 func _clear_replay() -> void:
+	_prototype_active_actor=-1
 	_generation+=1
 	if is_instance_valid(_ability_layer):_ability_layer.clear()
 	_presentation_rows.clear();_presentation_count=0
@@ -426,8 +433,40 @@ func _ability_cue(ev:Dictionary)->Dictionary:
 		actor_row=actor_row.duplicate();target_row=target_row.duplicate()
 		for k in ["hp","max_hp","rage"]:actor_row.erase(k);target_row.erase(k)
 	var cue:Dictionary=AbilityPresentation.describe(ev,actor_row,target_row)
-	if not cue.is_empty():cue["external_arrow"]=str(actor_row.get("class_id",""))=="archer"
+	if not cue.is_empty():
+		cue["external_arrow"]=str(actor_row.get("class_id",""))=="archer"
+		# Explicitly limited to the approved three-skill solo prototype.
+		if cue.direct and cue.style in Painterly.STYLES:
+			cue["painterly"]=true;cue["visual_event_index"]=index
+			cue["visual_facing"]=1.0 if actor==0 else -1.0
 	return cue
+
+func _prototype_sprite(actor:int)->Sprite2D:
+	if actor not in [0,1] or group_sprites[actor].is_empty():return null
+	return group_sprites[actor][0]
+
+func _prototype_origin(actor:int,cue:Dictionary)->Vector2:
+	var facing:float=float(cue.get("visual_facing",1.0 if actor==0 else -1.0))
+	var body:Node2D=fighters[actor]
+	var fallback:Vector2=body.position+Vector2(facing*23.0,-83.0)
+	var sprite:Sprite2D=_prototype_sprite(actor)
+	if not is_instance_valid(sprite):return fallback
+	var data:Dictionary=result.get("a",{}) if actor==0 else result.get("b",{})
+	var size:int=int(sprite.get_meta("pose_size",290))
+	match str(cue.style):
+		"cleave":return Painterly.weapon_point(stage,sprite,data,size,"attack","blade",fallback)
+		"fire_wave":return Painterly.weapon_point(stage,sprite,data,size,"idle","staff",fallback)
+	# Warrior's existing shield is part of the actual body raster; do not
+	# pretend the sword-only emission mask describes the shield itself.
+	return Painterly.torso_point(stage,sprite,data,size,"idle",facing,fallback)
+
+func _prototype_contact(target:int,cue:Dictionary)->Vector2:
+	var facing:float=float(cue.get("visual_facing",1.0))
+	var fallback:Vector2=fighters[target].position+Vector2(-facing*12.0,-88.0)
+	var sprite:Sprite2D=_prototype_sprite(target)
+	if not is_instance_valid(sprite):return fallback
+	var data:Dictionary=result.get("a",{}) if target==0 else result.get("b",{})
+	return Painterly.torso_point(stage,sprite,data,int(sprite.get_meta("pose_size",290)),"idle",-facing*.7,fallback)
 
 func _ability_emit(cue:Dictionary,phase:String)->void:
 	if cue.is_empty():return
@@ -436,7 +475,11 @@ func _ability_emit(cue:Dictionary,phase:String)->void:
 	_ability_layer.set_speed(speed_multiplier)
 	var a:Vector2=Vector2(305,265) if cue.actor==0 else Vector2(655,265)
 	var b:Vector2=Vector2(305,265) if cue.target==0 else Vector2(655,265)
-	_ability_layer.add_cue(cue,a,b,phase,1.0)
+	var visual_body:Node2D=null
+	if Painterly.enabled(cue):
+		a=_prototype_origin(int(cue.actor),cue);b=_prototype_contact(int(cue.target),cue)
+		if str(cue.style)!="fire_wave" and phase=="windup":visual_body=fighters[int(cue.actor)]
+	_ability_layer.add_cue(cue,a,b,phase,1.0,visual_body)
 
 func _step() -> void:
 	if not running or completed:
@@ -463,8 +506,37 @@ func _step() -> void:
 	var g: int = _generation
 	var posed:bool=false
 	var cue:Dictionary=_ability_cue(ev)
-	_ability_emit(cue,"windup")
-	if kind in ["attack","miss"] and actor!=target and not ranged:
+	var prototype:bool=Painterly.enabled(cue)
+	if not prototype:_ability_emit(cue,"windup")
+	if prototype and not ranged:
+		# Grounded anticipation and weight. Measure the actual approved
+		# weapon pose or shield-side torso before approaching the target.
+		posed=_berserker_pose(actor,"attack")
+		_prototype_active_actor=actor
+		var origin:Vector2=_prototype_origin(actor,cue)
+		var contact:Vector2=_prototype_contact(target,cue)
+		var travel:float=clampf((contact.x-origin.x)*direction-5.0,38.0,278.0)
+		_ability_emit(cue,"windup")
+		event_tween.tween_property(fighters[actor],"position",start-Vector2(9.0*direction,0),.07).set_trans(Tween.TRANS_SINE)
+		event_tween.tween_property(fighters[actor],"position",start+Vector2(travel*direction,0),.17).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+		event_tween.tween_callback(func():
+			if g==_generation and running:_impact(ev)
+		)
+		event_tween.tween_interval(.055)
+		event_tween.tween_property(fighters[actor],"position",start,.20).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		event_tween.tween_interval(.08)
+	elif prototype and ranged:
+		_prototype_active_actor=actor
+		_ability_emit(cue,"windup")
+		# Spell release from the actual staff; feet remain on the ground.
+		event_tween.tween_property(fighters[actor],"position",start+Vector2(8*direction,0),.10).set_trans(Tween.TRANS_SINE)
+		event_tween.tween_interval(.14)
+		event_tween.tween_callback(func():
+			if g==_generation and running:_impact(ev)
+		)
+		event_tween.tween_property(fighters[actor],"position",start,.16).set_trans(Tween.TRANS_QUAD)
+		event_tween.tween_interval(.10)
+	elif kind in ["attack","miss"] and actor!=target and not ranged:
 		posed=_berserker_pose(actor,"attack")
 		event_tween.tween_property(fighters[actor],"position",start+Vector2(64*direction*float(cue.get("motion",1.0)),-10),.12).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
 		if posed:event_tween.parallel().tween_property(fighters[actor],"rotation",direction*.075,.12)
@@ -501,6 +573,7 @@ func _step() -> void:
 	event_tween.tween_callback(func():
 		if g==_generation and running:
 			if posed:_berserker_pose(actor,"idle")
+			_prototype_active_actor=-1
 			_step()
 	)
 
@@ -547,10 +620,21 @@ func _impact(ev: Dictionary) -> void:
 	if int(cue.damage)>0 and stage.hp[target]>0:
 		var p:Vector2=fighters[target].position
 		var t:Tween=_track(create_tween().set_speed_scale(speed_multiplier))
-		t.tween_property(fighters[target],"position",p+Vector2(-10 if target==0 else 10,-4),.065)
-		t.parallel().tween_property(fighters[target],"modulate",Color(1.0,.55,.44,1),.065)
-		t.tween_property(fighters[target],"position",p,.13)
-		t.parallel().tween_property(fighters[target],"modulate",Color.WHITE,.14)
+		if Painterly.enabled(cue):
+			# Honest HP contact only. A compact horizontal recoil and weight
+			# shift replace airborne displacement; shield-only and miss skip.
+			var push:float=17.0 if cue.crit else 12.0
+			t.tween_property(fighters[target],"position",p+Vector2(-push if target==0 else push,0),.055).set_trans(Tween.TRANS_EXPO)
+			t.parallel().tween_property(fighters[target],"scale",Vector2(.94,1.025),.055)
+			t.parallel().tween_property(fighters[target],"modulate",Color(1.0,.78,.69,1),.055)
+			t.tween_property(fighters[target],"position",p,.15).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+			t.parallel().tween_property(fighters[target],"scale",Vector2.ONE,.15)
+			t.parallel().tween_property(fighters[target],"modulate",Color.WHITE,.15)
+		else:
+			t.tween_property(fighters[target],"position",p+Vector2(-10 if target==0 else 10,-4),.065)
+			t.parallel().tween_property(fighters[target],"modulate",Color(1.0,.55,.44,1),.065)
+			t.tween_property(fighters[target],"position",p,.13)
+			t.parallel().tween_property(fighters[target],"modulate",Color.WHITE,.14)
 
 func _damage_label(value: String, at: Vector2, col: Color, crit: bool) -> void:
 	_impact_nodes=_impact_nodes.filter(func(n):return is_instance_valid(n) and not n.is_queued_for_deletion())
@@ -684,6 +768,7 @@ func _projectile(actor: int,target: int,crit: bool) -> void:
 	t.tween_callback(orb.queue_free)
 
 func _complete() -> void:
+	_prototype_active_actor=-1
 	if is_instance_valid(_ability_layer):_ability_layer.clear()
 	if completed:
 		return
@@ -704,6 +789,7 @@ func _complete() -> void:
 		stage.alive[j]=count
 		fighters[j].position=Vector2(305,358) if j==0 else Vector2(655,358)
 		fighters[j].rotation=0.0
+		fighters[j].scale=Vector2.ONE
 		_berserker_pose(j,"idle")
 		fighters[j].modulate=Color.WHITE
 		for n in group_sprites[j].size():

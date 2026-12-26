@@ -57,7 +57,7 @@ var war_query=""
 var log_page=0
 var raid_ready_only=false
 var delegation_mode:bool=false
-var delegation_revision:int=-1
+var delegation_identity:String=""
 var command_ui
 const PAGE_SIZE = 16
 const MEMBER_PAGE_SIZE=16
@@ -385,27 +385,33 @@ func _confirm_leave()->void:
 	dialog.popup_centered(Vector2i(530,200))
 
 func _command_role(parent:Control,actor:Dictionary)->void:
-	if not _delegation_ready(actor):delegation_mode=false;delegation_revision=-1
+	if not _delegation_ready(actor):delegation_mode=false;delegation_identity=""
 	command_ui.mount_role(parent,actor,_available())
 
 func _delegated_preview(kind:String,target:Variant,members:Array)->void:
 	command_ui.show_plan(kind,target,members,bool(ui.manual_mode))
 
+func _delegation_key(actor:Dictionary)->String:
+	var g:Dictionary=Guild.guild_of(ui.game,actor);var active:Dictionary=Guild.tactics_status(ui.game,actor).get("active",{})
+	if g.is_empty() or active.is_empty() or not _is_leader(actor):return ""
+	return str([g["id"],active["npc_id"],active["revision"]])
+
 func _delegation_ready(actor:Dictionary)->bool:
-	return _is_leader(actor) and not Guild.tactics_status(ui.game,actor).get("active",{}).is_empty()
+	return not _delegation_key(actor).is_empty()
 
 func _render_delegation_toggle(parent:Control,actor:Dictionary)->void:
 	if not _delegation_ready(actor):
-		delegation_mode=false;delegation_revision=-1;return
+		delegation_mode=false;delegation_identity="";return
 	var active:Dictionary=Guild.tactics_status(ui.game,actor)["active"]
-	if delegation_revision!=int(active["revision"]):delegation_mode=false;delegation_revision=int(active["revision"])
+	var key:String=_delegation_key(actor)
+	if delegation_identity!=key:delegation_mode=false;delegation_identity=key
 	var commander:Dictionary=ui._find_actor(str(active["npc_id"]))
 	var toggle=CheckButton.new();toggle.text="План NPC · "+str(commander.get("nick","Командир"));toggle.add_theme_font_size_override("font_size",16);toggle.set_pressed_no_signal(delegation_mode);toggle.tooltip_text="Передать решения NPC-командиру только после добровольного подтверждения точного состава. Без переключателя действует обычный бой.";toggle.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;toggle.set_meta("tactics_delegation_toggle",true)
 	toggle.disabled=not _available();toggle.toggled.connect(func(on):delegation_mode=on;ui._render_center(true));parent.add_child(toggle)
 
 func _dispatch_battle(kind:String,target:Variant,members:Array)->void:
 	if delegation_mode:
-		if not _delegation_ready(ui._actor()) or int(Guild.tactics_status(ui.game,ui._actor()).get("active",{}).get("revision",-1))!=delegation_revision:ui._show_notice("Назначение изменилось. Обновите командование.");return
+		if not _delegation_ready(ui._actor()) or _delegation_key(ui._actor())!=delegation_identity:ui._show_notice("Назначение изменилось. Обновите командование.");return
 		_delegated_preview(kind,target,members)
 	else:ui._battle_action(kind,[target,members])
 

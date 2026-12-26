@@ -117,6 +117,62 @@ func capture(name:String)->void:
 	await RenderingServer.frame_post_draw
 	var img:=root.get_texture().get_image()
 	check(img!=null and not img.is_empty() and img.get_size()==root.size and img.save_png(capture_dir.path_join(name+".png"))==OK,"actual native screenshot exact physical extent "+name)
+func tournament_pointer_freshness(match_row:Dictionary,projected:Dictionary,rival:Dictionary)->bool:
+	# Continue the existing real bracket fixture, not a second world/fight.
+	# Commit the exact registered bracket before any native interaction.
+	var id:String=str(match_row["id"])
+	game.save_enabled=true
+	if not check(game.save_game(),"actual registered bracket durable before pointer test"):return false
+	var path:String=game._save_absolute()
+	var original:String=FileAccess.get_sha256(path)
+	if not check(not original.is_empty(),"actual nonempty durable tournament save"):return false
+	root.size=Vector2i(1920,1080)
+	ui=load("res://scenes/main.tscn").instantiate();root.add_child(ui);await frames(4)
+	ui._go("calendar");await frames()
+	if not await click(find_meta(ui.center,"calendar_period",10080),"actual tournament weekly view"):return false
+	var day:int=floori(float(projected["start"])/1440.0)-floori(float(game.weekly_planner()["now"])/1440.0)
+	if not check(day>=0 and day<7,"actual current seven-day tournament date"):return false
+	if not await click(find_meta(ui.center,"weekly_day",day),"actual tournament day"):return false
+	var initial_signature:String=ui.calendar_ui.weekly_signature()
+	var visible_facts:Array=ui.calendar_ui._weekly_tournament_signature(game)
+	if not check(visible_facts.size()==1 and visible_facts[0][1]==id and visible_facts[0][2]=="waiting" and visible_facts[0][6]=="" and find_action(ui.center,"tournament_rsvp")!=null,"only exact current own waiting fixture/action in factual signature"):return false
+	# Existing independent NPC policy records real rival answers. Their
+	# individual choices/counts are not displayed in this personal view.
+	var before_rival:Dictionary=match_row["rsvp"].get(rival["id"],{}).duplicate(true)
+	var now_before:int=Scheduler.now_ms(game)
+	var seq_before:int=int(game.activity_data.get("seq",0))
+	T._npc_rsvp(game,match_row,rival,"guild_war")
+	if not check(match_row["rsvp"].get(rival["id"],{})!=before_rival and game.save_game() and Scheduler.now_ms(game)==now_before and int(game.activity_data.get("seq",0))==seq_before,"actual independent rival answers saved without clock or scheduler sequence change"):return false
+	if not check(ui.calendar_ui.weekly_signature()==initial_signature and ui.calendar_ui._weekly_tournament_signature(game)==visible_facts and row_by_id(id)==projected,"undisplayed rival answers cannot retarget or leak into personal weekly signature"):return false
+	var rival_sha:String=FileAccess.get_sha256(path)
+	var before_generation:int=game._save_generation
+	var other_domains:String=Worker.digest([game.player,game.npcs,game.team_arena_data,game.guilds,game.parties,game.activity_data,game.season_state,game.time_min,game.rng.state])
+	if not check(not rival_sha.is_empty() and rival_sha!=original and before_generation==game._save_committed_generation and not other_domains.is_empty(),"exact independent rival save and nonempty outside-tournament baseline"):return false
+	var held_proof:Dictionary={}
+	var held_change:=func()->bool:
+		# Explicit QA-only simulated concurrent legal player action. It changes
+		# the actual displayed RSVP with no Scheduler reservation, not the
+		# hidden opposing guild answers. The held accept becomes stale.
+		var r:Dictionary=game.tournament_rsvp("guild_war",id,true)
+		var fresh:Dictionary=row_by_id(id)
+		var disk_sha:String=FileAccess.get_sha256(path)
+		var facts:Array=ui.calendar_ui._weekly_tournament_signature(game)
+		if not check(r.get("ok",false) and fresh.get("reserved",false) and fresh.get("action",{}).get("args",[])==["guild_war",id,false] and facts.size()==1 and facts[0][6]=="yes" and Scheduler.now_ms(game)==now_before and int(game.activity_data.get("seq",0))==seq_before and not disk_sha.is_empty() and disk_sha!=rival_sha and game._save_generation==before_generation+1 and game._save_generation==game._save_committed_generation,"actual saved own RSVP changes displayed action at identical clock/Scheduler sequence"):return false
+		held_proof["digest"]=digest();held_proof["disk"]=disk_sha
+		held_proof["generations"]=[game._save_generation,game._save_committed_generation]
+		return check(not str(held_proof["digest"]).is_empty(),"nonempty exact post-authorized-mutation state")
+	if not await click(find_action(ui.center,"tournament_rsvp"),"held old tournament accept after actual own RSVP changed",held_change):return false
+	if not check(not held_proof.is_empty() and digest()==held_proof.get("digest","") and FileAccess.get_sha256(path)==held_proof.get("disk","") and [game._save_generation,game._save_committed_generation]==held_proof.get("generations",[]) and row_by_id(id).get("reserved",false) and match_row["status"]=="waiting" and match_row["winner"]=="" and match_row["job_id"]=="","one real release cannot dispatch stale accept or resave, reserve, debit or invent winner"):return false
+	var withdraw:=find_action(ui.center,"tournament_rsvp")
+	if not check(is_instance_valid(withdraw) and withdraw.get_meta("weekly_action").get("args",[])==["guild_war",id,false],"fresh exact legal withdrawal Control after stale rejection"):return false
+	if not await click(withdraw,"actual fresh tournament withdrawal after held stale click"):return false
+	var after:Dictionary=row_by_id(id)
+	if not check(not after.get("reserved",true) and after.get("declined",false) and after.get("action",{}).get("args",[])==["guild_war",id,true] and Scheduler.now_ms(game)==now_before and int(game.activity_data.get("seq",0))==seq_before and game._save_generation==int(held_proof["generations"][0])+1 and game._save_generation==game._save_committed_generation and FileAccess.get_sha256(path)!=held_proof["disk"] and match_row["status"]=="waiting" and match_row["winner"]=="" and match_row["job_id"]=="","exactly one fresh legal durable withdrawal, no combat, extra receipt or booking"):return false
+	if not check(Worker.digest([game.player,game.npcs,game.team_arena_data,game.guilds,game.parties,game.activity_data,game.season_state,game.time_min,game.rng.state])==other_domains,"actual tournament responses and stale pointer preserve every non-tournament canonical domain"):return false
+	await capture("weekly-tournament-freshness-1920")
+	ui.queue_free();await frames()
+	return true
+
 func _run()->void:
 	Engine.max_fps=120
 	for arg in OS.get_cmdline_user_args():
@@ -366,5 +422,6 @@ func _run()->void:
 			var projected:=row_by_id(match_row["id"])
 			check(projected.get("state")=="tournament_window" and is_equal_approx(float(projected["start"]),float(game.clock_origin_min)+float(match_row["open_ms"])/60000.0) and not projected["reserved"] and projected["action"].get("method")=="tournament_rsvp","actual existing tournament fixture within next24h, not guaranteed match")
 			snapshot=digest();game.weekly_planner();check(digest()==snapshot and match_row["winner"]=="","planner does not invent winner or reserve fixture")
+			if not await tournament_pointer_freshness(match_row,projected,rival):quit(1);return
 	print("WEEKLY PLANNER QA checks=",checks," failures=",failures," pointer_clicks=",clicks)
 	quit(failures)

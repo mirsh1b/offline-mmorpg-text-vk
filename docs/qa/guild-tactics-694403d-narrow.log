@@ -1,0 +1,6 @@
+Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org
+
+FAIL positive human earned XP
+canonical human XP=0 events=[{ "seal": "7ffc676e4d72b6a4f9ccd68fd88fc49660b10730c6b7acf66a2d1b358e416120", "source": "human", "issuer_id": "player", "round": 5, "fighter": "player", "target": "npc_2", "skill": "basic", "ordinary_skill": "basic", "ordinary_target": "npc_2", "options": 1, "target_max_hp": 402, "damage": 52, "healing": 1, "shield_granted": 0, "control": 0 }, { "seal": "7ffc676e4d72b6a4f9ccd68fd88fc49660b10730c6b7acf66a2d1b358e416120", "source": "human", "issuer_id": "player", "round": 11, "fighter": "player", "target": "npc_2", "skill": "basic", "ordinary_skill": "basic", "ordinary_target": "npc_2", "options": 1, "target_max_hp": 402, "damage": 56, "healing": 1, "shield_granted": 0, "control": 0 }]
+NPC-led commander XP=6
+GUILD TACTICS QA checks=62 failures=1

@@ -167,16 +167,18 @@ func _write_old(path:String)->void:
 	check(not game.has_method("item_provenance") and not game.has_method("battle_report_archive"),"genuine released beta.1 source predates additive provenance/reports")
 	if not _new_world(path):return
 	game.save_enabled=true
-	var t:Dictionary=game.buy_gear("ring")
-	check(t.get("ok",false) and t.get("pending",false),"actual prior source pending purchase")
+	var t:Dictionary=game.player_dungeon(0,1,false)
+	check(t.get("ok",false) and t.get("pending",false),"actual prior source pending PvE combat")
 	if not t.get("ok",false):return
+	check(_advance(S.now_ms(game)) and S.job(game,t["job_id"]).get("status")=="timed" and game.save_game(),"actual old-source computed pending battle persisted")
 	var data:Dictionary=game._read_save_data(path)
 	check(not data.has("provenance") and not data.has("battle_reports") and data["npcs"].size()==1000 and data["activity_data"]["jobs"].has(t["job_id"]),"genuine previous source pending save has no new fields")
 	# Preserve the old durable pending checkpoint. Complete the same legal
 	# command in old source memory and save its actual gameplay domain baseline.
 	game.save_enabled=false
 	var end:int=_end(t)
-	check(_advance(end) and not game.activity_busy("player"),"actual beta1 legal command settles once")
+	check(_advance(end) and not game.activity_busy("player"),"actual beta1 legal combat settles once")
+	check(int(game.player["xp"])!=int(data["player"]["xp"]) or int(game.player["gold"])!=int(data["player"]["gold"]) or int(game.player["level"])!=int(data["player"]["level"]),"actual old PvE result changes earned progression/balance")
 	check(_raw(path+".completion",_domains()),"actual old-source completion baseline")
 func _verify_old(path:String)->void:
 	var prior:Dictionary=game._read_save_data(path)
@@ -188,13 +190,22 @@ func _verify_old(path:String)->void:
 	check(game._provenance.archive_for_save()["reward_rows"].is_empty() and game.dialogue_messages().is_empty() and game.material_status()["ledger"]["lots"].is_empty(),"no old reward backfill, private historical dialogue or materials")
 	var id:String=game.activity_data["busy"].get("player","")
 	var pending:Dictionary=S.job(game,id)
-	check(pending.get("kind")=="buy_gear" and _advance(int(pending["end_ms"])),"original real pending purchase completes at actual due")
-	var item:Dictionary=game.player["inventory"].back()
+	check(pending.get("kind")=="dungeon" and _advance(int(pending["end_ms"])),"original actual pending PvE completes at actual due")
 	var baseline:Variant=game._read_save_data(path+".completion")
 	check(baseline is Dictionary and _domains()==baseline,"old/new actual legal action exact XP/gold/items/NPC/RNG/receipt and world parity excluding additive archives")
-	var observed:Dictionary=game.item_provenance(item["id"])
-	check(observed.get("receipt")==id and game.save_game() and game.load_game(false) and game.item_provenance(item["id"])==observed,"actual resumed old receipt observed exactly once")
+	var old_items:Dictionary={}
+	for item in prior["player"]["inventory"]:old_items[item["id"]]=true
+	var observed:Dictionary={}
+	for item in game.player["inventory"]:
+		if old_items.has(item["id"]):continue
+		var one:Dictionary=game.item_provenance(item["id"])
+		check(one.get("receipt")==id and one.get("status")=="confirmed_acquisition","actual newly earned combat item has original real receipt")
+		observed[item["id"]]=one
+	check(game._provenance.archive_for_save()["reward_rows"].size()==(1 if not observed.is_empty() else 0),"no invented item origin if original actual combat gave no new loot")
+	check(game.save_game() and game.load_game(false),"actual resumed combat receipt durable source reload")
+	for item_id in observed:check(game.item_provenance(item_id)==observed[item_id],"one actual item receipt after reload")
 	check(not game.activity_busy("player") and game.dialogue_messages().is_empty() and _domains()==baseline,"no extra old completion or private messages")
+	print("OLD_BETA1_PARITY actual_new_items=",observed.size()," XP=",game.player["xp"]," gold=",game.player["gold"]," receipt=",id)
 func _run()->void:
 	game=root.get_node("Game");game.set_process(false);game.activity_worker_count=1
 	var mode:bool=false

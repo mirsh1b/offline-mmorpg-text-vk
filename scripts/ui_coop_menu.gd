@@ -22,6 +22,11 @@ var guest_token:String=""
 var guest_nick:String="Гость"
 var guest_class:String="warrior"
 var guest_avatar:int=0
+var guest_mode:String="f2p"
+var guest_budget_label:Label
+var guest_mode_option:OptionButton
+var actual_portrait:TextureRect
+var actual_portrait_key:String=""
 var guest_preview:TextureRect
 var guest_avatar_label:Label
 var guest_create:Button
@@ -80,7 +85,7 @@ func _layout(title:String,subtitle:String)->VBoxContainer:
 		overlay.mouse_filter=Control.MOUSE_FILTER_STOP
 		ui.add_child(overlay)
 	ui._clear(overlay)
-	action_buttons.clear();guest_classes.clear();guest_preview=null;guest_avatar_label=null;guest_create=null;credential_label=null
+	action_buttons.clear();guest_classes.clear();guest_preview=null;guest_avatar_label=null;guest_create=null;credential_label=null;guest_budget_label=null;guest_mode_option=null;actual_portrait=null;actual_portrait_key=""
 	message_label=null;host_label=null;code_label=null;actor_label=null;world_label=null;activity_label=null;ack_label=null;receipt_label=null;local_button=null;host_stop=null;host_resume=null
 	overlay.show()
 	if is_instance_valid(ui.shell):ui.shell.hide()
@@ -145,7 +150,7 @@ func open()->void:
 func _show_menu()->void:
 	page="menu"
 	var mode:String=_mode(_status())
-	var body:=_layout("Выберите режим игры","Одиночный мир сохранён отдельно. Совместная игра — ограниченный прототип для прямого подключения в локальной сети.")
+	var body:=_layout("Выберите режим игры","Одиночный мир сохранён отдельно. Совместная игра — ограниченный прототип для прямого подключения по IP в одной сети Radmin VPN.")
 	_button(body,"Одиночная игра","solo",func():
 		local_error=""
 		if _mode(_status())=="solo":_close_local(false);return
@@ -157,18 +162,18 @@ func _show_menu()->void:
 		var row:HBoxContainer=ui._h(body,10)
 		_button(row,"Создать совместный мир","host_form",func():local_error="";_show_host_form(),0,53)
 		_button(row,"Подключиться к хозяину","join_form",func():local_error="";_show_join(),0,53)
-		ui._text(body,"Хозяин управляет часами и своим героем. Гость создаёт собственного героя F2P в совместном мире. Пока доступны только проверяемые действия; совместные группы, гильдии и другие разделы ещё не подключены." if _custom_guest() else "Хозяин управляет часами и своим героем. Гость получает отдельного назначенного героя этого мира. Своя новая сборка героя и совместный бой одной группы пока не входят в прототип.",17,MUTED,true)
+		ui._text(body,"Хозяин управляет часами и своим героем. Гость создаёт собственного героя с теми же правилами виртуального бюджета в совместном мире. Пока доступны только проверяемые действия; совместные группы, гильдии и другие разделы ещё не подключены." if _custom_guest() else "Хозяин управляет часами и своим героем. Гость получает отдельного назначенного героя этого мира. Своя новая сборка героя и совместный бой одной группы пока не входят в прототип.",17,MUTED,true)
 	else:
 		ui._text(body,"Для выбора нового сетевого мира запустите игру заново. Текущий одиночный мир не переносится в сетевой автоматически.",17,MUTED,true)
 	_message(body);refresh()
 
 func _show_host_form()->void:
 	page="host_form"
-	var body:=_layout("Совместный мир · хозяин","Отдельное сохранение хозяина. Укажите адрес своего сетевого интерфейса и порт. Слушатель не открывается в Интернет автоматически.")
+	var body:=_layout("Совместный мир · хозяин","Отдельное сохранение хозяина. Укажите IP вашего адаптера Radmin VPN и порт. Прямое подключение только в доверенной локальной VPN, без перенаправления портов.")
 	var row:HBoxContainer=ui._h(body,10)
 	_field(row,"АДРЕС ХОЗЯИНА","bind_address",bind_address,func(v):bind_address=v,64)
 	_field(row,"ПОРТ","port",port_text,func(v):port_text=v,5)
-	ui._text(body,"127.0.0.1 — только этот компьютер. Для другого компьютера в своей локальной сети укажите свой локальный частный IPv4. Код приглашения будет доступен только хозяину.",17,MUTED,true)
+	ui._text(body,"127.0.0.1 — только этот компьютер для проверки. Для друга в вашей сети Radmin VPN укажите IP своего адаптера Radmin. Не открывайте порт в Интернет. Код приглашения доступен только хозяину.",17,MUTED,true)
 	_button(body,"Запустить сервер","host_start",_host_start,0,52,GOLD)
 	_button(body,"Назад","back",func():
 		local_error=""
@@ -187,7 +192,7 @@ func _host_start()->void:
 
 func _show_join()->void:
 	page="join_form"
-	var body:=_layout("Подключиться к хозяину","Прямое соединение с локальным адресом. Нужен код приглашения от хозяина; не используется вход в чужой аккаунт.")
+	var body:=_layout("Подключиться к хозяину","Прямое подключение по IP хозяина в той же сети Radmin VPN. Нужен код приглашения от хозяина; не используется вход в чужой аккаунт.")
 	var row:HBoxContainer=ui._h(body,10)
 	_field(row,"АДРЕС ХОЗЯИНА","join_address",join_address,func(v):join_address=v,64)
 	_field(row,"ПОРТ","port",port_text,func(v):port_text=v,5)
@@ -208,7 +213,7 @@ func _join_start()->void:
 	local_error=""
 	var p:=_port()
 	if p<0 or join_address.strip_edges().is_empty() or invite_text.strip_edges().is_empty():
-		local_error="Введите локальный адрес, порт 1024–65535 и код приглашения.";refresh();return
+		local_error="Введите IP хозяина в Radmin VPN, порт 1024–65535 и код приглашения.";refresh();return
 	var r:Dictionary={}
 	if _custom_guest():
 		var account:String=guest_account_id.strip_edges();var secret:String=guest_token.strip_edges()
@@ -232,7 +237,7 @@ func _disconnect_guest()->void:
 
 func _show_register()->void:
 	page="registering"
-	var body:=_layout("Создание героя гостя","Соединение подтверждено хозяином. Герой будет создан в его настоящем мире и доступен после подтверждённого сохранения. Начальный бюджет F2P, настоящие платежи отключены.")
+	var body:=_layout("Создание героя гостя","Соединение подтверждено хозяином. Герой будет создан в его настоящем мире и доступен после подтверждённого сохранения. Доступны те же режимы виртуального бюджета, настоящие платежи отключены.")
 	var row:HBoxContainer=ui._h(body,18)
 	var preview_col:VBoxContainer=ui._v(row,8)
 	guest_preview=ui._texture(preview_col,ui._hero_texture({"class_id":guest_class,"avatar":guest_avatar,"equipment":{}}),245,290)
@@ -240,9 +245,9 @@ func _show_register()->void:
 	ui._text(preview_col,"Предпросмотр · герой ещё не создан",16,MUTED,true)
 	var arrows:HBoxContainer=ui._h(preview_col,5)
 	_button(arrows,"‹","avatar_prev",func():guest_avatar=posmod(guest_avatar-1,6);_refresh_register_preview(),40,37)
-	guest_avatar_label=ui._text(arrows,"",18,GOLD);guest_avatar_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	guest_avatar_label=ui._text(arrows,"",18,GOLD);guest_avatar_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL;guest_avatar_label.set_meta("coop_guest_avatar",true)
 	_button(arrows,"›","avatar_next",func():guest_avatar=posmod(guest_avatar+1,6);_refresh_register_preview(),40,37)
-	var form:VBoxContainer=ui._v(row,10);form.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var form:VBoxContainer=ui._v(row,6);form.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	_field(form,"ИМЯ ГЕРОЯ","guest_nick",guest_nick,func(v):guest_nick=v,24)
 	ui._text(form,"КЛАСС",17,GOLD)
 	var playable:Array[String]=ui._available_classes()
@@ -251,6 +256,22 @@ func _show_register()->void:
 		var id:String=key
 		var b:Button=_button(form,ui._class({"class_id":id})+" · "+str(ui.CLASS_DESCRIPTIONS.get(id,"")),"guest_class_"+id,func():guest_class=id;_refresh_register_preview(),0,38,TEAL)
 		b.toggle_mode=true;guest_classes[id]=b
+	ui._text(form,"РЕЖИМ ВИРТУАЛЬНОГО БЮДЖЕТА",16,GOLD)
+	guest_mode_option=OptionButton.new()
+	guest_mode_option.set_meta("coop_guest_mode",true)
+	guest_mode_option.add_theme_font_size_override("font_size",18);guest_mode_option.custom_minimum_size.y=36
+	var allowed:Array=[]
+	var game_modes:Variant=ui.game.get_script().get_script_constant_map().get("MODES",[])
+	for mode in ui.MODE_NAMES:
+		if mode in game_modes:
+			guest_mode_option.add_item(str(ui.MODE_NAMES[mode]));allowed.append(mode)
+	if guest_mode not in allowed and not allowed.is_empty():guest_mode=str(allowed[0])
+	if not allowed.is_empty():guest_mode_option.select(allowed.find(guest_mode))
+	guest_mode_option.item_selected.connect(func(idx):
+		if idx>=0 and idx<allowed.size():guest_mode=str(allowed[idx]);_refresh_register_preview()
+	)
+	form.add_child(guest_mode_option)
+	guest_budget_label=ui._text(form,"",15,TEAL,true)
 	guest_create=_button(body,"Создать героя на хосте","guest_create",_register_start,0,50,GOLD)
 	_button(body,"Отменить подключение","disconnect",_disconnect_guest,0,38,MUTED)
 	_message(body);_refresh_register_preview();refresh()
@@ -260,6 +281,9 @@ func _refresh_register_preview()->void:
 	if is_instance_valid(guest_avatar_label):guest_avatar_label.text="Облик %d / 6"%(guest_avatar+1)
 	for id in guest_classes:
 		if is_instance_valid(guest_classes[id]):guest_classes[id].set_pressed_no_signal(id==guest_class)
+	if is_instance_valid(guest_budget_label):
+		var budget:int=int(Economy.BUDGET_MODES.get(guest_mode,0))
+		guest_budget_label.text="Виртуальный бюджет: %s ₽. Настоящие платежи отключены."%ui._fmt(budget)
 
 func _register_start()->void:
 	local_error=""
@@ -267,12 +291,12 @@ func _register_start()->void:
 	if _mode(s)!="registering" or not _custom_guest() or _on(s.get("pending_command",false)):return
 	if guest_nick.strip_edges().is_empty() or not guest_class in ui._available_classes():
 		local_error="Введите имя и выберите доступный класс.";refresh();return
-	var r:Dictionary=session.create_guest_character(guest_nick.strip_edges(),guest_class,guest_avatar)
+	var r:Dictionary=session.create_guest_character(guest_nick.strip_edges(),guest_class,guest_avatar,guest_mode)
 	if not r.get("ok",false):_error(r,"Хозяин не принял создание героя.")
 	else:refresh()
 
 func _refresh_register(s:Dictionary)->void:
-	if is_instance_valid(guest_create):guest_create.disabled=_on(s.get("pending_command",false)) or _on(s.get("pending_save",false)) or guest_classes.is_empty()
+	if is_instance_valid(guest_create):guest_create.disabled=_on(s.get("pending_command",false)) or _on(s.get("pending_save",false)) or guest_classes.is_empty() or not is_instance_valid(guest_mode_option) or guest_mode_option.item_count==0
 
 func _show_host()->void:
 	page="host_status"
@@ -293,9 +317,14 @@ func _show_host()->void:
 
 func _show_guest()->void:
 	page="guest"
-	var body:=_layout("Совместный мир · ваш герой","Ваш собственный сохранённый герой в мире хозяина. Сейчас доступны проверяемые действия; совместные группы и остальные разделы подключаются отдельными этапами. Скорость выбирает хозяин." if _custom_guest() else "Ограниченный сетевой прототип. Скорость мира выбирает только хозяин. Новый настраиваемый герой и объединённый групповой бой пока не поддерживаются.")
+	var body:=_layout("Совместный мир · ваш герой","Ваш собственный сохранённый герой в мире хозяина. Сейчас доступны проверяемые действия; совместные группы и остальные разделы подключаются отдельными этапами. Единые часы и скорость мира выбирает только хозяин. Просмотр завершённого боя не управляет часами." if _custom_guest() else "Ограниченный сетевой прототип. Скорость мира выбирает только хозяин. Новый настраиваемый герой и объединённый групповой бой пока не поддерживаются.")
 	world_label=ui._text(body,"",19,TEAL,true);world_label.set_meta("coop_world",true)
-	actor_label=ui._text(body,"",22,IVORY,true);actor_label.set_meta("coop_actor",true)
+	var actor_row:HBoxContainer=ui._h(body,12)
+	if _custom_guest():
+		actual_portrait=ui._texture(actor_row,null,100,100)
+		actual_portrait.set_meta("coop_actual_hero_portrait",true)
+		actual_portrait.hide()
+	actor_label=ui._text(actor_row,"",22,IVORY,true);actor_label.set_meta("coop_actor",true);actor_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	if _custom_guest():
 		var credential_row:HBoxContainer=ui._h(body,8)
 		credential_label=ui._text(credential_row,"",16,MUTED,true);credential_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -311,6 +340,7 @@ func _show_guest()->void:
 	var actions:HBoxContainer=ui._h(body,8)
 	action_buttons["rest5"]=_button(actions,"Отдых · 5 мин","rest5",func():_submit("rest",{"minutes":5}),0,48)
 	action_buttons["rest15"]=_button(actions,"Отдых · 15 мин","rest15",func():_submit("rest",{"minutes":15}),0,48)
+	if _custom_guest():action_buttons["sleep"]=_button(actions,"Сон · 7 ч","sleep",func():_submit("sleep",{"minutes":420}),0,48)
 	var battles:HBoxContainer=ui._h(body,8)
 	action_buttons["dungeon"]=_button(battles,"Подземелье I","dungeon",func():_submit("dungeon",{}),0,48,GOLD)
 	action_buttons["tower"]=_button(battles,"Башня · следующий этаж","tower",func():_submit("tower",{}),0,48,GOLD)
@@ -350,8 +380,17 @@ func _refresh_guest(s:Dictionary)->void:
 	var world:Dictionary=s.get("world",{})
 	var activity:Dictionary=s.get("activity",{})
 	var connected:bool=_on(s.get("connected",false))
-	world_label.text="Ожидаем состояние мира хозяина." if world.is_empty() else "%s · %s онлайн из %s\nВремя симуляции: %.2f мин · скорость хозяина ×%s"%[world.get("server_name","Мир хозяина"),world.get("online","—"),world.get("npc_count","—"),float(world.get("time_min",0.0)),world.get("speed","—")]
-	actor_label.text="Ожидаем подтверждённое состояние назначенного героя." if actor.is_empty() else "%s · %s · ур. %s\n%s золота · энергия %.0f/%.0f · рейтинг %s\nНазначенный ID: %s"%[actor.get("nick","Герой"),actor.get("class_id","—"),actor.get("level","—"),actor.get("gold","—"),float(actor.get("energy",0.0)),float(actor.get("max_energy",100.0)),actor.get("rating","—"),s.get("actor_id","—")]
+	world_label.text="Ожидаем состояние мира хозяина." if world.is_empty() else "%s · %s онлайн · %s NPC\nВремя симуляции: %.2f мин · скорость хозяина ×%s"%[world.get("server_name","Мир хозяина"),world.get("online","—"),world.get("npc_count","—"),float(world.get("time_min",0.0)),world.get("speed","—")]
+	actor_label.text="Ожидаем подтверждённое состояние героя." if actor.is_empty() else "%s · %s · ур. %s\n%s золота · энергия %.0f/%.0f · рейтинг %s\nID героя: %s"%[actor.get("nick","Герой"),ui._class(actor),actor.get("level","—"),actor.get("gold","—"),float(actor.get("energy",0.0)),float(actor.get("max_energy",100.0)),actor.get("rating","—"),s.get("actor_id","—")]
+	if _custom_guest() and not actor.is_empty() and actor.has("budget_mode"):
+		actor_label.text+="\n"+str(ui.MODE_NAMES.get(str(actor["budget_mode"]),""))
+	if is_instance_valid(actual_portrait):
+		var has_actual:bool=actor.has("class_id") and actor.has("avatar") and actor.get("id","")==s.get("actor_id","")
+		var key:String="%s:%s:%s"%[actor.get("id",""),actor.get("class_id",""),actor.get("avatar","")] if has_actual else ""
+		if key!=actual_portrait_key:
+			actual_portrait_key=key
+			actual_portrait.texture=ui._portrait_texture(actor,100) if has_actual else null
+		actual_portrait.visible=has_actual and actual_portrait.texture!=null
 	var active:Dictionary=activity.get("active",{})
 	_pull_credential(s)
 	if is_instance_valid(credential_label):credential_label.text="Личный ID: "+guest_account_id+" · сохраните ключ подключения отдельно" if not guest_account_id.is_empty() and not guest_token.is_empty() else "Ожидаем личные данные для повторного входа."

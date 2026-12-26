@@ -15,12 +15,16 @@ const TITLES={"warrior":"ВОИН","assassin":"УБИЙЦА","mage":"МАГ","be
 class Probe extends BattleView:
 	signal actual_event_started(event_index:int,raw:Dictionary)
 	signal actual_impact_finished(event_index:int,raw:Dictionary)
+	signal actual_windup_started(event_index:int,cue:Dictionary)
 	func _step()->void:
 		if running and not completed and index<events.size():actual_event_started.emit(index,events[index])
 		super._step()
 	func _impact(ev:Dictionary)->void:
 		super._impact(ev)
 		actual_impact_finished.emit(index-1,ev)
+	func _ability_emit(cue:Dictionary,phase:String)->void:
+		super._ability_emit(cue,phase)
+		if phase=="windup" and Painterly.enabled(cue):actual_windup_started.emit(index-1,cue)
 var ready_path:String=""
 var recorder_path:String=""
 var proof_dir:String=""
@@ -35,6 +39,10 @@ var visible_styles:Dictionary={}
 var actual_statuses:Dictionary={}
 var actual_passives:Dictionary={}
 var native_windup_count:int=0
+var native_windup_markers:int=0
+var mirror_proofs:int=0
+var ranged_miss_proofs:int=0
+var _qa_images:Dictionary={}
 var native_impact_count:int=0
 var video_start:int=0
 func _initialize()->void:_run.call_deferred()
@@ -85,6 +93,64 @@ func ground_ok(view:BattleView)->bool:
 		for sp in view.group_sprites[j]:
 			if Grounded.planted_error(sp)>.05 or float(sp.get_meta("foot_alpha",0.0))<.42:return false
 	return true
+# Independent actual fitted texture/mask samples: use real pixels and actual
+# displayed transform, not the presentation metadata's own alpha value.
+func qa_image(texture:Texture2D)->Image:
+	if texture==null:return null
+	var id:int=texture.get_instance_id()
+	if _qa_images.has(id):return _qa_images[id]
+	var im:Image=texture.get_image()
+	if im==null or im.is_empty():return null
+	if im.is_compressed():im.decompress()
+	if _qa_images.size()>=10:_qa_images.erase(_qa_images.keys()[0])
+	_qa_images[id]=im;return im
+func alpha_at(view:BattleView,sprite:Sprite2D,texture:Texture2D,point:Vector2)->float:
+	var im:Image=qa_image(texture)
+	if im==null or not is_instance_valid(sprite):return -1.0
+	var local:Vector2=sprite.to_local(view.stage.to_global(point))
+	if sprite.flip_h:local.x=-local.x
+	if sprite.flip_v:local.y=-local.y
+	local+=texture.get_size()*.5
+	var pixel:=Vector2i(floori(local.x),floori(local.y))
+	return im.get_pixelv(pixel).a if Rect2i(Vector2i.ZERO,im.get_size()).has_point(pixel) else 0.0
+func origin_alpha(view:BattleView,clip:Dictionary,raw:Dictionary)->float:
+	var actor:int=int(clip.cue.actor);var sprite:Sprite2D=view._prototype_sprite(actor)
+	if not is_instance_valid(sprite):return -1.0
+	var source:String=str(clip.cue.get("visual_origin_source","unverified"))
+	if source=="weapon_mask":
+		var data:Dictionary=raw.a if actor==0 else raw.b
+		var mask:Texture2D=Art.weapon_mask(data,int(sprite.get_meta("pose_size",290)),int(data.get("avatar",0)),str(sprite.get_meta("visual_pose","idle")))
+		return alpha_at(view,sprite,mask,clip.a)
+	if source=="arm_height_contour":return alpha_at(view,sprite,sprite.texture,Vector2(clip.cue.get("visual_release_anchor",clip.a)))
+	return alpha_at(view,sprite,sprite.texture,clip.a) if source=="body_contour_fallback" else -1.0
+func support_delta(view:BattleView,actor:int,raw:Dictionary)->float:
+	var sprite:Sprite2D=view._prototype_sprite(actor);var data:Dictionary=raw.a if actor==0 else raw.b
+	if not is_instance_valid(sprite) or sprite.texture==null:return INF
+	var im:Image=qa_image(sprite.texture)
+	if im==null:return INF
+	var used:Rect2i=im.get_used_rect();var left:int=used.position.x;var right:int=used.end.x
+	var top:int=maxi(used.position.y,used.end.y-maxi(6,roundi(used.size.y*.08)));var bottom:int=used.end.y
+	var layout:Dictionary=Art.hero_render_layout(data,int(sprite.get_meta("pose_size",290)),int(data.get("avatar",0)),str(sprite.get_meta("visual_pose","idle"))) if not bool(data.get("is_enemy",false)) else {}
+	if not layout.is_empty() and Vector2(layout.get("canvas_size",Vector2i.ZERO))==sprite.texture.get_size():
+		var h:float=float(layout.visible_body_h);var x:float=float(layout.body_x_canvas);var y:float=float(layout.feet_y)
+		left=maxi(left,floori(x-h*.58));right=mini(right,ceili(x+h*.58));top=maxi(used.position.y,floori(y-h*.11));bottom=mini(used.end.y,ceili(y+maxf(4.0,h*.028))+1)
+	var lowest:float=-INF
+	for y in range(top,bottom):
+		for x in range(left,right):
+			if im.get_pixel(x,y).a<.44:continue
+			var local:=Vector2(x+.5,y+.5)-sprite.texture.get_size()*.5
+			if sprite.flip_h:local.x=-local.x
+			if sprite.flip_v:local.y=-local.y
+			lowest=maxf(lowest,view.stage.to_local(sprite.to_global(local)).y)
+	return absf(lowest-358.0) if is_finite(lowest) else INF
+func check_miss(view:BattleView,clip:Dictionary,ranged:bool)->void:
+	var target:Sprite2D=view._prototype_sprite(int(clip.cue.target))
+	check(not clip.cue.contact and clip.cue.damage==0 and clip.cue.label=="ПРОМАХ","actual miss no hit or HP damage")
+	check(bool(clip.cue.get("visual_miss_verified",false)) and float(clip.cue.get("visual_miss_clearance",0))>=16.0 and alpha_at(view,target,target.texture,clip.b)<.01,"actual off-silhouette endpoint sampled transparent")
+	if ranged:
+		for j in 9:check(alpha_at(view,target,target.texture,Vector2(clip.a).lerp(Vector2(clip.b),float(j)/8.0))<.01,"actual ranged miss segment stays outside target raster")
+	else:check(alpha_at(view,target,target.texture,clip.a)<.01,"actual melee whiff weapon tip stays outside target raster")
+
 func actual_frame(view:BattleView,cls:String,index:int,style:String,phase:String)->bool:
 	if headless_only:return true
 	await RenderingServer.frame_post_draw
@@ -103,7 +169,7 @@ func replay_class(shell:Control,raw:Dictionary,cls:String,rate:float)->void:
 		if str(Presentation.DIRECT[skill][0])==cls:needed[skill]=false
 	var result_hash:String=Worker.digest(raw);var pre:Dictionary=Presentation.initial_rows(raw)
 	var view:=Probe.new();view.size_flags_vertical=Control.SIZE_EXPAND_FILL;view.size_flags_horizontal=Control.SIZE_EXPAND_FILL;shell.add_child(view)
-	var state:Dictionary={"count":0,"terminal":false,"started":-1,"windup":false,"all_ground":true,"arrows_ok":true,"arrow_seen":false,"motion_seen":false,"last_own_skill":"","recovered":{}}
+	var state:Dictionary={"count":0,"terminal":false,"started":-1,"windup":false,"all_ground":true,"arrows_ok":true,"arrow_seen":false,"motion_seen":false,"last_own_skill":"","recovered":{},"windups":{}}
 	var class_seen:Dictionary={};var pending:Array=[];var images:Dictionary={}
 	view.actual_event_started.connect(func(i:int,ev:Dictionary):
 		if not str(state.last_own_skill).is_empty():
@@ -117,12 +183,38 @@ func replay_class(shell:Control,raw:Dictionary,cls:String,rate:float)->void:
 		heading.text="%s · %s%s"%[TITLES[cls],"" if int(ev.actor)==0 else "Соперник: ",str(ev.skill)]
 	)
 	view.visible_events_changed.connect(func(c:int,t:bool):state.count=c;state.terminal=t)
+	view.actual_windup_started.connect(func(i:int,_cue:Dictionary):
+		if i<0 or i>=raw.events.size():return
+		var ev:Dictionary=raw.events[i];var clip:Dictionary=cue_clip(view,i,"windup")
+		check(not clip.is_empty() and int(state.count)==i,"actual windup release before visible prefix")
+		if clip.is_empty():return
+		if str(ev.kind)=="miss":check_miss(view,clip,str(clip.cue.style) in Painterly.RANGED)
+		var skill:String=str(ev.skill)
+		if int(ev.actor)!=0 or str(ev.kind)!="attack" or int(ev.damage)<=0 or not needed.has(skill) or state.windups.has(skill):return
+		var style:String=str(clip.cue.style)
+		check(absf(float(clip.span)-float(Choreography.profile(style).strike))<.001,"actual exact release span "+skill)
+		check(origin_alpha(view,clip,raw)>=.44,"independently sampled real origin alpha "+skill)
+		if style in Painterly.BLADES or style in Painterly.ARCHER:check(str(clip.cue.visual_origin_source)=="weapon_mask","approved actual fitted weapon mask origin "+skill)
+		if style in Painterly.ARCHER:
+			var arrows:Array=[]
+			for node in view.stage.get_children():
+				if node.has_meta("solo_arrow_event") and not node.is_queued_for_deletion():arrows.append(node)
+			check(arrows.size()==1,"one actual arrow at each real release "+skill)
+			if arrows.size()==1:
+				check(int(arrows[0].get_meta("solo_arrow_event"))==i and Vector2(arrows[0].get_meta("solo_arrow_from")).distance_to(Vector2(clip.a))<.05 and Vector2(arrows[0].get_meta("solo_arrow_to")).distance_to(Vector2(clip.b))<.05 and arrows[0].position.distance_to(Vector2(clip.a))<.05,"actual shaft and pigment share exact endpoints "+skill)
+		if rate==1.0:
+			check(support_delta(view,0,raw)<=7.0 and support_delta(view,1,raw)<=7.0,"actual projected opaque support pixels on floor during release "+skill)
+			native_windup_markers+=1
+			print("GROUNDED_ALL15_WINDUP_MARKER ",cls," skill=",skill," event=",i," time_ms=",Time.get_ticks_msec()-video_start," origin_alpha=",origin_alpha(view,clip,raw)," span=",clip.span)
+		state.windups[skill]=true
+	)
 	view.actual_impact_finished.connect(func(i:int,ev:Dictionary):
 		var skill:String=str(ev.skill)
 		var a:int=int(ev.actor);var b:int=int(ev.target)
 		var expected:Dictionary=Presentation.describe(ev,pre.get(a,{}),pre.get(b,{}))
 		Presentation.observe(pre,ev)
 		var clip:Dictionary=cue_clip(view,i,"impact")
+		if str(ev.kind)=="miss" and not clip.is_empty() and Painterly.enabled(clip.cue):check_miss(view,clip,str(clip.cue.style) in Painterly.RANGED)
 		if not expected.is_empty() and not expected.direct and str(expected.style) in Painterly.STATUSES:
 			check(not clip.is_empty() and Painterly.status_enabled(clip.get("cue",{})),"actual separate status painterly cue "+str(ev.kind)+" "+skill)
 			if not clip.is_empty():
@@ -138,7 +230,9 @@ func replay_class(shell:Control,raw:Dictionary,cls:String,rate:float)->void:
 			check(c.style==Presentation.DIRECT[skill][1] and c.actor==ev.actor and c.target==ev.target,"actual distinct exact class/skill/actor/target "+skill)
 			check(c.damage==ev.damage and c.absorbed==ev.absorbed and int(state.count)==i+1,"actual exact damage/absorb/visible prefix "+skill)
 			check(cue_clip(view,i,"windup").is_empty(),"actual matching stale windup removed "+skill)
-			check(float(c.get("visual_contact_alpha",0.0))>=.44,"actual opaque target contour "+skill)
+			check(float(c.get("visual_contact_alpha",0.0))>=.44 and alpha_at(view,view._prototype_sprite(int(c.target)),view._prototype_sprite(int(c.target)).texture,clip.b)>=.44,"actual independently sampled opaque target contour "+skill)
+			check(origin_alpha(view,clip,raw)>=.44,"actual independently sampled release/weapon/body origin at impact "+skill)
+			if rate==1.0:check(support_delta(view,0,raw)<=7.0 and support_delta(view,1,raw)<=7.0,"actual projected opaque support pixels at contact "+skill)
 			if cls=="mage":check(float(c.get("visual_release_alpha",0.0))>=.44,"actual forward arm-height alpha release "+skill)
 			if not str(c.style) in Painterly.RANGED:check(Vector2(clip.a).distance_to(Vector2(clip.b))<=60.0,"actual grounded physical contact range "+skill)
 			if cls in ["archer","berserker"]:check(str(view._prototype_sprite(0).get_meta("visual_pose","idle"))=="attack","actual approved attack pose at contact "+skill)
@@ -179,6 +273,7 @@ func replay_class(shell:Control,raw:Dictionary,cls:String,rate:float)->void:
 		if class_seen.size()==3 and pending.is_empty() and state.recovered.size()==3:break
 	check(class_seen.size()==3,"all three actual positive direct events "+cls+" ×"+str(rate))
 	check(state.recovered.size()==3,"all three actual normal recoveries observed "+cls+" ×"+str(rate))
+	check(state.windups.size()==3,"three distinct actual windup markers "+cls+" ×"+str(rate))
 	check(bool(state.all_ground),"all visible actual actors stay on independent floor y358, no stretch "+cls)
 	check(bool(state.arrows_ok),"no duplicate actual Archer projectile")
 	if not headless_only:
@@ -191,6 +286,56 @@ func replay_class(shell:Control,raw:Dictionary,cls:String,rate:float)->void:
 	check(view._ability_layer.clips.is_empty() and view._prototype_active_actor==-1,"skip clears actual clips and active approach")
 	check(ground_ok(view) and Worker.digest(raw)==result_hash,"grounded restored pose and immutable raw result")
 	view.queue_free();await process_frame
+func mirror_fixture(cls:String,avatar:int,seed:int)->Dictionary:
+	var a:Dictionary=Economy.init_player({"id":"mirror-left","nick":"QA left","class_id":"assassin","level":35,"avatar":0},"f2p",rng(seed+17))
+	var b:Dictionary=Economy.init_player({"id":"mirror-right","nick":"QA right","class_id":cls,"level":35,"avatar":avatar},"f2p",rng(seed+29))
+	return Combat.fight(a,b,rng(seed),true)
+func mirror_replay(shell:Control,raw:Dictionary,ndx:int,label:String)->void:
+	var view:=Probe.new();view.size_flags_vertical=Control.SIZE_EXPAND_FILL;shell.add_child(view)
+	var before:String=Worker.digest(raw);var hit:=[false];var wind:=[false]
+	view.actual_windup_started.connect(func(i:int,_c:Dictionary):
+		if i!=ndx:return
+		var clip:Dictionary=cue_clip(view,i,"windup")
+		check(not clip.is_empty(),label+" actual mirrored windup")
+		if clip.is_empty():return
+		var sp:Sprite2D=view._prototype_sprite(1)
+		check(sp.flip_h and str(clip.cue.visual_origin_source)=="weapon_mask" and origin_alpha(view,clip,raw)>=.44,label+" mirrored actual fitted weapon/bow mask sample")
+		if str(raw.events[i].kind)=="miss":check_miss(view,clip,true)
+		wind[0]=true
+	)
+	view.actual_impact_finished.connect(func(i:int,ev:Dictionary):
+		if i!=ndx:return
+		var clip:Dictionary=cue_clip(view,i,"impact")
+		check(not clip.is_empty() and clip.cue.damage==ev.damage and clip.cue.absorbed==ev.absorbed,label+" actual mirrored raw impact boundary")
+		if not clip.is_empty() and str(ev.kind)=="miss":check_miss(view,clip,true);ranged_miss_proofs+=1
+		hit[0]=true
+	)
+	view.set_speed(8.0);view.play(raw)
+	var deadline:int=Time.get_ticks_msec()+9000
+	while not bool(hit[0]) and view.running and Time.get_ticks_msec()<deadline:await process_frame
+	check(wind[0] and hit[0],label+" actual recorded mirrored event reached")
+	if wind[0] and hit[0]:mirror_proofs+=1
+	view.skip();await process_frame
+	check(Worker.digest(raw)==before and ground_ok(view),label+" raw unchanged and grounded restored")
+	view.queue_free();await process_frame
+func mirror_checks(shell:Control)->void:
+	var ranged_miss:Dictionary={}
+	for pair in [["assassin",1],["berserker",3],["archer",2]]:
+		var cls:String=pair[0];var avatar:int=int(pair[1]);var chosen:Dictionary={}
+		for n in 12:
+			var raw:Dictionary=mirror_fixture(cls,avatar,91511+avatar*100+n)
+			for j in raw.get("events",[]).size():
+				var ev:Dictionary=raw.events[j]
+				if int(ev.actor)!=1 or not Presentation.DIRECT.has(str(ev.skill)) or Presentation.DIRECT[str(ev.skill)][0]!=cls:continue
+				if str(ev.kind)=="attack" and int(ev.damage)>0 and chosen.is_empty():chosen={"raw":raw,"index":j}
+				if cls=="archer" and str(ev.kind)=="miss" and ranged_miss.is_empty():ranged_miss={"raw":raw,"index":j}
+			if not chosen.is_empty() and (cls!="archer" or not ranged_miss.is_empty()):break
+		check(not chosen.is_empty(),"actual mirrored class event "+cls)
+		if not chosen.is_empty():await mirror_replay(shell,chosen.raw,int(chosen.index),"actual mirrored avatar "+str(avatar)+" "+cls)
+	check(not ranged_miss.is_empty(),"actual mirrored ranged miss fixture")
+	if not ranged_miss.is_empty():await mirror_replay(shell,ranged_miss.raw,int(ranged_miss.index),"actual mirrored ranged miss")
+	check(mirror_proofs==4 and ranged_miss_proofs>=1,"actual mirrored mask and off-silhouette ranged miss coverage")
+
 func _run()->void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--ready="):ready_path=arg.trim_prefix("--ready=")
@@ -224,9 +369,11 @@ func _run()->void:
 	video_start=Time.get_ticks_msec()
 	for rate in ([8.0,16.0] if headless_only else [1.0]):
 		for i in CLASSES.size():await replay_class(shell,raw_results[i],CLASSES[i],rate)
+	if headless_only:await mirror_checks(shell)
+	else:check(native_windup_markers==15,"15 actual native windup event markers, continuous recorder review")
 	check(visible_styles.size()==(30 if headless_only else 15),"all 15 actual direct styles per requested replay speed")
 	check(game.rng.state==initial_rng,"visual-only Game RNG unchanged")
 	check(Painterly._stamps.size()==4 and Painterly._anchors.size()<=96 and Painterly._contact_images.size()<=8,"bounded painterly caches")
 	print("GROUNDED_ALL15_STATUS ",actual_statuses.keys()," PASSIVES ",actual_passives.keys())
-	print("GROUNDED_ALL15_SHOWCASE ","PASS" if failures==0 else "FAIL"," checks=",checks," failures=",failures," style_speed_pairs=",visible_styles.size()," native_windups=",native_windup_count," native_impacts=",native_impact_count," source=",source_sha," save_enabled=",game.save_enabled)
+	print("GROUNDED_ALL15_SHOWCASE ","PASS" if failures==0 else "FAIL"," checks=",checks," failures=",failures," style_speed_pairs=",visible_styles.size()," native_windup_frames=",native_windup_count," native_windup_markers=",native_windup_markers," native_impacts=",native_impact_count," mirrored=",mirror_proofs," ranged_miss=",ranged_miss_proofs," source=",source_sha," save_enabled=",game.save_enabled)
 	quit(0 if failures==0 else 1)

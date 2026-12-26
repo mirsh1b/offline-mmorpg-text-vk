@@ -86,37 +86,55 @@ static func stamp(layer:CanvasItem,kind:String,at:Vector2,size:Vector2,angle:flo
 # Geometry uses the same fitted actual raster mask as the approved pose and
 # glow, not an assumed screen-center origin. Cache a measured point per mask
 # and anchor kind, not per event. No extra actor or weapon is drawn.
-static func weapon_point(stage:Node2D,sprite:Sprite2D,actor:Dictionary,size:int,pose:String,mode:String,fallback:Vector2)->Vector2:
-	if not is_instance_valid(stage) or not is_instance_valid(sprite) or sprite.texture==null:return fallback
+static func weapon_anchor(stage:Node2D,sprite:Sprite2D,actor:Dictionary,size:int,pose:String,mode:String,fallback:Vector2)->Dictionary:
+	if not is_instance_valid(stage) or not is_instance_valid(sprite) or sprite.texture==null:return {"point":fallback,"alpha":0.0,"source":"unverified"}
 	var mask:Texture2D=Art.weapon_mask(actor,size,int(actor.get("avatar",0)),pose)
-	if mask==null or mask.get_size()!=sprite.texture.get_size():return fallback
+	if mask==null or mask.get_size()!=sprite.texture.get_size():return {"point":fallback,"alpha":0.0,"source":"unverified"}
 	var key:String="%d:%s"%[mask.get_instance_id(),mode]
-	var measured:Vector2
+	var measured:Dictionary
 	if _anchors.has(key):measured=_anchors[key]
 	else:
 		var im:Image=mask.get_image()
-		if im==null or im.is_empty():return fallback
+		if im==null or im.is_empty():return {"point":fallback,"alpha":0.0,"source":"unverified"}
 		if im.is_compressed():im.decompress()
 		var used:Rect2i=im.get_used_rect()
-		if not used.has_area():return fallback
-		var total:float=0.0;var accum:=Vector2.ZERO
-		# Staff tip = top strip of real emission mask; sword tip = forward
-		# strip. The alpha-weighted point is on the blade/staff, not its bbox
-		# empty corner. Respect the existing Sprite2D mirror afterwards.
+		if not used.has_area():return {"point":fallback,"alpha":0.0,"source":"unverified"}
 		var top:int=used.position.y
 		var bottom:int=mini(used.end.y,used.position.y+maxi(2,roundi(used.size.y*.18))) if mode=="staff" else used.end.y
 		var left:int=used.position.x if mode=="staff" else maxi(used.position.x,used.end.x-maxi(2,roundi(used.size.x*.17)))
+		# Choose a reference inside the forward strip, then snap to a real
+		# opaque fitted-mask pixel. A centroid itself can be transparent
+		# between disjoint daggers/bow segments, so never return it as proof.
+		var total:float=0.0;var accum:=Vector2.ZERO
 		for y in range(top,bottom):
 			for x in range(left,used.end.x):
 				var alpha:float=im.get_pixel(x,y).a
-				if alpha>.16:accum+=Vector2(x,y)*alpha;total+=alpha
-		if total<=.001:return fallback
-		measured=accum/total-mask.get_size()*.5
+				if alpha>=.44:accum+=Vector2(x+.5,y+.5)*alpha;total+=alpha
+		var desired:Vector2=accum/total if total>0.0 else Vector2(used.end.x-1,used.get_center().y)
+		if mode=="bow":desired=Vector2(used.end.x-1,used.get_center().y)
+		var best:Vector2=desired;var best_alpha:float=0.0;var score:float=INF
+		for pass_index in 2:
+			var scan_top:int=top if pass_index==0 else used.position.y
+			var scan_bottom:int=bottom if pass_index==0 else used.end.y
+			var scan_left:int=left if pass_index==0 else used.position.x
+			for y in range(scan_top,scan_bottom):
+				for x in range(scan_left,used.end.x):
+					var alpha:float=im.get_pixel(x,y).a
+					if alpha<.44:continue
+					var point:=Vector2(x+.5,y+.5);var distance:float=point.distance_squared_to(desired)
+					if distance<score:score=distance;best=point;best_alpha=alpha
+			if best_alpha>=.44:break
+		if best_alpha<.44:return {"point":fallback,"alpha":0.0,"source":"unverified"}
+		measured={"local":best-mask.get_size()*.5,"alpha":best_alpha}
 		if _anchors.size()>=96:_anchors.erase(_anchors.keys()[0])
 		_anchors[key]=measured
-	if sprite.flip_h:measured.x=-measured.x
-	if sprite.flip_v:measured.y=-measured.y
-	return stage.to_local(sprite.to_global(measured))
+	var local:Vector2=measured.local
+	if sprite.flip_h:local.x=-local.x
+	if sprite.flip_v:local.y=-local.y
+	return {"point":stage.to_local(sprite.to_global(local)),"alpha":float(measured.alpha),"source":"weapon_mask"}
+
+static func weapon_point(stage:Node2D,sprite:Sprite2D,actor:Dictionary,size:int,pose:String,mode:String,fallback:Vector2)->Vector2:
+	return weapon_anchor(stage,sprite,actor,size,pose,mode,fallback).point
 
 # The authored hero's anatomical foot anchor is authoritative for wide
 # attack poses. Enemy/other rasters instead supply their real lowest alpha
@@ -155,21 +173,25 @@ static func foot_offset(sprite:Sprite2D,actor:Dictionary,size:int,pose:String)->
 # Actual opaque front contour nearest the requested blade-height, using the
 # same normalized texture and mirror transform as the visible opponent.
 # Limit the scan to a short row band; store at most eight real raster copies.
+static func _raster_entry(tex:Texture2D)->Dictionary:
+	if tex==null:return {}
+	var key:int=tex.get_instance_id()
+	if _contact_images.has(key):return _contact_images[key]
+	var raster:Image=tex.get_image()
+	if raster==null or raster.is_empty():return {}
+	if raster.is_compressed():raster.decompress()
+	var bounds:Rect2i=raster.get_used_rect()
+	if not bounds.has_area():return {}
+	var entry:Dictionary={"image":raster,"used":bounds}
+	if _contact_images.size()>=8:_contact_images.erase(_contact_images.keys()[0])
+	_contact_images[key]=entry
+	return entry
+
 static func silhouette_contact(stage:Node2D,sprite:Sprite2D,desired:Vector2,facing:float)->Dictionary:
 	if not is_instance_valid(stage) or not is_instance_valid(sprite) or sprite.texture==null:return {"point":desired,"alpha":0.0}
 	var tex:Texture2D=sprite.texture
-	var key:int=tex.get_instance_id()
-	var entry:Dictionary
-	if _contact_images.has(key):entry=_contact_images[key]
-	else:
-		var raster:Image=tex.get_image()
-		if raster==null or raster.is_empty():return {"point":desired,"alpha":0.0}
-		if raster.is_compressed():raster.decompress()
-		var bounds:Rect2i=raster.get_used_rect()
-		if not bounds.has_area():return {"point":desired,"alpha":0.0}
-		entry={"image":raster,"used":bounds}
-		if _contact_images.size()>=8:_contact_images.erase(_contact_images.keys()[0])
-		_contact_images[key]=entry
+	var entry:Dictionary=_raster_entry(tex)
+	if entry.is_empty():return {"point":desired,"alpha":0.0}
 	var im:Image=entry.image;var used:Rect2i=entry.used
 	var requested:Vector2=sprite.to_local(stage.to_global(desired))
 	if sprite.flip_h:requested.x=-requested.x
@@ -193,6 +215,32 @@ static func silhouette_contact(stage:Node2D,sprite:Sprite2D,desired:Vector2,faci
 			if score<best_score:best_score=score;best=candidate;best_alpha=a
 			break # first genuinely opaque pixel on the actor-facing row
 	return {"point":best,"alpha":best_alpha}
+
+# Deterministic near miss on the attacker-facing side, outside the entire
+# actual projected opaque raster bounds. A ranged trajectory ends here, not
+# at the target, and a melee whiff leaves even more clearance. No hit flash.
+static func miss_endpoint(stage:Node2D,sprite:Sprite2D,desired:Vector2,facing:float)->Dictionary:
+	var fallback:Vector2=desired-Vector2(facing*32.0,14.0)
+	if not is_instance_valid(stage) or not is_instance_valid(sprite) or sprite.texture==null:return {"point":fallback,"alpha":-1.0,"clearance":0.0,"verified":false}
+	var tex:Texture2D=sprite.texture;var entry:Dictionary=_raster_entry(tex)
+	if entry.is_empty():return {"point":fallback,"alpha":-1.0,"clearance":0.0,"verified":false}
+	var used:Rect2i=entry.used;var im:Image=entry.image
+	var low:=Vector2(INF,INF);var high:=Vector2(-INF,-INF)
+	for corner in [Vector2(used.position),Vector2(used.end.x,used.position.y),Vector2(used.position.x,used.end.y),Vector2(used.end)]:
+		var q:Vector2=corner-tex.get_size()*.5
+		if sprite.flip_h:q.x=-q.x
+		if sprite.flip_v:q.y=-q.y
+		var p:Vector2=stage.to_local(sprite.to_global(q))
+		low=Vector2(minf(low.x,p.x),minf(low.y,p.y));high=Vector2(maxf(high.x,p.x),maxf(high.y,p.y))
+	var edge:float=low.x if facing>0 else high.x
+	var end:=Vector2(edge-facing*17.0,clampf(desired.y-14.0,low.y,high.y))
+	var local:Vector2=sprite.to_local(stage.to_global(end))
+	if sprite.flip_h:local.x=-local.x
+	if sprite.flip_v:local.y=-local.y
+	local+=tex.get_size()*.5
+	var pixel:=Vector2i(floori(local.x),floori(local.y))
+	var alpha:float=im.get_pixelv(pixel).a if Rect2i(Vector2i.ZERO,im.get_size()).has_point(pixel) else 0.0
+	return {"point":end,"alpha":alpha,"clearance":absf(end.x-edge),"verified":alpha<.01}
 
 static func torso_point(stage:Node2D,sprite:Sprite2D,actor:Dictionary,size:int,pose:String,forward:float,fallback:Vector2)->Vector2:
 	if not is_instance_valid(sprite) or not is_instance_valid(stage) or sprite.texture==null:return fallback

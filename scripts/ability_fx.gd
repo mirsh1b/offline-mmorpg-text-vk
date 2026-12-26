@@ -184,7 +184,12 @@ func _draw()->void:
 			if phase=="windup":
 				var body_ref:WeakRef=clip.get("body")
 				var body:Node2D=body_ref.get_ref() if body_ref!=null else null
-				if is_instance_valid(body):a+=body.position-Vector2(clip.body_origin)
+				if is_instance_valid(body):
+					a+=body.position-Vector2(clip.body_origin)
+					# Small floor-bound weight dust only from actual horizontal
+					# motion; not a fake gait, strike or floating decal.
+					if absf(body.position.x-Vector2(clip.body_origin).x)>4.0:
+						Painterly.stamp(self,"smoke",body.position+Vector2(-float(cue.visual_facing)*8.0,1.0),Vector2(33.0,6.0)*s,0.0,Color("776f63"),sin(PI*t)*.34)
 				var anchor:WeakRef=clip.get("sprite_anchor")
 				var sprite:Sprite2D=anchor.get_ref() if anchor!=null else null
 				if is_instance_valid(sprite):a=to_local(sprite.to_global(Vector2(clip.sprite_local)))

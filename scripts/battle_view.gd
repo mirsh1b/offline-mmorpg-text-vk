@@ -481,16 +481,26 @@ func _prototype_origin(actor:int,cue:Dictionary)->Vector2:
 	var size:int=int(sprite.get_meta("pose_size",290))
 	var pose:String=str(sprite.get_meta("visual_pose","idle"))
 	var style:String=str(cue.style);var hero:bool=not bool(data.get("is_enemy",false))
-	if style in Painterly.ARCHER and hero and pose=="attack":return BowVFX.origin(stage,sprite,data,size,fallback)
+	if (style in Painterly.BLADES or (style in Painterly.ARCHER and pose=="attack")) and hero:
+		var mask_anchor:Dictionary=Painterly.weapon_anchor(stage,sprite,data,size,pose,"bow" if style in Painterly.ARCHER else "blade",fallback)
+		if float(mask_anchor.alpha)>=.44:
+			cue["visual_origin_alpha"]=float(mask_anchor.alpha);cue["visual_origin_source"]="weapon_mask"
+			return mask_anchor.point
+		# Fall through to explicit body contour fallback, never call a
+		# transparent bounding midpoint the actual weapon release.
+
 	if style in Painterly.RANGED and not style in Painterly.ARCHER:
 		var hand:Dictionary=Painterly.casting_hand(stage,sprite,data,size,facing,fallback)
-		cue["visual_release_alpha"]=float(hand.alpha)
+		cue["visual_release_alpha"]=float(hand.alpha);cue["visual_release_anchor"]=Vector2(hand.point)
+		cue["visual_origin_source"]="arm_height_contour" if float(hand.alpha)>=.44 else "unverified"
+		# A documented 2px outward launch offset avoids burying the core
+		# in the sampled actual hand/forearm contour; alpha is the anchor.
 		return Vector2(hand.point)+Vector2(facing*2.0,0)
-	if style in Painterly.BLADES and hero:return Painterly.weapon_point(stage,sprite,data,size,pose,"blade",fallback)
 	# Shield and genuine enemy rasters: opaque front of the actual sprite,
 	# never a hero mask on the enemy or a sword mask claimed as shield.
 	var torso:Vector2=Painterly.torso_point(stage,sprite,data,size,pose,facing,fallback)
 	var contour:Dictionary=Painterly.silhouette_contact(stage,sprite,torso,-facing)
+	cue["visual_origin_alpha"]=float(contour.alpha);cue["visual_origin_source"]="body_contour_fallback" if float(contour.alpha)>=.44 else "unverified"
 	return contour.point
 
 func _prototype_contact(target:int,cue:Dictionary)->Vector2:
@@ -507,6 +517,11 @@ func _prototype_contact(target:int,cue:Dictionary)->Vector2:
 		var blade:Vector2=_prototype_origin(int(cue.actor),cue)
 		contact.y=clampf(blade.y,foot.y-height*.67,foot.y-maxf(5.0,height*.04))
 	var contour:Dictionary=Painterly.silhouette_contact(stage,sprite,contact,facing)
+	if str(cue.kind)=="miss":
+		var miss:Dictionary=Painterly.miss_endpoint(stage,sprite,contour.point,facing)
+		cue["visual_contact_alpha"]=0.0;cue["visual_miss_alpha"]=float(miss.alpha)
+		cue["visual_miss_clearance"]=float(miss.clearance);cue["visual_miss_verified"]=bool(miss.verified)
+		return miss.point
 	cue["visual_contact_alpha"]=float(contour.alpha)
 	return contour.point
 
@@ -547,7 +562,9 @@ func _painted_melee(cue:Dictionary,ev:Dictionary,actor:int,target:int,start:Vect
 		if not exact_pose:_lean_actor(actor,forward_lean)
 		var origin:Vector2=_prototype_origin(actor,cue);var contact:Vector2=_prototype_contact(target,cue)
 		if not exact_pose:_lean_actor(actor,back_lean)
-		var distance:float=clampf((contact.x-origin.x)*direction-float(p.gap),18.0,295.0)
+		var whiff:bool=str(cue.kind)=="miss"
+		var gap:float=maxf(20.0,float(p.gap)) if whiff else float(p.gap)
+		var distance:float=clampf((contact.x-origin.x)*direction-gap,0.0 if whiff else 18.0,295.0)
 		key.from=body.position;key.to=body.position+Vector2(direction*distance,0)
 		_ability_emit(cue,"windup")
 	)
@@ -577,6 +594,7 @@ func _painted_melee(cue:Dictionary,ev:Dictionary,actor:int,target:int,start:Vect
 func _painted_ranged(cue:Dictionary,ev:Dictionary,actor:int,target:int,start:Vector2,direction:float,g:int)->void:
 	var p:Dictionary=Choreography.profile(str(cue.style));var body:Node2D=fighters[actor]
 	var archer:bool=str(cue.style) in Painterly.ARCHER
+	var shot:Dictionary={"arrow":null,"end":Vector2.ZERO}
 	var draw_pose:bool=_berserker_pose(actor,"attack") if archer else false
 	var back_lean:float=-direction*float(p.lean_back);var cast_lean:float=direction*float(p.lean_forward)
 	_prototype_active_actor=actor
@@ -594,9 +612,10 @@ func _painted_ranged(cue:Dictionary,ev:Dictionary,actor:int,target:int,start:Vec
 			var arrow:Node2D=BowVFX.make(a,b,false)
 			# Render-node proof identity only, never persisted combat metadata.
 			arrow.set_meta("solo_arrow_event",index-1)
-			stage.add_child(arrow);_impact_nodes.append(arrow)
+			arrow.set_meta("solo_arrow_from",a);arrow.set_meta("solo_arrow_to",b)
+			stage.add_child(arrow);_impact_nodes.append(arrow);shot.arrow=arrow;shot.end=b
 			var t:Tween=_track(create_tween().set_speed_scale(speed_multiplier))
-			t.tween_property(arrow,"position",b,float(p.strike));t.tween_callback(arrow.queue_free)
+			t.tween_property(arrow,"position",b,float(p.strike))
 		_ability_emit(cue,"windup")
 	)
 	if archer:event_tween.tween_interval(float(p.strike))
@@ -604,7 +623,12 @@ func _painted_ranged(cue:Dictionary,ev:Dictionary,actor:int,target:int,start:Vec
 		event_tween.tween_property(body,"position",start+Vector2(direction*6,0),float(p.strike)).set_trans(Tween.TRANS_SINE)
 		event_tween.parallel().tween_method(func(v:float):_lean_actor(actor,v),cast_lean*.42,cast_lean,float(p.strike))
 	event_tween.tween_callback(func():
-		if g==_generation and running:_impact(ev)
+		if g!=_generation or not running:return
+		# Retire the actual shaft at its authored endpoint on the SAME
+		# current event boundary, independent of separate Tween order.
+		var arrow:Node2D=shot.get("arrow") as Node2D
+		if is_instance_valid(arrow):arrow.position=Vector2(shot.end);arrow.queue_free()
+		_impact(ev)
 	)
 	event_tween.tween_interval(float(p.hold))
 	if archer:

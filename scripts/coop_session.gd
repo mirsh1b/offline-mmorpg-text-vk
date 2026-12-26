@@ -215,19 +215,27 @@ func _eligible(a:Dictionary)->bool:
 func registration_dispatch_allowed(id:String,hash:String)->bool:
 	return _authority() and _registering_peer and _guest_peer_id>1 and _registration_dispatch=={"id":id,"hash":hash}
 func _welcome_actor(id:String)->void:
-	var game:Node=_g()
-	_guest_actor_id=id;_registering_peer=false;_registration_dispatch.clear();_registration_candidate=""
-	var account:Dictionary=game.coop_account(id)
-	_guest_jobs=account.get("jobs",{});_last_receipt=account.get("receipt",{}).duplicate(true)
-	game.coop_set_controlled_actor(id)
-	_guest_cache=_actor_view(game.get_actor(id));_last_seq=0;_last_ack.clear()
-	# On a genuine verified load, the persisted own fields are authoritative.
-	# Actual offline/market deltas must already pass the same commit barrier.
+	var game:Node=_g();var account:Dictionary=game.coop_account(id)
+	# Both callers already gate custody. Revalidate at the actual projection
+	# boundary, so no recovery/reconnect can seed a view from disputed state.
+	if _custody_blocked() or account.is_empty():
+		_peer.disconnect_peer(_guest_peer_id);return
 	if not _confirmed_views.has(id):
+		# Only a verified freshly loaded file, before any subsequent commit,
+		# may supply its own initial view. No fallback to unconfirmed live state.
+		if _committed_generation>0 or str(game._save_expected_hash).is_empty() or str(game._save_expected_hash)=="missing":
+			_peer.disconnect_peer(_guest_peer_id);return
 		var own:Dictionary=CoopEconomy.own_view(game,id)
+		if own.is_empty():_peer.disconnect_peer(_guest_peer_id);return
 		_confirmed_views[id]={"economy":own,"history":CoopEconomy.own_history(game.auction_state,id)}
 		_confirmed_market_events[id]=account.get("market_events",[]).duplicate(true)
 		_view_revision+=1
+	elif _committed_generation>0 and _committed_proof.get("accounts",{}).get(id,{}).get("receipt")!=account.get("receipt"):
+		_peer.disconnect_peer(_guest_peer_id);return
+	_guest_actor_id=id;_registering_peer=false;_registration_dispatch.clear();_registration_candidate=""
+	_guest_jobs=account.get("jobs",{});_last_receipt=account.get("receipt",{}).duplicate(true)
+	game.coop_set_controlled_actor(id)
+	_guest_cache=_confirmed_actor_view(game.get_actor(id));_last_seq=0;_last_ack.clear()
 	_message="Игрок подключён как собственный сохранённый герой."
 	_rpc_welcome.rpc_id(_guest_peer_id,PROTOCOL,_session_id,_epoch,id)
 	_send_snapshot();status_changed.emit()
@@ -316,6 +324,13 @@ func _rpc_welcome(version:int,session:String,epoch:String,actor_id:String)->void
 func _actor_view(a:Dictionary)->Dictionary:
 	if a.is_empty():return {}
 	return {"id":str(a.get("id","")),"nick":str(a.get("nick","")),"class_id":str(a.get("class_id","")),"avatar":int(a.get("avatar",0)),"budget_mode":str(a.get("budget_mode","f2p")),"level":int(a.get("level",1)),"xp":int(a.get("xp",0)),"gold":int(a.get("gold",0)),"energy":int(_g().energy_of(a)),"max_energy":100,"rating":int(a.get("rating",1000)),"tower":int(a.get("tower",0))}
+func _confirmed_actor_view(a:Dictionary)->Dictionary:
+	var view:Dictionary=_actor_view(a)
+	var own:Dictionary=_confirmed_views.get(str(a.get("id","")),{}).get("economy",{})
+	if not own.is_empty():
+		for k in ["level","xp","rating","gold","tower","budget_mode"]:
+			if own.has(k):view[k]=own[k]
+	return view
 func _world_view()->Dictionary:
 	var game:Node=_g()
 	if not _game_ready():return {}
@@ -337,7 +352,7 @@ func _send_snapshot()->void:
 	var a:Dictionary=game.get_actor(_guest_actor_id)
 	if a.is_empty():return
 	_revision+=1
-	if not pending:_guest_cache=_actor_view(a)
+	if not pending:_guest_cache=_confirmed_actor_view(a)
 	var info:Dictionary={"actor":_guest_cache.duplicate(true),"world":_world_view(),"activity":game.activity_status(_guest_actor_id),"pending_save":pending,"last_receipt":_last_receipt.duplicate(true),"supported_actions":ACTIONS.duplicate(),"economy_revision":_view_revision,"market_revision":_market_revision,"message":str(game._activity_clock_error) if not game._activity_clock_error.is_empty() else ("Результат ожидает сохранения." if pending else "")}
 	_rpc_snapshot.rpc_id(_guest_peer_id,_session_id,_epoch,_revision,info)
 @rpc("authority","call_remote","reliable")
@@ -452,7 +467,7 @@ func observe_guest_completion(completion:Dictionary)->bool:
 	for key in ["ok","won","winner","rounds","minutes","restored","canonical_job_id","canonical_duration_ms","ended_ms","title"]:
 		if actual.has(key):projected[key]=actual[key]
 	if str(held["kind"]) in CoopEconomy.COMMANDS:
-		for key in ["count","gold","crystals","budget","remaining","fee","price","rank_after","upgraded"]:
+		for key in ["count","gold","crystals","budget","remaining","fee","price","cost","rank_after","upgraded"]:
 			if actual.has(key):projected[key]=actual[key]
 		if actual.get("items") is Array:projected["item_count"]=actual["items"].size()
 		if str(held["kind"]) in ["auction_list","auction_buy","auction_bid","auction_cancel"] and actual.get("id") is String:projected["listing_id"]=actual["id"]
@@ -530,8 +545,17 @@ func _stage_market_events(before:Dictionary,source:String,at_ms:int,canonical:Di
 		if events.any(func(e):return e.get("id")==event["id"]):
 			game._activity_clock_error="Повторное изменение рынка героя.";changed=true;continue
 		events.append(event)
-		while events.size()>CoopEconomy.MARKET_EVENTS_LIMIT:events.pop_front()
 		_pending_market_events.append({"required_generation":int(game._save_generation)+1,"event":event.duplicate(true)})
+		# Never evict a real event before its first confirmed generation.
+		while events.size()>CoopEconomy.MARKET_EVENTS_LIMIT:
+			var removable:int=-1
+			for i in events.size():
+				var id:String=str(events[i].get("id",""))
+				if not _pending_market_events.any(func(p):return p["event"].get("id")==id):removable=i;break
+			if removable<0:break
+			events.remove_at(removable)
+		if events.size()>=CoopEconomy.MARKET_EVENTS_HARD_LIMIT:
+			game._activity_clock_error="Слишком много неподтверждённых изменений рынка; мир остановлен для сохранения."
 		changed=true
 	return changed
 
@@ -576,12 +600,14 @@ func _publish_committed_views(snapshot:Dictionary)->void:
 
 func request_view(section:String)->Dictionary:
 	if mode!="guest" or _peer==null or _epoch.is_empty() or not section in ["economy","market"]:return _fail("Этот раздел недоступен.")
+	if section=="market" and bool(_mirror.get("pending_save",false)):return _fail("Рынок ожидает подтверждённого сохранения.")
 	_rpc_view_request.rpc_id(1,_session_id,_epoch,section)
 	return {"ok":true,"pending":true}
 @rpc("any_peer","call_remote","reliable")
 func _rpc_view_request(session:String,epoch:String,section:String)->void:
 	var sender:int=multiplayer.get_remote_sender_id()
 	if not _authority() or _registering_peer or sender!=_guest_peer_id or session!=_session_id or epoch!=_epoch or not section in ["economy","market"]:return
+	if section=="market" and _custody_blocked():return
 	var confirmed:Dictionary=_confirmed_views.get(_guest_actor_id,{})
 	if confirmed.is_empty():return
 	var view:Dictionary={}
@@ -615,7 +641,7 @@ func status()->Dictionary:
 	if mode in ["host","solo"] and _game_ready():
 		info["actor"]=_actor_view(game.player);info["world"]=_world_view();info["activity"]=game.activity_status();info["pending_save"]=_pending_save()
 		if mode=="host" and not _guest_actor_id.is_empty():
-			if not _custody_blocked():_guest_cache=_actor_view(game.get_actor(_guest_actor_id))
+			if not _custody_blocked():_guest_cache=_confirmed_actor_view(game.get_actor(_guest_actor_id))
 			info["guest_actor"]=_guest_cache.duplicate(true)
 	elif mode=="guest":
 		for key in ["actor","world","activity","pending_save","economy_revision","market_revision"]:

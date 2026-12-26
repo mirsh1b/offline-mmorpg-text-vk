@@ -8,7 +8,11 @@ const Scheduler=preload("res://scripts/activity_scheduler.gd")
 const Worker=preload("res://scripts/activity_combat_worker.gd")
 const COMMANDS=["pack_open","pack_buy","equip","quick_equip","unequip","upgrade","sell","sell_rarity","buy_gear","buy_crystals","daily","collection_claim","tower_claim","auction_list","auction_buy","auction_bid","auction_cancel","auction_claim","cosmetic_equip","title_equip"]
 const MARKET_EVENTS_LIMIT=80
-const OWN_FIELDS=["gold","crystals","budget","budget_mode","donated","vip","keys","pity","last_free_chest","free_chests_used","last_daily","total_packs","total_items","gold_earned","xp_earned","collections","collection_claimed","tower_milestones","titles","active_title","cosmetic_equipped","cosmetic_unlocks","cosmetic_achievements","progress","tower","activity_crystals_total"]
+# Emergency allowance only for retained, not-yet-durable actual custody.
+# Real per-actor lot caps (5 seller/10 bidder) bound offline changes.
+const MARKET_EVENTS_HARD_LIMIT=100
+const OWN_FIELDS=["level","xp","rating","gold","crystals","budget","budget_mode","donated","vip","keys","pity","last_free_chest","free_chests_used","last_daily","total_packs","total_items","gold_earned","xp_earned","collections","collection_claimed","tower_milestones","titles","active_title","cosmetic_equipped","cosmetic_unlocks","cosmetic_achievements","progress","tower","activity_crystals_total"]
+const PUBLIC_ITEM_FIELDS=["name","slot","level","rarity","main_stats","bonus_stats","stats","sell_price","upgrade","icon","source","affinity","special_affix","set_id","set_name","set_family","weapon_type","unique","special"]
 const PUBLIC_LOT_FIELDS=["id","status","seller_id","seller_nick","bidder_id","bidder_nick","start_price","buy_now","highest_bid","listing_fee","created_at","expires_at"]
 const HISTORY_FIELDS=["id","status","mode","item_id","item_name","slot","rarity","level","upgrade","unique","special","set_id","seller_id","seller_nick","buyer_id","buyer_nick","price","fee","listing_fee","time"]
 
@@ -107,9 +111,8 @@ static func _lot_view(game,lot:Dictionary)->Dictionary:
 	var out:Dictionary=_pick(lot,PUBLIC_LOT_FIELDS)
 	# Public listing item display is not a private owner's inventory or
 	# provenance ledger. Strip internal origin/ownership metadata.
-	var item:Dictionary=lot.get("item",{}).duplicate(true)
-	for key in ["origin_owner","origin_raw_id","owner_id","ownership_assigned"]:
-		item.erase(key)
+	var item:Dictionary=_pick(lot.get("item",{}),PUBLIC_ITEM_FIELDS)
+	# Physical item IDs themselves encode original owner; listing ID is the only public command key.
 	out["item"]=item
 	out["remaining"]=maxf(0.0,float(lot.get("expires_at",0))-float(game.time_min))
 	out["next_bid"]=Auction._next_bid(lot)
@@ -182,13 +185,27 @@ static func capture_passive(game,at_ms:int)->Dictionary:
 		for aid in [str(lot.get("seller_id","")),str(lot.get("bidder_id",""))]:
 			if game.coop_real_human(aid):_add(targets,aid,lot)
 	return _capture(game,targets)
+static func _custody_changed(before:Dictionary,after:Dictionary,aid:String)->bool:
+	for k in ["gold","pending_gold","held","terminal"]:
+		if before[k]!=after[k]:return true
+	var ids:Dictionary={}
+	for id in before["lots"]:ids[id]=true
+	for id in after["lots"]:ids[id]=true
+	for id in ids:
+		var old:Dictionary=before["lots"].get(id,{});var current:Dictionary=after["lots"].get(id,{})
+		if old.is_empty()!=current.is_empty():return true
+		if old.get("status")!=current.get("status") or old.get("item_owner")!=current.get("item_owner"):return true
+		if (old.get("bidder_id")==aid)!=(current.get("bidder_id")==aid):return true
+	# A seller-only public highest-bid update is live public market data,
+	# not an own asset/payment transaction requiring a new disk write.
+	return false
 static func actual_deltas(game,before:Dictionary)->Array:
 	var changes:Array=[]
 	for aid in before:
 		if not game.coop_real_human(aid):continue
 		var b:Dictionary=before[aid]
 		var after:Dictionary=_snapshot(game,aid,b["lot_ids"],b["item_ids"])
-		if not after.is_empty() and after!=b["value"]:
+		if not after.is_empty() and _custody_changed(b["value"],after,aid):
 			changes.append({"actor_id":aid,"before":b["value"].duplicate(true),"after":after})
 	return changes
 static func event_id(source:String,at_ms:int,aid:String,job_id:String)->String:
@@ -206,26 +223,57 @@ static func _hex(value:Variant,length:int)->bool:
 		if not c in "0123456789abcdef":return false
 	return true
 static func _snapshot_valid(v:Variant,aid:String)->bool:
-	if not v is Dictionary or v.size()!=5 or not v.get("gold") is int or int(v["gold"])<0 or not v.get("pending_gold") is int or int(v["pending_gold"])<0 or not v.get("lots") is Dictionary or not v.get("held") is Dictionary or not v.get("terminal") is Dictionary:return false
+	if not v is Dictionary or v.size()!=5 or not v.get("gold") is int or int(v["gold"])<0 or int(v["gold"])>Economy.MAX_BALANCE or not v.get("pending_gold") is int or int(v["pending_gold"])<0 or not v.get("lots") is Dictionary or not v.get("held") is Dictionary or not v.get("terminal") is Dictionary:return false
 	for id in v["held"]:
 		var item:Variant=v["held"][id]
 		if not item is Dictionary or item.size()!=3 or item.get("id")!=id or item.get("owner_id")!=aid or not _hex(item.get("digest"),64):return false
 	for id in v["lots"]:
 		var lot:Variant=v["lots"][id]
 		if not lot is Dictionary or lot.size()!=7 or lot.get("id")!=id or not lot.get("status") is String or not lot.get("seller_id") is String or not lot.get("bidder_id") is String or not lot.get("highest_bid") is int or int(lot["highest_bid"])<0 or not lot.get("item_id") is String or not lot.get("item_owner") is String:return false
+		if not lot["status"] in ["active","blocked"] or str(id).is_empty() or lot["seller_id"].is_empty() or lot["item_id"].is_empty() or lot["item_owner"]!=Auction._escrow_id(str(id)) or (int(lot["highest_bid"])>0)!=(not lot["bidder_id"].is_empty()):return false
 	for id in v["terminal"]:
 		var row:Variant=v["terminal"][id]
 		if not row is Dictionary or row.get("id")!=id or (row.get("seller_id")!=aid and row.get("buyer_id")!=aid):return false
+		if row.size()!=HISTORY_FIELDS.size():return false
 		for k in row:
 			if not k in HISTORY_FIELDS:return false
+		for k in ["id","status","mode","item_id","item_name","slot","set_id","seller_id","seller_nick","buyer_id","buyer_nick"]:
+			if not row.get(k) is String:return false
+		for k in ["rarity","level","upgrade","price","fee","listing_fee"]:
+			if not row.get(k) is int or int(row[k])<0:return false
+		for k in ["unique","special"]:
+			if not row.get(k) is bool:return false
+		if not row.get("time") is float and not row.get("time") is int:return false
+		if not is_finite(float(row["time"])) or float(row["time"])<0.0:return false
 	return Worker.plain(v)
+static func _scope_valid(before:Dictionary,after:Dictionary,aid:String)->bool:
+	var all_lots:Dictionary={};var related:Dictionary={};var items:Dictionary={}
+	for snapshot in [before,after]:
+		for id in snapshot["lots"]:
+			var lot:Dictionary=snapshot["lots"][id]
+			all_lots[id]=true;items[lot["item_id"]]=true
+			if lot["seller_id"]==aid or lot["bidder_id"]==aid:related[id]=true
+		for id in snapshot["terminal"]:
+			var row:Dictionary=snapshot["terminal"][id]
+			all_lots[id]=true;related[id]=true;items[str(row.get("item_id",""))]=true
+	for id in all_lots:
+		if not related.has(id):return false
+	for snapshot in [before,after]:
+		for id in snapshot["held"]:
+			if not items.has(id):return false
+	if all_lots.is_empty():
+		# Actual passive claim only moves claim into wallet; no free gold.
+		return before["held"].is_empty() and after["held"].is_empty() and int(after["gold"])>=int(before["gold"]) and int(after["pending_gold"])<=int(before["pending_gold"]) and int(after["gold"])-int(before["gold"])==int(before["pending_gold"])-int(after["pending_gold"])
+	return true
 static func valid_market_event(e:Variant,aid:String,activity:Dictionary,clock_ms:int)->bool:
 	if not e is Dictionary or e.size()!=8 or e.get("actor_id")!=aid or not e.get("source") in ["active","passive"] or not e.get("at_ms") is int or int(e["at_ms"])<0 or int(e["at_ms"])>clock_ms or not e.get("canonical") is Dictionary or not _snapshot_valid(e.get("before"),aid) or not _snapshot_valid(e.get("after"),aid) or e["before"]==e["after"] or not _hex(e.get("digest"),64):return false
+	if not _scope_valid(e["before"],e["after"],aid):return false
 	var copy:Dictionary=e.duplicate(true);copy.erase("digest")
 	if Worker.digest(copy)!=e["digest"]:return false
 	var source:String=e["source"];var canonical:Dictionary=e["canonical"];var at:int=e["at_ms"]
 	if e.get("id")!=event_id(source,at,aid,str(canonical.get("id",""))):return false
 	if source=="passive":return canonical.is_empty()
+	if e["before"]["lots"].is_empty() and e["after"]["lots"].is_empty() and e["before"]["terminal"].is_empty() and e["after"]["terminal"].is_empty():return false
 	if canonical.size()!=5 or canonical.get("end_ms")!=at or not canonical.get("kind") in Timed.MARKET_KINDS or not canonical.get("seq") is int or int(canonical["seq"])<1 or canonical.get("id")!="activity_job:%d"%int(canonical["seq"]) or not _hex(canonical.get("digest"),64):return false
 	var rows:Variant=activity.get("receipts",[])
 	if not rows is Array:return false
@@ -236,7 +284,7 @@ static func valid_market_event(e:Variant,aid:String,activity:Dictionary,clock_ms
 	if rows.size()!=1024 or not rows[0] is Dictionary or not activity.get("seq") is int or int(canonical["seq"])>int(activity["seq"]) or activity.get("jobs",{}).has(canonical["id"]):return false
 	return at<int(rows[0].get("end_ms",-1)) or (at==int(rows[0].get("end_ms",-1)) and int(canonical["seq"])<int(rows[0].get("seq",-1)))
 static func valid_ledger(rows:Variant,aid:String,activity:Dictionary,clock_ms:int)->bool:
-	if not rows is Array or rows.size()>MARKET_EVENTS_LIMIT:return false
+	if not rows is Array or rows.size()>MARKET_EVENTS_HARD_LIMIT:return false
 	var seen:Dictionary={};var at:int=-1
 	for e in rows:
 		if not valid_market_event(e,aid,activity,clock_ms) or seen.has(e["id"]) or int(e["at_ms"])<at:return false

@@ -1,7 +1,8 @@
 extends RefCounted
 ## Dedicated co-op v5 ownership. Solo v4 does not carry these fields.
 const Worker=preload("res://scripts/activity_combat_worker.gd")
-const ACTIONS=["rest","sleep","dungeon","tower"]
+const CoopEconomy=preload("res://scripts/coop_economy.gd")
+const ACTIONS=["rest","sleep","dungeon","tower","pack_open","pack_buy","equip","quick_equip","unequip","upgrade","sell","sell_rarity","buy_gear","buy_crystals","daily","collection_claim","tower_claim","auction_list","auction_buy","auction_bid","auction_cancel","auction_claim","cosmetic_equip","title_equip"]
 const CLASSES=["warrior","assassin","mage","berserker","archer"]
 const MAX_PEERS=1
 static func hex(value:Variant,length:int)->bool:
@@ -26,12 +27,19 @@ static func _receipt_valid(r:Variant,actor_id:String,activity:Dictionary,clock_m
 	var result:Dictionary=r["result"]
 	# Only the explicit guest result projection may survive a restart.
 	for key in result:
-		if not key in ["ok","won","winner","rounds","minutes","restored","canonical_job_id","canonical_duration_ms","ended_ms","title","reward","event_count","events","events_digest","events_omitted"]:return false
-	for key in ["ok","won"]:
+		if not key in ["ok","won","winner","rounds","minutes","restored","canonical_job_id","canonical_duration_ms","ended_ms","title","reward","event_count","events","events_digest","events_omitted","count","gold","crystals","budget","remaining","fee","price","rank_after","upgraded","item_count","listing_id"]:return false
+	for key in ["ok","won","upgraded"]:
 		if result.has(key) and not result[key] is bool:return false
-	for key in ["winner","rounds","minutes","restored","canonical_duration_ms","ended_ms","event_count"]:
+	for key in ["winner","rounds","minutes","restored","canonical_duration_ms","ended_ms","event_count","count","gold","crystals","budget","remaining","fee","price","rank_after","item_count"]:
 		if result.has(key) and not result[key] is int:return false
 	if result.has("title") and not result["title"] is String:return false
+	if result.has("listing_id") and not result["listing_id"] is String:return false
+	for key in ["count","gold","crystals","remaining","fee","price","rank_after","item_count"]:
+		if result.has(key) and int(result[key])<0:return false
+	if result.has("budget") and int(result["budget"])< -1:return false
+	if not r["kind"] in CoopEconomy.COMMANDS:
+		for key in ["count","gold","crystals","budget","remaining","fee","price","rank_after","upgraded","item_count","listing_id"]:
+			if result.has(key):return false
 	if result.has("canonical_job_id") and result["canonical_job_id"]!=r["id"]:return false
 	if result.has("ended_ms") and result["ended_ms"]!=r["end_ms"]:return false
 	if result.has("reward"):
@@ -63,8 +71,9 @@ static func validate(peers:Variant,accounts:Variant,activity:Variant,clock_ms:in
 		if not actor.get("inventory") is Array or not actor.get("equipment") is Dictionary:return false
 		ids[actor["id"]]=true
 		var acc:Variant=accounts.get(actor["id"])
-		if not acc is Dictionary or acc.size()!=5 or acc.get("actor_id")!=actor["id"] or not hex(acc.get("token_hash"),64) or not acc.get("created_ms") is int or int(acc["created_ms"])<0 or int(acc["created_ms"])>clock_ms or not acc.get("jobs") is Dictionary or acc["jobs"].size()>1 or not acc.get("receipt") is Dictionary:return false
+		if not acc is Dictionary or not acc.size() in [5,6] or (acc.size()==6 and not acc.has("market_events")) or acc.get("actor_id")!=actor["id"] or not hex(acc.get("token_hash"),64) or not acc.get("created_ms") is int or int(acc["created_ms"])<0 or int(acc["created_ms"])>clock_ms or not acc.get("jobs") is Dictionary or acc["jobs"].size()>1 or not acc.get("receipt") is Dictionary:return false
 		if not _receipt_valid(acc["receipt"],actor["id"],activity,clock_ms):return false
+		if acc.has("market_events") and not CoopEconomy.valid_ledger(acc["market_events"],actor["id"],activity,clock_ms):return false
 		for id in acc["jobs"]:
 			var bind:Variant=acc["jobs"][id]
 			var job:Variant=activity.get("jobs",{}).get(id)

@@ -116,6 +116,14 @@ func _run()->void:
 	g.time_min+=200.0
 	for a in [g.player]+g.npcs:
 		a["energy"]=100.0;a["energy_time"]=g.time_min;a["online"]=true;a["equipment"]={};a["level"]=10
+	# Explicit comparable class/formation fixture, not a boosted combat stat:
+	# the mage may legally select any living enemy even at first basic action,
+	# protected by actual frontline and middle allies. Warrior-only two forced
+	# basic turns in the previous fixture correctly brought zero XP.
+	g.player["class_id"]="mage";g.player["combat_formation"]="back"
+	g.npcs[0]["class_id"]="warrior";g.npcs[0]["combat_formation"]="front"
+	g.npcs[1]["class_id"]="berserker";g.npcs[1]["combat_formation"]="auto"
+	for a in [g.player]+g.npcs:a.erase("base_stats")
 	var chief:Dictionary=g.npcs[2];chief["gold"]=500
 	var rival:Dictionary=Guild._new_guild(g,chief,"QA rival",true);g.guilds.append(rival)
 	for i in [3,4]:Guild._membership(g.npcs[i],rival["id"],"member",g.time_min);rival["members"].append(g.npcs[i]["id"])
@@ -125,7 +133,7 @@ func _run()->void:
 	if war.get("ok",false):
 		var id:String=war["job_id"]
 		check(Scheduler.resolve_batch(g,[id],1).get("ok",false),"manual worker")
-		var actions:int=0
+		var actions:int=0;var actual_alternatives:int=0
 		while Scheduler.job(g,id).get("status")=="manual_turn" and actions<100:
 			var j:Dictionary=Scheduler.job(g,id);g.time_min=Scheduler.to_minutes(int(j["due_ms"]))
 			check(Scheduler.activate_manual_turn(g,id).get("ok",false),"true manual boundary")
@@ -136,9 +144,11 @@ func _run()->void:
 					if str(sk["id"])!=c["recommended_skill"] or int(t)!=c["recommended_target"]:
 						skill=str(sk["id"]);target=int(t);break
 				if skill!=c["recommended_skill"] or target!=c["recommended_target"]:break
+			if skill!=c["recommended_skill"] or target!=c["recommended_target"]:actual_alternatives+=1
 			check(Scheduler.manual_step(g,id,target,skill).get("ok",false),"actual explicit legal selection")
 			actions+=1
 		var booked:Dictionary=Scheduler.job(g,id)
+		check(actual_alternatives>0,"actual legal alternative exposed and explicitly selected")
 		check(booked.get("status")=="timed" and booked.get("result",{}).get("tactic_events",[]).size()>0,"human execution evidence")
 		if booked.get("status")=="timed":
 			g.time_min=Scheduler.to_minutes(int(booked["end_ms"]))

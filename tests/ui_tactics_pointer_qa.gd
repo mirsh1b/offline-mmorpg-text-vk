@@ -58,6 +58,21 @@ func press(b:BaseButton,title:String)->bool:
 	await frames(2)
 	if receipt[0]==1:clicks+=1
 	return check(receipt[0]==1,"one real pointer dispatch "+title,[receipt[0],pos])
+func key_input(code:int)->void:
+	for down in [true,false]:
+		var event=InputEventKey.new();event.keycode=code;event.physical_keycode=code;event.pressed=down
+		root.push_input(event,true);await frames(1)
+	await frames(2)
+func focus_inside(overlay:Control)->bool:
+	var focus:Control=root.gui_get_focus_owner()
+	return is_instance_valid(focus) and (focus==overlay or overlay.is_ancestor_of(focus))
+func within_scroll(control:Control)->bool:
+	if not is_instance_valid(control) or not control.is_visible_in_tree() or control.size.x<60.0 or control.size.y<16.0:return false
+	var parent:Node=control.get_parent()
+	while parent!=null:
+		if parent is ScrollContainer and not parent.get_global_rect().encloses(control.get_global_rect()):return false
+		parent=parent.get_parent()
+	return true
 func capture(name:String)->void:
 	if capture_dir.is_empty():return
 	if not check(DisplayServer.get_name()!="headless","native renderer required"):return
@@ -118,12 +133,29 @@ func scenario(gid:String,ids:Array,commander:String)->void:
 	if not await show_guild():return
 	var card=meta(ui.center,"tactics_role_card")
 	if not check(card!=null,"real compact commander card"):return
+	if requested==Vector2i(1280,720):
+		game._activity_clock_error="QA injected clock error";ui._render_center();await frames()
+		card=meta(ui.center,"tactics_role_card")
+		var guarded:BaseButton=meta(card,"tactics_role_offer")
+		check(is_instance_valid(guarded) and guarded.disabled,"role action UI disabled on actual reported clock error")
+		game._activity_clock_error="";ui._render_center();await frames();card=meta(ui.center,"tactics_role_card")
 	await capture("01_role_empty")
 	if not await press(meta(card,"tactics_role_offer"),"open real candidates"):return
 	var dialog:Control=meta(ui,"tactics_candidate_dialog")
 	if not check(dialog!=null and dialog.is_visible_in_tree(),"real bounded candidate overlay"):return
 	var modal_panel:Control=meta(dialog,"tactics_modal_panel")
 	check(is_instance_valid(modal_panel) and Rect2(Vector2.ZERO,ui.size).encloses(modal_panel.get_global_rect()),"candidate modal fully visible in root viewport")
+	if requested==Vector2i(1280,720):
+		for i in 8:
+			await key_input(KEY_TAB)
+			check(focus_inside(dialog),"actual Tab focus confined to real modal",i)
+		await key_input(KEY_ESCAPE)
+		check(not is_instance_valid(dialog) or not dialog.is_visible_in_tree(),"actual Escape dismisses focused modal")
+		check(Guild.tactics_status(game,game.player).get("offer",{}).is_empty(),"keyboard cancellation doesn't mutate role")
+		card=meta(ui.center,"tactics_role_card")
+		if not await press(meta(card,"tactics_role_offer"),"reopen actual candidates after Escape"):return
+		dialog=meta(ui,"tactics_candidate_dialog")
+		if not check(dialog!=null and dialog.is_visible_in_tree(),"real modal reopened"):return
 	await press(meta(dialog,"tactics_candidate_id",commander),"select exact real candidate")
 	await capture("02_candidates")
 	if not await press(meta(dialog,"tactics_offer_confirm"),"actual offer confirm"):return
@@ -149,7 +181,9 @@ func scenario(gid:String,ids:Array,commander:String)->void:
 	if not await press(button(ui.center,"Боссы и рейды"),"actual raid navigation"):return
 	ui.manual_mode=false;ui._render_center();await frames()
 	ui.guild_ui.selected_raid=0;ui._render_center();await frames()
-	if not await press(meta(ui.center,"tactics_delegation_toggle"),"explicit delegate switch"):return
+	var toggle:BaseButton=meta(ui.center,"tactics_delegation_toggle")
+	check(is_instance_valid(toggle) and not toggle.button_pressed,"new appointment cannot inherit old explicit delegation")
+	if not await press(toggle,"explicit delegate switch"):return
 	var dispatch:BaseButton=meta(ui.center,"tactics_plan_dispatch","guild_raid")
 	if not await press(dispatch,"request exact real plan"):return
 	var plan_dialog:Control=meta(ui,"tactics_plan_dialog")
@@ -157,13 +191,24 @@ func scenario(gid:String,ids:Array,commander:String)->void:
 	var consent_panel:Control=meta(plan_dialog,"tactics_modal_panel")
 	check(is_instance_valid(consent_panel) and Rect2(Vector2.ZERO,ui.size).encloses(consent_panel.get_global_rect()),"consent modal fully visible in root viewport")
 	check(meta(plan_dialog,"tactics_consent_actor",commander)!=null,"commander is actual prepared participant")
-	for id in ["player"]+ids:check(meta(plan_dialog,"tactics_consent_actor",id)!=null,"real consent roster "+str(id))
+	var rendered_status:Dictionary={}
+	for id in ["player"]+ids:
+		var row:Control=meta(plan_dialog,"tactics_consent_actor",id)
+		check(is_instance_valid(row),"real consent roster "+str(id))
+		var who:Label=meta(row,"tactics_consent_name",id);var state:Label=meta(row,"tactics_consent_status",id)
+		check(is_instance_valid(who) and within_scroll(who) and who.text==str(game.get_actor(id).get("nick",id)),"actual visible consent name "+str(id))
+		check(is_instance_valid(state) and within_scroll(state) and not state.text.is_empty(),"actual visible consent status "+str(id))
+		if is_instance_valid(state):rendered_status[id]=state.text
 	await capture("05_consents")
 	if not await press(meta(plan_dialog,"tactics_plan_confirm"),"confirm exact consent and book"):return
 	guild=Guild.get_guild(game,gid)
 	var job_id:String=str(guild.get("pending_activity",""));var job:Dictionary=Scheduler.job(game,job_id)
 	if not check(not job.is_empty() and job.get("context",{}).get("tactic_plan",{}).get("issuer_id")==commander,"actual canonical GUI-booked command"):return
 	var seal:String=job["context"]["tactic_plan"]["seal"]
+	var actual:Dictionary=job["context"]["tactic_plan"]
+	for id in actual["left_ids"]:
+		var expected:String="Ваше подтверждение" if id=="player" else ("Командир согласен" if id==actual["issuer_id"] else ("Согласен" if actual["consents"][id] else "Отказ · обычный авто"))
+		check(rendered_status.get(id)==expected,"visible consent equals exact booked actual consent "+str(id))
 	check(game.activity_process_due_until(Scheduler.now_ms(game)).get("ok",false),"actual GUI booking compute")
 	job=Scheduler.job(game,job_id)
 	if not check(job.get("status")=="timed" and job["result"].get("tactic_seal")==seal,"exact actual battle result"):return
@@ -183,11 +228,30 @@ func scenario(gid:String,ids:Array,commander:String)->void:
 	await capture("07_actual_portfolio")
 	await press(meta(portfolio,"tactics_modal_close"),"close postbattle portfolio")
 	card=meta(ui.center,"tactics_role_card")
+	if requested==Vector2i(1280,720):
+		# Real pending replacement, canonical NPC accepts while the revoke
+		# confirmation for the previous snapshot is open. It must not revoke
+		# the newly accepted role, even though the same player remains leader.
+		var replacement:String=str(ids[1]) if ids[0]==commander else str(ids[0])
+		ready(replacement)
+		if not await press(meta(card,"tactics_role_offer"),"actual replacement candidate dialog"):return
+		var replace_dialog:Control=meta(ui,"tactics_candidate_dialog")
+		if not await press(meta(replace_dialog,"tactics_candidate_id",replacement),"actual replacement candidate select"):return
+		if not await press(meta(replace_dialog,"tactics_offer_confirm"),"actual replacement offer"):return
+		check(Role_active(guild)==commander and Guild.tactics_status(game,game.player)["offer"].get("npc_id")==replacement,"old role and pending new candidate")
+		card=meta(ui.center,"tactics_role_card")
+		if not await press(meta(card,"tactics_role_revoke"),"open revoke against exact old snapshot"):return
+		var stale_revoke:Control=meta(ui,"tactics_revoke_dialog")
+		check(Guild.actor_action(game,game.get_actor(replacement)) and Role_active(guild)==replacement,"replacement accepts after modal opened")
+		if not await press(meta(stale_revoke,"tactics_revoke_confirm"),"actual stale revoke confirm"):return
+		check(Role_active(guild)==replacement,"stale literal confirm cannot revoke newly accepted role")
+		ui._render_center();await frames();card=meta(ui.center,"tactics_role_card")
 	if not await press(meta(card,"tactics_role_revoke"),"revoke opens explicit confirmation"):return
 	var revoke:Control=meta(ui,"tactics_revoke_dialog")
 	if not check(revoke!=null and revoke.is_visible_in_tree(),"explicit future-only revoke overlay"):return
 	await capture("08_revoke")
-	check(Role_active(guild)==commander,"no action until actual confirm")
+	var before_revoke:String=Role_active(guild)
+	check(not before_revoke.is_empty(),"no action until actual confirm")
 	if not await press(meta(revoke,"tactics_revoke_confirm"),"actual confirmed revoke"):return
 	check(Role_active(Guild.get_guild(game,gid)).is_empty(),"pointer revocation removes future role")
 	if not reload():return

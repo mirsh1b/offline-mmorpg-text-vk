@@ -42,6 +42,11 @@ func _run()->void:
 	root.size=Vector2i(1920,1080);ui=load("res://scenes/main.tscn").instantiate();root.add_child(ui);await frames(5);ui._close_modal()
 	if not await press(ui.nav_buttons.get("chat"),"actual full chat") or not await press(find_button(ui.center,"Гильдия"),"actual guild channel") or not await press(find_button(ui.center,"Старые ›"),"actual older private page") or not await press(_row_button(ui.center,typed_text),"select actual old typed row"):quit(1);return
 	check(ui.chat_ui.history_page>0 and ui.chat_ui.selected_context==typed[1] and contains_text(ui.center,typed_text),"actual previous private context displayed on older full page")
+	check(ui.chat_ui.last_full_private_entries.has(typed[1]) and ui.chat_ui.last_full_private_channel=="Гильдия" and ui.chat_ui.last_private_channel=="Гильдия","full mounted raw page tracked independently from compact")
+	# QA only: pause periodic UI refresh BEFORE the real leave. Otherwise
+	# a timer could redact first and falsely pass the first-pointer race.
+	ui.refresh_timer.stop()
+	if not check(ui.refresh_timer.is_stopped(),"periodic UI timer paused only for exact pointer ordering"):quit(1);return
 	game.activity_completed.connect(func(outcome):leave_presentations.append({"id":outcome.get("job_id"),"durable":outcome.get("durable",false),"ok":outcome.get("result",{}).get("ok",false)}))
 	var leave:Dictionary=game.guild_leave()
 	if not check(leave.get("ok",false) and leave.get("pending",false),"actual canonical leave reservation persisted before failure"):quit(1);return
@@ -55,6 +60,14 @@ func _run()->void:
 	if not _advance(int(leave_job["end_ms"])):quit(1);return
 	check(game.activity_status().get("pending_save",false) and game.player.get("guild_id","")=="" and S.job(game,leave_id).is_empty() and game.activity_data["receipts"].size()==receipts_before+1 and game.activity_data["receipts"].back()["id"]==leave_id,"actual leave settled once, persistence deliberately pending")
 	check(FileAccess.get_sha256(good)==saved_before and not FileAccess.file_exists(fail_path) and leave_presentations.is_empty(),"original durable reservation bytes unchanged, no premature completion presentation")
+	# The actual first public-tab pointer must itself redact, not rely on a
+	# prior periodic or explicit refresh. Prove the race precondition.
+	if not check(ui.chat_ui.channel=="Гильдия" and contains_text(ui.center,typed_text) and not ui.chat_ui.context_refs.is_empty() and ui.refresh_timer.is_stopped(),"actual old full private body and refs still mounted before first pending pointer"):quit(1);return
+	if not await press(find_button(ui.center,"Мир"),"first pending public tab before any refresh"):quit(1);return
+	check(ui.chat_ui.channel=="Гильдия" and ui.chat_ui.selected_context.is_empty() and ui.chat_ui.selected_target.is_empty() and ui.chat_ui.context_refs.is_empty() and ui.chat_ui.last_private_entries.is_empty() and ui.chat_ui.last_full_private_entries.is_empty() and not contains_text(ui.center,typed_text) and not contains_text(ui.center,ordinary["text"]) and contains_text(ui.center,"Личные сообщения обновятся после сохранения."),"actual pending tab pointer stays original channel and immediately redacts both private caches and body")
+	# A stale callback retaining the actual old source cannot retarget either.
+	ui.chat_ui.select_context(ordinary)
+	check(ui.chat_ui.channel=="Гильдия" and ui.chat_ui.selected_context.is_empty() and ui.chat_ui.selected_target.is_empty() and ui.chat_ui.context_refs.is_empty(),"actual old raw context cannot retarget during pending write")
 	ui._refresh_live();await frames(3)
 	check(game.dialogue_messages().is_empty() and not game.chat_entry_visible(ordinary,"Гильдия"),"actual revoked audience lost immediately even while save pending")
 	check(ui.chat_ui.selected_context.is_empty() and ui.chat_ui.selected_target.is_empty() and ui.chat_ui.context_refs.is_empty(),"pending save clears cached selected private row/target/source map")
@@ -68,11 +81,40 @@ func _run()->void:
 	check(not contains_text(ui.center,typed_text) and game.dialogue_messages().is_empty() and not contains_text(ui.center,"Личные сообщения обновятся после сохранения.") and ui.chat_ui.history_page==0,"confirmed retry restores safe current empty history rather than stale pending placeholder")
 	if not _settle(game.guild_apply(gid)):quit(1);return
 	check(float(game.player["guild_joined_at"])>initial_tenure and game.dialogue_messages().is_empty(),"actual same-guild rejoin after successful retry cannot read older receipt")
+	if not await press(find_button(ui.center,"Мир"),"normal public tab after durable retry") or not check(ui.chat_ui.channel=="Мир","normal public channel changed after confirmation") or not await press(find_button(ui.center,"Гильдия"),"normal guild tab after same-guild rejoin"):quit(1);return
+	check(ui.chat_ui.channel=="Гильдия" and ui.chat_ui.selected_context.is_empty() and ui.chat_ui.context_refs.is_empty() and not contains_text(ui.center,typed_text) and not contains_text(ui.center,ordinary["text"]),"normal channel changes work after retry; old private history still denied")
+	# New tenure starts with zero private rows. Generate one lawful fresh NPC
+	# ordinary row after its original cooldown, no forced presence during
+	# this phase. Full manual refresh alone renders it: compact cache is
+	# deliberately still empty and no selected context can trigger redaction.
+	if not check(ui.chat_ui.last_private_entries.is_empty() and ui.chat_ui.last_full_private_entries.is_empty() and ui.chat_ui.selected_context.is_empty() and ui.refresh_timer.is_stopped(),"actual new tenure empty private views before independent full-only case"):quit(1);return
+	if not _advance(S.now_ms(game)+13*60000):quit(1);return
+	own=G.get_guild(game,gid)
+	var speaker:Dictionary=game.get_actor(speaker_id)
+	if not check(not own.is_empty() and speaker.get("guild_id")==gid and bool(speaker.get("online",false)) and game.time_min-float(speaker.get("last_chat",-10000.0))>=12.0,"actual still-online member and unchanged lawful NPC source cooldown"):quit(1);return
+	var fresh:Dictionary=_row(own,speaker_id)
+	if fresh.is_empty() or not check(game.chat_entry_visible(fresh,"Гильдия") and game.save_game(),"actual fresh new-tenure source persisted without compact refresh"):quit(1);return
+	if not await press(find_button(ui.center,"Обновить"),"actual full-only manual refresh"):quit(1);return
+	if not check(contains_text(ui.center,fresh["text"]) and ui.chat_ui.last_full_private_entries.has(fresh) and ui.chat_ui.last_private_entries.is_empty() and not str(ui.chat_ui.rich.text).contains(fresh["text"]) and ui.chat_ui.selected_context.is_empty() and ui.chat_ui.context_refs.is_empty(),"actual full-only raw mounted row; compact and selected caches have no source"):quit(1);return
+	var second_tenure:float=float(game.player["guild_joined_at"]);var presented_before:int=leave_presentations.size()
+	var leave2:Dictionary=game.guild_leave()
+	if not check(leave2.get("ok",false) and leave2.get("pending",false),"actual second canonical leave reserved"):quit(1);return
+	var leave2_id:String=leave2["job_id"];var leave2_job:Dictionary=S.job(game,leave2_id)
+	var saved2:String=FileAccess.get_sha256(good);var receipts2:int=game.activity_data["receipts"].size()
+	game.save_path=fail_path
+	if not _advance(int(leave2_job["end_ms"])):quit(1);return
+	if not check(game.activity_status().get("pending_save",false) and game.player.get("guild_id","")=="" and S.job(game,leave2_id).is_empty() and game.activity_data["receipts"].size()==receipts2+1 and game.activity_data["receipts"].back()["id"]==leave2_id and FileAccess.get_sha256(good)==saved2 and leave_presentations.size()==presented_before and contains_text(ui.center,fresh["text"]) and ui.chat_ui.last_full_private_entries.has(fresh) and ui.chat_ui.last_private_entries.is_empty() and ui.chat_ui.selected_context.is_empty() and ui.refresh_timer.is_stopped(),"actual second failed write and sole mounted full private source before first public pointer"):quit(1);return
+	if not await press(find_button(ui.center,"Мир"),"first pending public tab with only full raw cache"):quit(1);return
+	check(ui.chat_ui.channel=="Гильдия" and not contains_text(ui.center,fresh["text"]) and not str(ui.chat_ui.rich.text).contains(fresh["text"]) and ui.chat_ui.context_refs.is_empty() and ui.chat_ui.last_full_private_entries.is_empty() and contains_text(ui.center,"Личные сообщения обновятся после сохранения."),"actual full-only cache triggers immediate revocation before pending tab change")
+	game.save_path=good
+	if not check(game.save_game() and not game.activity_status().get("pending_save",false) and FileAccess.get_sha256(good)!=saved2 and game.activity_data["receipts"].size()==receipts2+1 and leave_presentations.size()==presented_before+1 and leave_presentations[-1]["id"]==leave2_id and leave_presentations[-1]["durable"],"actual second exact receipt confirmed once after retry"):quit(1);return
+	if not _settle(game.guild_apply(gid)):quit(1);return
+	check(float(game.player["guild_joined_at"])>second_tenure and not game.chat_entry_visible(fresh,"Гильдия") and not contains_text(ui.center,fresh["text"]) and game.dialogue_messages().is_empty(),"actual second newer tenure does not regain prior full-only source")
 	if not await press(ui.nav_buttons.get("city"),"navigate to compact after retry"):quit(1);return
 	if not ui.chat_expanded:
 		if not await press(ui.chat_toggle,"open actual compact after retry"):quit(1);return
 	check(ui.chat_ui.rich.is_visible_in_tree() and not str(ui.chat_ui.rich.text).contains(typed_text) and ui.chat_ui.selected_context.is_empty() and ui.chat_ui._options().is_empty(),"compact after retry/new tenure has no revoked private context")
-	check(game.save_game() and game.load_game(false) and game.dialogue_messages().is_empty(),"actual persisted failed-write recovery and rejoin reload preserve privacy")
+	check(game.save_game() and game.load_game(false) and game.dialogue_messages().is_empty() and not game.chat_entry_visible(fresh,"Гильдия"),"actual persisted failed-write recovery and rejoin reload preserve privacy")
 	game.save_enabled=false
-	print("POST_BETA_GUILD_CHAT_PENDING_REVOKE ",checks-failures,"/",checks," checks; pointer dispatches=",clicks," typed_receipt=",typed_id," leave_receipt=",leave_id," failures=",failures)
+	print("POST_BETA_GUILD_CHAT_PENDING_REVOKE ",checks-failures,"/",checks," checks; pointer dispatches=",clicks," typed_receipt=",typed_id," leave_receipt=",leave_id," full_only_leave_receipt=",leave2_id," failures=",failures)
 	quit(failures)

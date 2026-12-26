@@ -15,6 +15,7 @@ const TimedEconomy = preload("res://scripts/economy_timing.gd")
 const GroupTiming = preload("res://scripts/group_timing.gd")
 const ActiveCareer = preload("res://scripts/activity_career_history.gd")
 const GameBattleReports = preload("res://scripts/game_battle_reports.gd")
+const GameProvenance = preload("res://scripts/game_provenance.gd")
 # Integration branch only: all mode adapters and global chronology must pass
 # before this constant becomes true in a user-facing build. Tests explicitly
 # enable the staged bridge; there is no production UI toggle for partial timing.
@@ -59,6 +60,7 @@ var auction_state: Dictionary = {}
 var team_arena_data: Dictionary = {}
 var activity_data: Dictionary = {}
 var _battle_reports = GameBattleReports.new()
+var _provenance = GameProvenance.new()
 var activity_worker_count: int = 0 # Auto: all available logical processors.
 var activity_timing_test_enabled := false
 # Only the source/editor headless regression harness may request the legacy
@@ -103,6 +105,7 @@ var _autosave_temp := ""
 var _autosave_destination := ""
 var _autosave_queued := false
 var _autosave_report_snapshot: Dictionary = {}
+var _autosave_provenance_snapshot: Dictionary = {}
 var _save_lease = SaveLease.new()
 # A missing file has a different identity from an unreadable one. These are
 # transient guards, not save format fields or gameplay RNG.
@@ -363,6 +366,7 @@ func create_character(nick: String, avatar: int, class_id: String, server: Strin
 	team_arena_data = TeamArena.new_state(int(rng.seed))
 	activity_data = ActivityScheduler.new_state(int(rng.seed)) if activity_scheduler_enabled() else {}
 	_battle_reports.reset(world_nonce)
+	_provenance.reset(world_nonce)
 	save_load_error = ""
 	add_event("Сервер", "Сервер «%s» открыт! В мир вступили %s и %d виртуальных игроков." % [server_name, clean_nick, npcs.size()])
 	add_chat("Система", "Добро пожаловать в Рубеж! Все игроки начинают с первого уровня.", "Система", {"context": "welcome"})
@@ -421,12 +425,49 @@ func chat_replies(channel: String = "Мир", target_id: String = "", context: D
 	var module: Variant = World
 	if player.is_empty() or not module.has_method("chat_replies"):
 		return []
-	return module.chat_replies(self, channel, target_id, context)
+	var existing: Array = module.chat_replies(self, channel, target_id, context)
+	if not activity_scheduler_enabled() or not _activity_unsaved.is_empty(): return existing
+	var typed: Array = _provenance.dialogue_options(self,channel,target_id,context)
+	if typed.is_empty():return existing
+	# A sourced actual reply supersedes its older generic equivalent, never
+	# adds a duplicate automated conversation. Legal group/application actions
+	# keep their own existing scheduler adapters.
+	var covered: Dictionary = {}
+	for option in typed:
+		var old_id: String = {"typed:ask_lot":"trade","typed:recognize_loot":"loot","typed:review_battle":"combat_report","typed:ask_guild_plan":"raid"}.get(option["id"],"")
+		if not old_id.is_empty():covered[old_id]=true
+	for option in existing:
+		if not covered.has(option.get("id","")):typed.append(option)
+	return typed
+
+func contextual_dialogue(target_id: String, intent_id: String, source_id: String, scope: String = "direct", expected: Dictionary = {}) -> Dictionary:
+	if not activity_scheduler_enabled() or player.is_empty() or offline_catchup_active or not _activity_unsaved.is_empty():return _reject("Реплика пока недоступна.")
+	var prepared: Dictionary = _provenance.prepare_dialogue(self,target_id,intent_id,source_id,scope)
+	if not prepared.get("ok",false):return _reject(str(prepared.get("error","Реплика недоступна.")))
+	if not expected.is_empty() and expected!=prepared["context"]:return _reject("Контекст изменился. Выберите реплику заново.")
+	return activity_start_simple(player,"chat_reply",prepared["context"])
+
+func dialogue_messages() -> Array:
+	return _provenance.dialogue_messages(self)
+
+func market_observation(item_id: String, minutes: float = 10080.0) -> Dictionary:
+	return {"ok":false,"error":"Рынок недоступен."} if player.is_empty() else _provenance.market_view(self,item_id,minutes)
+
+func item_provenance(item_id: String) -> Dictionary:
+	return {"ok":false,"error":"Предмет недоступен."} if player.is_empty() else _provenance.item_origin(self,item_id)
+
+func material_status() -> Dictionary:
+	return _provenance.material_status(self)
 
 func chat_reply(reply_id: String, target_id: String = "", channel: String = "Мир", context: Dictionary = {}) -> Dictionary:
 	if offline_catchup_active or player.is_empty():
 		return _reject("Чат пока недоступен.")
 	if activity_scheduler_enabled():
+		if reply_id.begins_with("typed:"):
+			var intent: Variant = context.get("intent")
+			if not intent is Dictionary or context.get("adapter")!="world_dialogue_v1" or intent.get("id")!=reply_id.trim_prefix("typed:") or intent.get("target")!=target_id or not intent.get("source_id") is String or not intent.get("audience") is Dictionary:
+				return _reject("Некорректная контекстная реплика.")
+			return contextual_dialogue(target_id,str(intent["id"]),intent["source_id"],str(intent["audience"].get("kind","")),context)
 		var selected: Dictionary = {}
 		for option in chat_replies(channel,target_id,context):
 			if str(option.get("id",""))==reply_id and bool(option.get("enabled",false)): selected=option;break
@@ -1065,6 +1106,8 @@ func _activity_settle(packet: Dictionary) -> Dictionary:
 		if bool(economy_result.get("ok",false)):
 			economy_result["prior"] = prior
 			economy_result["category"] = "economy"
+			var origin: Dictionary = _provenance.capture_reward(self,packet,economy_result.get("result",{}),actor_id)
+			if not origin.is_empty():economy_result["_origin_capture"]=origin
 		return economy_result
 	if kind in Guild.ACTION_KINDS:
 		var guild_action_result := Guild.settle_scheduled_action(self,packet)
@@ -1081,6 +1124,11 @@ func _activity_settle(packet: Dictionary) -> Dictionary:
 				world_module.on_sleep_completed(self,actor,ctx,result)
 		return {"ok":true,"category":"rest","actor_id":str(actor["id"]),"action":ctx,"result":{"ok":true,"minutes":duration,"energy":energy_of(actor),"restored":maxi(0,energy_of(actor)-int(ctx.get("energy_before",0)))}}
 	if kind == "chat_reply":
+		if ctx.get("adapter")=="world_dialogue_v1":
+			var typed: Dictionary = _provenance.capture_dialogue(self,packet)
+			if not typed.get("ok",false):return typed
+			var response: Dictionary = {"ok":typed["action_ok"],"error":typed.get("error",""),"message":"Контекстная реплика завершена." if typed["action_ok"] else ""}
+			return {"ok":true,"category":"action","actor_id":actor_id,"action":ctx,"result":response,"_dialogue_capture":typed["capture"]}
 		var reply := World.chat_reply(self,str(ctx.get("reply_id","")),str(ctx.get("target_id","")),str(ctx.get("channel","Мир")),ctx.get("context",{}))
 		return {"ok":true,"category":"action","actor_id":str(actor["id"]),"action":ctx,"result":reply}
 	if kind == "formation":
@@ -1121,7 +1169,10 @@ func _activity_settle(packet: Dictionary) -> Dictionary:
 	result["kind"] = kind
 	result["canonical_job_id"] = str(packet["job_id"]);result["start_ms"] = int(packet["start_ms"]);result["ended_ms"] = int(packet["ended_ms"])
 	result["canonical_duration_ms"] = int(packet["duration_ms"]);result["manual_wait_ms"] = int(packet["manual_wait_ms"])
-	return {"ok":true,"category":"combat","result":result,"actor_id":str(actor["id"]),"action":ctx,"prior":prior,"_report_capture":captured_report}
+	var completed: Dictionary = {"ok":true,"category":"combat","result":result,"actor_id":str(actor["id"]),"action":ctx,"prior":prior,"_report_capture":captured_report}
+	var origin: Dictionary = _provenance.capture_reward(self,packet,result,actor_id)
+	if not origin.is_empty():completed["_origin_capture"]=origin
+	return completed
 
 func _activity_after_complete(completion: Dictionary) -> void:
 	# At this point job receipt committed and all actors released. Presentation
@@ -1131,6 +1182,14 @@ func _activity_after_complete(completion: Dictionary) -> void:
 	# durable snapshot, then discard the temporary presentation evidence.
 	_battle_reports.append(self,outcome.get("_report_capture",{}))
 	outcome.erase("_report_capture")
+	_provenance.append_reward(self,outcome.get("_origin_capture",{}))
+	outcome.erase("_origin_capture")
+	if outcome.has("_dialogue_capture"):
+		if not _provenance.append_dialogue(self,outcome["_dialogue_capture"]):
+			# Defensive: structurally prevalidated inside the actual callback.
+			# Never present an undurable or unavailable reply as successful.
+			outcome["result"]={"ok":false,"error":"Не удалось записать контекстную реплику."}
+		outcome.erase("_dialogue_capture")
 	var id := str(completion.get("job_id", ""))
 	if bool(completion.get("manual", false)):
 		_activity_sync_manual(id, false)
@@ -1615,6 +1674,11 @@ func activity_start_simple(actor: Dictionary,kind: String,ctx: Dictionary) -> Di
 	if id == "player" and (offline_catchup_active or not _activity_unsaved.is_empty()): return _reject("Сначала завершите сохранение или загрузку.")
 	if activity_busy(id) or not is_same(actor,get_actor(id)): return _actor_error(actor,"Герой уже занят другим действием.")
 	var context := ctx.duplicate(true);context["actor_id"] = id
+	if context.get("adapter")=="world_dialogue_v1":
+		var intent: Variant = context.get("intent")
+		if kind!="chat_reply" or id!="player" or not intent is Dictionary or not intent.get("audience") is Dictionary:return _reject("Некорректный резерв реплики.")
+		var prepared: Dictionary = _provenance.prepare_dialogue(self,str(intent.get("target","")),str(intent.get("id","")),str(intent.get("source_id","")),str(intent["audience"].get("kind","")))
+		if not prepared.get("ok",false) or prepared["context"]!=context:return _reject("Контекст реплики уже недоступен.")
 	var started := ActivityScheduler.reserve_activity(self,kind,context,[id])
 	if not bool(started.get("ok",false)): return started
 	if id == "player":
@@ -2221,6 +2285,7 @@ func _capture_save_state(timestamp_override: float = -1.0) -> Dictionary:
 		"season_state": season_state, "season_days": season_days,
 		"auction_state": auction_state, "team_arena_data": team_arena_data, "activity_data": activity_data,
 		"battle_reports": _battle_reports.archive_for_save(),
+		"provenance": _provenance.archive_for_save(),
 		"time_min": time_min, "time_scale": time_scale, "clock_origin_min": clock_origin_min,
 		"carry": _carry, "saved_at_unix": Time.get_unix_time_from_system() if timestamp_override < 0.0 else timestamp_override,
 		"events": events, "chat": chat, "rare_drops": rare_drops,
@@ -2229,7 +2294,7 @@ func _capture_save_state(timestamp_override: float = -1.0) -> Dictionary:
 		"last_boss_announced": _last_boss_announced, "last_boss_warning": _last_boss_warning
 	}
 
-func _commit_save_blob(temp_absolute: String, destination_absolute: String, generation: int, clear_journal: bool = false, verified_hash: String = "", report_snapshot: Dictionary = {}) -> bool:
+func _commit_save_blob(temp_absolute: String, destination_absolute: String, generation: int, clear_journal: bool = false, verified_hash: String = "", report_snapshot: Dictionary = {}, provenance_snapshot: Dictionary = {}) -> bool:
 	# Old background snapshots can never overwrite a newer synchronous save.
 	if generation <= _save_committed_generation or destination_absolute != _save_absolute():
 		if FileAccess.file_exists(temp_absolute):DirAccess.remove_absolute(temp_absolute)
@@ -2252,6 +2317,7 @@ func _commit_save_blob(temp_absolute: String, destination_absolute: String, gene
 	save_load_error="" # confirmed identity and successful atomic rename
 	if clear_journal:_clear_manual_journal()
 	if not report_snapshot.is_empty():_battle_reports.confirm(report_snapshot)
+	if not provenance_snapshot.is_empty():_provenance.confirm(provenance_snapshot)
 	# Only after the verified atomic rename and matching journal cleanup may
 	# a previously failed canonical transaction publish its durable outcome.
 	_activity_flush_pending(generation)
@@ -2275,7 +2341,7 @@ func save_game(timestamp_override: float = -1.0) -> bool:
 		if FileAccess.file_exists(temp):DirAccess.remove_absolute(temp)
 		return false
 	_autosave_queued = false
-	return _commit_save_blob(temp, destination, generation, manual_pending.is_empty(), str(result.get("sha256","")), captured["battle_reports"])
+	return _commit_save_blob(temp, destination, generation, manual_pending.is_empty(), str(result.get("sha256","")), captured["battle_reports"], captured["provenance"])
 
 func request_save() -> bool:
 	# Coalesced, non-critical autosave: one immutable snapshot per worker;
@@ -2300,6 +2366,7 @@ func _start_autosave() -> bool:
 	# auction escrow, manual combat, or guild roster.
 	var frozen := _capture_save_state().duplicate(true)
 	_autosave_report_snapshot=frozen["battle_reports"]
+	_autosave_provenance_snapshot=frozen["provenance"]
 	var target := _autosave_temp
 	_autosave_queued = false
 	_autosave_thread = Thread.new()
@@ -2316,7 +2383,7 @@ func _poll_autosave() -> void:
 	var result: Variant = _autosave_thread.wait_to_finish()
 	_autosave_thread = null
 	if result is Dictionary and bool(result.get("ok", false)):
-		_commit_save_blob(_autosave_temp, _autosave_destination, _autosave_generation,false,str(result.get("sha256","")),_autosave_report_snapshot)
+		_commit_save_blob(_autosave_temp, _autosave_destination, _autosave_generation,false,str(result.get("sha256","")),_autosave_report_snapshot,_autosave_provenance_snapshot)
 	else:
 		push_warning("Фоновое сохранение не удалось.")
 		if FileAccess.file_exists(_autosave_temp):
@@ -2332,7 +2399,7 @@ func _drain_autosave(commit_latest: bool) -> void:
 	var result: Variant = _autosave_thread.wait_to_finish()
 	_autosave_thread = null
 	if commit_latest and result is Dictionary and bool(result.get("ok", false)):
-		_commit_save_blob(_autosave_temp, _autosave_destination, _autosave_generation,false,str(result.get("sha256","")),_autosave_report_snapshot)
+		_commit_save_blob(_autosave_temp, _autosave_destination, _autosave_generation,false,str(result.get("sha256","")),_autosave_report_snapshot,_autosave_provenance_snapshot)
 	elif FileAccess.file_exists(_autosave_temp):
 		DirAccess.remove_absolute(_autosave_temp)
 
@@ -2527,6 +2594,9 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 	var loaded_reports:Variant=data.get("battle_reports",GameBattleReports.empty_archive(loaded_world_id))
 	if not GameBattleReports.validate_loaded(loaded_reports,data.get("activity_data",{}),seen_ids,ActivityScheduler.to_ms(float(data.get("time_min",0.0))),loaded_world_id):
 		return _save_problem("Некорректный архив боёв в сохранении.")
+	var loaded_provenance: Variant = data.get("provenance",GameProvenance.empty_state(loaded_world_id))
+	if not GameProvenance.validate_loaded(loaded_provenance,data.get("activity_data",{}),loaded_actor_map,data.get("guilds",[]),data.get("auction_state",{}),loaded_world_id):
+		return _save_problem("Некорректная запись происхождения или контекстных реплик в сохранении.")
 	if not ActivityGameClock.validate_loaded(data.get("activity_data",{}),ActivityScheduler.to_ms(float(data.get("time_min",0.0)))):
 		return false
 	if not GroupTiming.validate_loaded(data.get("activity_data",{}),data.get("parties",[]),data.get("team_arena_data",{}),seen_ids):
@@ -2565,6 +2635,7 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 	team_arena_data = data.get("team_arena_data", {})
 	activity_data = data.get("activity_data", {})
 	_battle_reports.restore(loaded_reports)
+	_provenance.restore(loaded_provenance)
 	server_name = str(data.get("server_name", "Рубеж"))
 	time_min = float(data.get("time_min", 0.0))
 	clock_origin_min = float(data.get("clock_origin_min", 0.0))
@@ -2771,6 +2842,7 @@ func reset_game(confirmation: String = "") -> void:
 	team_arena_data.clear()
 	activity_data.clear()
 	_battle_reports.reset()
+	_provenance.reset()
 	save_load_error = ""
 	events.clear()
 	chat.clear()

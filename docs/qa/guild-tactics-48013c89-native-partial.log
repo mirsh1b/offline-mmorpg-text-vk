@@ -1,0 +1,33 @@
+Godot Engine v4.8.stable.official.6b1d9928d - https://godotengine.org
+WARNING: Could not set V-Sync mode, as changing V-Sync mode is not supported by the graphics driver.
+     at: set_use_vsync (platform/linuxbsd/x11/gl_manager_x11.cpp:372)
+OpenGL API 4.5 (Core Profile) Mesa 25.0.7-2+deb13u1 - Compatibility - Using Device: Mesa - llvmpipe (LLVM 19.1.7, 256 bits)
+
+CHECK PASS  actual isolated 1000 NPC world | 
+CHECK PASS  actual guild action settlement | 
+CHECK PASS  actual guild action settlement | 
+CHECK PASS  actual guild action settlement | 
+CHECK PASS  actual guild members | 
+GEOMETRY requested=(1280, 720) actual=(1280, 720) logical=(1920.0, 1080.0) renderer=X11
+CHECK PASS 1280x720 exact requested window | (1280, 720)
+CHECK PASS 1280x720 actionable actual guild navigation | 
+CHECK PASS 1280x720 live actual guild navigation | 
+CHECK PASS 1280x720 one real pointer dispatch actual guild navigation | [1, (1377.5, 99.0)]
+CHECK PASS 1280x720 real compact commander card | 
+CHECK PASS 1280x720 native renderer required | 
+CHECK PASS 1280x720 actual game frame 01_role_empty | 
+CHECK PASS 1280x720 actual PNG dimensions | (1280, 720)
+CHECK PASS 1280x720 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-48013c89/captures/1280x720_01_role_empty.png
+CHECK PASS 1280x720 actionable open real candidates | 
+CHECK PASS 1280x720 live open real candidates | 
+CHECK PASS 1280x720 one real pointer dispatch open real candidates | [1, (1819.0, 364.5)]
+CHECK PASS 1280x720 real candidate dialog | 
+CHECK PASS 1280x720 actionable select exact real candidate | 
+CHECK PASS 1280x720 live select exact real candidate | 
+CHECK FAIL 1280x720 one real pointer dispatch select exact real candidate | [0, (350.0, 116.0)]
+CHECK PASS 1280x720 native renderer required | 
+CHECK PASS 1280x720 actual game frame 02_candidates | 
+CHECK PASS 1280x720 actual PNG dimensions | (1280, 720)
+CHECK PASS 1280x720 raw PNG written | /workspace/scratch/376cf7a19dcc/c06-native-48013c89/captures/1280x720_02_candidates.png
+CHECK FAIL 1280x720 actionable actual offer confirm | 
+TACTICS POINTER QA checks=26 failures=2 actual_pointer_clicks=2 raw_images=2

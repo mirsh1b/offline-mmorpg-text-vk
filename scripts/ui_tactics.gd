@@ -92,20 +92,45 @@ func mount_role(parent:Control,actor:Dictionary,available:bool)->void:
 		ui._text(body,"Последний бой · %s · %d исполнено · +%d XP · %s"%[issuer.get("nick",latest.get("issuer_id","")),latest.get("executed_count",0),latest.get("xp",0),REASONS.get(latest.get("reason",""),"Без опыта")],15,TEAL,true)
 	ui._text(body,"Отдельная роль. Нет прав казны, набора, исключения или созыва боёв. Отзыв действует только на будущие планы.",15,MUTED,true)
 
+# In-tree modal, not a resizable embedded OS Window. The former AcceptDialog
+# could negotiate an oversized minimum height with wrapping labels at 720p,
+# placing its OK footer outside the actual viewport. This panel has a bounded
+# scrolling body and a fixed visible header/footer on the same logical canvas.
+func _modal(title:String,tag:String,confirm_text:String,confirm_meta:String,height:int=470,allow_cancel:bool=true)->Dictionary:
+	var shade=ColorRect.new();shade.color=Color(0.03,0.07,0.10,0.77);shade.mouse_filter=Control.MOUSE_FILTER_STOP;shade.focus_mode=Control.FOCUS_ALL;shade.z_index=100;shade.set_meta(tag,true)
+	ui.add_child(shade);shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var center=CenterContainer.new();center.mouse_filter=Control.MOUSE_FILTER_IGNORE;shade.add_child(center);center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var panel=ui._panel(center,Color("192a32"),Color("7c9b9b"),10);panel.custom_minimum_size=Vector2(700,height);panel.mouse_filter=Control.MOUSE_FILTER_STOP;panel.set_meta("tactics_modal_panel",true)
+	var frame=ui._v(panel,7);var head=ui._h(frame,7)
+	ui._text(head,title,24,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var cross=ui._button(head,"×",shade.queue_free,38,34,TEAL);cross.tooltip_text="Закрыть"
+	ui._line(frame)
+	var scroll=ScrollContainer.new();scroll.custom_minimum_size=Vector2(650,maxi(85,height-124));scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL;frame.add_child(scroll)
+	var body=VBoxContainer.new();body.size_flags_horizontal=Control.SIZE_EXPAND_FILL;body.add_theme_constant_override("separation",7);scroll.add_child(body)
+	ui._line(frame)
+	var footer=ui._h(frame,7);var spacer=Control.new();spacer.size_flags_horizontal=Control.SIZE_EXPAND_FILL;footer.add_child(spacer)
+	if allow_cancel:
+		var cancel=ui._button(footer,"Отмена",shade.queue_free,120,40,MUTED);cancel.set_meta("tactics_modal_cancel",true);cancel.add_theme_font_size_override("font_size",18)
+	var ok=ui._button(footer,confirm_text,func():pass,220,43,GOLD);ok.set_meta(confirm_meta,true);ok.add_theme_font_size_override("font_size",18)
+	shade.gui_input.connect(func(event):
+		if event is InputEventKey and event.pressed and event.keycode==KEY_ESCAPE:shade.queue_free()
+	)
+	shade.grab_focus()
+	return {"overlay":shade,"body":body,"ok":ok}
+
 func show_candidates(actor:Dictionary)->void:
 	var candidates:Array=Guild.tactics_candidates(ui.game,actor)
 	if candidates.is_empty():ui._show_notice("Нет подходящих участников-NPC.");return
 	var state:Dictionary=Guild.tactics_status(ui.game,actor)
 	var active:String=str(state.get("active",{}).get("npc_id",""));var pending:String=str(state.get("offer",{}).get("npc_id",""))
-	var dialog=AcceptDialog.new();dialog.title="Предложение командования";dialog.ok_button_text="Отправить предложение";dialog.set_meta("tactics_candidate_dialog",true)
-	var body=VBoxContainer.new();body.add_theme_constant_override("separation",7);dialog.add_child(body)
+	var modal:Dictionary=_modal("Предложение командования","tactics_candidate_dialog","Отправить предложение","tactics_offer_confirm",470)
+	var overlay:Control=modal["overlay"];var body:Control=modal["body"];var ok:Button=modal["ok"]
 	ui._text(body,"Кандидаты · добровольная роль",22,GOLD,true)
-	ui._text(body,"В сети → подтверждённый опыт Тактики → качество обычных решений. Донат и ГС не определяют роль.",16,IVORY,true)
-	var scroll=ScrollContainer.new();scroll.custom_minimum_size=Vector2(620,220);scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;body.add_child(scroll)
+	ui._text(body,"В сети → подтверждённый опыт Тактики → качество обычных решений. Донат и ГС не определяют роль.",18,IVORY,true)
+	var details=ui._text(body,"Выберите реального кандидата, чтобы увидеть его опыт.",18,TEAL,true)
+	var scroll=ScrollContainer.new();scroll.custom_minimum_size=Vector2(620,clampi(candidates.size()*40,84,190));scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;body.add_child(scroll)
 	var list=VBoxContainer.new();list.size_flags_horizontal=Control.SIZE_EXPAND_FILL;list.add_theme_constant_override("separation",4);scroll.add_child(list)
-	var details=ui._text(body,"Выберите реального кандидата, чтобы увидеть его опыт.",17,TEAL,true)
-	var selected:Dictionary={"id":""};var buttons=ButtonGroup.new()
-	dialog.get_ok_button().disabled=true;dialog.get_ok_button().set_meta("tactics_offer_confirm",true)
+	var selected:Dictionary={"id":""};var buttons=ButtonGroup.new();ok.disabled=true
 	for i in candidates.size():
 		var candidate:Dictionary=candidates[i];var id:String=str(candidate["id"])
 		var tag:String=" · назначен" if id==active else (" · ожидает ответа" if id==pending else (" · рекомендация" if i==0 else ""))
@@ -113,21 +138,20 @@ func show_candidates(actor:Dictionary)->void:
 		var button=ui._button(list,title,func():
 			selected["id"]=id
 			details.text="%s · подтверждённый опыт %d XP · %s · стиль автобоя: %s"%[candidate["nick"],candidate["xp"],"В сети" if candidate["online"] else "Офлайн",candidate["decisions"]]
-			dialog.get_ok_button().disabled=id==active or id==pending
-		,0,39,TEAL if candidate["online"] else MUTED)
-		button.toggle_mode=true;button.button_group=buttons;button.size_flags_horizontal=Control.SIZE_EXPAND_FILL;button.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;button.tooltip_text=title;button.set_meta("tactics_candidate_id",id)
-	ui._text(body,"Предложение не является назначением: NPC может принять или отклонить его. Вы по-прежнему распоряжаетесь гильдией.",15,MUTED,true)
-	ui.add_child(dialog)
-	dialog.confirmed.connect(func():
+			ok.disabled=id==active or id==pending
+		,0,40,TEAL if candidate["online"] else MUTED)
+		button.toggle_mode=true;button.button_group=buttons;button.size_flags_horizontal=Control.SIZE_EXPAND_FILL;button.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;button.tooltip_text=title;button.set_meta("tactics_candidate_id",id);button.add_theme_font_size_override("font_size",18)
+	ui._text(body,"Предложение не является назначением: NPC может принять или отклонить его. Вы по-прежнему распоряжаетесь гильдией.",17,MUTED,true)
+	ok.pressed.connect(func():
 		if not str(selected["id"]).is_empty():ui._action("guild_tactics_offer",[selected["id"]])
-		dialog.queue_free()
+		overlay.queue_free()
 	)
-	dialog.canceled.connect(dialog.queue_free);dialog.popup_centered(Vector2i(700,460))
 
 func confirm_revoke()->void:
-	var dialog=ConfirmationDialog.new();dialog.title="Отзыв командования";dialog.dialog_text="Отозвать должность или ожидающее предложение? Уже забронированный план останется неизменным. Отзыв действует только для будущих боёв."
-	dialog.ok_button_text="Отозвать";dialog.cancel_button_text="Отмена";dialog.get_ok_button().set_meta("tactics_revoke_confirm",true);dialog.set_meta("tactics_revoke_dialog",true)
-	ui.add_child(dialog);dialog.confirmed.connect(func():ui._action("guild_tactics_revoke");dialog.queue_free());dialog.canceled.connect(dialog.queue_free);dialog.popup_centered(Vector2i(610,220))
+	var modal:Dictionary=_modal("Отзыв командования","tactics_revoke_dialog","Отозвать","tactics_revoke_confirm",250)
+	ui._text(modal["body"],"Отозвать должность или ожидающее предложение?",21,IVORY,true)
+	ui._text(modal["body"],"Уже забронированный план останется неизменным. Отзыв действует только для будущих боёв.",18,TEAL,true)
+	modal["ok"].pressed.connect(func():ui._action("guild_tactics_revoke");modal["overlay"].queue_free())
 
 func _target_name(key:String)->String:
 	var fields:PackedStringArray=key.split(":",true,1)
@@ -140,16 +164,15 @@ func _target_name(key:String)->String:
 
 func show_portfolio(actor:Dictionary)->void:
 	var view:Dictionary=Experience.view(actor)
-	var dialog=AcceptDialog.new();dialog.title="Тактика · портфель решений";dialog.ok_button_text="Закрыть";dialog.set_meta("tactics_portfolio_dialog",true)
-	var body=VBoxContainer.new();body.add_theme_constant_override("separation",6);dialog.add_child(body)
+	var modal:Dictionary=_modal("Тактика · портфель решений","tactics_portfolio_dialog","Закрыть","tactics_modal_close",500,false)
+	var body:Control=modal["body"]
 	var hero=ui._h(body,8);ui._portrait(hero,actor,48)
 	var col=ui._v(hero,2);col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	ui._text(col,str(actor.get("nick","Герой")),23,ui._nick_color(actor),true)
 	ui._text(col,_xp_label(view)+" · подтверждённых боёв %d"%view["qualified_battles"],18,TEAL,true);_bar(col,view)
 	ui._text(body,"Это подтверждённый опыт реального командования. Донат, обычный автобой, тайм-аут, повтор и слабое противостояние XP не дают.",16,MUTED,true)
 	ui._text(body,"Последние квитанции",20,GOLD)
-	var scroll=ScrollContainer.new();scroll.custom_minimum_size=Vector2(620,220);scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;body.add_child(scroll)
-	var rows=VBoxContainer.new();rows.size_flags_horizontal=Control.SIZE_EXPAND_FILL;rows.add_theme_constant_override("separation",4);scroll.add_child(rows)
+	var rows=ui._v(body,4)
 	if view["recent"].is_empty():ui._text(rows,"Пока нет подтверждённого опыта. Первый XP возможен только после значимого исполненного выбора.",17,MUTED,true)
 	else:
 		var recent:Array=view["recent"].duplicate();recent.reverse()
@@ -159,25 +182,24 @@ func show_portfolio(actor:Dictionary)->void:
 			ui._text(row,_target_name(str(r["target_key"])),18,IVORY,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			ui._text(row,"+%d XP"%r["xp"],19,GREEN)
 			ui._text(v,"%s · %d учитываемых решений · %s"%["Командование NPC" if r["source"]=="npc" else "Ручной выбор",r["awards"].size(),r["id"]],15,MUTED,true).tooltip_text="Печать: "+str(r["seal"])+"\nОтчёт: "+str(r["result_digest"])
-	ui.add_child(dialog);dialog.confirmed.connect(dialog.queue_free);dialog.canceled.connect(dialog.queue_free);dialog.popup_centered(Vector2i(700,460))
+	modal["ok"].pressed.connect(modal["overlay"].queue_free)
 
 func show_plan(kind:String,target:Variant,members:Array,manual:bool)->void:
 	var preview:Dictionary=ui.game.guild_tactics_preview(kind,target,members,manual)
 	if not preview.get("ok",false):ui._show_notice(str(preview.get("error","План недоступен.")));return
 	var plan:Dictionary=preview["plan"]
-	var dialog=AcceptDialog.new();dialog.title="Запечатанный план командования";dialog.ok_button_text="Согласен, забронировать бой";dialog.set_meta("tactics_plan_dialog",true);dialog.get_ok_button().set_meta("tactics_plan_confirm",true)
-	var body=VBoxContainer.new();body.add_theme_constant_override("separation",7);dialog.add_child(body)
+	var modal:Dictionary=_modal("Запечатанный план командования","tactics_plan_dialog","Согласен, забронировать бой","tactics_plan_confirm",520)
+	var body:Control=modal["body"]
 	ui._text(body,str(preview["title"]),23,GOLD,true)
 	ui._text(body,"Командир: "+str(preview["commander"])+" · Состав и цель требуют согласия на этот бой.",17,IVORY,true)
 	var agree:int=plan["consents"].values().count(true)
 	ui._text(body,"Союзников %d · командование %d · соперников %d"%[plan["left_ids"].size(),agree,plan["right_ids"].size()],18,TEAL,true)
 	if manual:ui._text(body,"Ваши ручные решения сохраняются. Командир выбирает действия только согласившихся союзников.",16,MUTED,true)
-	var scroll=ScrollContainer.new();scroll.custom_minimum_size=Vector2(620,235);scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;body.add_child(scroll)
-	var roster=VBoxContainer.new();roster.size_flags_horizontal=Control.SIZE_EXPAND_FILL;scroll.add_child(roster)
+	var roster=ui._v(body,4)
 	for id in plan["left_ids"]:
 		var a:Dictionary=ui._find_actor(str(id));var row=ui._h(roster,6)
 		var who=ui._text(row,str(a.get("nick",id)),17,IVORY,true);who.size_flags_horizontal=Control.SIZE_EXPAND_FILL;row.set_meta("tactics_consent_actor",id)
 		var state:String="Ваш ручной ход" if id=="player" and manual else ("Согласие при подтверждении" if id=="player" else ("Командир принял" if id==plan["issuer_id"] else ("Согласен" if plan["consents"][id] else "Отказался · обычный авто")))
 		ui._text(row,state,16,TEAL if plan["consents"][id] else MUTED,true)
 	ui._text(body,"Изменение состава, цели или подготовки требует нового плана. Отказавшийся продолжает обычные действия.",15,MUTED,true).tooltip_text="Печать плана: "+str(plan["seal"])
-	ui.add_child(dialog);dialog.confirmed.connect(func():ui._action("guild_tactics_book",[kind,target,members,manual,plan["seal"]],false);dialog.queue_free());dialog.canceled.connect(dialog.queue_free);dialog.popup_centered(Vector2i(700,470))
+	modal["ok"].pressed.connect(func():ui._action("guild_tactics_book",[kind,target,members,manual,plan["seal"]],false);modal["overlay"].queue_free())

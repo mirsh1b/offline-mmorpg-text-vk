@@ -31,6 +31,7 @@ var proof_dir:String=""
 var source_sha:String=""
 var headless_only:bool=false
 var video_only:bool=false
+var miss_diagnostic_only:bool=false
 var heading:Label
 var progress_label:Label
 var checks:int=0
@@ -461,6 +462,101 @@ func native_fire_miss(shell:Control)->void:
 	check(Worker.digest(raw)==before and ground_ok(view),"actual native fire miss raw immutable and grounded reset")
 	view.queue_free();await process_frame
 
+# Strict event-local native diagnostic. The original full showcase gate above
+# remains unchanged (including its prior failed >=.50 sampling assertion).
+# Observe every actual frame-post-draw instead of waiting for an age then
+# yielding again. No GPU readback, alpha scan, stdout, PNG or replay-clock
+# intervention during the selected windup/contact. Audit only afterward.
+func native_fire_miss_diagnostic(shell:Control)->void:
+	var chosen:Dictionary={};var earliest:int=100000
+	for n in 24: # identical deterministic fixture selection to native_fire_miss
+		var seed:int=93811+n;var raw:Dictionary=mirror_fixture("mage",2,seed)
+		for j in raw.get("events",[]).size():
+			var ev:Dictionary=raw.events[j]
+			if int(ev.actor)==1 and str(ev.skill)=="Огненная волна" and str(ev.kind)=="miss" and j<earliest:chosen={"raw":raw,"index":j,"seed":seed};earliest=j;break
+		if earliest<=6:break
+	check(not chosen.is_empty(),"diagnostic identical actual mage fire-wave miss fixture found")
+	if chosen.is_empty():return
+	var raw:Dictionary=chosen.raw;var ndx:int=int(chosen.index);var before:String=Worker.digest(raw)
+	check(ndx==9 and int(raw.events[ndx].actor)==1 and str(raw.events[ndx].kind)=="miss","diagnostic same mirrored raw miss event9 as frozen 64d evidence")
+	print("GROUNDED_FIRE_DIAGNOSTIC_FIXTURE seed=",chosen.seed," event=",ndx," hash=",before," rate=1.0 source=",source_sha)
+	var view:=Probe.new();view.size_flags_vertical=Control.SIZE_EXPAND_FILL;shell.add_child(view)
+	var state:Dictionary={"released":false,"hit":false,"next":false,"wind":{},"impact":{},"frames":[],"release_us":0,"impact_us":0,"target_position":Vector2.ZERO,"target_modulate":Color.WHITE,"target_transform":Transform2D.IDENTITY,"target_texture":null,"target_hp":-1,"contact_unchanged":false}
+	view.actual_event_started.connect(func(i:int,ev:Dictionary):
+		heading.text="QA · МАГ · "+str(ev.skill)+( " · реальный промах" if i==ndx else "")
+		if i>ndx:state.next=true
+	)
+	view.actual_windup_started.connect(func(i:int,_cue:Dictionary):
+		if i!=ndx:return
+		var clip:Dictionary=cue_clip(view,i,"windup")
+		if clip.is_empty():return
+		var actor:int=int(clip.cue.target);var target:Node2D=view.fighters[actor];var sprite:Sprite2D=view._prototype_sprite(actor)
+		state.wind=clip.duplicate(true);state.released=true;state.release_us=Time.get_ticks_usec()
+		state.target_position=target.position;state.target_modulate=target.modulate;state.target_transform=sprite.global_transform;state.target_texture=sprite.texture;state.target_hp=int(view.stage.hp[actor])
+	)
+	view.actual_impact_finished.connect(func(i:int,ev:Dictionary):
+		if i!=ndx:return
+		var clip:Dictionary=cue_clip(view,i,"impact")
+		if clip.is_empty():return
+		var actor:int=int(ev.target);var target:Node2D=view.fighters[actor];var sprite:Sprite2D=view._prototype_sprite(actor)
+		state.impact=clip.duplicate(true);state.hit=true;state.impact_us=Time.get_ticks_usec()
+		state.contact_unchanged=target.position==state.target_position and target.modulate==state.target_modulate and sprite.global_transform==state.target_transform and sprite.texture==state.target_texture and int(view.stage.hp[actor])==int(state.target_hp)
+	)
+	# The real renderer signal, not an inferred process-frame/clip creation.
+	# Store bounded metadata only; even the print happens after the rendered
+	# window so instrumentation cannot stall the two hundred ms authored cast.
+	var rendered:Callable=func():
+		if not bool(state.released) or bool(state.next) or state.frames.size()>=96:return
+		var phase:String="impact" if bool(state.hit) else "windup"
+		var clip:Dictionary=cue_clip(view,ndx,phase)
+		if clip.is_empty():return
+		var frame:int=Engine.get_frames_drawn()
+		if not state.frames.is_empty() and int(state.frames.back().frame)==frame:return
+		var now:int=Time.get_ticks_usec()
+		state.frames.append({"frame":frame,"phase":phase,"age":float(clip.age),"span":float(clip.span),"progress":float(clip.age)/maxf(float(clip.span),.001),"from":Vector2(clip.a),"to":Vector2(clip.b),"release_ms":float(now-int(state.release_us))/1000.0,"video_ms":Time.get_ticks_msec()-video_start,"viewport":root.size})
+	RenderingServer.frame_post_draw.connect(rendered)
+	progress_label.text="QA · ×1 · фактический промах"
+	view.set_speed(1.0);view.play(raw)
+	var deadline:int=Time.get_ticks_msec()+18000
+	while view.running and not bool(state.next) and Time.get_ticks_msec()<deadline:
+		await process_frame
+		if bool(state.hit) and Time.get_ticks_usec()-int(state.impact_us)>=160000:break
+	RenderingServer.frame_post_draw.disconnect(rendered)
+	var winds:Array=[];var impacts:Array=[];var nearest_half:float=-1.0;var nearest_late:float=-1.0;var max_progress:float=-1.0;var max_frame_gap:float=0.0
+	for sample in state.frames:
+		check(sample.viewport==Vector2i(1920,1080),"diagnostic actual native frame resolution")
+		print("GROUNDED_FIRE_DIAGNOSTIC_RENDERED event=",ndx," frame=",sample.frame," phase=",sample.phase," age=",sample.age," span=",sample.span," progress=",sample.progress," release_ms=",sample.release_ms," video_ms=",sample.video_ms," from=",sample.from," to=",sample.to," viewport_readback=false")
+		if sample.phase=="windup":
+			if not winds.is_empty():max_frame_gap=maxf(max_frame_gap,float(sample.release_ms)-float(winds.back().release_ms))
+			winds.append(sample);var q:float=float(sample.progress);max_progress=maxf(max_progress,q)
+			if nearest_half<0.0 or absf(q-.50)<absf(nearest_half-.50):nearest_half=q
+			if nearest_late<0.0 or absf(q-.80)<absf(nearest_late-.80):nearest_late=q
+		else:impacts.append(sample)
+	check(bool(state.released) and bool(state.hit) and bool(state.contact_unchanged),"diagnostic actual raw miss release and unchanged target HP, position, transform, texture, modulate at contact")
+	# Strict: preserve the old >=.50 requirement AND require three distinct
+	# rendered launch samples plus a genuinely late >=.70 sample. The nearest
+	# age is reported even on FAIL; a missed late phase is never promoted.
+	check(winds.size()>=3 and max_progress>=.70 and not impacts.is_empty(),"diagnostic actual >=3 distinct windup frames including late >=.70 and rendered whiff")
+	var monotonic:bool=true
+	for j in range(1,winds.size()):
+		if float(winds[j].age)<=float(winds[j-1].age):monotonic=false
+	check(monotonic,"diagnostic authored windup progresses across actual rendered frames")
+	# The target is independently verified at release/contact above. Only now
+	# read its fitted alpha and support texture; no synchronous capture work
+	# during flight. If a new event moved it, fail instead of inventing proof.
+	if bool(state.released) and bool(state.hit):
+		var actor:int=int(raw.events[ndx].target);var sprite:Sprite2D=view._prototype_sprite(actor);var target:Node2D=view.fighters[actor]
+		var unchanged:bool=sprite.global_transform==state.target_transform and sprite.texture==state.target_texture and target.position==state.target_position and target.modulate==state.target_modulate and not bool(state.next)
+		check(unchanged,"diagnostic exact release target transform retained for deferred alpha-envelope verification")
+		if unchanged:check_miss(view,state.wind,true);check_miss(view,state.impact,true)
+	var release_to_impact:float=float(int(state.impact_us)-int(state.release_us))/1000.0 if bool(state.hit) else -1.0
+	var first_sample_delay:float=float(winds.front().release_ms) if not winds.is_empty() else -1.0
+	var last_sample_to_impact:float=release_to_impact-float(winds.back().release_ms) if not winds.is_empty() and bool(state.hit) else -1.0
+	print("GROUNDED_FIRE_DIAGNOSTIC_METRICS event=",ndx," windup_frames=",winds.size()," impact_frames=",impacts.size()," nearest_half=",nearest_half," nearest_late=",nearest_late," max_progress=",max_progress," max_windup_frame_gap_ms=",max_frame_gap," release_to_first_render_ms=",first_sample_delay," last_render_to_impact_ms=",last_sample_to_impact," release_to_impact_ms=",release_to_impact," viewport_pngs=0 authored_clock_unchanged=true")
+	view.skip();await process_frame
+	check(Worker.digest(raw)==before and ground_ok(view),"diagnostic raw immutable and grounded reset")
+	view.queue_free();await process_frame
+
 func _run()->void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--ready="):ready_path=arg.trim_prefix("--ready=")
@@ -469,16 +565,19 @@ func _run()->void:
 		if arg.begins_with("--source-sha="):source_sha=arg.trim_prefix("--source-sha=")
 		if arg=="--headless-only":headless_only=true
 		if arg=="--video-only":video_only=true
+		if arg=="--miss-diagnostic-only":miss_diagnostic_only=true
 	if source_sha.is_empty() or (not headless_only and (DisplayServer.get_name()=="headless" or ready_path.is_empty() or recorder_path.is_empty() or proof_dir.is_empty())):printerr("Exact source SHA + native recorder or headless flag required");quit(2);return
+	if miss_diagnostic_only and (headless_only or not video_only):printerr("Event-local fire diagnostic requires actual native video-only recorder");quit(2);return
 	root.borderless=not headless_only;root.size=Vector2i(1920,1080);root.position=Vector2i.ZERO
 	var game:Node=root.get_node("Game");game.set_process(false);game.save_enabled=false;game.save_path="user://native_grounded_all15_isolated.save"
 	var initial_rng:int=game.rng.state
 	Painterly.prepare()
 	check(Painterly.STYLES.size()==15 and Choreography.PROFILES.size()==15,"15 distinct class presentation profiles")
-	for i in CLASSES.size():
-		var raw:Dictionary=fixture(CLASSES[i],i)
-		check(raw.get("ok",false),"actual canonical raw fixture "+CLASSES[i]);raw_results.append(raw)
-		print("GROUNDED_ALL15_RAW_FIXTURE ",CLASSES[i]," hash=",Worker.digest(raw)," events=",raw.get("events",[]).size())
+	if not miss_diagnostic_only:
+		for i in CLASSES.size():
+			var raw:Dictionary=fixture(CLASSES[i],i)
+			check(raw.get("ok",false),"actual canonical raw fixture "+CLASSES[i]);raw_results.append(raw)
+			print("GROUNDED_ALL15_RAW_FIXTURE ",CLASSES[i]," hash=",Worker.digest(raw)," events=",raw.get("events",[]).size())
 	var shell:=VBoxContainer.new();shell.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);shell.add_theme_constant_override("separation",0);root.add_child(shell)
 	var bar:=PanelContainer.new();bar.custom_minimum_size.y=58;shell.add_child(bar)
 	var skin:=StyleBoxFlat.new();skin.bg_color=Color("141f28");skin.border_color=Color("5a6c76");skin.border_width_bottom=1;skin.content_margin_left=22;skin.content_margin_right=22;bar.add_theme_stylebox_override("panel",skin)
@@ -493,6 +592,11 @@ func _run()->void:
 		while not FileAccess.file_exists(recorder_path) and Time.get_ticks_msec()<limit:await process_frame
 		if not FileAccess.file_exists(recorder_path):quit(2);return
 	video_start=Time.get_ticks_msec()
+	if miss_diagnostic_only:
+		await native_fire_miss_diagnostic(shell)
+		check(game.rng.state==initial_rng,"diagnostic visual-only Game RNG unchanged")
+		print("GROUNDED_FIRE_DIAGNOSTIC ","PASS" if failures==0 else "FAIL"," checks=",checks," failures=",failures," source=",source_sha," save_enabled=",game.save_enabled," viewport_pngs=0")
+		quit(0 if failures==0 else 1);return
 	for rate in ([8.0,16.0] if headless_only else [1.0]):
 		for i in CLASSES.size():await replay_class(shell,raw_results[i],CLASSES[i],rate)
 	if headless_only:await mirror_checks(shell)

@@ -70,16 +70,16 @@ func _run()->void:
 	var row:Dictionary=board["rounds"][0][0]
 	if not step(int(row["open_ms"])):quit(1);return
 	for gid in gids:
-		for a in Guild.members(game,gid):ready(a);B.rsvp(row,gid,a["id"],true,Scheduler.now_ms(game))
+		for a in Guild.members(game,gid):ready(a);T.rsvp_actor(game,row,"guild_mass_war",gid,a,true)
 	var gl:=Guild.get_guild(game,str(row["guild_ids"][0]))
 	var gr:=Guild.get_guild(game,str(row["guild_ids"][1]))
 	var left:=T._ready(game,row,gl,"guild_mass_war")
 	var right:=T._ready(game,row,gr,"guild_mass_war")
 	check(left.size()==30 and right.size()==30,"two exact mass consent and readiness rosters")
 	if left.size()!=30 or right.size()!=30:quit(1);return
-	B.rsvp(row,str(gr["id"]),right[-1],false,Scheduler.now_ms(game))
+	T.rsvp_actor(game,row,"guild_mass_war",str(gr["id"]),game.get_actor(right[-1]),false)
 	check(T._ready(game,row,gr,"guild_mass_war").is_empty() and not T._start(game,c,"guild_mass_war",row,left,right),"29/30 consent cannot produce winner or charge combat")
-	B.rsvp(row,str(gr["id"]),right[-1],true,Scheduler.now_ms(game))
+	T.rsvp_actor(game,row,"guild_mass_war",str(gr["id"]),game.get_actor(right[-1]),true)
 	var before:Dictionary=game.season_tournaments.duplicate(true)
 	var guild_before:Array=game.guilds.duplicate(true)
 	var actor_before:Array=game.npcs.duplicate(true)
@@ -109,10 +109,11 @@ func _run()->void:
 	if not step(int(job["end_ms"])):quit(1);return
 	c=T._cycle(game);board=c["modes"]["guild_mass_war"];row=board["rounds"][0][0]
 	gl=Guild.get_guild(game,str(row["guild_ids"][0]));gr=Guild.get_guild(game,str(row["guild_ids"][1]))
-	check(row["status"]=="settled" and row["result"]["digest"]==job["digest"] and row["result"]["combat_result"]==job["result"] and board["champion"]==row["guild_ids"][job["result"]["winner"]],"real 30x30 receipt and actual final winner")
+	check(row["status"]=="settled" and row["result"]["digest"]==job["digest"] and row["result"]["summary"]==B.combat_summary(job["result"]) and (not row["result"].has("combat_result") or row["result"]["combat_result"]==job["result"]) and row["result"]["proof_digest"]==B.proof_digest(row["result"]) and board["champion"]==row["guild_ids"][job["result"]["winner"]],"real 30x30 receipt and actual final winner")
 	check(int(gl["mass_wins"])+int(gr["mass_wins"])==1 and int(gl["mass_losses"])+int(gr["mass_losses"])==1 and [gl["rating"],gr["rating"]]==normal,"separate mass Elo and exactly one normal Guild win/loss")
 	check(B.validate_loaded(game.season_tournaments,actor_ids(),game.activity_data,Scheduler.now_ms(game)),"whole mass bracket receipt validates")
 	var after:Dictionary=game.season_tournaments.duplicate(true)
+	check(not row["result"].has("combat_result") or var_to_bytes(row["result"]["combat_result"]).size()<=B.MAX_RAW_BYTES,"bounded optional raw combat evidence")
 	check(game.save_game() and game.load_game(false) and game.season_tournaments==after,"completed mass and 30-day cycle persisted")
 	check(step(Scheduler.now_ms(game)) and game.season_tournaments==after,"duplicate same boundary no extra receipt")
 	print("SEASON MASS LEGACY QA checks=",checks," failures=",failures)

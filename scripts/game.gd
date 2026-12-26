@@ -1289,12 +1289,13 @@ func _activity_after_complete(completion: Dictionary) -> void:
 	outcome["job_id"]=id
 	var affects_human:bool="player" in completion.get("restored_actor_ids",[]) or "player" in completion.get("released_defense_ids",[])
 	var positive_npc:bool=not human and not affects_human and category=="combat" and _activity_positive_npc_tactic_award(completion,action,result)
-	if positive_npc and save_enabled and not offline_catchup_active and not _activity_unsaved.is_empty():
+	var deputy_change:bool=category=="action" and bool(result.get("deputy_changed",false))
+	if (positive_npc or deputy_change) and save_enabled and not offline_catchup_active and not _activity_unsaved.is_empty():
 		# Another award during a failed/pending write belongs in the next
 		# snapshot too. An older in-flight snapshot cannot clear this barrier;
 		# do not start a second forced write or buffer a fake human result.
 		_activity_unsaved["generation"]=maxi(int(_activity_unsaved.get("generation",0)),_save_generation+1)
-	if (affects_human or action.has("tournament") or (positive_npc and _activity_unsaved.is_empty())) and save_enabled and not offline_catchup_active:
+	if (affects_human or action.has("tournament") or ((positive_npc or deputy_change) and _activity_unsaved.is_empty())) and save_enabled and not offline_catchup_active:
 		if not save_game():
 			var buffer:Array=_activity_unsaved.get("presentations",[])
 			if human:buffer.append(outcome.duplicate(true))
@@ -2064,10 +2065,12 @@ func _guild_action(method: String, args: Array, success: String = "") -> Diction
 	# Founding/dissolution, treasury and physical loot have immediate
 	# economic consequences. Founding also removes pending requests across
 	# guilds; grants/allocation/leave may change other members and relations.
-	if not activity_scheduler_enabled() and method in ["create", "leave", "contribute", "invest", "grant_treasury", "allocate_loot"]:
+	var local_guild:Dictionary=Guild.guild_of(self,player)
+	var deputy_sensitive:bool=not str(local_guild.get("deputy_id","")).is_empty() and method in ["kick","set_rank","accept_invite"]
+	if not activity_scheduler_enabled() and (method in ["create", "leave", "contribute", "invest", "grant_treasury", "allocate_loot", "set_deputy"] or deputy_sensitive):
 		var own: Dictionary = Guild.guild_of(self, player)
-		var affected: Array = guilds if method == "create" else [own]
-		var actor_ids: Array = own.get("members", []) if method in ["leave", "grant_treasury", "allocate_loot"] else []
+		var affected: Array = guilds if method in ["create","accept_invite"] else [own]
+		var actor_ids: Array = own.get("members", []) if method in ["leave", "grant_treasury", "allocate_loot", "kick", "set_rank", "accept_invite"] else []
 		var before := _economy_checkpoint(actor_ids, affected, true)
 		return _finish_durable_economy(module.callv(method, full_args), before, success)
 	if method in ["tactics_offer","tactics_revoke"]:
@@ -2107,6 +2110,10 @@ func guild_kick(target_id: String) -> Dictionary:
 
 func guild_set_rank(target_id: String, rank: String) -> Dictionary:
 	return _guild_action("set_rank", [target_id, rank], "Ранг обновлён.")
+
+func guild_set_deputy(target_id:String,appoint:bool)->Dictionary:
+	if not _activity_clock_error.is_empty():return _reject("Игровые часы остановлены из-за ошибки.")
+	return _guild_action("set_deputy",[target_id,appoint],"Заместитель назначен." if appoint else "Полномочия заместителя отозваны.")
 
 func guild_contribute(gold: int) -> Dictionary:
 	return _guild_action("contribute", [gold], "Золото внесено в казну.")

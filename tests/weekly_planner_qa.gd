@@ -73,7 +73,7 @@ func control_identity(b:Button)->Dictionary:
 func collect_exact(node:Node,identity:Dictionary,out:Array)->void:
 	if node is Button and node.is_visible_in_tree() and control_identity(node)==identity:out.append(node)
 	for c in node.get_children():collect_exact(c,identity,out)
-func click(b:Button,label:String)->bool:
+func click(b:Button,label:String,held_change:Callable=Callable())->bool:
 	if not check(is_instance_valid(b) and b.is_visible_in_tree() and not b.disabled,"actual enabled control "+label):return false
 	var identity:=control_identity(b)
 	if not check(not identity.is_empty(),"exact pre-input Control identity "+label):return false
@@ -91,6 +91,7 @@ func click(b:Button,label:String)->bool:
 	var rect:Rect2=b.get_global_rect()
 	if not check(ui.center_scroll.get_global_rect().encloses(rect),"control visible inside viewport "+label,rect):return false
 	var count:=[0]
+	var held_ok:=true
 	b.pressed.connect(func():count[0]+=1,CONNECT_ONE_SHOT)
 	var at:Vector2=rect.get_center()
 	var movement:=InputEventMouseMotion.new();movement.position=at;movement.global_position=at
@@ -99,9 +100,18 @@ func click(b:Button,label:String)->bool:
 		var ev:=InputEventMouseButton.new()
 		ev.button_index=MOUSE_BUTTON_LEFT;ev.pressed=down;ev.position=at;ev.global_position=at
 		root.push_input(ev,true);await process_frame
+		if down and held_change.is_valid():
+			var old_signature:String=ui.last_view_signature
+			var old_instance:int=b.get_instance_id() if is_instance_valid(b) else -1
+			check(ui.weekly_pointer_down and is_instance_valid(b),"real weekly left down observed before held change")
+			held_ok=bool(held_change.call())
+			check(ui._view_signature()!=old_signature,"actual canonical change while real click held")
+			await create_timer(5.3).timeout
+			check(is_instance_valid(b) and b.get_instance_id()==old_instance and control_identity(b)==identity and count[0]==0 and ui.weekly_pointer_down and ui.weekly_refresh_pending and ui.last_view_signature==old_signature,"real changed-state refresh deferred during held pointer >5s")
 	await frames(2)
+	if held_change.is_valid():check(not ui.weekly_pointer_down and not ui.weekly_refresh_pending and ui.last_view_signature==ui._view_signature(),"release resumes fresh current presentation after real GUI dispatch")
 	if count[0]==1:clicks+=1
-	return check(count[0]==1,"one actual GUI pointer input "+label,count[0])
+	return check(count[0]==1,"one actual GUI pointer input "+label,count[0]) and held_ok
 func capture(name:String)->void:
 	if capture_dir.is_empty() or DisplayServer.get_name()=="headless":return
 	await RenderingServer.frame_post_draw
@@ -233,7 +243,16 @@ func _run()->void:
 	if not await click(find_action(ui.center,"team_arena_set_attendance"),"fault RSVP"):quit(1);return
 	check(digest()==snapshot and not row_by_id(first["id"])["reserved"],"actual durable failure no optimistic booking")
 	game.save_path=good_path
-	if not await click(find_action(ui.center,"team_arena_set_attendance"),"accept exact arena window"):quit(1);return
+	# Actual NPC independently marks the same legal window while the real
+	# player pointer is down. Its canonical settlement changes the factual
+	# signature, but not the player's still-valid exact action identity.
+	var teammate:Dictionary=game.get_actor(str(team["members"].filter(func(id):return id!="player")[0]))
+	fixture(teammate)
+	var held_key:String=str(first["action"]["args"][0])
+	var during_hold:=func()->bool:
+		if not action(Team.set_attendance(game,teammate,held_key,true),"independent NPC RSVP while actual pointer held"):return false
+		return check(team["rsvp"].get(teammate["id"],{}).get("window_key")==held_key,"actual NPC RSVP committed before release")
+	if not await click(find_action(ui.center,"team_arena_set_attendance"),"accept exact arena window after held change",during_hold):quit(1);return
 	var active:Dictionary=game.activity_status("player")["active"]
 	check(active.get("kind")=="team_attendance" and not row_by_id(first["id"])["reserved"],"accepted request not yet committed")
 	if active.is_empty() or not step(int(active["due_ms"])):quit(1);return

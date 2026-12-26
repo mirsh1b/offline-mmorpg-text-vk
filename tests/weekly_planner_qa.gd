@@ -285,8 +285,8 @@ func _run()->void:
 	for a in Guild.members(game,str(rival["id"])):fixture(a)
 	var cycle:=T._cycle(game)
 	check(T._register(game,cycle,game.get_actor(str(rival["leader_id"])),"guild_war"),"actual rival tournament registration")
-	if step(B.registration_end(cycle)):
-		B.advance(cycle,Scheduler.now_ms(game))
+	if step(Bracket.registration_end(cycle)):
+		Bracket.advance(cycle,Scheduler.now_ms(game))
 		var brd:Dictionary=cycle["modes"]["guild_war"]
 		check(not brd["rounds"].is_empty(),"actual bracket after registration close")
 		if not brd["rounds"].is_empty():

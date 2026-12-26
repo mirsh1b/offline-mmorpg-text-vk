@@ -1,6 +1,6 @@
 # Stage 2 NPC-only automatic positive save boundary QA (C06)
 
-**Exact parser actual PASS; fixture/runtime NOT_RUN.** Additive isolated QA child of exact corrected Stage 2 `8bb12851a476c58001dc1af6b38b28791d55048d` / tree `01bbcb886e79b886d353ff79f383739e56275972`, no production/core/UI code changes. New runner `tests/stage2_npc_automatic_save_qa.gd` exact source `02be340e6da16451987757aebb4c3f14c1777054`, blob `565d298b8e27d434c2ee90f77133196ba55cbde0` (additive replay of initial QA-only c27aff on corrected parent; prior branch retained, no force). No stage1/main/release merge. Actual baseline ordinary tactical mechanics proven separately, this test specifically verifies new Stage 2 positive NPC-only same-completion persistence instead of masking it with explicit fixture saves.
+**Exact parser and actual positive/unsealed correctness PASS (107/107); predeclared zero NOT_RUN; synchronous boundary latency requires review, not performance clearance.** Additive isolated QA child of exact corrected Stage 2 `8bb12851a476c58001dc1af6b38b28791d55048d` / tree `01bbcb886e79b886d353ff79f383739e56275972`, no production/core/UI code changes. New runner `tests/stage2_npc_automatic_save_qa.gd` exact source `02be340e6da16451987757aebb4c3f14c1777054`, blob `565d298b8e27d434c2ee90f77133196ba55cbde0` (additive replay of initial QA-only c27aff on corrected parent; prior branch retained, no force). No stage1/main/release merge. Actual baseline ordinary tactical mechanics proven separately, this test specifically verifies new Stage 2 positive NPC-only same-completion persistence instead of masking it with explicit fixture saves.
 
 ## Authorization and setup
 
@@ -27,4 +27,26 @@ The separate zero case uses the exact three-fighter actual NPC-led raid0 configu
 
 05 owns the separate two-positive pending-writer fault/async generation gate (actual second NPC positive not presumed). This runner does not duplicate that fault.
 
-Separate resource-owner-approved exact source parser check on Godot 4.8 official: `--headless --check-only --script res://tests/stage2_npc_automatic_save_qa.gd`, exit 0. No scene/world/fixture execution or actual IO measurement. Raw 71-byte output `docs/qa/stage2-c06-autosave-02be340-parser.log`, SHA256 b869eb13ba027841af39c37bee0267042beb30fec6fe9e0bd5b86a48383cb573, exact Git blob2519d965f728cefead7132a546cfd520684e0e6e. Actual positive/unsealed/zero and performance controls remain NOT_RUN.
+Separate resource-owner-approved exact source parser check on Godot 4.8 official: `--headless --check-only --script res://tests/stage2_npc_automatic_save_qa.gd`, exit 0. No scene/world/fixture execution or actual IO measurement. Raw 71-byte output `docs/qa/stage2-c06-autosave-02be340-parser.log`, SHA256 b869eb13ba027841af39c37bee0267042beb30fec6fe9e0bd5b86a48383cb573, exact Git blob2519d965f728cefead7132a546cfd520684e0e6e. Actual positive/unsealed ran below; zero remains separately NOT_RUN.
+
+## Actual positive plus unsealed run: correctness PASS, IO latency review
+
+Exact source `02be340e6da16451987757aebb4c3f14c1777054`, tree `0fa8c69479aa1898533409a8c00e51c1042a54dc`, script SHA256 `be896d26699f60f02273d16a79a5c15bc2331a413872104476b5e902ad9862a8`. Godot official 4.8 binary SHA256 `282e94c68452b889e85f8ce42bc08ddc3bab8fce0633c567ddd4856c02e1942a`; fresh synthetic XDG, existing cache only, no user save. Actual command `godot --headless --path <isolated-project> --script res://tests/stage2_npc_automatic_save_qa.gd -- case=positive`. Guard startup available 9,464,700 KiB, minimum 8,952,088 KiB, wall 28.085 s, exit 0; fixture 107 checks / 0 failures, 0 engine/script errors. No retries.
+
+| Actual measured canonical boundary | Positive NPC-only sealed | Genuine unsealed NPC-only |
+|--|--:|--:|
+| Award XP | 1 | 0 |
+| Canonical job | activity_job:12 | activity_job:13 |
+| Start → end (game ms) | 12015810 → 12027922 | 24027922 → 24040043 |
+| Canonical duration (ms) | 12112 | 12121 |
+| Next unrelated passive boundary (ms) | 12300000 | 24300000 |
+| Save attempt generation | 15 → 16 | 18 → 18 |
+| Durable commit generation | 15 → 16 | 18 → 18 |
+| Compressed save before → after bytes | 5009278 → 4996299 | 5016398 → 5016398 |
+| Disk hash changed | true | false |
+| Player completion/battle signal counts | [0,0] | [0,0] |
+| Actual end-to-end boundary wall | 629.744 ms | 27.489 ms |
+
+Actual timed positive result had 27 executed decision events and one qualified XP; full on-disk six-field scheduler receipt/eight-field tactic summary with actor and guild award confirmed before any explicit save, then **direct load**. Genuine ordinary control retained exact five canonical keys, no tactical summary/award or participant XP, unchanged appointment, no write before explicit later QA checkpoint. Setup's player-led delegated NPC award +9 is not the NPC-only extra-save evidence. Raw log exact `docs/qa/stage2-c06-autosave-02be340-positive-pass.log` (17109 bytes, SHA256 `0518da9238246ab97862fc90f57e2d42aad4d2fdf86e3aef44d4f5c0b0588628`, blob `f539e367136c983b2a7d7d1331cda57e99ff15a9`, proof commit `2af61eb61f03295905bed08efc667157b09b9459`, exact byte readback).
+
+**Performance review required:** 629.744 ms synchronous same-completion main-thread boundary exceeds the agreed >250 ms review trigger. The 4,996,299-byte compressed full-file payload is not measured operating-system I/O; boundary includes actual settlement/compression/hash/atomic writer work. The separate legitimate unsealed battle is not identical workload and the observed difference is not isolated writer cost. No broad same-source or cross-source IO performance equality claimed; save-disabled fixed horizon parity is not IO proof. Do not clear performance/release gate without reviewed coordination or acceptable batching/coalescing design, actual failure/retry durability and measured positive frequency. Predeclared zero remains NOT_RUN, no seed hunt.

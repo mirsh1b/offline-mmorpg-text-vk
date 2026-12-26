@@ -36,6 +36,16 @@ func button(n:Node,title:String)->BaseButton:
 	for c in descendants(n):
 		if c is BaseButton and c.is_visible_in_tree() and c.get("text")==title:return c
 	return null
+func pointer_target(c:Node,caption:String,rect:Rect2,identity:Dictionary)->bool:
+	if not is_instance_valid(c) or not c is BaseButton or not c.is_inside_tree() or not c.is_visible_in_tree() or c.disabled:return false
+	if str(c.get("text"))!=caption or not c.get_global_rect().is_equal_approx(rect):return false
+	for k in identity:
+		if not c.has_meta(k) or c.get_meta(k)!=identity[k]:return false
+	return true
+func pointer_snapshot(c:Control)->String:
+	if not is_instance_valid(c):return "freed"
+	if not c.is_inside_tree():return "detached#"+str(c.get_instance_id())
+	return "%s#%d %s"%[c.get_path(),c.get_instance_id(),c.get_global_rect()]
 func press(b:BaseButton,title:String)->bool:
 	if not check(is_instance_valid(b) and b.is_visible_in_tree() and not b.disabled,"actionable "+title):return false
 	var parent:Node=b.get_parent()
@@ -43,21 +53,41 @@ func press(b:BaseButton,title:String)->bool:
 		if parent is ScrollContainer:
 			parent.ensure_control_visible(b);await frames(2)
 		parent=parent.get_parent()
-	if not check(is_instance_valid(b),"live "+title):return false
-	var receipt:Array=[0]
-	b.pressed.connect(func():receipt[0]+=1,CONNECT_ONE_SHOT)
+	if not check(is_instance_valid(b) and b.is_inside_tree(),"live "+title):return false
 	var viewport:Viewport=b.get_viewport()
 	var rect:Rect2=b.get_global_rect()
 	var pos:Vector2=rect.get_center()
+	var caption:String=str(b.get("text"));var identity:Dictionary={}
+	for k in b.get_meta_list():
+		if str(k).begins_with("tactics_"):identity[k]=b.get_meta(k)
+	var initial_id:int=b.get_instance_id()
+	var refresh_before:int=ui.last_view_refresh
 	if viewport==root and not check(Rect2(Vector2.ZERO,ui.size).encloses(rect),"actual button fully within logical viewport "+title,rect):return false
+	var physical:Vector2=pos*Vector2(root.size)/ui.size if viewport==root else pos
+	if not check(Rect2(Vector2.ZERO,Vector2(root.size)).has_point(physical),"actual pointer physical within native window "+title,physical):return false
 	var movement:=InputEventMouseMotion.new();movement.position=pos;movement.global_position=pos
 	viewport.push_input(movement,true);await frames(1)
+	var hovered:Control=viewport.gui_get_hovered_control()
+	print("POINTER BEFORE DOWN ",label," ",title," logical=",pos," physical=",physical," transform=",viewport.get_final_transform()," mouse=",viewport.get_mouse_position()," initial#",initial_id," target=",pointer_snapshot(b)," hovered=",pointer_snapshot(hovered)," refresh=",refresh_before,"->",ui.last_view_refresh)
+	# If the live world refresh replaces the control *before* mouse down,
+	# resolve the one actually hovered identical affordance. This is not a
+	# click retry: no down/up event has been dispatched yet.
+	if not is_instance_valid(b) or not b.is_inside_tree():
+		if not check(pointer_target(hovered,caption,rect,identity),"actual refreshed pointer target is same affordance before down "+title):return false
+		b=hovered as BaseButton
+	if not check(is_instance_valid(hovered) and (hovered==b or b.is_ancestor_of(hovered)),"actual pointer hover exact target before down "+title,pointer_snapshot(hovered)):return false
+	var receipt:Array=[0,0,0]
+	var target_id:int=b.get_instance_id()
+	b.pressed.connect(func():receipt[0]+=1,CONNECT_ONE_SHOT)
+	b.button_down.connect(func():receipt[1]+=1,CONNECT_ONE_SHOT)
+	b.button_up.connect(func():receipt[2]+=1,CONNECT_ONE_SHOT)
 	for down in [true,false]:
 		var event:=InputEventMouseButton.new();event.button_index=MOUSE_BUTTON_LEFT;event.pressed=down;event.position=pos;event.global_position=pos
 		viewport.push_input(event,true);await frames(1)
+		print("POINTER EVENT ",label," ",title," down=",down," target#",target_id," current=",pointer_snapshot(b)," hovered=",pointer_snapshot(viewport.gui_get_hovered_control())," receipt=",receipt," refresh=",ui.last_view_refresh)
 	await frames(2)
 	if receipt[0]==1:clicks+=1
-	return check(receipt[0]==1,"one real pointer dispatch "+title,[receipt[0],pos])
+	return check(receipt[0]==1 and receipt[1]==1 and receipt[2]==1,"one real pointer dispatch "+title,[receipt,pos])
 func key_input(code:int)->void:
 	for down in [true,false]:
 		var event=InputEventKey.new();event.keycode=code;event.physical_keycode=code;event.pressed=down

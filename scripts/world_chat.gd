@@ -504,7 +504,7 @@ static func discuss_battle(game,result:Dictionary,kind:String,receipt:String)->v
 		_remember_report(recipient,float(game.time_min),"%s отметил мой результат: %s"%[speaker["nick"],str(statements[metric])%[nick,value]])
 		# Only the actual peer responds, and only if online/in the same guild
 		# channel and not already recently speaking. A player never auto-speaks.
-		if str(recipient["id"])!="player" and bool(recipient.get("online",false)) and (channel!="Гильдия" or str(recipient.get("guild_id",""))==str(speaker.get("guild_id",""))) and float(game.time_min)-float(recipient.get("last_chat",-10000.0))>=12.0 and random.randf()<0.65:
+		if str(recipient["id"])!="player" and not _peer_human(game,str(recipient["id"])) and bool(recipient.get("online",false)) and (channel!="Гильдия" or str(recipient.get("guild_id",""))==str(speaker.get("guild_id",""))) and float(game.time_min)-float(recipient.get("last_chat",-10000.0))>=12.0 and random.randf()<0.65:
 			var reply="Спасибо. В этом бою у меня %d нанесённого урона и %d лечения."%[int(row.get("damage",0)),int(row.get("healing",0))]
 			if not won:reply="Надо пересмотреть сборки. Мой фактический урон %d, полученный %d."%[int(row.get("damage",0)),int(row.get("damage_taken",0))]
 			var reaction=context.duplicate(true);reaction["actor_id"]=str(recipient["id"]);reaction["responds_to"]=str(speaker["id"])

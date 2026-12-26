@@ -1710,8 +1710,8 @@ static func arena_opponents(game, actor: Dictionary, count: int = 5) -> Array:
 	var own_power = maxf(1.0, float(Combat.power(actor)))
 	var rating = int(actor.get("rating", 1000))
 	for b in _all_actors(game):
-		if str(b.get("id", "")) == self_id:
-			continue
+		if str(b.get("id", "")) == self_id or (game.has_method("coop_real_human") and game.coop_real_human(str(b.get("id","")))):
+			continue # Peer PvP is not an implemented action in this beta.
 		var their_power = maxf(1.0, float(Combat.power(b)))
 		var score = absf(float(b.get("rating", 1000)) - rating) / 160.0 + absf(log(their_power / own_power)) * 2.6
 		if _recent_opponent(actor, b, game.time_min):

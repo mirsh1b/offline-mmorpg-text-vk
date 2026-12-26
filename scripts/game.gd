@@ -506,6 +506,9 @@ func add_event(category: String, message: String, details: Dictionary = {}) -> v
 		add_chat("Система", message, "Система", system_details)
 
 func add_chat(nick: String, message: String, channel: String = "Мир", details: Dictionary = {}) -> void:
+	# A factual system announcement may name a real peer; NPC-authored
+	# text must never use that peer as its speaker in this scoped beta.
+	if coop_real_human(str(details.get("actor_id",""))) and (channel!="Система" or nick!="Система"):return
 	if message.strip_edges().is_empty():
 		return
 	var record: Dictionary = {"time": time_min, "nick": nick, "text": message.left(250), "channel": channel}
@@ -1175,6 +1178,7 @@ func activity_start_solo(actor: Dictionary, kind: String, parameters: Dictionary
 		"boss": ctx = _boss_context(actor)
 		"arena":
 			enemy = get_actor(str(parameters.get("npc_id", "")))
+			if coop_real_human(str(enemy.get("id",""))):return _actor_error(actor,"Арена с реальным гостем пока недоступна.")
 			if enemy.is_empty() or enemy.get("id") == actor.get("id") or not ActivityScheduler.can_passive_defend(self,str(enemy.get("id", ""))) or actor_in_manual_battle(str(enemy.get("id", ""))): return _actor_error(actor, "Соперник недоступен.")
 			ctx = {"ok": true, "kind": "arena", "passive_defense": true, "npc_id": str(enemy["id"]), "title": "Арена · %s" % enemy.get("nick", ""), "a_power_before": Combat.power(actor), "b_power_before": Combat.power(enemy)}
 		_: return _actor_error(actor, "Неизвестное одиночное действие.")
@@ -2917,7 +2921,7 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 		# This scoped co-op does not implement peer chat. No stored NPC
 		# dialogue may impersonate a registered real peer, even on reload.
 		for row in data.get("chat",[]):
-			if loaded_accounts.has(str(row.get("actor_id",""))):return _save_problem("Неподтверждённая реплика реального игрока.")
+			if loaded_accounts.has(str(row.get("actor_id",""))) and (row.get("channel")!="Система" or row.get("nick")!="Система"):return _save_problem("Неподтверждённая реплика реального игрока.")
 		for row in loaded_provenance["dialogue"]["entries"]:
 			if _coop_npc_reply_has_peer(row["intent"],loaded_accounts):return _save_problem("Некорректная контекстная реплика реального игрока.")
 		for job in data.get("activity_data",{}).get("jobs",{}).values():

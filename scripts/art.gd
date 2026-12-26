@@ -4,7 +4,7 @@ extends RefCounted
 static var _cache: Dictionary = {}
 static var _missing_assets:Dictionary={}
 static var _warned_missing_heroes:Dictionary={}
-const HERO_CLASSES:Array[String]=["warrior","assassin","mage","berserker"]
+const HERO_CLASSES:Array[String]=["warrior","assassin","mage","berserker","archer"]
 const HERO_TIER_SUFFIXES:Array[String]=["_novice","_mid","","_prestige_1","_prestige_2","_prestige_3","_prestige_4"]
 const HERO_BODY_HEIGHT_RATIO:float=.88
 const BodyAnchors=preload("res://scripts/art_body_anchors.gd")
@@ -233,6 +233,8 @@ static func _class_key(raw: Variant) -> String:
 		return "mage"
 	if key in ["3","берсерк"]:
 		return "berserker"
+	if key in ["4","лучник"]:
+		return "archer"
 	return key
 
 static func _draw_hero(i: Image, key: String, skin: int) -> void:
@@ -483,7 +485,7 @@ static func sprite(class_id: Variant, size: int=144, skin: int=0) -> Texture2D:
 	var i: Image
 	if key in HERO_CLASSES:
 		_warn_missing_hero(key,tier)
-		if key=="berserker" or tier>=3:
+		if key in ["berserker","archer"] or tier>=3:
 			# Mandatory new generated art must exist to ship; never substitute another
 			# hero, enemy, or tier's sprite for a new class/earned prestige silhouette.
 			var absent:Texture2D=ImageTexture.create_from_image(_img(size,size))
@@ -531,7 +533,7 @@ static func portrait(class_id: Variant, size: int=96, skin: int=0) -> Texture2D:
 		return tx
 	if key in HERO_CLASSES:
 		_warn_missing_hero(key,tier)
-		if key=="berserker" or tier>=3:
+		if key in ["berserker","archer"] or tier>=3:
 			# An absent hero sprite is an explicit QA failure, not a reskinned enemy.
 			var absent:Texture2D=ImageTexture.create_from_image(_img(size,size))
 			_put_dynamic(k,absent)
@@ -587,6 +589,8 @@ static func icon(item_or_slot: Variant, rarity: Variant="common", size: int=32) 
 		if key=="weapon":
 			if str(item_or_slot.get("affinity",""))=="berserker" or item_name.contains("двуруч") or item_name.contains("клеймор"):
 				key="greatsword"
+			elif str(item_or_slot.get("weapon_type",""))=="bow" or str(item_or_slot.get("affinity",""))=="archer" or item_name.contains("лук"):
+				key="bow"
 			elif item_name.contains("посох") or item_name.contains("жезл"):
 				key="staff"
 			elif item_name.contains("кинжал") or item_name.contains("нож"):
@@ -2357,30 +2361,44 @@ static func hero_body_anchor(actor:Variant,skin:int=0,pose:String="idle")->Dicti
 
 static func _anchor_for_source(name:String,source_size:Vector2)->Dictionary:
 	var data=BodyAnchors.DATA.get(name,[])
-	if data.size()!=10 or int(data[0])!=int(source_size.x) or int(data[1])!=int(source_size.y):return {}
+	if data.size() not in [10,11] or int(data[0])!=int(source_size.x) or int(data[1])!=int(source_size.y):return {}
+	# Wide/crouched authored attack poses calibrate standing-equivalent
+	# anatomical height by the same character's measured head proportions.
+	# Their visible head-to-foot height is naturally shorter in a lunge.
+	var reference:float=float(data[10]) if data.size()==11 else float(data[4])-float(data[3])
+	if reference<=0.0:return {}
 	return {"source_size":Vector2i(data[0],data[1]),"body_x":float(data[2]),"head_top":float(data[3]),"feet":float(data[4]),"head_x":float(data[5]),
-		"crop":Rect2i(int(data[6]),int(data[7]),int(data[8]-data[6]),int(data[9]-data[7]))}
+		"crop":Rect2i(int(data[6]),int(data[7]),int(data[8]-data[6]),int(data[9]-data[7])),"reference_height":reference,"authored_pose":data.size()==11}
 
-## Shared exact placement for the real body sprite and its weapon-only mask.
-## Scale depends on body height alone, never the full wing/weapon extent.
-## Content is centered about body X as far as the viewport permits, feet are
-## on a common baseline, the full authored content rectangle remains in view.
+## Exact shared placement for body sprite and weapon-only mask. Idle always
+## uses the square viewport, actual head-to-foot height, and common sole.
+## Deep lunges use the standing-equivalent physical scale, NOT the shortened
+## crown-to-sole distance. Attack-only horizontal canvas expansion accounts
+## for a genuine wide sword/bow without shrinking or clipping the actor.
 static func _hero_layout(name:String,source_size:Vector2,size:int)->Dictionary:
 	var a:Dictionary=_anchor_for_source(name,source_size)
 	if a.is_empty():return {}
 	var crop:Rect2i=a.crop
 	var body_h:float=float(size)*HERO_BODY_HEIGHT_RATIO
-	var k:float=body_h/maxf(1.0,float(a.feet)-float(a.head_top))
+	var reference:float=float(a.reference_height)
+	var k:float=body_h/maxf(1.0,reference)
 	var wh:=Vector2i(maxi(1,roundi(crop.size.x*k)),maxi(1,roundi(crop.size.y*k)))
 	var baseline:int=size-maxi(2,roundi(float(size)*.025))
-	var px:int=roundi(float(size)*.5-(float(a.body_x)-crop.position.x)*k)
-	if wh.x<=size:px=clampi(px,0,size-wh.x)
+	var cw:int=size
+	var left:float=(float(a.body_x)-crop.position.x)*k
+	var right:float=(crop.end.x-float(a.body_x))*k
+	if bool(a.authored_pose) and name.ends_with("_attack"):
+		# Center the body anchor inside the wider texture, so Sprite2D's
+		# centered render does not move the real unit or HP/cosmetic positions.
+		if left>float(size)*.5 or right>float(size)*.5:
+			cw=maxi(size,ceili(2.0*maxf(left,right))+4)
+	var px:int=roundi(float(cw)*.5-left)
+	if wh.x<=cw:px=clampi(px,0,cw-wh.x)
 	var py:int=roundi(baseline-(float(a.feet)-crop.position.y)*k)
-	# We never lower the scale to make oversized wings fit. Strict QA rejects
-	# any source that would clip real content instead of pretending it passed.
 	return {"crop":crop,"wh":wh,"position":Vector2i(px,py),"scale":k,"baseline":baseline,"body_h":body_h,
-		"head_y":py+(float(a.head_top)-crop.position.y)*k,"feet_y":py+(float(a.feet)-crop.position.y)*k,
-		"clips":px<0 or py<0 or px+wh.x>size or py+wh.y>size}
+		"reference_height":reference,"visible_body_h":(float(a.feet)-float(a.head_top))*k,"canvas_size":Vector2i(cw,size),
+		"body_x_canvas":px+left,"head_y":py+(float(a.head_top)-crop.position.y)*k,"feet_y":py+(float(a.feet)-crop.position.y)*k,
+		"clips":px<0 or py<0 or px+wh.x>cw or py+wh.y>size}
 
 static func hero_render_layout(actor:Variant,size:int=144,skin:int=0,pose:String="idle")->Dictionary:
 	var key:String=_class_key(actor)
@@ -2436,7 +2454,8 @@ static func _fit_generated(tex:Texture2D,size:int,skin:int,source_name:String=""
 		pos=Vector2i((size-wh.x)/2,size-wh.y-2)
 	image.resize(wh.x,wh.y,Image.INTERPOLATE_LANCZOS)
 	_recolor_avatar(image,skin)
-	var dest:Image=_img(size,size)
+	var canvas:Vector2i=layout.get("canvas_size",Vector2i(size,size))
+	var dest:Image=_img(canvas.x,canvas.y)
 	dest.blend_rect(image,Rect2i(Vector2i.ZERO,wh),pos)
 	return ImageTexture.create_from_image(dest)
 
@@ -2467,7 +2486,7 @@ static func _portrait_generated(tex:Texture2D,size:int,key:String,skin:int,sourc
 	image.resize(size,size,Image.INTERPOLATE_LANCZOS)
 	_recolor_avatar(image,skin)
 	var dst:Image=_img(size,size)
-	var bg:Color=Color("#2b4d62") if key=="warrior" else Color("#39415f") if key=="assassin" else Color("#653b33") if key=="berserker" else Color("#275b67")
+	var bg:Color=Color("#2b4d62") if key=="warrior" else Color("#39415f") if key=="assassin" else Color("#653b33") if key=="berserker" else Color("#40543a") if key=="archer" else Color("#275b67")
 	for y in size:
 		var color:Color=bg.darkened(float(y)/size*.34)
 		_rect(dst,0,y,size,1,color)
@@ -2539,7 +2558,8 @@ static func weapon_mask(actor:Variant,size:int=144,skin:int=0,pose:String="idle"
 		wh=Vector2i(maxi(1,roundi(im.get_width()*k)),maxi(1,roundi(im.get_height()*k)))
 		pos=Vector2i((size-wh.x)/2,size-wh.y-2)
 	alpha.resize(wh.x,wh.y,Image.INTERPOLATE_LANCZOS)
-	var dest:Image=_img(size,size)
+	var canvas:Vector2i=layout.get("canvas_size",Vector2i(size,size))
+	var dest:Image=_img(canvas.x,canvas.y)
 	dest.blend_rect(alpha,Rect2i(Vector2i.ZERO,wh),pos)
 	var rendered:=ImageTexture.create_from_image(dest)
 	_put_dynamic(cache_key,rendered)
@@ -2573,7 +2593,7 @@ static func normalized_hero(actor:Variant,size:int=520,skin:int=0)->Texture2D:
 
 static func _portrait_center(key:String)->float:
 	# Character art convention: a central torso with the face looking right.
-	return .55 if key=="warrior" else .58 if key=="assassin" else .62 if key=="mage" else .5
+	return .55 if key=="warrior" else .58 if key=="assassin" else .62 if key=="mage" else .55 if key=="archer" else .5
 
 static func roster_portrait(actor:Variant,size:int=420,skin:int=0)->Texture2D:
 	var key:String=_class_key(actor)
@@ -2693,6 +2713,28 @@ static func _premium_item(key:String,rid:int)->Image:
 		_poly(i,[[89,11],[89,32],[72,30]],light)
 		_poly(i,[[89,32],[106,30],[88,50]],dark)
 		_line(i,90,17,99,29,Color.WHITE,2)
+	elif key in ["bow","bow_aimed","bow_volley"]:
+		if key!="bow":_glow(i,64,61,44,gem,.37)
+		# Sculpted recurved wooden bow, gold end ferrules and slender string.
+		_shade_poly(i,[[33,13],[52,10],[65,18],[63,26],[52,26],[68,47],[81,61],[68,82],[52,103],[62,102],[65,111],[47,118],[33,113],[40,102],[52,82],[64,61],[51,42],[39,25]],leather,gold,shadow,5)
+		_line(i,35,16,42,61,spec,1)
+		_line(i,42,61,35,111,spec,1)
+		_line(i,51,25,74,60,gold,2)
+		_line(i,74,62,50,103,gold,2)
+		_poly(i,[[32,12],[48,9],[60,14],[63,21],[59,26],[49,22],[43,19],[38,27],[33,25]],brass,EDGE)
+		_poly(i,[[33,105],[39,103],[48,108],[59,103],[63,110],[55,117],[46,120],[34,115]],brass,EDGE)
+		_rect(i,60,54,10,14,leather)
+		for y in [55,59,63,67]:_line(i,59,y,69,y+2,brass,1)
+		if key!="bow":
+			var ys:Array=[61] if key=="bow_aimed" else [43,61,79]
+			for y in ys:
+				_line(i,19,y,105,y,spec,2)
+				_poly(i,[[100,y-7],[119,y],[100,y+7],[104,y]],light,EDGE)
+				_poly(i,[[19,y],[8,y-6],[23,y-3],[27,y],[23,y+3],[8,y+6]],brass,EDGE)
+			if key=="bow_aimed":
+				_line(i,94,43,94,53,gem,2)
+				_line(i,94,69,94,79,gem,2)
+				_line(i,76,61,86,61,gem,2)
 	elif key=="greatsword" or key=="greatsword_cleave":
 		# Existing equipment-icon painter: broad, heavy two-handed blade and extended
 		# double grip. This is an item/skill symbol, not a substitute hero sprite.
@@ -3088,6 +3130,11 @@ static func _put_dynamic(key:String,value:Texture2D)->void:
 ## Actual class-action IDs from Combat, not an unlocked-skill list. UI displays only returned legal skills.
 static func skill_icon(class_id:String,skill_id:String,size:int=40)->Texture2D:
 	var cls:String=_class_key(class_id)
+	if cls=="archer":
+		match skill_id:
+			"basic":return icon("bow",2,size)
+			"primary":return icon("bow_aimed",3,size)
+			"utility":return icon("bow_volley",4,size)
 	if cls=="berserker":
 		match skill_id:
 			"basic":return icon("greatsword",2,size)

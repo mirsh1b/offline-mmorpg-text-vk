@@ -2,7 +2,10 @@ extends RefCounted
 ## Explicit source-pixel coordinates: width, height, body center X, scalp top, boot sole baseline,
 ## head center X, content crop left/top/right/bottom. Only negligible alpha fringe is trimmed.
 ## New original outfits (never wings or staff extents) retain their actual body anchors.
+## Optional eleventh value: standing-equivalent physical height for an authored crouched attack.
 const DATA:Dictionary={
+	"hero_archer":[1024, 1536, 535.0, 27.0, 1479.0, 530.0, 11, 27, 978, 1484],
+	"hero_archer_attack":[1024, 1536, 470.0, 297.0, 1467.0, 443.0, 11, 84, 1002, 1470, 1282.0],
 	"hero_assassin":[690, 1023, 368.0, 55.0, 983.0, 390.0, 58, 51, 669, 988],
 	"hero_assassin_mid":[581, 581, 310.0, 71.0, 561.0, 307.0, 104, 67, 478, 566],
 	"hero_assassin_novice":[573, 597, 310.0, 20.0, 507.0, 310.0, 110, 16, 453, 511],
@@ -10,6 +13,8 @@ const DATA:Dictionary={
 	"hero_assassin_prestige_2":[751, 1080, 374.085154, 14.709272, 1064.724987, 398.986436, 12, 10, 740, 1070],
 	"hero_assassin_prestige_3":[817, 1080, 403.954798, 12.498685, 1066.933193, 428.953408, 8, 8, 809, 1072],
 	"hero_assassin_prestige_4":[930, 1080, 459.343066, 17.528796, 1066.994764, 484.233577, 8, 8, 922, 1072],
+	"hero_berserker":[1024, 1536, 573.0, 95.0, 1518.0, 580.0, 12, 9, 1006, 1521],
+	"hero_berserker_attack":[1752, 897, 580.0, 6.0, 893.0, 785.0, 1, 5, 1750, 894, 1468.0],
 	"hero_mage":[645, 1058, 381.0, 65.0, 1011.0, 400.0, 105, 22, 622, 1016],
 	"hero_mage_mid":[555, 587, 326.0, 66.0, 567.0, 300.0, 122, 63, 460, 572],
 	"hero_mage_novice":[583, 611, 335.0, 24.0, 520.0, 326.0, 150, 20, 484, 525],

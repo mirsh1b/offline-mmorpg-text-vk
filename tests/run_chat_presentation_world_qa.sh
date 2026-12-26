@@ -3,11 +3,11 @@
 set -euo pipefail
 BASE=27d44f1d65929aabb7317b60cfc811fe760768a2
 INPUT_SHA=6be8eec93a5dec854a287363a62bd94698bfca0774bfd52bae3f6d45973c8a15
-usage(){ echo "After explicit resource clearance: A5_CHAT_PRESENTATION_CLEARANCE=confirmed $0 ABS_SYNTHETIC_PROTECTED_V3 ABS_FRESH_PRIVATE_RUN GODOT_ABS_PATH EXACT_SOURCE_SHA" >&2; exit 2; }
+usage(){ echo "After explicit resource and wall-budget clearance: A5_CHAT_PRESENTATION_CLEARANCE=confirmed $0 ABS_SYNTHETIC_PROTECTED_V3 ABS_FRESH_PRIVATE_RUN GODOT_ABS_PATH EXACT_SOURCE_SHA APPROVED_WALL_SECONDS_1_TO_300" >&2; exit 2; }
 [ "${A5_CHAT_PRESENTATION_CLEARANCE:-}" = confirmed ] || usage
-[ "$#" -eq 4 ] || usage
-[[ "$1" = /* && "$2" = /* && "$3" = /* && "$4" =~ ^[0-9a-f]{40}$ ]] || usage
-source_save="$(realpath -e -- "$1")"; run_dir="$(realpath -m -- "$2")"; engine="$3"; expected_source="$4"
+[ "$#" -eq 5 ] || usage
+[[ "$1" = /* && "$2" = /* && "$3" = /* && "$4" =~ ^[0-9a-f]{40}$ && "$5" =~ ^[1-9][0-9]{0,2}$ ]] && (( $5<=300 )) || usage
+source_save="$(realpath -e -- "$1")"; run_dir="$(realpath -m -- "$2")"; engine="$3"; expected_source="$4"; wall_seconds="$5"
 root="$(cd "$(dirname "$0")/.." && pwd -P)"
 [ -f "$source_save" ] && [ ! -e "$run_dir" ] && [ -x "$engine" ] || { echo 'Exact file, fresh private output directory and engine required'; exit 2; }
 for path in "$run_dir/" "$source_save"; do case "$path" in "$root/"*) echo 'Private data must remain outside checkout'; exit 2;; esac; done
@@ -30,14 +30,14 @@ mkdir -p "$userdata" "$run_dir/config" "$run_dir/cache"
 working="$userdata/qa-a5-chat-presentation.save"
 cp -- "$source_save" "$working";chmod 600 "$working"
 [ "$(sha256sum -- "$working" | cut -d' ' -f1)" = "$INPUT_SHA" ] || exit 2
-printf 'head=%s\nowner_custody_base=%s\ninput_sha=%s\ncanonical_minutes_per_lane=30\nstart_utc=%s\n' "$head" "$BASE" "$INPUT_SHA" "$(date -u +%FT%TZ)" >"$run_dir/run-start.txt"
+printf 'head=%s\nowner_custody_base=%s\ninput_sha=%s\ncanonical_minutes_per_lane=30\napproved_wall_seconds=%s\nstart_utc=%s\n' "$head" "$BASE" "$INPUT_SHA" "$wall_seconds" "$(date -u +%FT%TZ)" >"$run_dir/run-start.txt"
 export XDG_DATA_HOME="$run_dir/data" XDG_CONFIG_HOME="$run_dir/config" XDG_CACHE_HOME="$run_dir/cache" GODOT_SILENCE_ROOT_WARNING=1
 exec 9>"$run_dir/run.lock";flock -n 9 || exit 3
 set +e
-python3 - "$engine" "$root" "$run_dir" "$head" "$source_save" <<'PY'
+python3 - "$engine" "$root" "$run_dir" "$head" "$source_save" "$wall_seconds" <<'PY'
 import datetime,json,resource,subprocess,sys,time
 from pathlib import Path
-engine,root,run_dir,head,origin=sys.argv[1:];run=Path(run_dir);start=time.monotonic();process=None;stopped=False;minimum=None;rc=125
+engine,root,run_dir,head,origin,budget=sys.argv[1:];run=Path(run_dir);start=time.monotonic();deadline=start+int(budget);process=None;stopped=False;reason='';minimum=None;rc=125
 
 def available():
     with open('/proc/meminfo',encoding='ascii') as f:
@@ -49,27 +49,36 @@ with (run/'resource-guard.jsonl').open('x') as guard,(run/'run-console.log').ope
     def sample(phase):
         global minimum
         a=available();minimum=a if minimum is None else min(minimum,a)
-        guard.write(json.dumps({'utc':datetime.datetime.now(datetime.timezone.utc).isoformat(),'phase':phase,'available_kib':a,'stopped':stopped})+'\n');guard.flush();return a
+        guard.write(json.dumps({'utc':datetime.datetime.now(datetime.timezone.utc).isoformat(),'phase':phase,'available_kib':a,'wall_elapsed_seconds':time.monotonic()-start,'stopped':stopped,'stop_reason':reason})+'\n');guard.flush();return a
     if sample('startup')>=5*1024*1024:
         try:
             process=subprocess.Popen(['nice','-n','10',engine,'--headless','--path',root,'--script','tests/chat_presentation_world_qa.gd','--',f'--source={head}',f'--protected={origin}'],stdout=out,stderr=subprocess.STDOUT)
             (run/'engine-pid.txt').write_text(str(process.pid)+'\n')
             while process.poll() is None:
                 if sample('live')<=3*1024*1024:
-                    stopped=True;sample('guard_stop');process.terminate()
-                    try:process.wait(timeout=10)
+                    stopped=True;reason='memory';sample('guard_stop');process.terminate()
+                    try:process.wait(timeout=min(2,max(0,deadline-time.monotonic())))
                     except subprocess.TimeoutExpired:process.kill();process.wait()
                     break
-                time.sleep(2)
-            rc=process.wait();sample('engine_exit')
-            if stopped:rc=125
+                remaining=deadline-time.monotonic()
+                if remaining<=0:
+                    # The actual child has a bounded wall budget, independent
+                    # of canonical clock progress. Do not retry or continue.
+                    stopped=True;reason='wall_timeout';sample('wall_stop');process.kill();process.wait();break
+                time.sleep(min(2,remaining))
+            rc=process.wait()
+            if not stopped and time.monotonic()>deadline:
+                # Conservative if scheduling delayed observation of exit.
+                stopped=True;reason='wall_observed_overrun'
+            sample('engine_exit')
+            if stopped:rc=124 if reason in ('wall_timeout','wall_observed_overrun') else 125
         except OSError as e:
             out.write(str(e).encode()+b'\n');out.flush()
-            if process is not None and process.poll() is None:process.terminate();process.wait()
-            rc=125
-    else:stopped=True;sample('startup_blocked')
+            if process is not None and process.poll() is None:process.kill();process.wait()
+            stopped=True;reason='launch_or_guard_error';rc=125
+    else:stopped=True;reason='startup_memory';sample('startup_blocked')
 usage=resource.getrusage(resource.RUSAGE_CHILDREN)
-(run/'run-resources.txt').write_text(json.dumps({'exit_code':rc,'wall_seconds':time.monotonic()-start,'peak_rss_kib':usage.ru_maxrss,'minimum_available_kib':minimum,'guard_stopped':stopped,'launch_count':int(process is not None)},indent=2)+'\n')
+(run/'run-resources.txt').write_text(json.dumps({'exit_code':rc,'wall_seconds':time.monotonic()-start,'approved_wall_seconds':int(budget),'peak_rss_kib':usage.ru_maxrss,'minimum_available_kib':minimum,'guard_stopped':stopped,'stop_reason':reason,'launch_count':int(process is not None)},indent=2)+'\n')
 sys.exit(rc)
 PY
 rc=$?

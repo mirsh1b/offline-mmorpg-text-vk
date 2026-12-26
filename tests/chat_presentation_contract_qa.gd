@@ -13,7 +13,7 @@ func primary(raw:String,channel:String,kind:String,i:int,focus:String="")->Dicti
 	var aid:String="qa_actor_%03d"%i
 	var ctx:Dictionary={"kind":kind,"actor_id":aid,"source_time":1.0}
 	if not focus.is_empty():ctx["focus"]=focus
-	return {"text":raw,"channel":channel,"actor_id":aid,"thread_id":"chat_%s_1000"%aid,"time":1.0,"guild_id":"qa_guild" if channel=="Гильдия" else "","context":ctx}
+	return {"nick":"qa speaker","text":raw,"channel":channel,"actor_id":aid,"thread_id":"chat_%s_1000"%aid,"time":1.0,"guild_id":"qa_guild" if channel=="Гильдия" else "","context":ctx}
 func row_for(f:String,i:int)->Dictionary:
 	var raw:String=Presentation.VARIANTS[f][0]
 	match f:
@@ -44,7 +44,10 @@ func _run()->void:
 		check(originals.size()==1 and seen.size()>=mini(6,Presentation.VARIANTS[f].size()),"bounded curated wording diversity "+str(f))
 	check(independent_rng.state==rng_before,"no interaction with independent RNG")
 	var private_row:Dictionary=row_for("guild_team_plan",1);var source:Dictionary=private_row.duplicate(true)
-	for stale in [private_row,{"text":"qa private typed marker","dialogue_receipt":"qa_receipt","channel":"Личное"}]:
+	var captured_row:Dictionary=private_row.duplicate(true);captured_row["guild_audience_tenure"]={"qa_peer":0.0};captured_row["guild_audience_tenure"][captured_row["actor_id"]]=0.0
+	var captured_before:Dictionary=captured_row.duplicate(true);var captured_display:Dictionary=Presentation.project_visible(captured_row,true)
+	check(captured_display.get("family")=="guild_team_plan" and captured_display.get("text")==Presentation.project_visible(private_row,true).get("text") and captured_row==captured_before,"captured guild tenure retains stable wording only after caller authorization")
+	for stale in [private_row,captured_row,{"text":"qa private typed marker","dialogue_receipt":"qa_receipt","channel":"Личное"}]:
 		var hidden:Dictionary=Presentation.project_visible(stale,false)
 		check(hidden=={"ok":false,"text":"","changed":false,"family":""},"revoked/unverified visibility returns no text")
 	check(private_row==source,"revoked projection untouched")
@@ -58,6 +61,19 @@ func _run()->void:
 	var battle:Dictionary=primary("qa fact", "Гильдия", "combat_report",6);battle["context"]["receipt"]="qa_battle_receipt";raw_check(battle,"structured combat report remains exact")
 	var loot:Dictionary=primary("qa item fact","Мир","loot",7);raw_check(loot,"actual loot/quote remains exact")
 	var acknowledgement:Dictionary=row_for("ordinary_ack",8);acknowledgement["context"]["source"]["kind"]="combat_report";raw_check(acknowledgement,"report acknowledgement remains exact")
+	for source_kind in ["session","trade","guild"]:
+		for key in ["plan_id","lot_id","item_id","receipt","source_id","guild_id","target_id","focus","future_fact"]:
+			var richer:Dictionary=row_for("ordinary_ack",13)
+			richer["context"]["source"]["kind"]=source_kind;richer["context"]["source"][key]="qa actual source fact"
+			raw_check(richer,"richer nested acknowledgement source remains exact "+source_kind+"/"+key)
+	for f in Presentation.VARIANTS:
+		for key in ["plan_id","lot_id","item_id","receipt","source_id","target_id","dialogue_receipt","future_fact"]:
+			var richer_row:Dictionary=row_for(str(f),14);richer_row[key]="qa actual row fact"
+			raw_check(richer_row,"additional top-level factual metadata remains exact "+str(f)+"/"+key)
+	var extra_ack:Dictionary=row_for("ordinary_ack",15);extra_ack["context"]["actual_fact"]="qa fact";raw_check(extra_ack,"extra reaction context remains exact")
+	var missing_nick:Dictionary=row_for("trade_generic",16);missing_nick.erase("nick");raw_check(missing_nick,"incomplete ordinary row remains exact")
+	var bad_audience:Dictionary=captured_row.duplicate(true);bad_audience["guild_audience_tenure"]="bad";raw_check(bad_audience,"malformed guild audience metadata remains exact")
+	var public_audience:Dictionary=row_for("session_login",17);public_audience["guild_audience_tenure"]={"qa_peer":0.0};raw_check(public_audience,"unexpected public audience metadata remains exact")
 	var dynamic_goal:Dictionary=row_for("ordinary_ack",9);dynamic_goal["text"]="Спасибо. Сейчас цель: проверить сборку.";raw_check(dynamic_goal,"actual captured goal remains exact")
 	var stale_time:Dictionary=row_for("session_login",10);stale_time["context"]["source_time"]=0.0;raw_check(stale_time,"inconsistent source time remains exact")
 	var public_system:Dictionary=row_for("session_login",11);public_system["channel"]="Система";raw_check(public_system,"system announcements remain exact")

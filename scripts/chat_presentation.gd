@@ -80,17 +80,29 @@ static func _exact_keys(value:Dictionary, keys:Array)->bool:
 static func _clock(value:Variant)->bool:
 	return (value is int or value is float) and is_finite(float(value)) and float(value)>=0.0
 
+static func _ordinary_row(row:Dictionary,channel:String)->bool:
+	# Exact fields emitted by Game.add_chat/WorldChat._emit. Legacy guild
+	# rows omit captured tenure; newer ordinary guild rows may carry it.
+	# Unknown top-level facts are never silently reworded, even if the raw
+	# wording happens to match a generic template. Visibility/tenure
+	# authorization itself remains the caller's independent Game check.
+	var keys:Array=["time","nick","text","channel","actor_id","context","guild_id","thread_id"]
+	if channel=="Гильдия" and row.has("guild_audience_tenure"):
+		if not row["guild_audience_tenure"] is Dictionary:return false
+		keys.append("guild_audience_tenure")
+	return _exact_keys(row,keys) and row.get("nick") is String and row.get("guild_id") is String
+
 static func _actual_primary(row:Dictionary,ctx:Dictionary,keys:Array)->bool:
 	return _exact_keys(ctx,keys) and ctx.get("actor_id")==row.get("actor_id") and _clock(ctx.get("source_time")) and float(ctx["source_time"])==float(row["time"])
 
 static func family(row:Dictionary)->String:
 	# Only exact source templates from ordinary World/WorldChat source. An
 	# unfamiliar or richer context fails back to raw rather than guessed facts.
-	if row.has("dialogue_receipt") or not row.get("text") is String or not row.get("actor_id") is String or not row.get("thread_id") is String or not _clock(row.get("time")):return ""
+	if not row.get("text") is String or not row.get("actor_id") is String or not row.get("thread_id") is String or not row.get("channel") is String or not _clock(row.get("time")):return ""
 	var actor:String=row["actor_id"];var thread:String=row["thread_id"]
 	if actor.is_empty() or actor=="player" or not thread.begins_with("chat_") or actor.contains("\u001f") or thread.contains("\u001f"):return ""
-	var channel:String=str(row.get("channel",""))
-	if not channel in ["Мир","Торговля","Гильдия"]:return ""
+	var channel:String=row["channel"]
+	if not channel in ["Мир","Торговля","Гильдия"] or not _ordinary_row(row,channel):return ""
 	if channel=="Гильдия" and (not row.get("guild_id") is String or str(row.get("guild_id","" )).is_empty()):return ""
 	var context:Variant=row.get("context")
 	if not context is Dictionary:return ""
@@ -107,7 +119,10 @@ static func family(row:Dictionary)->String:
 	# remain exact; no new acknowledgment, relation or source is created.
 	if raw==VARIANTS["ordinary_ack"][0] and ctx.get("kind")=="reaction" and _exact_keys(ctx,["kind","target_id","source"]) and ctx.get("target_id") is String and not str(ctx["target_id"]).is_empty() and ctx["target_id"]!=actor and ctx.get("source") is Dictionary:
 		var source:Dictionary=ctx["source"]
-		if source.get("actor_id")==actor and _clock(source.get("source_time")) and float(source["source_time"])==float(row["time"]) and source.get("kind") in ["session","trade","guild"] and not source.has("receipt") and not source.has("source_id"):return "ordinary_ack"
+		# Ordinary WorldChat.say supplies these three fields for generic
+		# session/trade source. Richer nested sources (including actual guild
+		# ID, plan/item/lot IDs, focus, unknown future metadata) stay exact.
+		if _actual_primary(row,source,["kind","actor_id","source_time"]) and source.get("kind") in ["session","trade","guild"]:return "ordinary_ack"
 	return ""
 
 static func ordinal(family_id:String,actor:String,thread:String,amount:int)->int:

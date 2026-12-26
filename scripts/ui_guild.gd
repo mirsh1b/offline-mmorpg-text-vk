@@ -407,7 +407,7 @@ func _render_delegation_toggle(parent:Control,actor:Dictionary)->void:
 	if delegation_identity!=key:delegation_mode=false;delegation_identity=key
 	var commander:Dictionary=ui._find_actor(str(active["npc_id"]))
 	var toggle=CheckButton.new();toggle.text="План NPC · "+str(commander.get("nick","Командир"));toggle.add_theme_font_size_override("font_size",16);toggle.set_pressed_no_signal(delegation_mode);toggle.tooltip_text="Передать решения NPC-командиру только после добровольного подтверждения точного состава. Без переключателя действует обычный бой.";toggle.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;toggle.set_meta("tactics_delegation_toggle",true)
-	toggle.disabled=not _available();toggle.toggled.connect(func(on):delegation_mode=on;ui._render_center(true));parent.add_child(toggle)
+	toggle.disabled=not _available() or not str(ui.game.activity_status().get("clock_error","")).is_empty();toggle.toggled.connect(func(on):delegation_mode=on;ui._render_center(true));parent.add_child(toggle)
 
 func _dispatch_battle(kind:String,target:Variant,members:Array)->void:
 	if delegation_mode:

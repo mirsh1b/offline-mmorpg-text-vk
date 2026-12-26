@@ -65,8 +65,6 @@ CANONICAL_TESTS = [
     "tests/economy_timing_qa.gd",
     "tests/timed_group_adapters_qa.gd",
     "tests/group_timing_qa.gd",
-    "tests/world_guild_timing_qa.gd",
-    "tests/world_sleep_policy_qa.gd",
     "tests/world_burnout_active_qa.gd",
     "tests/economy_active_season_cosmetic.gd",
     "tests/activity_game_solo_qa.gd",
@@ -230,6 +228,13 @@ def game_qa(godot: Path, source: Path, project: Path, scratch: Path, env: dict, 
         run_script(godot, project, script, env, logs)
     # This one actual fixture explicitly checks the preserved direct legacy
     # receipt guard FIRST, then enables and exercises the canonical adapter.
+    # The original World/Guild fixture uses immediate-only setup to earn
+    # actual roster and raid eligibility, then explicitly enables timing.
+    # Separate activity_game_guild_qa exercises default production routing.
+    run_script(godot, project, "tests/world_guild_timing_qa.gd", env, logs, suffix=legacy)
+    # Sleep policy also seeds its genuine Guild/Team availability fixture
+    # through legacy setup, then exercises the exact canonical scheduler.
+    run_script(godot, project, "tests/world_sleep_policy_qa.gd", env, logs, suffix=legacy)
     run_script(godot, project, "tests/guild_receipt_timed_guard_qa.gd", env, logs, suffix=legacy)
     run_script(godot, project, "tests/guild_canonical_actor_guard_qa.gd", env, logs, suffix=legacy)
     run_script(godot, project, "tests/activity_game_world_parity_qa.gd", env, logs, suffix=["--minutes=60"], timeout=900)

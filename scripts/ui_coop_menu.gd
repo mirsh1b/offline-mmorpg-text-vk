@@ -9,10 +9,13 @@ const TEAL=Color("78c9c4")
 const RED=Color("ea9b8a")
 const GREEN=Color("9cd09b")
 const PANEL=Color(.055,.078,.10,.97)
+const GuestEconomy=preload("res://scripts/ui_coop_economy_menu.gd")
 var ui
 var session
 var overlay:Control
 var page:String="menu"
+var guest_section:String="hero"
+var guest_economy_ui
 var bind_address:String="127.0.0.1"
 var join_address:String="127.0.0.1"
 var port_text:String="7000"
@@ -88,6 +91,7 @@ func _layout(title:String,subtitle:String)->VBoxContainer:
 		overlay.mouse_filter=Control.MOUSE_FILTER_STOP
 		ui.add_child(overlay)
 	ui._clear(overlay)
+	guest_economy_ui=null
 	action_buttons.clear();guest_classes.clear();guest_preview=null;guest_avatar_label=null;guest_create=null;credential_label=null;guest_budget_label=null;guest_mode_option=null;actual_portrait=null;actual_portrait_key=""
 	message_label=null;host_label=null;code_label=null;actor_label=null;world_label=null;activity_label=null;ack_label=null;receipt_label=null;local_button=null;host_stop=null;host_resume=null
 	overlay.show()
@@ -236,7 +240,7 @@ func _show_connecting()->void:
 func _disconnect_guest()->void:
 	_pull_credential(_status())
 	session.disconnect_session()
-	local_error=""
+	guest_section="hero";local_error=""
 	_show_join()
 
 func _show_register()->void:
@@ -321,15 +325,29 @@ func _show_host()->void:
 
 func _show_guest()->void:
 	page="guest"
-	var body:=_layout("Совместный мир · ваш герой","Ваш собственный сохранённый герой в мире хозяина. Сейчас доступны проверяемые действия; совместные группы и остальные разделы подключаются отдельными этапами. Единые часы и скорость мира выбирает только хозяин. Просмотр завершённого боя не управляет часами." if _custom_guest() else "Ограниченный сетевой прототип. Скорость мира выбирает только хозяин. Новый настраиваемый герой и объединённый групповой бой пока не поддерживаются.")
-	world_label=ui._text(body,"",19,TEAL,true);world_label.set_meta("coop_world",true)
+	var has_economy:bool=session.has_method("request_view")
+	if not has_economy:guest_section="hero"
+	var economy_open:bool=has_economy and guest_section!="hero"
+	var title:String="Совместный мир · имущество" if economy_open else "Совместный мир · ваш герой"
+	var subtitle:String="Подтверждённое имущество вашего героя. Цена и запись определяются хозяином." if economy_open else ("Ваш собственный сохранённый герой в мире хозяина. Единые часы и скорость мира выбирает только хозяин. Совместные группы и остальные разделы подключаются отдельными этапами." if _custom_guest() else "Ограниченный сетевой прототип. Скорость мира выбирает только хозяин. Новый настраиваемый герой и объединённый групповой бой пока не поддерживаются.")
+	var body:=_layout(title,subtitle)
+	if economy_open:body.add_theme_constant_override("separation",6)
+	world_label=ui._text(body,"",16 if economy_open else 19,TEAL,true);world_label.set_meta("coop_world",true)
+	if has_economy:
+		var tabs:HBoxContainer=ui._h(body,5)
+		for pair in [["hero","Герой"],["inventory","Инвентарь"],["shop","Магазин"]]:
+			var key:String=pair[0]
+			var tab:Button=_button(tabs,str(pair[1]),"guest_tab_"+key,func():
+				if guest_section!=key:guest_section=key;local_error="";_show_guest()
+			,0,35,TEAL)
+			tab.toggle_mode=true;tab.set_pressed_no_signal(guest_section==key)
 	var actor_row:HBoxContainer=ui._h(body,12)
-	if _custom_guest():
+	if _custom_guest() and not economy_open:
 		actual_portrait=ui._texture(actor_row,null,100,100)
 		actual_portrait.set_meta("coop_actual_hero_portrait",true)
 		actual_portrait.hide()
-	actor_label=ui._text(actor_row,"",22,IVORY,true);actor_label.set_meta("coop_actor",true);actor_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	if _custom_guest():
+	actor_label=ui._text(actor_row,"",17 if economy_open else 22,IVORY,true);actor_label.set_meta("coop_actor",true);actor_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	if _custom_guest() and not economy_open:
 		var credential_row:HBoxContainer=ui._h(body,8)
 		credential_label=ui._text(credential_row,"",16,MUTED,true);credential_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		_button(credential_row,"Копировать ID","copy_account_id",func():
@@ -340,22 +358,26 @@ func _show_guest()->void:
 			_pull_credential(_status())
 			if guest_credential_confirmed and not guest_token.is_empty():DisplayServer.clipboard_set(guest_token)
 		,208,36,MUTED)
-	activity_label=ui._text(body,"",17,MUTED,true);activity_label.set_meta("coop_activity",true)
-	var actions:HBoxContainer=ui._h(body,8)
-	action_buttons["rest5"]=_button(actions,"Отдых · 5 мин","rest5",func():_submit("rest",{"minutes":5}),0,42)
-	if _custom_guest():action_buttons["rest10"]=_button(actions,"10 мин","rest10",func():_submit("rest",{"minutes":10}),0,42)
-	action_buttons["rest15"]=_button(actions,"Отдых · 15 мин","rest15",func():_submit("rest",{"minutes":15}),0,42)
-	if _custom_guest():
-		var sleep_row:HBoxContainer=ui._h(body,8)
-		for hours in [6,7,8]:
-			var minutes:int=int(hours)*60;var key:String="sleep%d"%minutes
-			action_buttons[key]=_button(sleep_row,"Сон · %d ч"%hours,key,func():_submit("sleep",{"minutes":minutes}),0,42)
-	var battles:HBoxContainer=ui._h(body,8)
-	action_buttons["dungeon"]=_button(battles,"Подземелье I","dungeon",func():_submit("dungeon",{}),0,48,GOLD)
-	action_buttons["tower"]=_button(battles,"Башня · следующий этаж","tower",func():_submit("tower",{}),0,48,GOLD)
-	ack_label=ui._text(body,"",17,MUTED,true);ack_label.set_meta("coop_ack",true)
-	receipt_label=ui._text(body,"",18,GREEN,true);receipt_label.set_meta("coop_receipt",true)
-	_button(body,"Отключиться","disconnect",_disconnect_guest,0,40,MUTED)
+	activity_label=ui._text(body,"",15 if economy_open else 17,MUTED,true);activity_label.set_meta("coop_activity",true)
+	if economy_open:
+		guest_economy_ui=GuestEconomy.new(ui,self)
+		guest_economy_ui.mount(body,guest_section)
+	else:
+		var actions:HBoxContainer=ui._h(body,8)
+		action_buttons["rest5"]=_button(actions,"Отдых · 5 мин","rest5",func():_submit("rest",{"minutes":5}),0,42)
+		if _custom_guest():action_buttons["rest10"]=_button(actions,"10 мин","rest10",func():_submit("rest",{"minutes":10}),0,42)
+		action_buttons["rest15"]=_button(actions,"Отдых · 15 мин","rest15",func():_submit("rest",{"minutes":15}),0,42)
+		if _custom_guest():
+			var sleep_row:HBoxContainer=ui._h(body,8)
+			for hours in [6,7,8]:
+				var minutes:int=int(hours)*60;var key:String="sleep%d"%minutes
+				action_buttons[key]=_button(sleep_row,"Сон · %d ч"%hours,key,func():_submit("sleep",{"minutes":minutes}),0,42)
+		var battles:HBoxContainer=ui._h(body,8)
+		action_buttons["dungeon"]=_button(battles,"Подземелье I","dungeon",func():_submit("dungeon",{}),0,48,GOLD)
+		action_buttons["tower"]=_button(battles,"Башня · следующий этаж","tower",func():_submit("tower",{}),0,48,GOLD)
+	ack_label=ui._text(body,"",15 if economy_open else 17,MUTED,true);ack_label.set_meta("coop_ack",true)
+	receipt_label=ui._text(body,"",15 if economy_open else 18,GREEN,true);receipt_label.set_meta("coop_receipt",true)
+	_button(body,"Отключиться","disconnect",_disconnect_guest,0,36 if economy_open else 40,MUTED)
 	_message(body);refresh()
 
 func _submit(action:String,args:Dictionary)->void:
@@ -391,7 +413,10 @@ func _refresh_guest(s:Dictionary)->void:
 	var connected:bool=_on(s.get("connected",false))
 	world_label.text="Ожидаем состояние мира хозяина." if world.is_empty() else "%s · %s / %s онлайн · %s NPC\nВремя симуляции: %.2f мин · скорость хозяина ×%s"%[world.get("server_name","Мир хозяина"),world.get("online","—"),world.get("actor_count","—"),world.get("npc_count","—"),float(world.get("time_min",0.0)),world.get("speed","—")]
 	actor_label.text="Ожидаем подтверждённое состояние героя." if actor.is_empty() else "%s · %s · ур. %s\n%s золота · энергия %.0f/%.0f · рейтинг %s\nID героя: %s"%[actor.get("nick","Герой"),ui._class(actor),actor.get("level","—"),actor.get("gold","—"),float(actor.get("energy",0.0)),float(actor.get("max_energy",100.0)),actor.get("rating","—"),s.get("actor_id","—")]
-	if _custom_guest() and not actor.is_empty() and actor.has("budget_mode"):
+	if guest_section!="hero":
+		if not world.is_empty():world_label.text="%s · %.2f игров. мин · ×%s · онлайн %s/%s"%[world.get("server_name","Мир хозяина"),float(world.get("time_min",0.0)),world.get("speed","—"),world.get("online","—"),world.get("actor_count","—")]
+		if not actor.is_empty():actor_label.text="%s · %s · ур. %s · ID %s"%[actor.get("nick","Герой"),ui._class(actor),actor.get("level","—"),s.get("actor_id","—")]
+	if guest_section=="hero" and _custom_guest() and not actor.is_empty() and actor.has("budget_mode"):
 		actor_label.text+="\n"+str(ui.MODE_NAMES.get(str(actor["budget_mode"]),""))
 	if is_instance_valid(actual_portrait):
 		var has_actual:bool=actor.has("class_id") and actor.has("avatar") and actor.get("id","")==s.get("actor_id","")
@@ -414,6 +439,7 @@ func _refresh_guest(s:Dictionary)->void:
 	ack_label.text=""
 	if not ack.is_empty():
 		if not ack.get("ok",false):ack_label.text="Запрос отклонён: "+str(ack.get("error","Нет разрешения."))
+		elif ack.get("noop",false):ack_label.text="Действие не требовалось; изменений нет."
 		elif ack.get("durable_reservation",false):ack_label.text="Резерв сохранён хозяином: "+str(ack.get("job_id",""))
 		else:ack_label.text="Запрос принят; подтверждение записи ещё не получено."
 	var receipt:Dictionary=s.get("last_receipt",{})
@@ -422,12 +448,15 @@ func _refresh_guest(s:Dictionary)->void:
 		var result:Dictionary=receipt.get("result",{})
 		var parts:PackedStringArray=["Подтверждённое завершение: %s · %s"%[receipt.get("kind",""),receipt.get("id","")]]
 		if result.has("title"):parts.append(str(result["title"]))
+		if receipt.get("kind")=="buy_gear" and result.get("ok",false) and result.has("cost"):parts.append("Покупка · %s зол."%ui._fmt(result["cost"]))
+		if receipt.get("kind") in ["equip","unequip"] and result.get("ok",false):parts.append("Экипировка сохранена хозяином.")
 		if result.has("won"):parts.append("Победа" if bool(result["won"]) else "Поражение")
 		if result.get("reward") is Dictionary:
 			var reward:Dictionary=result["reward"]
 			if reward.has("gold") or reward.has("xp"):parts.append("+%s золота · +%s опыта"%[reward.get("gold",0),reward.get("xp",0)])
 		parts.append("Протокол: %s"%str(receipt.get("digest","")).left(16))
-		receipt_label.text="\n".join(parts)
+		receipt_label.text=" · ".join(parts) if guest_section!="hero" else "\n".join(parts)
+	if guest_economy_ui!=null:guest_economy_ui.refresh(s)
 
 func refresh()->void:
 	var s:=_status()
@@ -439,7 +468,7 @@ func refresh()->void:
 	if mode=="guest" and page!="guest":_show_guest();return
 	if mode=="joining" and page!="connecting":_show_connecting();return
 	if mode=="registering" and page!="registering":_show_register();return
-	if mode=="choose" and page in ["connecting","registering","guest"]:_show_join();return
+	if mode=="choose" and page in ["connecting","registering","guest"]:guest_section="hero";_show_join();return
 	if page=="host_status":_refresh_host(s)
 	if page=="registering":_refresh_register(s)
 	if page=="guest":_refresh_guest(s)

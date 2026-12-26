@@ -23,6 +23,8 @@ const Painterly=preload("res://scripts/ability_painterly_fx.gd")
 const Choreography=preload("res://scripts/ability_choreography.gd")
 const Grounded=preload("res://scripts/grounded_actor_visual.gd")
 var _prototype_active_actor:int=-1
+# Render-only one current Archer launch; never stored in Combat or saves.
+var _solo_arrow_launch:Dictionary={}
 var _ability_layer:Node2D
 var _manual_fx_cursor=AbilityPresentation.new()
 var _presentation_rows:Dictionary={}
@@ -208,6 +210,7 @@ func _scene_for(actor: Dictionary) -> String:
 
 func _clear_replay() -> void:
 	_prototype_active_actor=-1
+	_solo_arrow_launch.clear()
 	_generation+=1
 	if is_instance_valid(_ability_layer):_ability_layer.clear()
 	_presentation_rows.clear();_presentation_count=0
@@ -430,6 +433,7 @@ func _berserker_pose(actor: int, pose: String) -> bool:
 		var size:int=int(sp.get_meta("pose_size",290))
 		sp.texture=Art.base_sprite(data,size,skin) if pose=="idle" else Art.sprite_pose(data,pose,size,skin)
 		sp.set_meta("visual_pose",pose)
+		if pose=="attack" and sp.has_meta("solo_release_event"):sp.remove_meta("solo_release_event")
 		Grounded.replant(sp,data,size,pose)
 		WeaponGlow.attach(sp,data,size,skin,pose,true)
 	_sync_contact_shadow(actor)
@@ -534,7 +538,15 @@ func _ability_emit(cue:Dictionary,phase:String)->void:
 	var b:Vector2=Vector2(305,265) if cue.target==0 else Vector2(655,265)
 	var visual_body:Node2D=null;var visual_sprite:Sprite2D=null
 	if Painterly.enabled(cue):
-		a=_prototype_origin(int(cue.actor),cue);b=_prototype_contact(int(cue.target),cue)
+		var launch:Dictionary=_solo_arrow_launch
+		if str(cue.style) in Painterly.ARCHER and not launch.is_empty() and int(launch.event)==int(cue.visual_event_index)-1 and int(launch.actor)==int(cue.actor) and int(launch.target)==int(cue.target):
+			# In-flight shaft and later impact use exact prelaunch source and
+			# endpoint. Idle art is deliberately shaft-free after release;
+			# do not claim its body contour is the earlier opaque bow mask.
+			a=launch.origin;b=launch.endpoint;cue.merge(launch.meta,true)
+			cue["visual_prelaunch_pose"]=str(launch.pose);cue["visual_launch_event"]=int(launch.event)
+			cue["visual_release_pose"]="idle" if bool(launch.released) else ""
+		else:a=_prototype_origin(int(cue.actor),cue);b=_prototype_contact(int(cue.target),cue)
 		if not str(cue.style) in Painterly.RANGED and phase=="windup":
 			visual_body=fighters[int(cue.actor)];visual_sprite=_prototype_sprite(int(cue.actor))
 	elif Painterly.status_enabled(cue):
@@ -591,6 +603,19 @@ func _painted_melee(cue:Dictionary,ev:Dictionary,actor:int,target:int,start:Vect
 	)
 	event_tween.tween_interval(float(p.rest))
 
+# The approved draw raster contains a baked nocked shaft. Preserve that
+# actual anticipation, then immediately replant the existing shaft-free idle
+# raster when its one real projectile is airborne. No invented pose/art.
+func _release_solo_archer_pose(actor:int,event_index:int)->bool:
+	var sprite:Sprite2D=_prototype_sprite(actor)
+	if not is_instance_valid(sprite) or str(sprite.get_meta("visual_pose","idle"))!="attack":return false
+	var data:Dictionary=result.get("a",{}) if actor==0 else result.get("b",{})
+	if str(data.get("class_id",""))!="archer":return false
+	if not _berserker_pose(actor,"idle"):return false
+	for sp in group_sprites[actor]:
+		if is_instance_valid(sp):sp.set_meta("solo_release_event",event_index)
+	return true
+
 func _painted_ranged(cue:Dictionary,ev:Dictionary,actor:int,target:int,start:Vector2,direction:float,g:int)->void:
 	var p:Dictionary=Choreography.profile(str(cue.style));var body:Node2D=fighters[actor]
 	var archer:bool=str(cue.style) in Painterly.ARCHER
@@ -607,16 +632,31 @@ func _painted_ranged(cue:Dictionary,ev:Dictionary,actor:int,target:int,start:Vec
 		if not archer:_lean_actor(actor,cast_lean*.42)
 		if archer:
 			var a:Vector2=_prototype_origin(actor,cue);var b:Vector2=_prototype_contact(target,cue)
+			var launch_meta:Dictionary={}
+			for k in ["visual_origin_alpha","visual_origin_source","visual_contact_alpha","visual_miss_alpha","visual_miss_clearance","visual_miss_verified"]:
+				if cue.has(k):launch_meta[k]=cue[k]
+			var source_sprite:Sprite2D=_prototype_sprite(actor)
+			var source_pose:String=str(source_sprite.get_meta("visual_pose","idle")) if is_instance_valid(source_sprite) else "unknown"
+			_solo_arrow_launch={"event":index-1,"actor":actor,"target":target,"origin":a,"endpoint":b,"pose":source_pose,"meta":launch_meta,"released":false}
 			# Exactly one real existing arrow per recorded direct event;
 			# same release/target/span as painted tail, no future crit color.
 			var arrow:Node2D=BowVFX.make(a,b,false)
 			# Render-node proof identity only, never persisted combat metadata.
 			arrow.set_meta("solo_arrow_event",index-1)
 			arrow.set_meta("solo_arrow_from",a);arrow.set_meta("solo_arrow_to",b)
+			arrow.set_meta("solo_arrow_prelaunch_pose",source_pose);arrow.set_meta("solo_arrow_origin_alpha",float(cue.get("visual_origin_alpha",0.0)))
 			stage.add_child(arrow);_impact_nodes.append(arrow);shot.arrow=arrow;shot.end=b
 			var t:Tween=_track(create_tween().set_speed_scale(speed_multiplier))
 			t.tween_property(arrow,"position",b,float(p.strike))
 		_ability_emit(cue,"windup")
+		# The prelaunch callback above can independently sample actual draw
+		# mask and shaft endpoints before the visible shaft-free release.
+		# Both happen synchronously before the next rendered flight frame.
+		if archer and draw_pose:
+			var released:bool=_release_solo_archer_pose(actor,index-1)
+			_solo_arrow_launch.released=released
+			var filmed_arrow:Node2D=shot.get("arrow") as Node2D
+			if is_instance_valid(filmed_arrow):filmed_arrow.set_meta("solo_arrow_released",released)
 	)
 	if archer:event_tween.tween_interval(float(p.strike))
 	else:
@@ -644,6 +684,7 @@ func _painted_ranged(cue:Dictionary,ev:Dictionary,actor:int,target:int,start:Vec
 func _step() -> void:
 	if not running or completed:
 		return
+	_solo_arrow_launch.clear() # previous actual event is fully recovered
 	if index>=events.size():
 		_complete()
 		return
@@ -881,11 +922,22 @@ func _bow_projectile(actor:int,target:int,crit:bool)->void:
 	var data:Dictionary=result.get("a",{}) if actor==0 else result.get("b",{})
 	var size:int=int(sprite.get_meta("pose_size",290)) if is_instance_valid(sprite) else 290
 	var from:=BowVFX.origin(stage,sprite,data,size,Vector2(305,245) if actor==0 else Vector2(655,245))
+	var prelaunch:String=str(sprite.get_meta("visual_pose","idle")) if is_instance_valid(sprite) else "unknown"
+	var anchor_alpha:float=0.0
+	if prelaunch=="attack" and not bool(data.get("is_enemy",false)):
+		var anchor:Dictionary=Painterly.weapon_anchor(stage,sprite,data,size,"attack","bow",from)
+		if float(anchor.alpha)>=.44:from=anchor.point;anchor_alpha=float(anchor.alpha)
 	var to:=Vector2(655,265) if target==1 else Vector2(305,265)
 	var arrow:=BowVFX.make(from,to,crit)
+	arrow.set_meta("solo_arrow_event",index-1);arrow.set_meta("solo_arrow_from",from);arrow.set_meta("solo_arrow_to",to)
+	arrow.set_meta("solo_arrow_prelaunch_pose",prelaunch);arrow.set_meta("solo_arrow_origin_alpha",anchor_alpha)
 	stage.add_child(arrow);_impact_nodes.append(arrow)
 	var t:=_track(create_tween().set_speed_scale(speed_multiplier))
 	t.tween_property(arrow,"position",to,.24);t.tween_callback(arrow.queue_free)
+	# Ordinary/legacy solo replay also should not display a baked nocked
+	# shaft during actual flight. Its existing event/timing/target path is
+	# unchanged; no group or manual route comes through this helper.
+	if prelaunch=="attack":arrow.set_meta("solo_arrow_released",_release_solo_archer_pose(actor,index-1))
 
 func _projectile(actor: int,target: int,crit: bool) -> void:
 	var orb:=Sprite2D.new()
@@ -913,6 +965,7 @@ func _projectile(actor: int,target: int,crit: bool) -> void:
 
 func _complete() -> void:
 	_prototype_active_actor=-1
+	_solo_arrow_launch.clear()
 	if is_instance_valid(_ability_layer):_ability_layer.clear()
 	if completed:
 		return

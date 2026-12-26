@@ -125,6 +125,15 @@ func origin_alpha(view:BattleView,clip:Dictionary,raw:Dictionary)->float:
 		return alpha_at(view,sprite,mask,clip.a)
 	if source=="arm_height_contour":return alpha_at(view,sprite,sprite.texture,Vector2(clip.cue.get("visual_release_anchor",clip.a)))
 	return alpha_at(view,sprite,sprite.texture,clip.a) if source=="body_contour_fallback" else -1.0
+# Check the actual fitted idle texture on the living sprite, not just a
+# pose string, while the real arrow is airborne. Approved idle has no baked
+# nocked shaft. Prelaunch mask opacity is verified separately on draw art.
+func shaft_free_pose(view:BattleView,raw:Dictionary,actor:int,event_index:int)->bool:
+	var sprite:Sprite2D=view._prototype_sprite(actor);var data:Dictionary=raw.a if actor==0 else raw.b
+	if not is_instance_valid(sprite):return false
+	var idle:Texture2D=Art.base_sprite(data,int(sprite.get_meta("pose_size",290)),int(data.get("avatar",0)))
+	return sprite.texture==idle and str(sprite.get_meta("visual_pose",""))=="idle" and int(sprite.get_meta("solo_release_event",-1))==event_index and Grounded.planted_error(sprite)<=.05
+
 func support_delta(view:BattleView,actor:int,raw:Dictionary)->float:
 	var sprite:Sprite2D=view._prototype_sprite(actor);var data:Dictionary=raw.a if actor==0 else raw.b
 	if not is_instance_valid(sprite) or sprite.texture==null:return INF
@@ -212,7 +221,7 @@ func replay_class(shell:Control,raw:Dictionary,cls:String,rate:float)->void:
 		if str(Presentation.DIRECT[skill][0])==cls:needed[skill]=false
 	var result_hash:String=Worker.digest(raw);var pre:Dictionary=Presentation.initial_rows(raw)
 	var view:=Probe.new();view.size_flags_vertical=Control.SIZE_EXPAND_FILL;view.size_flags_horizontal=Control.SIZE_EXPAND_FILL;shell.add_child(view)
-	var state:Dictionary={"count":0,"terminal":false,"started":-1,"windup":false,"all_ground":true,"arrows_ok":true,"arrow_seen":false,"motion_seen":false,"last_own_skill":"","recovered":{},"windups":{}}
+	var state:Dictionary={"count":0,"terminal":false,"started":-1,"windup":false,"all_ground":true,"arrows_ok":true,"arrow_seen":false,"motion_seen":false,"last_own_skill":"","recovered":{},"windups":{},"archer_prelaunch":{},"release_flights":{}}
 	var class_seen:Dictionary={};var pending:Array=[];var images:Dictionary={}
 	view.actual_event_started.connect(func(i:int,ev:Dictionary):
 		if not str(state.last_own_skill).is_empty():
@@ -239,12 +248,16 @@ func replay_class(shell:Control,raw:Dictionary,cls:String,rate:float)->void:
 		check(origin_alpha(view,clip,raw)>=.44,"independently sampled real origin alpha "+skill)
 		if style in Painterly.BLADES or style in Painterly.ARCHER:check(str(clip.cue.visual_origin_source)=="weapon_mask","approved actual fitted weapon mask origin "+skill)
 		if style in Painterly.ARCHER:
+			var sp:Sprite2D=view._prototype_sprite(0)
+			var sampled:float=origin_alpha(view,clip,raw)
+			check(str(sp.get_meta("visual_pose",""))=="attack" and str(clip.cue.get("visual_prelaunch_pose",""))=="attack" and int(clip.cue.get("visual_launch_event",-1))==i and sampled>=.44,"actual approved draw pose + independently sampled opaque prelaunch bow "+skill)
+			state.archer_prelaunch[skill]={"i":i,"a":clip.a,"b":clip.b,"alpha":sampled}
 			var arrows:Array=[]
 			for node in view.stage.get_children():
 				if node.has_meta("solo_arrow_event") and not node.is_queued_for_deletion():arrows.append(node)
 			check(arrows.size()==1,"one actual arrow at each real release "+skill)
 			if arrows.size()==1:
-				check(int(arrows[0].get_meta("solo_arrow_event"))==i and Vector2(arrows[0].get_meta("solo_arrow_from")).distance_to(Vector2(clip.a))<.05 and Vector2(arrows[0].get_meta("solo_arrow_to")).distance_to(Vector2(clip.b))<.05 and arrows[0].position.distance_to(Vector2(clip.a))<.05,"actual shaft and pigment share exact endpoints "+skill)
+				check(int(arrows[0].get_meta("solo_arrow_event"))==i and str(arrows[0].get_meta("solo_arrow_prelaunch_pose",""))=="attack" and float(arrows[0].get_meta("solo_arrow_origin_alpha",0))>=.44 and Vector2(arrows[0].get_meta("solo_arrow_from")).distance_to(Vector2(clip.a))<.05 and Vector2(arrows[0].get_meta("solo_arrow_to")).distance_to(Vector2(clip.b))<.05 and arrows[0].position.distance_to(Vector2(clip.a))<.05,"actual shaft, opaque prelaunch bow and pigment share exact endpoints "+skill)
 		if rate==1.0:
 			check_support(view,raw,"during release "+skill)
 			native_windup_markers+=1
@@ -274,11 +287,16 @@ func replay_class(shell:Control,raw:Dictionary,cls:String,rate:float)->void:
 			check(c.damage==ev.damage and c.absorbed==ev.absorbed and int(state.count)==i+1,"actual exact damage/absorb/visible prefix "+skill)
 			check(cue_clip(view,i,"windup").is_empty(),"actual matching stale windup removed "+skill)
 			check(float(c.get("visual_contact_alpha",0.0))>=.44 and alpha_at(view,view._prototype_sprite(int(c.target)),view._prototype_sprite(int(c.target)).texture,clip.b)>=.44,"actual independently sampled opaque target contour "+skill)
-			check(origin_alpha(view,clip,raw)>=.44,"actual independently sampled release/weapon/body origin at impact "+skill)
+			if cls=="archer":
+				var launch:Dictionary=state.archer_prelaunch.get(skill,{})
+				check(not launch.is_empty() and int(launch.get("i",-1))==i and float(launch.get("alpha",0))>=.44 and str(c.get("visual_origin_source",""))=="weapon_mask" and int(c.get("visual_launch_event",-1))==i and str(c.get("visual_prelaunch_pose",""))=="attack","actual same-event independent prelaunch opaque source retained at impact "+skill)
+				if not launch.is_empty():check(Vector2(launch.a).distance_to(Vector2(clip.a))<.05 and Vector2(launch.b).distance_to(Vector2(clip.b))<.05 and absf(float(launch.alpha)-float(c.visual_origin_alpha))<.01,"same actual launch endpoint and source alpha through impact "+skill)
+				check(str(c.get("visual_release_pose",""))=="idle" and shaft_free_pose(view,raw,0,i),"actual approved shaft-free released texture and planted sole at impact "+skill)
+			else:check(origin_alpha(view,clip,raw)>=.44,"actual independently sampled release/weapon/body origin at impact "+skill)
 			if rate==1.0:check_support(view,raw,"at contact "+skill)
 			if cls=="mage":check(float(c.get("visual_release_alpha",0.0))>=.44,"actual forward arm-height alpha release "+skill)
 			if not str(c.style) in Painterly.RANGED:check(Vector2(clip.a).distance_to(Vector2(clip.b))<=60.0,"actual grounded physical contact range "+skill)
-			if cls in ["archer","berserker"]:check(str(view._prototype_sprite(0).get_meta("visual_pose","idle"))=="attack","actual approved attack pose at contact "+skill)
+			if cls=="berserker":check(str(view._prototype_sprite(0).get_meta("visual_pose","idle"))=="attack","actual approved Berserker attack pose at contact "+skill)
 			if cls!="archer":check(view.fighters[0].position.distance_to(Vector2(305,358))>1.0 or absf(view._prototype_sprite(0).rotation)>.025,"actual nonzero grounded approach/cast at contact "+skill)
 			check(view._ability_layer.clips.size()<=24,"bounded active effects")
 			visible_styles["%d:%s"%[roundi(rate),str(c.style)]]=true
@@ -304,9 +322,14 @@ func replay_class(shell:Control,raw:Dictionary,cls:String,rate:float)->void:
 					for node in view.stage.get_children():
 						if node.has_meta("solo_arrow_event") and not node.is_queued_for_deletion():
 							n+=1
-							if int(node.get_meta("solo_arrow_event"))!=active:state.arrows_ok=false
+							if int(node.get_meta("solo_arrow_event"))!=active or not bool(node.get_meta("solo_arrow_released",false)):state.arrows_ok=false
 					if n>1:state.arrows_ok=false
-					if n==1:state.arrow_seen=true
+					if n==1:
+						state.arrow_seen=true
+						if not shaft_free_pose(view,raw,0,active):state.arrows_ok=false
+						elif not state.release_flights.has(style):
+							state.release_flights[style]=true
+							if rate==1.0:print("GROUNDED_ARCHER_REAL_FLIGHT_RELEASED ",style," event=",active," idle_exact=true one_actual_arrow=true time_ms=",Time.get_ticks_msec()-video_start)
 				if not headless_only and not bool(state.windup) and float(wind.age)/float(wind.span)>.21:
 					if await actual_frame(view,cls,active,style,"windup"):state.windup=true;native_windup_count+=1
 		if not headless_only and not pending.is_empty():
@@ -322,11 +345,11 @@ func replay_class(shell:Control,raw:Dictionary,cls:String,rate:float)->void:
 	if not headless_only:
 		check(bool(state.windup),"native actual class rendered windup frame "+cls)
 		check(images.size()==3,"three native actual class rendered impact frames "+cls)
-		if cls=="archer":check(bool(state.arrow_seen),"native actual real arrow observed")
+		if cls=="archer":check(bool(state.arrow_seen) and state.release_flights.size()==3,"native all three actual Archer styles show one arrow and actual shaft-free idle texture during flight")
 		else:check(bool(state.motion_seen),"native actual nonzero grounded approach/cast observed")
 	await create_timer(.30 if not headless_only else .02).timeout
 	view.skip();await process_frame
-	check(view._ability_layer.clips.is_empty() and view._prototype_active_actor==-1,"skip clears actual clips and active approach")
+	check(view._ability_layer.clips.is_empty() and view._prototype_active_actor==-1 and view._solo_arrow_launch.is_empty(),"skip clears actual clips, active approach and matching launch history")
 	check(ground_ok(view) and Worker.digest(raw)==result_hash,"grounded restored pose and immutable raw result")
 	view.queue_free();await process_frame
 func mirror_fixture(cls:String,avatar:int,seed:int)->Dictionary:
@@ -335,7 +358,7 @@ func mirror_fixture(cls:String,avatar:int,seed:int)->Dictionary:
 	return Combat.fight(a,b,rng(seed),true)
 func mirror_replay(shell:Control,raw:Dictionary,ndx:int,label:String)->void:
 	var view:=Probe.new();view.size_flags_vertical=Control.SIZE_EXPAND_FILL;shell.add_child(view)
-	var before:String=Worker.digest(raw);var hit:=[false];var wind:=[false]
+	var before:String=Worker.digest(raw);var hit:=[false];var wind:=[false];var launch:Dictionary={}
 	view.actual_windup_started.connect(func(i:int,_c:Dictionary):
 		if i!=ndx:return
 		var clip:Dictionary=cue_clip(view,i,"windup")
@@ -343,6 +366,9 @@ func mirror_replay(shell:Control,raw:Dictionary,ndx:int,label:String)->void:
 		if clip.is_empty():return
 		var sp:Sprite2D=view._prototype_sprite(1)
 		check(sp.flip_h and str(clip.cue.visual_origin_source)=="weapon_mask" and origin_alpha(view,clip,raw)>=.44,label+" mirrored actual fitted weapon/bow mask sample")
+		if str(clip.cue.style) in Painterly.ARCHER:
+			check(str(sp.get_meta("visual_pose",""))=="attack" and str(clip.cue.get("visual_prelaunch_pose",""))=="attack",label+" actual mirrored approved draw prelaunch")
+			launch.merge({"i":i,"a":clip.a,"b":clip.b,"alpha":origin_alpha(view,clip,raw)},true)
 		if str(raw.events[i].kind)=="miss":check_miss(view,clip,true)
 		wind[0]=true
 	)
@@ -350,6 +376,9 @@ func mirror_replay(shell:Control,raw:Dictionary,ndx:int,label:String)->void:
 		if i!=ndx:return
 		var clip:Dictionary=cue_clip(view,i,"impact")
 		check(not clip.is_empty() and clip.cue.damage==ev.damage and clip.cue.absorbed==ev.absorbed,label+" actual mirrored raw impact boundary")
+		if not clip.is_empty() and str(clip.cue.style) in Painterly.ARCHER:
+			check(int(launch.get("i",-1))==i and float(launch.get("alpha",0))>=.44 and str(clip.cue.get("visual_release_pose",""))=="idle" and shaft_free_pose(view,raw,1,i),label+" actual mirrored same-event prelaunch proof and shaft-free release")
+			if not launch.is_empty():check(Vector2(launch.a).distance_to(Vector2(clip.a))<.05 and Vector2(launch.b).distance_to(Vector2(clip.b))<.05,label+" actual mirrored exact launch endpoints at impact")
 		if not clip.is_empty() and str(ev.kind)=="miss":check_miss(view,clip,true);ranged_miss_proofs+=1
 		hit[0]=true
 	)
@@ -359,7 +388,7 @@ func mirror_replay(shell:Control,raw:Dictionary,ndx:int,label:String)->void:
 	check(wind[0] and hit[0],label+" actual recorded mirrored event reached")
 	if wind[0] and hit[0]:mirror_proofs+=1
 	view.skip();await process_frame
-	check(Worker.digest(raw)==before and ground_ok(view),label+" raw unchanged and grounded restored")
+	check(Worker.digest(raw)==before and ground_ok(view) and view._solo_arrow_launch.is_empty(),label+" raw unchanged, grounded restored and launch cleared")
 	view.queue_free();await process_frame
 func mirror_checks(shell:Control)->void:
 	var ranged_miss:Dictionary={}
@@ -427,7 +456,7 @@ func native_fire_miss(shell:Control)->void:
 				state.wind_frame=await actual_frame(view,"mage_actual_miss",ndx,"fire_wave","windup")
 		if bool(state.hit) and not bool(state.impact_frame):state.impact_frame=await actual_frame(view,"mage_actual_miss",ndx,"fire_wave","impact")
 		if bool(state.hit) and bool(state.impact_frame):break
-	check(bool(state.released) and bool(state.hit) and bool(state.wind_frame) and bool(state.impact_frame),"actual native full-size fire plume miss and noncontact whiff frames captured")
+	check(bool(state.released) and bool(state.hit) and bool(state.wind_frame) and bool(state.impact_frame),"actual native full-size fire plume miss and noncontact whiff rendered samples, recorder proof")
 	view.skip();await process_frame
 	check(Worker.digest(raw)==before and ground_ok(view),"actual native fire miss raw immutable and grounded reset")
 	view.queue_free();await process_frame

@@ -5,6 +5,8 @@ const Art=preload("res://scripts/art.gd")
 const Economy=preload("res://scripts/economy.gd")
 const Combat=preload("res://scripts/combat.gd")
 const View=preload("res://scripts/battle_view.gd")
+const Painterly=preload("res://scripts/ability_painterly_fx.gd")
+const Grounded=preload("res://scripts/grounded_actor_visual.gd")
 var checks:=0
 var failures:=0
 func _initialize()->void:_run.call_deferred()
@@ -38,11 +40,23 @@ func _run()->void:
 		if is_instance_valid(view.event_tween):view.event_tween.kill()
 		view.index=first;view._step()
 		var sp:Sprite2D=view.group_sprites[0][0];var size:int=int(sp.get_meta("pose_size",290))
-		check(_hash(sp.texture)==_hash(Art.sprite_pose(duel["a"],"attack",size,0)),"actual duel swaps to Archer attack")
-		await process_frame;await process_frame
-		check(view.fighters[0].position==Vector2(305,358),"ranged actor stays in original row, no melee dash")
-		check(view._impact_nodes.any(func(n):return is_instance_valid(n) and str(n.name).begins_with("RealArcherProjectile")),"actual arrow VFX not mage orb")
-		view.skip();check(_hash(sp.texture)==_hash(Art.base_sprite(duel["a"],size,0)),"skip restores exact idle")
+		check(_hash(sp.texture)==_hash(Art.sprite_pose(duel["a"],"attack",size,0)),"actual duel swaps to Archer approved draw attack before launch")
+		var anchor:Dictionary=Painterly.weapon_anchor(view.stage,sp,duel["a"],size,"attack","bow",Vector2(305,245))
+		var launch:Vector2=anchor.point;var bow_mask:Texture2D=Art.weapon_mask(duel["a"],size,0,"attack")
+		var local:Vector2=sp.to_local(view.stage.to_global(launch))+bow_mask.get_size()*.5
+		var pixel:=Vector2i(floori(local.x),floori(local.y));var mask_image:Image=bow_mask.get_image()
+		if mask_image.is_compressed():mask_image.decompress()
+		check(float(anchor.alpha)>=.44 and Rect2i(Vector2i.ZERO,mask_image.get_size()).has_point(pixel) and mask_image.get_pixelv(pixel).a>=.44,"actual fitted prelaunch bow alpha sample, not transparent bbox")
+		var arrows:Array=[];var deadline:int=Time.get_ticks_msec()+4000
+		while view.running and Time.get_ticks_msec()<deadline:
+			await process_frame
+			arrows=view._impact_nodes.filter(func(n):return is_instance_valid(n) and not n.is_queued_for_deletion() and n.has_meta("solo_arrow_event") and int(n.get_meta("solo_arrow_event"))==first)
+			if not arrows.is_empty():break
+		check(view.fighters[0].position==Vector2(305,358) and Grounded.planted_error(sp)<=.05,"ranged actor stays in original grounded row, no melee dash")
+		check(arrows.size()==1,"one real arrow VFX for actual event, not mage orb")
+		if arrows.size()==1:check(Vector2(arrows[0].get_meta("solo_arrow_from")).distance_to(launch)<.05 and bool(arrows[0].get_meta("solo_arrow_released",false)),"actual shaft released from exact prelaunch opaque bow point")
+		check(_hash(sp.texture)==_hash(Art.base_sprite(duel["a"],size,0)) and int(sp.get_meta("solo_release_event",-1))==first,"actual approved shaft-free idle/release during flight")
+		view.skip();check(_hash(sp.texture)==_hash(Art.base_sprite(duel["a"],size,0)) and view._solo_arrow_launch.is_empty(),"skip restores exact idle and clears launch history")
 	var left:Array=[archer];var right:Array=[]
 	for i in range(4):left.append(game.make_actor("L%d"%i,"warrior",0,"f2p","l%d"%i))
 	for i in range(5):right.append(game.make_actor("R%d"%i,"warrior",0,"f2p","r%d"%i))

@@ -1103,7 +1103,7 @@ func set_combat_formation(value: String) -> Dictionary:
 	if not value in ["auto", "front", "back"]:
 		return _reject("Неизвестная позиция в строю.")
 	player["combat_formation"] = value
-	return _finish_economy({"ok": true, "formation": value}, "Позиция в следующем групповом бою изменена.", false)
+	return _finish_economy({"ok": true, "formation": value}, "Личное предпочтение строя сохранено. На командной арене согласованная расстановка имеет приоритет; фактический ряд зависит от состава.", false)
 
 func equip(item_id: String) -> Dictionary:
 	if offline_catchup_active or player.is_empty() or not manual_pending.is_empty():

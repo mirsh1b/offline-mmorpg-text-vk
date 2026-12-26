@@ -176,6 +176,11 @@ func _match_controls(state:Dictionary)->void:
 		var async_text=str(state.get("async_reason","")) if index==0 else str(target.get("async_reason",state.get("async_reason","")))
 		reason.text=("Онлайн: готов к поиску" if live else "Онлайн: "+(text if not text.is_empty() else "матч недоступен"))+"  ·  "+("Защита: доступна" if async_ok else "Защита: "+(async_text if not async_text.is_empty() else "выберите доступного защитника"))
 	picker.item_selected.connect(update);update.call(current)
+	var formation:Dictionary=state.get("formation_preference",{})
+	var labels:Dictionary={"auto":"Авто по классу","front":"Авангард","back":"Тыл"}
+	if not formation.is_empty():
+		var source:String="Согласованный строй" if formation.get("agreed",false) else "Личный строй"
+		ui._text(v,"%s: %s · личное: %s. Фактический ряд зависит от состава."%[source,labels.get(formation.get("effective","auto"),"Авто по классу"),labels.get(formation.get("personal","auto"),"Авто по классу")],15,MUTED,true)
 
 func _roster(state:Dictionary,team:Dictionary)->void:
 	var members:Array=state.get("members",[])
@@ -377,7 +382,7 @@ func _defense(state:Dictionary,team:Dictionary,defense:Dictionary,parent:Control
 	var h=ui._h(v,8);ui._text(h,"Состав защиты",22,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var approved=defense.get("approved_by",[]);var count=approved.size() if approved is Array else 0
 	ui._text(h,"%d/%d согласий · %s"%[count,mode,"утверждён" if defense.get("approved",false) else "не утверждён"],16,GREEN if defense.get("approved",false) else MUTED).tooltip_text=_names(approved)
-	ui._text(v,"Состав защиты используется только после действительного согласия команды. Изменение строя требует нового согласования.",15,MUTED,true)
+	ui._text(v,"Утверждённый строй используется в активных матчах и асинхронной защите вместо личных предпочтений. Изменение командного строя требует нового согласования.",15,MUTED,true)
 	var ids:Array=team.get("members",[]).duplicate()
 	var stored=defense.get("member_ids",[])
 	if stored is Array and stored.size()==ids.size() and stored.all(func(id):return id in ids):ids=stored.duplicate()

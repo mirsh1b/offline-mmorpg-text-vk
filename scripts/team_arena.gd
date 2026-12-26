@@ -713,7 +713,15 @@ static func view(game,actor:Dictionary,size:int)->Dictionary:
 	if async_reason.is_empty() and not defenses:async_reason="Нет доступной утверждённой защиты."
 	var editable=not t.is_empty() and not _locked(t) and _online(game,actor)
 	var captain=editable and _leader(t,actor)
-	return _ok({"size":size,"team":t.duplicate(true),"members":members,"candidates":candidates,"teams":teams,"rivals":teams.duplicate(true),"standings":standings,
+	# Preview the same preference passed to Combat, not an independent guess
+	# about actual rows (which also depend on composition and stats).
+	var personal_formation=str(actor.get("combat_formation","auto"))
+	var effective_formation=personal_formation
+	var agreed_formation=not t.is_empty() and _approved(t["defense"],t["members"])
+	if agreed_formation:
+		for member in _lineup(game,t):
+			if _actor_id(member)==_actor_id(actor):effective_formation=str(member.get("combat_formation","auto"));break
+	return _ok({"size":size,"formation_preference":{"personal":personal_formation,"effective":effective_formation,"agreed":agreed_formation},"team":t.duplicate(true),"members":members,"candidates":candidates,"teams":teams,"rivals":teams.duplicate(true),"standings":standings,
 		"history":t.get("history",[]).duplicate(true),"schedule_suggestions":_suggestions(game,t.get("members",[]),reservations),"upcoming":_calendar_rows(game,t,reservations),"guild_upcoming":guild_rows,
 		"can_create":_free_reason(game,d,actor,size).is_empty(),"can_recruit":captain and not _full(t),"can_leave":editable,"can_disband":captain,"can_schedule":editable,
 		"can_approve_defense":editable and _full(t),"can_match":match_reason.is_empty(),"can_async":async_reason.is_empty(),"match_reason":match_reason,"async_reason":async_reason,

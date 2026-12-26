@@ -1007,18 +1007,77 @@ static func _finish_war(game,context: Dictionary,result: Dictionary)->Dictionary
 	if game.has_method("record_battle_stats"):game.record_battle_stats(result,str(context.get("kind","guild_raid")),str(context["nonce"]))
 	return result
 
+# Settlement receives genuine engine output. Reject contradictory or partial
+# receipts before mutating guild, career, treasury, actors or consuming the nonce.
+# Direct module battle callers have no Game.manual_pending; for them validate
+# the result itself. A reserved Game manual battle additionally requires the
+# exact result of its completed, persisted session.
+static func _result_consistent(context:Dictionary,result:Dictionary)->bool:
+	var winner:Variant=result.get("winner")
+	var won:Variant=result.get("won")
+	var forfeited:Variant=result.get("forfeit")
+	var reason:String=str(result.get("reason",""))
+	if not winner is int or not winner in [0,1] or not won is bool or won!=(winner==0):return false
+	if not forfeited is bool or not reason in ["knockout","decision","forfeit"] or forfeited!=(reason=="forfeit"):return false
+	var kind:String=str(context.get("kind",""))
+	var raid:bool=kind=="guild_raid"
+	if not kind in ["guild_raid","guild_war","guild_mass_war"]:return false
+	var left:Variant=context.get("left_ids")
+	var right:Variant=context.get("right_ids")
+	if not left is Array or not right is Array or left.is_empty() or right.is_empty():return false
+	if raid:
+		var raid_id:Variant=context.get("raid_id")
+		if not raid_id is int or raid_id<0 or raid_id>=RAIDS.size() or right!=["raid_%s"%raid_id]:return false
+	elif bool(context.get("mass_mode",false))!=(kind=="guild_mass_war"):return false
+	var ids:Array=left+right
+	var initial:Variant=result.get("initial_units")
+	var units:Variant=result.get("units")
+	var reports:Variant=result.get("contributions")
+	var board:Variant=result.get("scoreboard")
+	if not initial is Array or not units is Array or not reports is Dictionary or not board is Array:return false
+	if initial.size()!=ids.size() or units.size()!=ids.size() or reports.size()!=ids.size() or board.size()!=ids.size():return false
+	if result.get("left_size")!=left.size() or result.get("right_size")!=right.size():return false
+	var hp:Array[int]=[0,0]
+	var max_hp:Array[int]=[0,0]
+	var seen:Dictionary={}
+	for i in ids.size():
+		var id:String=str(ids[i])
+		var side:int=0 if i<left.size() else 1
+		if id.is_empty() or seen.has(id):return false
+		seen[id]=true
+		var first:Variant=initial[i]
+		var last:Variant=units[i]
+		var row:Variant=reports.get(id)
+		if not first is Dictionary or not last is Dictionary or not row is Dictionary:return false
+		for unit in [first,last,row]:
+			if str(unit.get("id",""))!=id or unit.get("index")!=i or unit.get("side")!=side:return false
+		if board[i]!=row or last.get("report")!=row:return false
+		var remaining:Variant=last.get("hp")
+		var capacity:Variant=last.get("max_hp")
+		if not remaining is int or not capacity is int or capacity<1 or remaining<0 or remaining>capacity:return false
+		if first.get("max_hp")!=capacity or row.get("final_hp")!=remaining or row.get("max_hp")!=capacity:return false
+		if row.get("wins")!=(1 if side==winner else 0) or row.get("losses")!=(0 if side==winner else 1):return false
+		hp[side]+=remaining
+		max_hp[side]+=capacity
+	if result.get("a_hp")!=hp[0] or result.get("b_hp")!=hp[1] or result.get("a_max_hp")!=max_hp[0] or result.get("b_max_hp")!=max_hp[1]:return false
+	if raid and (result.get("boss_hp")!=hp[1] or result.get("boss_max_hp")!=max_hp[1]):return false
+	if reason=="knockout":return winner==(1 if hp[0]==0 else (0 if hp[1]==0 else -1))
+	if hp[0]<=0 or hp[1]<=0:return false
+	if forfeited or raid:return winner==1
+	var left_ratio:float=float(hp[0])/float(max_hp[0])
+	var right_ratio:float=float(hp[1])/float(max_hp[1])
+	return is_equal_approx(left_ratio,right_ratio) or winner==(0 if left_ratio>right_ratio else 1)
+
 static func finish_manual(game,context: Dictionary,result: Dictionary)->Dictionary:
-	if not bool(result.get("ok",false)) or int(result.get("winner",-1)) not in [0,1] or str(context.get("nonce","")).is_empty():
-		return _bad("Не завершён действительный гильдейский бой.")
+	if not bool(result.get("ok",false)) or str(context.get("nonce","")).is_empty() or not _result_consistent(context,result):
+		return _bad("Результат не соответствует завершённому гильдейскому бою.")
+	var pending:Dictionary=game.manual_pending
+	if not pending.is_empty() and str(pending.get("context",{}).get("nonce",""))==str(context["nonce"]):
+		if pending.get("context",{})!=context:return _bad("Контекст ручного боя не совпадает.")
+		var recorded:Dictionary=Combat.battle_result(pending.get("session",{}))
+		if recorded.is_empty() or recorded!=result:return _bad("Результат не соответствует завершённому бою движка.")
 	var guild: Dictionary=get_guild(game,str(context.get("guild_id","")))
 	if guild.is_empty():return _bad("Гильдия боя не найдена.")
-	# Validate against exactly the reserved real roster, not a reconstructed result.
-	var actual_left: Array=[]
-	var actual_right: Array=[]
-	for row in result.get("initial_units",[]):
-		(actual_left if int(row.get("side",-1))==0 else actual_right).append(str(row.get("id","")))
-	if actual_left!=context.get("left_ids",[]) or actual_right!=context.get("right_ids",[]):
-		return _bad("Состав завершённого боя не соответствует зарезервированному.")
 	var kind: String=str(context.get("kind",""))
 	var nonce: String=str(context["nonce"])
 	if kind=="guild_raid":

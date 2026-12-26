@@ -171,7 +171,7 @@ static func _context(intent:Dictionary)->Dictionary:
 static func prepare(game,state:Dictionary,target:String,id:String,source_id:String,audience_kind:String)->Dictionary:
 	# Explicit player intent only; the UI may inspect options without RNG,
 	# social/financial mutation, or automatic assent to anything.
-	if not _validate(state) or not id in INTENTS or bool(game.get("offline_catchup_active")) or not _text(target):return _bad("Реплика недоступна.")
+	if not _validate(state) or state["entries"].size()>=MAX_ENTRIES or not id in INTENTS or bool(game.get("offline_catchup_active")) or not _text(target):return _bad("Реплика недоступна.")
 	var audience:Dictionary=_audience(game,"player",target,audience_kind)
 	if audience.is_empty():return _bad("Недопустимая аудитория.")
 	var source:Dictionary=_source(game,id,"player",target,source_id,audience)
@@ -192,13 +192,21 @@ static func capture_settlement(game,state:Dictionary,packet:Dictionary)->Diction
 	if valid:valid=_source(game,intent["id"],"player",intent["target"],intent["source_id"],scope)==intent["source"]
 	var message:Dictionary=_render(intent["id"],intent["source"]) if valid else {}
 	return {"ok":true,"action_ok":valid,"error":"" if valid else "Контекст или доступность изменились.","capture":{"intent":intent.duplicate(true),"proof":captured["proof"],"outcome":"accepted" if valid else "refused","message":message}}
-static func append_completed(game,state:Dictionary,capture:Dictionary)->Dictionary:
-	if not _validate(state) or not capture.get("proof") is Dictionary or not Proof.latest_committed(game,capture["proof"]) or capture.has("previous") or capture.has("seal"):return _bad("Нет завершённой квитанции реплики.")
+static func validate_pending_context(ctx:Variant,actor_ids:Dictionary)->bool:
+	if not ctx is Dictionary or not _intent_valid(ctx.get("intent")) or ctx!=_context(ctx["intent"]):return false
+	return actor_ids.has("player") and actor_ids.has(ctx["intent"]["target"])
+static func preview_commit(state:Dictionary,capture:Dictionary)->Dictionary:
+	# Structural candidate validation BEFORE removing a real settling job.
+	# This returns no visible messages and is not an authoritative commit.
+	if not _validate(state) or not capture.get("proof") is Dictionary or capture.has("previous") or capture.has("seal"):return _bad("Некорректная запись реплики.")
 	var entry:Dictionary=capture.duplicate(true)
 	entry["previous"]=str(state["entries"].back()["seal"]) if not state["entries"].is_empty() else ""
 	entry["seal"]=Proof.seal(entry,"seal")
 	var next:Dictionary=state.duplicate(true);next["entries"].append(entry)
 	return {"ok":true,"state":next,"action_ok":entry.get("outcome")=="accepted"} if _validate(next) else _bad("Реплика уже учтена или повреждена.")
+static func append_completed(game,state:Dictionary,capture:Dictionary)->Dictionary:
+	if not capture.get("proof") is Dictionary or not Proof.latest_committed(game,capture["proof"]):return _bad("Нет завершённой квитанции реплики.")
+	return preview_commit(state,capture)
 static func visible(game,state:Dictionary,viewer:String)->Array:
 	# Only accepted entries; exact captured audience AND current membership
 	# at read. No private source, receipt payload or refusal exposed to UI.

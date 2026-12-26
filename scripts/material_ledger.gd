@@ -57,6 +57,8 @@ static func capture_move(game,packet:Dictionary,state:Dictionary)->Dictionary:
 	var proof:Dictionary=captured["proof"]
 	var context:Variant=packet.get("context")
 	if not proof["kind"] in MOVE_KINDS or not _valid_move_context(context,proof,_tip(state)):return _bad("Нет точного материального действия.")
+	for id in [context["recipient"],context["escrow"].get("owner_id","")]:
+		if not id.is_empty() and game.get_actor(id).get("id")!=id:return _bad("Нет реального владельца материала.")
 	return {"ok":true,"entry":{"type":"move","proof":proof,"context":context.duplicate(true)}}
 static func _valid_move_context(ctx:Variant,proof:Dictionary,prior:String)->bool:
 	if not ctx is Dictionary or ctx.size()!=7 or ctx.get("adapter")!="material_ledger_v1" or ctx.get("kind")!=proof["kind"] or ctx.get("prior_seal")!=prior or Worker.digest(ctx)!=proof["context_digest"]:return false

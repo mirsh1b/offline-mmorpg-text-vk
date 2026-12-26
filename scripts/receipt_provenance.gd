@@ -64,4 +64,6 @@ static func valid_retained(data:Dictionary,proof:Dictionary)->bool:
 		if not row is Dictionary:return false
 		if row.get("id")==proof["receipt"]:return _matches(row,proof)
 	var oldest:Variant=data["receipts"][0]
-	return data["receipts"].size()==Scheduler.RECEIPT_LIMIT and oldest is Dictionary and oldest.get("end_ms") is int and int(proof["ended_ms"])<int(oldest["end_ms"])
+	# Canonical same-millisecond receipts may have aged out in actual
+	# completion order; the stored domain proof covers that boundary.
+	return data["receipts"].size()==Scheduler.RECEIPT_LIMIT and oldest is Dictionary and oldest.get("end_ms") is int and int(proof["ended_ms"])<=int(oldest["end_ms"])

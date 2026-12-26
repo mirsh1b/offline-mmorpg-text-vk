@@ -20,6 +20,7 @@ static func _remember(index:Dictionary,item:Variant,owner:String,place:String)->
 	# Legacy absent owner metadata stays visibly unknown; location is the
 	# authoritative storage container, not proof of minting/creation history.
 	if item.has("origin_owner") and not _text(item["origin_owner"]):return false
+	if item.has("origin_raw_id") and not _text(item["origin_raw_id"]):return false
 	index[item["id"]]={"custodian":owner,"place":place,"owner_metadata":item.has("owner_id"),"origin_owner":item.get("origin_owner",""),"origin_raw_id":item.get("origin_raw_id","")}
 	return true
 

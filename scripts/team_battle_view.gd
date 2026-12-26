@@ -18,8 +18,8 @@ const H:float=476.0
 const MASS_W:float=1920.0
 const MASS_H:float=1080.0
 const MASS_ZOOM_MAX:float=2.6
-const MASS_PLATE_SIZE:=Vector2(122,40)
-const MASS_DETAIL_PLATE_SIZE:=Vector2(134,50)
+const MASS_PLATE_SIZE:=Vector2(122,44)
+const MASS_DETAIL_PLATE_SIZE:=Vector2(134,54)
 const ALLY=Color("#78d8cd")
 const FOE=Color("#e79b91")
 const GOLD=Color("#e5c783")
@@ -183,6 +183,16 @@ class Field extends Node2D:
 class Overlay extends Node2D:
 	var host:TeamBattleView
 	var font:Font
+	var _name_shadow:GradientTexture2D
+	func _ready()->void:
+		# A soft local contrast veil under text only. No rectangular plates,
+		# border, solid black block, or per-fighter image allocation.
+		var gradient:=Gradient.new()
+		gradient.offsets=PackedFloat32Array([0.0,.48,.82,1.0])
+		gradient.colors=PackedColorArray([Color(.015,.025,.045,.58),Color(.015,.025,.045,.44),Color(.015,.025,.045,.12),Color(.015,.025,.045,0)])
+		_name_shadow=GradientTexture2D.new();_name_shadow.gradient=gradient
+		_name_shadow.width=128;_name_shadow.height=64
+		_name_shadow.fill=GradientTexture2D.FILL_RADIAL;_name_shadow.fill_from=Vector2(.5,.5);_name_shadow.fill_to=Vector2(1,.5)
 	func _process(_delta:float)->void:queue_redraw()
 	func _clip(s:String,max_n:int)->String:
 		return s if s.length()<=max_n else s.substr(0,max_n-1)+"…"
@@ -191,7 +201,7 @@ class Overlay extends Node2D:
 		while px>minimum and font.get_string_size(value,HORIZONTAL_ALIGNMENT_LEFT,-1,px).x>width:px-=1
 		return px
 	func _mass_text(value:String,p:Vector2,px:int,width:float,col:Color)->void:
-		draw_string_outline(font,p,value,HORIZONTAL_ALIGNMENT_CENTER,width,px,2,Color(.025,.045,.06,.92))
+		draw_string_outline(font,p+Vector2(0,.7),value,HORIZONTAL_ALIGNMENT_CENTER,width,px,3,Color(.015,.025,.045,.95))
 		draw_string(font,p,value,HORIZONTAL_ALIGNMENT_CENTER,width,px,col)
 	func _draw()->void:
 		if host==null:return
@@ -205,7 +215,7 @@ class Overlay extends Node2D:
 			var col:Color=ALLY if side==0 else FOE
 			if host.mass_mode:
 				# MMO-style transparent labels: no black nameplate rectangles.
-				# The compact 122×40 logical region is materially smaller while
+				# The compact 122×44 logical region is materially smaller while
 				# preserving actual nick, level/GS, numeric HP, and team bar.
 				var box:Rect2=host.mass_nameplate_rect(id)
 				var values:Dictionary=host.mass_nameplate_fields(id)
@@ -217,32 +227,33 @@ class Overlay extends Node2D:
 					# Genuine VIP color, softened toward ivory for visual restraint.
 					name_color=Color(meta["vip_color"]).lerp(Color("#f4eedc"),.38)
 				var x:float=box.position.x;var y:float=box.position.y
+				if _name_shadow!=null:draw_texture_rect(_name_shadow,Rect2(box.position-Vector2(7,4),box.size+Vector2(14,8)),false,Color(1,1,1,.85 if hp>0 else .60))
 				var reserve_left:float=0.0;var reserve_right:float=0.0
 				var crest:Texture2D=meta.get("guild_crest")
-				if crest!=null:
-					var crest_rect:=Rect2(x+2,y+2,11,11)
-					draw_texture_rect(crest,crest_rect,false,Color(1,1,1,.90 if hp>0 else .45));reserve_left=14.0
-					# Only the genuinely known guild role colors the tiny emblem.
-					if meta.get("guild_rank_id","") in ["leader","officer","veteran"]:draw_rect(crest_rect.grow(.5),Color(meta.get("guild_rank_color",TEXT)),false,.8)
-				elif meta.has("league_index"):
-					# Arena league badge appears only from an actual reported rating.
-					var badge:=Vector2(x+7,y+7);var rank_c:Color=meta.get("league_color",TEXT)
-					var diamond:=PackedVector2Array([badge+Vector2(0,-5),badge+Vector2(5,0),badge+Vector2(0,5),badge+Vector2(-5,0)])
-					draw_colored_polygon(diamond,Color(rank_c,.80));reserve_left=14.0
 				var vip_icon:Texture2D=meta.get("vip_icon")
-				if vip_icon!=null:
-					draw_texture_rect(vip_icon,Rect2(box.end.x-13,y+1,11,11),false,Color(1,1,1,.84 if hp>0 else .42));reserve_right=14.0
+				if crest!=null or meta.has("league_index"):reserve_left=14.0
+				if vip_icon!=null:reserve_right=14.0
 				var nw:float=box.size.x-reserve_left-reserve_right-2.0
 				var nick:String=str(values["nick"])
-				var name_px:int=_fit_px(nick,nw,15 if not host.mass_nameplates_detailed else 16,11)
+				var name_px:int=_fit_px(nick,nw,17 if not host.mass_nameplates_detailed else 18,12)
 				while font.get_string_size(nick,HORIZONTAL_ALIGNMENT_LEFT,-1,name_px).x>nw and nick.length()>1:
 					nick=nick.trim_suffix("…").substr(0,nick.trim_suffix("…").length()-1)+"…"
-				_mass_text(nick,Vector2(x+reserve_left+1,y+13),name_px,nw,name_color)
+				var name_w:float=minf(nw,ceilf(font.get_string_size(nick,HORIZONTAL_ALIGNMENT_LEFT,-1,name_px).x)+2.0)
+				var group_x:float=box.get_center().x-(name_w+reserve_left+reserve_right)*.5
+				if crest!=null:
+					var crest_rect:=Rect2(group_x,y+3,12,12)
+					draw_texture_rect(crest,crest_rect,false,Color(1,1,1,.94 if hp>0 else .50))
+					if meta.get("guild_rank_id","") in ["leader","officer","veteran"]:draw_rect(crest_rect.grow(.5),Color(meta.get("guild_rank_color",TEXT)),false,.8)
+				elif meta.has("league_index"):
+					var badge:=Vector2(group_x+6,y+9);var rank_c:Color=meta.get("league_color",TEXT)
+					draw_colored_polygon(PackedVector2Array([badge+Vector2(0,-5),badge+Vector2(5,0),badge+Vector2(0,5),badge+Vector2(-5,0)]),Color(rank_c,.86))
+				if vip_icon!=null:draw_texture_rect(vip_icon,Rect2(group_x+reserve_left+name_w+2,y+3,12,12),false,Color(1,1,1,.90 if hp>0 else .45))
+				_mass_text(nick,Vector2(group_x+reserve_left,y+15),name_px,name_w,name_color)
 				var w:float=box.size.x-10.0
 				var detail:String=str(values["detail"])
-				_mass_text(detail,Vector2(x+5,y+24),_fit_px(detail,w,11,10),w,Color("#c8dce2") if hp>0 else Color("#a8b2b7"))
+				_mass_text(detail,Vector2(x+5,y+27),_fit_px(detail,w,13,11),w,Color("#e1e9e9") if hp>0 else Color("#aebcc1"))
 				var exact_hp:String=str(values["hp"])
-				_mass_text(exact_hp,Vector2(x+5,y+34),_fit_px(exact_hp,w,11,10),w,TEXT if hp>0 else Color("#bcc6c9"))
+				_mass_text(exact_hp,Vector2(x+5,y+39),_fit_px(exact_hp,w,13,11),w,TEXT if hp>0 else Color("#bcc6c9"))
 				if host.mass_nameplates_detailed:
 					var tags:PackedStringArray=[]
 					if meta.has("vip"):tags.append("VIP %d"%meta["vip"])
@@ -251,7 +262,7 @@ class Overlay extends Node2D:
 					if not tags.is_empty():
 						var tag:String=" · ".join(tags);var tag_px:int=_fit_px(tag,w,10,9)
 						while font.get_string_size(tag,HORIZONTAL_ALIGNMENT_LEFT,-1,tag_px).x>w and tag.length()>1:tag=tag.trim_suffix("…").substr(0,tag.trim_suffix("…").length()-1)+"…"
-						_mass_text(tag,Vector2(x+5,y+44),tag_px,w,Color("#e4d3aa"))
+						_mass_text(tag,Vector2(x+5,y+49),tag_px,w,Color("#e4d3aa"))
 				var bar_w:float=minf(88.0,w)
 				var bar:=Rect2(box.get_center().x-bar_w*.5,box.end.y-3.6,bar_w,3.3)
 				draw_rect(bar.grow(.65),Color(.02,.035,.05,.87))

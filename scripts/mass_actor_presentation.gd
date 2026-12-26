@@ -36,9 +36,9 @@ static func build(game,initial:Array)->Dictionary:
 
 static func tooltip_lines(meta:Dictionary)->Array[String]:
 	var lines:Array[String]=[]
-	if meta.has("vip"):lines.append("VIP %d"%meta["vip"])
+	if meta.has("vip"):lines.append("VIP %d (сейчас)"%meta["vip"])
 	if meta.has("guild_id"):
 		var guild_text:String=str(meta.get("guild_name",""));var rank:String=str(meta.get("guild_rank",""))
-		if not guild_text.is_empty():lines.append(guild_text+(" · "+rank if not rank.is_empty() else ""))
-	if meta.has("league") and meta.has("rating"):lines.append("Арена: %s · %d рейтинга"%[meta["league"],meta["rating"]])
+		if not guild_text.is_empty():lines.append("Гильдия сейчас: "+guild_text+(" · "+rank if not rank.is_empty() else ""))
+	if meta.has("league") and meta.has("rating"):lines.append("Арена сейчас: %s · %d рейтинга"%[meta["league"],meta["rating"]])
 	return lines

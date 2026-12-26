@@ -34,6 +34,7 @@ var _sort:String="dps"
 var _expanded:bool=false
 var _mass_compact:bool=false
 var _heading:Label
+var _options:HBoxContainer
 var _built:bool=false
 var _dirty:bool=false
 var _timer:Timer
@@ -65,7 +66,7 @@ func _build()->void:
 	_root=_v(self,5);_header=_h(_root,5)
 	_heading=_label(_header,"БОЕВЫЕ ПОКАЗАТЕЛИ",16,GOLD)
 	_toggle=Button.new();_toggle.text="Все бойцы";_toggle.custom_minimum_size=Vector2(103,31);_header.add_child(_toggle);_toggle.pressed.connect(func():set_expanded(not _expanded))
-	var options:=_h(_root,4);_mode_label=_label(options,"0,000 с · данных нет",13,MUTED)
+	var options:=_h(_root,4);_options=options;_mode_label=_label(options,"0,000 с · данных нет",13,MUTED)
 	_sort_option=OptionButton.new();_sort_option.custom_minimum_size=Vector2(142,31)
 	for k in SORT_KEYS:_sort_option.add_item(str(NAMES[k]))
 	options.add_child(_sort_option);_sort_option.item_selected.connect(func(i):
@@ -236,7 +237,15 @@ func _apply_density()->void:
 		_toggle.custom_minimum_size.x=84 if _mass_compact and not _expanded else 103
 		_sort_option.custom_minimum_size.x=122 if _mass_compact and not _expanded else 142
 		size_flags_vertical=Control.SIZE_SHRINK_BEGIN if _mass_compact and not _expanded else Control.SIZE_FILL
-		_toggle.text="Свернуть" if _expanded else ("Все 60" if _mass_compact else "Все бойцы")
+		_toggle.text="Свернуть" if _expanded else ("Все %d"%_roster.size() if _mass_compact else "Все бойцы")
+		if _mass_compact and not _expanded:
+			if _mode_label.get_parent()!=_root:
+				_mode_label.reparent(_root,false);_root.move_child(_mode_label,_options.get_index())
+			_sort_option.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		else:
+			if _mode_label.get_parent()!=_options:
+				_mode_label.reparent(_options,false);_options.move_child(_mode_label,0)
+			_sort_option.size_flags_horizontal=Control.SIZE_FILL
 	_queue_refresh(true)
 
 func set_expanded(enabled:bool)->void:
@@ -255,6 +264,7 @@ func _dps(row:Dictionary)->String:return ("%.1f"%float(row["dps"])).replace(".",
 func _refresh()->void:
 	_dirty=false
 	if not _built:return
+	if _mass_compact and not _expanded:_toggle.text="Все %d"%_roster.size()
 	var rows:Array=_rows()
 	_mode_label.text=("%.3f с"% (float(_elapsed)/1000.0)).replace(".",",")+(" · точный снимок" if _has_snapshot else (" · события" if _detailed else " · данных нет"))
 	for side in 2:
@@ -278,4 +288,4 @@ func _refresh()->void:
 			for i in values.size():
 				item.set_text(i+2,values[i]);item.set_text_alignment(i+2,HORIZONTAL_ALIGNMENT_RIGHT)
 				if values[i]=="—":item.set_custom_color(i+2,MUTED)
-	_detail_note.text=("Урон | DPS | "+str(NAMES[_sort]) if not _sort in ["damage","dps"] else "Урон | DPS")+"  ·  — нет записи; без учёта анимации"
+	_detail_note.text="Урон | DPS · без анимации" if _mass_compact and not _expanded else ("Урон | DPS | "+str(NAMES[_sort]) if not _sort in ["damage","dps"] else "Урон | DPS")+"  ·  — нет записи; без учёта анимации"

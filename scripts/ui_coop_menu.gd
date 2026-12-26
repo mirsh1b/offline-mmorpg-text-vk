@@ -108,8 +108,9 @@ func _message(body:Control)->void:
 func _close_local(rebuild:bool=false)->void:
 	if not _mode(_status()) in ["solo","host"]:return
 	local_error=""
+	var pending:bool=ui._coop_redact_pending()
 	if is_instance_valid(overlay):overlay.hide()
-	if rebuild:ui._refresh_scene()
+	if rebuild and not pending:ui._refresh_scene()
 	if is_instance_valid(ui.shell):ui.shell.show()
 	refresh()
 
@@ -149,7 +150,11 @@ func _show_host_form()->void:
 	_field(row,"ПОРТ","port",port_text,func(v):port_text=v,5)
 	ui._text(body,"127.0.0.1 — только этот компьютер. Для другого компьютера в своей локальной сети укажите свой локальный частный IPv4. Код приглашения будет доступен только хозяину.",17,MUTED,true)
 	_button(body,"Запустить сервер","host_start",_host_start,0,52,GOLD)
-	_button(body,"Назад","back",func():local_error="";_show_menu(),0,38,MUTED)
+	_button(body,"Назад","back",func():
+		local_error=""
+		if _mode(_status())=="host":_show_host()
+		else:_show_menu()
+	,0,38,MUTED)
 	_message(body);refresh()
 
 func _host_start()->void:
@@ -205,7 +210,7 @@ func _show_host()->void:
 	local_button=_button(body,"Войти в мир хозяина","host_world",func():_close_local(true),0,52,GOLD)
 	var row:=ui._h(body,8)
 	host_stop=_button(row,"Остановить слушатель","stop_host",func():session.disconnect_session();local_error="";refresh(),0,42,MUTED)
-	host_resume=_button(row,"Возобновить сервер","resume_host",_host_start,0,42,TEAL)
+	host_resume=_button(row,"Настроить и включить","resume_host",func():local_error="";_show_host_form(),0,42,TEAL)
 	ui._text(body,"Остановка слушателя оставляет сетевой мир хозяина на этом компьютере. Одиночный мир не заменяется.",17,MUTED,true)
 	_message(body);refresh()
 
@@ -238,15 +243,16 @@ func _refresh_host(s:Dictionary)->void:
 	if not is_instance_valid(host_label):return
 	var listening:bool=_on(s.get("listening",false))
 	var world_ready:bool=_on(s.get("world_ready",false))
+	var needs_character:bool=_on(s.get("needs_character",false))
 	if str(s.get("bind_address",""))!="":bind_address=str(s["bind_address"])
 	if int(s.get("port",0))>0:port_text=str(s["port"])
 	var state:String="Слушатель запущен" if listening else "Слушатель остановлен"
 	var guest:Dictionary=s.get("guest_actor",{})
 	var guest_text:String="Гость не подключён"
 	if not guest.is_empty() and _on(s.get("connected",false)):guest_text="Гость: %s · %s"%[guest.get("nick","Герой"),guest.get("id","")]
-	host_label.text="%s · %s:%s\n%s\n%s"%[state,bind_address,port_text,"Мир готов" if world_ready else "Сначала создайте героя хозяина",guest_text]
+	host_label.text="%s · %s:%s\n%s\n%s"%[state,bind_address,port_text,"Мир готов" if world_ready else ("Сначала создайте героя хозяина" if needs_character else "Мир ещё загружается"),guest_text]
 	code_label.text="Код приглашения: "+str(s.get("invite_code","")) if listening and not str(s.get("invite_code","")).is_empty() else "Код приглашения недоступен"
-	local_button.text="Вернуться в мир хозяина" if world_ready else "Создать героя хозяина"
+	local_button.text="Создать героя хозяина" if needs_character else "Вернуться в мир хозяина"
 	host_stop.disabled=not listening
 	host_resume.disabled=listening
 
@@ -256,8 +262,8 @@ func _refresh_guest(s:Dictionary)->void:
 	var world:Dictionary=s.get("world",{})
 	var activity:Dictionary=s.get("activity",{})
 	var connected:bool=_on(s.get("connected",false))
-	world_label.text="%s · %s онлайн из %s\nВремя симуляции: %.2f мин · скорость хозяина ×%s"%[world.get("server_name","Мир хозяина"),world.get("online","—"),world.get("npc_count","—"),float(world.get("time_min",0.0)),world.get("speed","—")]
-	actor_label.text="%s · %s · ур. %s\n%s золота · энергия %.0f/%.0f · рейтинг %s\nНазначенный ID: %s"%[actor.get("nick","Ожидаем героя"),actor.get("class_id","—"),actor.get("level","—"),actor.get("gold","—"),float(actor.get("energy",0.0)),float(actor.get("max_energy",100.0)),actor.get("rating","—"),s.get("actor_id","—")]
+	world_label.text="Ожидаем состояние мира хозяина." if world.is_empty() else "%s · %s онлайн из %s\nВремя симуляции: %.2f мин · скорость хозяина ×%s"%[world.get("server_name","Мир хозяина"),world.get("online","—"),world.get("npc_count","—"),float(world.get("time_min",0.0)),world.get("speed","—")]
+	actor_label.text="Ожидаем подтверждённое состояние назначенного героя." if actor.is_empty() else "%s · %s · ур. %s\n%s золота · энергия %.0f/%.0f · рейтинг %s\nНазначенный ID: %s"%[actor.get("nick","Герой"),actor.get("class_id","—"),actor.get("level","—"),actor.get("gold","—"),float(actor.get("energy",0.0)),float(actor.get("max_energy",100.0)),actor.get("rating","—"),s.get("actor_id","—")]
 	var active:Dictionary=activity.get("active",{})
 	var busy:bool=_on(s.get("pending_save",false)) or _on(s.get("pending_command",false)) or _on(activity.get("busy",false)) or not active.is_empty()
 	activity_label.text="Ожидаем подтверждение сохранения хозяина." if _on(s.get("pending_save",false)) else ("Действие: %s · %s"%[active.get("kind","запрос"),active.get("status","ожидание")] if not active.is_empty() else ("Запрос ожидает ответа хозяина." if _on(s.get("pending_command",false)) else "Нет незавершённых запросов."))

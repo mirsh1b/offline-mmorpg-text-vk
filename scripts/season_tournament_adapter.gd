@@ -173,6 +173,7 @@ static func _locate(game,ctx:Dictionary)->Dictionary:
 static func authorize(game,actor:Dictionary,kind:String,parameters:Dictionary)->Dictionary:
 	# Guild calls this before any scheduler reservation or energy debit. Never
 	# trust a caller-provided typed tag, even when both arrays have the right size.
+	if not game.activity_scheduler_enabled() or not game._activity_clock_error.is_empty() or not game._activity_unsaved.is_empty():return _bad("Дождитесь безопасного сохранения и часов мира.")
 	var tag:Variant=parameters.get("tournament")
 	if not tag is Dictionary or tag.size()!=2 or not Bracket.MODES.has(kind):return _bad("Нет разрешённого турнира.")
 	var c:=Bracket.find_cycle(game.season_tournaments,str(tag.get("epoch","")))

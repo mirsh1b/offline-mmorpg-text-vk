@@ -921,7 +921,7 @@ static func mass_ready(game,guild_id:String,allow_human:bool=true)->Dictionary:
 	return {"ready":unlocked and ready_ids.size()>=30 and cooldown<=0.0 and str(g.get("pending_war","")).is_empty() and str(g.get("pending_raid","")).is_empty(),
 		"count":ready_ids.size(),"eligible":ready_ids,"required":30,"required_guild_level":9,"required_level":20,"energy":25,"cooldown_left":cooldown,"unlocked":unlocked}
 
-static func _prepare_war(game,actor:Dictionary,target_guild_id:String,member_ids:Array,mass:bool=false,attend_human:bool=false,plan_only:bool=false)->Dictionary:
+static func _prepare_war(game,actor:Dictionary,target_guild_id:String,member_ids:Array,mass:bool=false,attend_human:bool=false,plan_only:bool=false,tournament_enemy_ids:Variant=null)->Dictionary:
 	if not _real_actor(game,actor):return _bad("Герой недоступен.")
 	var guild:Dictionary=guild_of(game,actor)
 	var enemy:Dictionary=get_guild(game,target_guild_id)
@@ -940,10 +940,11 @@ static func _prepare_war(game,actor:Dictionary,target_guild_id:String,member_ids
 	var maximum:int=30 if mass else 5
 	var min_level:int=20 if mass else 1
 	var energy:int=25 if mass else 15
-	var right:Array=_team(game,enemy,{},[],minimum,maximum,min_level,energy,false)
+	var exact:bool=tournament_enemy_ids is Array
+	var right:Array=_team(game,enemy,{},tournament_enemy_ids if exact else [],maximum if exact else minimum,maximum,min_level,energy,exact and attend_human)
 	if right.is_empty():
 		return _bad("У противника нет 30 готовых онлайн-бойцов ур.20+ с энергией 25." if mass else "У противника недостаточно онлайн-бойцов с энергией.")
-	var left:Array=_team(game,guild,actor,member_ids,minimum,right.size(),min_level,energy,human)
+	var left:Array=_team(game,guild,actor,member_ids,maximum if exact else minimum,right.size(),min_level,energy,human)
 	if left.is_empty():
 		return _bad("Нужны ровно 30 готовых онлайн-бойцов ур.20+ с энергией 25." if mass else "Нужны минимум три онлайн-бойца с энергией 15.")
 	right.resize(left.size())
@@ -1759,9 +1760,18 @@ static func prepare_scheduled(game,actor:Dictionary,kind:String,parameters:Dicti
 	var member_ids:Variant=parameters.get("member_ids",[])
 	if not member_ids is Array:return _bad("Неверный состав.")
 	var human:bool=bool(parameters.get("attend_human",false)) or str(actor["id"])=="player"
-	var plan:Dictionary=_prepare_raid(game,actor,int(parameters.get("raid_id",-1)),member_ids,human,true) if kind=="guild_raid" else _prepare_war(game,actor,str(parameters.get("target_guild_id","")),member_ids,kind=="guild_mass_war",human,true)
+	var tournament:Variant=parameters.get("tournament")
+	var exact_enemy:Variant=parameters.get("tournament_enemy_ids")
+	if tournament!=null or exact_enemy!=null:
+		if kind=="guild_raid" or manual or not tournament is Dictionary or not tournament.get("epoch") is String or not tournament.get("match_id") is String or not exact_enemy is Array:return _bad("Некорректный турнирный состав.")
+		var size:int=30 if kind=="guild_mass_war" else 5
+		if member_ids.size()!=size or exact_enemy.size()!=size:return _bad("В турнире нужны два полных состава.")
+	var plan:Dictionary=_prepare_raid(game,actor,int(parameters.get("raid_id",-1)),member_ids,human,true) if kind=="guild_raid" else _prepare_war(game,actor,str(parameters.get("target_guild_id","")),member_ids,kind=="guild_mass_war",human,true,exact_enemy)
 	if not plan.get("ok",false):return plan
 	var ctx:Dictionary=plan["context"];var rollback:Dictionary={}
+	if tournament!=null:
+		ctx["tournament"]=tournament.duplicate(true)
+		if ctx["left_ids"]!=member_ids or ctx["right_ids"]!=exact_enemy:return _bad("Реальный состав турнира изменился.")
 	for gid in _combat_guild_ids(ctx):
 		var g:Dictionary=get_guild(game,gid)
 		if g.is_empty() or not str(g.get("pending_activity","")).is_empty() or g.has("pending_activity_digest") or not str(g.get("pending_action","")).is_empty():return _bad("Гильдия уже занята.")

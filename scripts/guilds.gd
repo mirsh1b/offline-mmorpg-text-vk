@@ -2130,6 +2130,15 @@ static func _valid_combat_context(by_id:Dictionary,ctx:Variant,actor_ids:Diction
 			var old:Variant=ctx["rollback_guilds"].get(gid)
 			if not old is Dictionary or not old.get("pending_activity_present") is bool or old.get("pending_activity")!="" or not (old.get("cooldown") is float or old.get("cooldown") is int) or not is_finite(float(old["cooldown"])):return false
 	if not legacy and kind=="guild_raid" and not ctx.get("loot_policy") in ["need_contribution","need","contribution","leader_share"]:return false
+	var plan:Variant=ctx.get("tactic_plan",{})
+	if not legacy and not TacticExperience.valid_bound(plan,ctx,job.get("left",[]),job.get("right",[]),bool(job.get("manual",false))):return false
+	if not legacy and not plan.is_empty() and plan["mode"]=="npc":
+		# Loaded custody must not assert a future/nonexistent appointment.
+		# Later revocation or replacement is legal; retain frozen authority.
+		var state:Dictionary=guild.get("tactics_appointment",{})
+		if int(state.get("revision",0))<int(plan["revision"]):return false
+		var active:Dictionary=state.get("active",{})
+		if active.get("revision")==plan["revision"] and active!=plan["authorization"]["appointment"]:return false
 	return true
 
 static func _valid_action_job(by_id:Dictionary,job:Dictionary,actor_ids:Dictionary,actors_by_id:Dictionary)->bool:

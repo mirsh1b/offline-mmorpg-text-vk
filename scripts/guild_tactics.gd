@@ -167,7 +167,8 @@ static func valid_state(g:Dictionary)->bool:
 		if not v.has(key):continue
 		var r:Variant=v[key]
 		if not r is Dictionary or not r.get("npc_id") is String or r["npc_id"]=="player" or not r.get("leader_id") is String or not r.get("revision") is int or int(r["revision"])<1 or int(r["revision"])>int(v["revision"]):return false
-		if r["leader_id"]!=g.get("leader_id") or not r["npc_id"] in g.get("members",[]):return false
+		if r["leader_id"]!=g.get("leader_id") or r["npc_id"]==r["leader_id"] or not r["npc_id"] in g.get("members",[]):return false
 		for field in (["joined_at","time","accepted_at"] if key=="active" else ["joined_at","time"]):
 			if not (r.get(field) is int or r.get(field) is float) or not is_finite(float(r[field])):return false
+		if key=="active" and float(r["accepted_at"])<float(r["time"]):return false
 	return true

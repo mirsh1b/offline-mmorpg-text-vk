@@ -23,12 +23,16 @@ func actor(id:String,cls:String)->Dictionary:
 func _run()->void:
 	var left:Array=[actor("player","warrior"),actor("npc_cmd","mage"),actor("npc_mate","archer")]
 	var right:Array=[actor("foe_1","warrior"),actor("foe_2","mage"),actor("foe_3","assassin")]
-	var context:Dictionary={"kind":"guild_war","guild_id":"g","actor_id":"player","enemy_guild_id":"enemy","left_ids":["player","npc_cmd","npc_mate"],"right_ids":["foe_1","foe_2","foe_3"],"reserved_energy":15}
+	var context:Dictionary={"kind":"guild_war","nonce":"g:guild_war:1","guild_id":"g","actor_id":"player","enemy_guild_id":"enemy","left_ids":["player","npc_cmd","npc_mate"],"right_ids":["foe_1","foe_2","foe_3"],"reserved_energy":15}
 	var auth:Dictionary={"source":"player_confirmation","guild_id":"g","authorized_by":"player","appointment":{"npc_id":"npc_cmd","leader_id":"player","revision":1,"joined_at":0.0,"time":0.0,"accepted_at":0.0}}
 	var plan:Dictionary=Tactics.seal(context,left,right,false,"npc_cmd","npc",1,{"player":true,"npc_cmd":true,"npc_mate":false},Combat.tactical_profile(left[1]),auth)
 	check(Tactics.valid_bound(plan,context,left,right,false),"exact sealed prepared plan")
 	var changed:Dictionary=context.duplicate(true);changed["enemy_guild_id"]="other"
 	check(not Tactics.valid_bound(plan,changed,left,right,false),"changed target rejected")
+	changed=context.duplicate(true);changed["nonce"]="g:guild_war:2"
+	check(not Tactics.valid_bound(plan,changed,left,right,false),"same-target prior encounter cannot reuse consent")
+	var arithmetic_fixture:Array=[{"round":1,"xp":3},{"round":2,"xp":2}]
+	check(Tactics.trim_awards(arithmetic_fixture,1)==[{"round":1,"xp":1}] and arithmetic_fixture[0]["xp"]==3,"cap trimming exact without modifying fixture or assigning experience")
 	var altered:Dictionary=plan.duplicate(true);altered["consents"]["npc_mate"]=true
 	check(not Tactics.valid(altered,left,right),"consent mutation rejected")
 	var fake_profile:Dictionary=Combat.tactical_profile(left[1]);fake_profile["skill"]=1.0-float(fake_profile["skill"])

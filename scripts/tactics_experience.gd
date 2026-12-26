@@ -43,11 +43,12 @@ static func _ids(rows:Array)->Array:
 	return ids
 
 static func binding(context:Dictionary,left:Array,right:Array,manual:bool)->String:
-	# Booked start/nonce, cooldown rollback and clock are transaction metadata,
+	# Booking clock and cooldown rollback are transaction metadata. The existing
+	# stable encounter nonce prevents reusing the same consent in a later battle.
 	# not preparation choices. Snapshot every immutable combat input, target,
 	# exact ordered team and selected manual mode. Changed gear/rosters invalidate.
 	var fields:Dictionary={}
-	for k in ["kind","guild_id","actor_id","raid_id","enemy_guild_id","left_ids","right_ids","reserved_energy","loot_policy","mass_mode"]:
+	for k in ["kind","nonce","guild_id","actor_id","raid_id","enemy_guild_id","left_ids","right_ids","reserved_energy","loot_policy","mass_mode"]:
 		if context.has(k):fields[k]=context[k]
 	return digest([fields,left,right,manual])
 
@@ -94,7 +95,7 @@ static func valid(plan:Variant,left:Array,right:Array)->bool:
 static func valid_bound(plan:Variant,context:Dictionary,left:Array,right:Array,manual:bool)->bool:
 	if not valid(plan,left,right):return false
 	if plan.is_empty():return true
-	if not context.get("kind") in ["guild_raid","guild_war","guild_mass_war"] or context.get("left_ids")!=_ids(left) or context.get("right_ids")!=_ids(right):return false
+	if not context.get("nonce") is String or str(context["nonce"]).is_empty() or not context.get("kind") in ["guild_raid","guild_war","guild_mass_war"] or context.get("left_ids")!=_ids(left) or context.get("right_ids")!=_ids(right):return false
 	if context.get("guild_id")!=plan["authorization"]["guild_id"] or context.get("actor_id")!=plan["authorization"]["authorized_by"]:return false
 	if context["kind"]=="guild_raid":
 		if not context.get("raid_id") is int or context["right_ids"]!=["raid_%d"%context["raid_id"]]:return false
@@ -151,6 +152,15 @@ static func qualified(plan:Dictionary,result:Dictionary)->Dictionary:
 		awards.append({"round":e["round"],"fighter":e["fighter"],"target":e["target"],"skill":e["skill"],"xp":points})
 	return {"xp":xp,"awards":awards} if xp>0 else {}
 
+# Pure arithmetic helper; does not award XP or mutate input rows.
+static func trim_awards(rows:Array,limit:int)->Array:
+	var awards:Array=[];var remaining:int=maxi(0,limit)
+	for original in rows:
+		if remaining<=0:break
+		var row:Dictionary=original.duplicate(true)
+		row["xp"]=mini(remaining,int(row["xp"]));remaining-=row["xp"];awards.append(row)
+	return awards
+
 static func award(actor:Dictionary,plan:Dictionary,result:Dictionary,receipt:String,target_key:String,ended_min:float)->Dictionary:
 	# Called only by the canonical guild settlement adapter after checking the
 	# scheduler job context, engine digest, real roster and once-only receipt.
@@ -164,10 +174,7 @@ static func award(actor:Dictionary,plan:Dictionary,result:Dictionary,receipt:Str
 		if r.get("target_key")==target_key and ended_min-float(r.get("time",0.0))<REPEAT_MINUTES:return {}
 	var xp:int=mini(int(qualified_battle["xp"]),MAX_XP-int(state.get("xp",0)))
 	if xp<=0:return {}
-	var awards:Array=[];var remaining:int=xp
-	for row in qualified_battle["awards"]:
-		if remaining<=0:break
-		row["xp"]=mini(remaining,int(row["xp"]));remaining-=row["xp"];awards.append(row)
+	var awards:Array=trim_awards(qualified_battle["awards"],xp)
 	var record:Dictionary={"id":receipt,"time":ended_min,"target_key":target_key,"seal":plan["seal"],"source":plan["mode"],"issuer_id":actor["id"],"result_digest":digest(result),"xp":xp,"awards":awards}
 	records.append(record)
 	while records.size()>RECEIPT_LIMIT:records.pop_front()
@@ -217,4 +224,5 @@ static func valid_receipt_links(actors:Array,activity:Variant)->bool:
 				if ring.size()<1024 or stamp>oldest:return false
 			else:
 				if existing.get("digest")!=r["result_digest"] or existing["end_ms"]!=stamp or not str(r["target_key"]).begins_with(str(existing.get("kind",""))+":"):return false
+				if existing.get("tactics")!={"issuer_id":r["issuer_id"],"seal":r["seal"],"source":r["source"],"xp":r["xp"]}:return false
 	return true

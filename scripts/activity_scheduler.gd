@@ -546,7 +546,16 @@ static func complete(game,id:String,settler:Callable)->Dictionary:
 		data["physiology"][aid]=Physiology.transition(projected,at,_origin_ms(game),_presence_mode(game,aid))
 	_release_locks(data,j)
 	data["jobs"].erase(id);data["last_completed_ms"]=j["end_ms"]
-	data["receipts"].append({"id":id,"seq":j["seq"],"kind":j["kind"],"end_ms":j["end_ms"],"digest":j["digest"]})
+	var receipt:Dictionary={"id":id,"seq":j["seq"],"kind":j["kind"],"end_ms":j["end_ms"],"digest":j["digest"]}
+	# Both direct Guild fixture settlement and Game's combat envelope return
+	# the same canonical XP receipt. Bind issuer/seal/source/XP into the
+	# scheduler ring after actual settlement, not into the pre-XP result.
+	if j["kind"] in ["guild_raid","guild_war","guild_mass_war"] and j["context"].has("tactic_plan"):
+		var inner:Variant=outcome.get("result",outcome)
+		var tactics:Dictionary=inner.get("tactics_receipt",{}) if inner is Dictionary else {}
+		if not tactics.is_empty():
+			receipt["tactics"]={"issuer_id":tactics["issuer_id"],"seal":tactics["seal"],"source":tactics["source"],"xp":tactics["xp"]}
+	data["receipts"].append(receipt)
 	while data["receipts"].size()>RECEIPT_LIMIT:data["receipts"].pop_front()
 	var active_ids:Array=[]
 	for aid in j["real_ids"]:
@@ -605,6 +614,11 @@ static func _valid_receipts(data:Dictionary)->bool:
 		var seq:int=int(row["seq"]);var ended:int=int(row["end_ms"]);var id:String=row["id"]
 		if seq<1 or seq>int(data["seq"]) or id!="activity_job:%d"%seq or seen.has(id) or data["jobs"].has(id) or str(row["digest"]).length()!=64 or str(row.get("kind","")) not in MODES+NONCOMBAT:return false
 		if ended<0 or ended<last:return false
+		if row.has("tactics"):
+			var tactical:Variant=row["tactics"]
+			if not tactical is Dictionary or tactical.size()!=4 or not row["kind"] in ["guild_raid","guild_war","guild_mass_war"]:return false
+			if not tactical.get("issuer_id") is String or str(tactical["issuer_id"]).is_empty() or not tactical.get("seal") is String or str(tactical["seal"]).length()!=64 or not tactical.get("source") in ["human","npc"] or not tactical.get("xp") is int or int(tactical["xp"])<1 or int(tactical["xp"])>Tactics.BATTLE_CAP:return false
+			if (tactical["source"]=="human")!=(tactical["issuer_id"]=="player"):return false
 		# A user decision may create a completion at the current timestamp
 		# AFTER already-due auto jobs were settled. Sequence orders jobs known
 		# at the same event boundary, not retroactively-created completions.

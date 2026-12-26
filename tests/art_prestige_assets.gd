@@ -111,6 +111,14 @@ func _initialize()->void:
 			if not Art.has_pose(snap,"attack"):
 				_require(Art.sprite_pose(snap,"attack",144)==battle,key+" missing pose falls back incorrectly")
 	if not failures.is_empty():
+		# Optional QA preview is explicitly incomplete and never changes the
+		# required nonzero exit or the production gate. It contains only actual
+		# imported rasters, empty cells for missing assets, no replacement.
+		for arg in OS.get_cmdline_user_args():
+			if arg.begins_with("--partial-atlas="):
+				var out:String=arg.trim_prefix("--partial-atlas=")
+				if canvas.save_png(out)==OK:
+					print("INCOMPLETE art preview (not release evidence): ",out)
 		printerr("PRESTIGE ART ASSET GATE FAILED: ",failures.size()," issue(s), ",28-missing.size(),"/28 slots present")
 		quit(1)
 		return

@@ -1,13 +1,22 @@
 extends RefCounted
 
 # Guild interface exclusively presents and invokes the persistent Guild/Game API.
-const GOLD = Color("f6d590")
-const IVORY = Color("f1f8fb")
-const MUTED = Color("bfd2df")
-const GREEN = Color("a0dc8b")
-const RED = Color("f29685")
-const PANEL = Color("132c3b")
-const EDGE = Color("4a8296")
+const GOLD = Color("e4c28a")
+const IVORY = Color("eee9df")
+const MUTED = Color("adb8bd")
+const GREEN = Color("9cd09b")
+const RED = Color("ea9b8a")
+const TEAL = Color("7dc5c8")
+const PANEL = Color("1b2630")
+const EDGE = Color("4b514c")
+const RANK_COLOR = {"leader":GOLD,"officer":TEAL,"veteran":Color("b8a4d8"),"member":IVORY,"recruit":MUTED}
+const RANK_INFO = {
+	"leader":"Глава: определяет набор, назначает ранги, распределяет казну и трофеи, созывает рейды и войны.",
+	"officer":"Офицер: приглашает, принимает заявки, исключает новичков и участников, созывает рейды и войны.",
+	"veteran":"Ветеран: опытный участник, вносит вклад и участвует в совместных боях.",
+	"member":"Участник: вносит вклад в казну и участвует в общих боях.",
+	"recruit":"Новичок: может вносить вклад и участвовать в доступных совместных боях."
+}
 var ui
 var Guild
 var section = "members"
@@ -21,53 +30,110 @@ const MASS_PAGE=12
 var search_query = ""
 var selected_rival = ""
 var catalog_page = 0
-const PAGE_SIZE = 8
+var catalog_query=""
+var catalog_filter=0
+var catalog_sort=0
+var member_page=0
+var member_query=""
+var member_filter=0
+var member_sort=0
+var invite_page=0
+var war_page=0
+var war_query=""
+var log_page=0
+var raid_ready_only=false
+const PAGE_SIZE = 16
+const MEMBER_PAGE_SIZE=16
 
 func render(owner) -> void:
 	ui=owner
 	Guild=load("res://scripts/guilds.gd")
-	if Guild==null: return
+	if Guild==null:return
 	var actor=ui._actor()
 	var guild=Guild.guild_of(ui.game,actor)
 	if guild.is_empty():
 		_render_catalog(actor)
 		return
-	ui._scene_banner("city",str(guild.get("name","Гильдия")),"Братство героев · совместные рейды, войны, казна и настоящая добыча",176)
-	var card=ui._panel(ui.center,PANEL,EDGE,10)
-	var v=ui._v(card,5)
-	var row=ui._h(v,13)
-	var emblem=ui._texture(row,ui.Art.icon("amulet","legendary",78) if ui.Art!=null else null,78,78)
-	var info=ui._v(row,4)
+	# Compact identity plate, then one persistent tab strip. Each panel below
+	# is a real workspace: no giant decorative repeat or empty half-card.
+	var header=ui._panel(ui.center,Color("202b32"),Color("776448"),8)
+	var v=ui._v(header,4)
+	var row=ui._h(v,14)
+	ui._texture(row,ui.Art.icon("amulet","legendary",88) if ui.Art!=null else null,54,54)
+	var info=ui._v(row,2)
 	info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var name=ui._text(info,str(guild.get("name","Гильдия")),27,GOLD)
+	name.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	name.tooltip_text=str(guild.get("name","Гильдия"))
 	var leader=ui._find_actor(str(guild.get("leader_id","")))
-	ui._text(info,"Гильдия %d уровня · глава: %s" % [guild.get("level",1),leader.get("nick","?")],23,GOLD,true)
-	ui._text(info,"%d / %d участников · рейтинг %d · победы %d / поражения %d" % [guild.get("members",[]).size(),Guild.capacity(guild),guild.get("rating",1000),guild.get("wins",0),guild.get("losses",0)],16,IVORY,true)
-	ui._text(info,"Казна %s зол. · ваше звание: %s · взнос: %s зол." % [ui._fmt(guild.get("treasury",0)),Guild.rank_name(str(actor.get("guild_rank","member"))),ui._fmt(actor.get("guild_contrib",0))],17,GOLD,true)
-	ui._button(row,"Обновить",ui._render_center,125,43)
-	ui._button(row,"Выйти",func():_confirm_leave(),89,43,RED)
-	ui._text(info,"Цель состава: %d / %d · стратегия: %s" % [guild.get("recruit_target",Guild.capacity(guild)),Guild.capacity(guild),{"elite":"Элита","balanced":"Баланс","mass":"Массовый набор"}.get(str(guild.get("strategy","balanced")),"Баланс")],15,MUTED,true)
-	var bar=ProgressBar.new()
-	var level=int(guild.get("level",1))
-	bar.max_value=maxi(1,int(Guild.xp_needed(level)))
-	bar.value=guild.get("xp",0)
-	bar.show_percentage=false
-	bar.custom_minimum_size.y=12
-	v.add_child(bar)
-	ui._text(v,"Опыт гильдии %s / %s" % [ui._fmt(guild.get("xp",0)),ui._fmt(bar.max_value)],13,MUTED)
+	var strategy=str({"elite":"Элита","balanced":"Баланс","mass":"Массовый набор"}.get(str(guild.get("strategy","balanced")),"Баланс"))
+	ui._text(info,"Гильдия · Ур. %d · глава %s · %s" % [guild.get("level",1),leader.get("nick","?"),strategy],15,MUTED,true)
+	_guild_stat(row,"УЧАСТНИКИ","%d/%d" % [guild.get("members",[]).size(),Guild.capacity(guild)],"Цель набора: %d" % guild.get("recruit_target",Guild.capacity(guild)))
+	_guild_stat(row,"РЕЙТИНГ",ui._fmt(guild.get("rating",1000)),"%d побед · %d поражений" % [guild.get("wins",0),guild.get("losses",0)])
+	_guild_stat(row,"КАЗНА",ui._fmt(guild.get("treasury",0))+" зол.","Ваш взнос: "+ui._fmt(actor.get("guild_contrib",0)))
+	var rank=str(actor.get("guild_rank","member"))
+	_guild_stat(row,"ВАШЕ ЗВАНИЕ",Guild.rank_name(rank),str(RANK_INFO.get(rank,"")))
+	ui._button(row,"Обновить",ui._render_center,100,34,TEAL)
+	ui._button(row,"Выйти",func():_confirm_leave(),76,34,RED)
+	var xp_row=ui._h(v,8)
+	var bar=ProgressBar.new();var level=int(guild.get("level",1))
+	bar.max_value=maxi(1,int(Guild.xp_needed(level)));bar.value=guild.get("xp",0);bar.show_percentage=false;bar.custom_minimum_size.y=7;bar.size_flags_horizontal=Control.SIZE_EXPAND_FILL;bar.tooltip_text="Опыт до следующего уровня гильдии"
+	xp_row.add_child(bar)
+	ui._text(xp_row,"Опыт %s / %s" % [ui._fmt(guild.get("xp",0)),ui._fmt(bar.max_value)],13,MUTED)
 	var tabs=ui._h(ui.center,5)
-	for pair in [["members","Состав"],["recruit","Набор"],["raid","Рейды"],["war","Войны"],["treasury","Казна и трофеи"],["log","Хроника"]]:
-		var button=ui._button(tabs,pair[1],func():section=pair[0];ui._render_center(),0,43)
-		button.toggle_mode=true
-		button.set_pressed_no_signal(section==pair[0])
-		button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	for pair in [["members","Состав"],["recruit","Набор и заявки"],["raid","Боссы и рейды"],["war","Войны"],["treasury","Казна и трофеи"],["log","Хроника и отчёты"]]:
+		var button=ui._button(tabs,pair[1],func():section=pair[0];ui._render_center(),0,39)
+		ui._nav_skin(button);button.toggle_mode=true;button.set_pressed_no_signal(section==pair[0]);button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	match section:
-		"members": _render_members(guild,actor)
-		"recruit": _render_recruit(guild,actor)
-		"raid": _render_raid(guild,actor)
-		"war": _render_war(guild,actor)
-		"treasury": _render_treasury(guild,actor)
-		"log": _render_log(guild,actor)
-		_: section="members";_render_members(guild,actor)
+		"members":_render_members(guild,actor)
+		"recruit":_render_recruit(guild,actor)
+		"raid":_render_raid(guild,actor)
+		"war":_render_war(guild,actor)
+		"treasury":_render_treasury(guild,actor)
+		"log":_render_log(guild,actor)
+		_:section="members";_render_members(guild,actor)
+
+func _guild_stat(parent:Control,caption:String,value:String,tip:String)->void:
+	var v=ui._v(parent,1)
+	v.custom_minimum_size.x=125
+	ui._text(v,caption,13,MUTED)
+	var label=ui._text(v,value,18,GOLD)
+	label.tooltip_text=tip
+	label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+
+func _catalog_rows_per_page()->int:
+	return PAGE_SIZE-3 if bool(ui.chat_expanded) else PAGE_SIZE
+
+func _table(parent:Control)->VBoxContainer:
+	var panel=ui._panel(parent,Color("182129"),Color("3e474b"),0)
+	return ui._v(panel,0)
+
+func _table_row(parent:Control,index:int,header:bool=false)->HBoxContainer:
+	var card=PanelContainer.new()
+	var bg=Color("2a3339") if header else (Color("1c2830") if index%2==0 else Color("18232c"))
+	card.add_theme_stylebox_override("panel",ui._flat_box(bg,Color("39444a"),7,2,true))
+	card.custom_minimum_size.y=29 if header else 38
+	parent.add_child(card)
+	return ui._h(card,8)
+
+func _column(parent:Control,value:String,width:int,sz:int=16,color:Color=IVORY,expand:bool=false,center:bool=false,ratio:float=1.0)->Label:
+	var label=ui._text(parent,value,sz,color)
+	label.custom_minimum_size.x=width
+	label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	label.tooltip_text=value
+	label.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+	if center:label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	if expand:label.size_flags_horizontal=Control.SIZE_EXPAND_FILL;label.size_flags_stretch_ratio=ratio
+	return label
+
+func _space(parent:Control,width:int)->void:
+	ui._spacer(parent,width,0)
+
+func _pager(parent:Control,page:int,pages:int,count:int,display_count:int,update:Callable)->void:
+	var line=ui._h(parent,8)
+	var prev=ui._button(line,"‹ Назад",func():update.call(page-1),105,30,TEAL);prev.disabled=page<=0
+	_column(line,"%d–%d из %d · страница %d/%d" % [page*display_count+1 if count>0 else 0,mini(count,(page+1)*display_count),count,page+1,pages],0,15,MUTED,true,true)
+	var next=ui._button(line,"Далее ›",func():update.call(page+1),105,30,TEAL);next.disabled=page>=pages-1
 
 func _is_leader(actor:Dictionary)->bool:
 	return str(actor.get("guild_rank",""))=="leader"
@@ -79,72 +145,127 @@ func _available()->bool:
 	return not ui._catching_up()
 
 func _render_catalog(actor:Dictionary)->void:
-	ui._scene_banner("city","Братства Рубежа","Сотни жителей объединяются в гильдии. Вступите в живое братство или создайте своё.",195)
-	var split=ui._h(ui.center,10)
-	var create_box=ui._panel(split,PANEL,EDGE,12)
-	create_box.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	var v=ui._v(create_box,8)
-	ui._text(v,"Создать гильдию",27,GOLD)
-	ui._text(v,"Стоимость: 200 золота. Вы станете главой и сможете распределять добычу, управлять казной и собирать отряды.",16,MUTED,true)
-	var input=LineEdit.new()
-	input.placeholder_text="Название братства"
-	input.max_length=28
-	input.custom_minimum_size.y=45
-	v.add_child(input)
-	var open=CheckButton.new()
-	open.text="Открытый набор"
-	open.button_pressed=true
-	v.add_child(open)
-	var create=ui._button(v,"Основать · 200 зол.",func():
+	var all_guilds:Array=ui.game.guilds.duplicate()
+	all_guilds.sort_custom(func(a,b):
+		if int(a.get("rating",1000))!=int(b.get("rating",1000)):return int(a.get("rating",1000))>int(b.get("rating",1000))
+		return str(a.get("id",""))<str(b.get("id","")))
+	var order:Dictionary={}
+	for i in range(all_guilds.size()):order[str(all_guilds[i].get("id",""))]=i+1
+	var open_count=all_guilds.filter(func(g):return bool(g.get("open",false))).size()
+	ui._scene_banner("city","Братства Рубежа","%d гильдий · открытый набор в %d. Вступите в живое братство или основайте своё." % [all_guilds.size(),open_count],88)
+	var controls=ui._panel(ui.center,PANEL,EDGE,5)
+	var action_row=ui._h(controls,9)
+	ui._text(action_row,"Основать братство",19,GOLD)
+	var input=LineEdit.new();input.placeholder_text="Название гильдии";input.max_length=28
+	input.custom_minimum_size=Vector2(230,31);input.size_flags_horizontal=Control.SIZE_EXPAND_FILL;action_row.add_child(input)
+	var open=CheckButton.new();open.text="Открытый набор";open.button_pressed=true;action_row.add_child(open)
+	var create=ui._button(action_row,"Основать · 200 зол.",func():
 		if input.text.strip_edges().is_empty():ui._show_notice("Введите название гильдии.")
-		else:section="members";ui._action("guild_create",[input.text.strip_edges(),open.button_pressed])
-	,0,45,GOLD)
+		else:section="members";member_page=0;ui._action("guild_create",[input.text.strip_edges(),open.button_pressed])
+	,184,34,GOLD)
 	create.disabled=actor.get("gold",0)<200 or not _available()
-	var invites_card=ui._panel(split,PANEL,EDGE,12)
-	invites_card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	var invv=ui._v(invites_card,6)
-	ui._text(invv,"Приглашения",27,GOLD)
-	var found=0
-	for g in ui.game.guilds:
+	create.tooltip_text="Вы станете главой: управляйте набором, казной, трофеями и отрядами. Стоимость 200 золота."
+	var invited:Array=[]
+	for g in all_guilds:
 		for invitation in g.get("invitations",[]):
-			if str(invitation.get("actor_id",""))!=str(actor.get("id","")):continue
-			found+=1
-			var row=ui._h(invv,6)
-			ui._text(row,str(g.get("name","Гильдия")),18,IVORY,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-			var accept=ui._button(row,"Принять",func():section="members";ui._action("guild_accept_invite",[str(g.get("id",""))]),105,36,GREEN)
-			accept.disabled=not _available()
-	if found==0:ui._text(invv,"Приглашений пока нет. Можно вступить в открытое братство или отправить заявку в закрытое.",17,MUTED,true)
-	var title=ui._h(ui.center,8)
-	ui._text(title,"Реестр гильдий",26,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	ui._button(title,"Обновить",ui._render_center,118,36)
-	var guilds: Array=ui.game.guilds.duplicate()
-	guilds.sort_custom(func(a,b):return int(a.get("rating",1000))>int(b.get("rating",1000)))
-	var pages=maxi(1,ceili(float(guilds.size())/PAGE_SIZE))
-	catalog_page=clampi(catalog_page,0,pages-1)
-	for idx in range(catalog_page*PAGE_SIZE,mini(guilds.size(),(catalog_page+1)*PAGE_SIZE)):
-		var g=guilds[idx]
-		var card=ui._panel(ui.center,PANEL,EDGE,8)
-		var row=ui._h(card,11)
-		ui._texture(row,ui.Art.icon("amulet","epic",55) if ui.Art!=null else null,55,55)
-		var info=ui._v(row,3)
-		info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		ui._text(info,"#%d · %s" % [idx+1,g.get("name","Гильдия")],21,GOLD,true)
+			if str(invitation.get("actor_id",""))==str(actor.get("id","")):invited.append(g)
+	_column(action_row,"│",18,16,Color("7d7568"),false,true)
+	if invited.is_empty():
+		_column(action_row,"Приглашений нет",220,16,MUTED,true,true)
+	else:
+		var list=OptionButton.new();list.custom_minimum_size.x=210;list.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		for g in invited:list.add_item(str(g.get("name","Гильдия")))
+		action_row.add_child(list)
+		var accept=ui._button(action_row,"Принять приглашение · %d"%invited.size(),func():
+			section="members";member_page=0;ui._action("guild_accept_invite",[str(invited[list.selected].get("id",""))])
+		,182,34,GREEN)
+		accept.disabled=not _available()
+	var filters=ui._h(ui.center,8)
+	ui._text(filters,"Реестр гильдий",24,GOLD)
+	var q=LineEdit.new();q.placeholder_text="Поиск: гильдия или глава";q.text=catalog_query;q.custom_minimum_size=Vector2(225,32);q.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	q.text_submitted.connect(func(value):catalog_query=value.strip_edges();catalog_page=0;ui._render_center())
+	filters.add_child(q)
+	ui._button(filters,"Найти",func():catalog_query=q.text.strip_edges();catalog_page=0;ui._render_center(),82,32,TEAL)
+	if not catalog_query.is_empty():ui._button(filters,"Сброс",func():catalog_query="";catalog_page=0;ui._render_center(),76,32,MUTED)
+	var admission=OptionButton.new()
+	for text in ["Все гильдии","Открытые","Закрытые","Доступен набор","Мои заявки"]:admission.add_item(text)
+	admission.select(catalog_filter);admission.custom_minimum_size.x=155
+	admission.item_selected.connect(func(idx):catalog_filter=idx;catalog_page=0;ui._render_center());filters.add_child(admission)
+	var sort=OptionButton.new()
+	for text in ["По рейтингу","По уровню","По составу","По названию"]:sort.add_item(text)
+	sort.select(catalog_sort);sort.custom_minimum_size.x=166
+	sort.item_selected.connect(func(idx):catalog_sort=idx;catalog_page=0;ui._render_center());filters.add_child(sort)
+	ui._button(filters,"Обновить",ui._render_center,104,32)
+	var guilds:Array=[]
+	for g in all_guilds:
 		var leader=ui._find_actor(str(g.get("leader_id","")))
-		ui._text(info,"Глава: %s · Ур. %d · %d/%d · рейтинг %d · мин. ур. %d" % [leader.get("nick","?"),g.get("level",1),g.get("members",[]).size(),Guild.capacity(g),g.get("rating",1000),g.get("min_level",1)],15,MUTED,true)
-		var pending=false
-		for application in g.get("applications",[]):
-			if str(application.get("actor_id",""))==str(actor.get("id","")):pending=true;break
-		var btn=ui._button(row,"Заявка отправлена" if pending else ("Вступить" if g.get("open",false) else "Подать заявку"),func():section="members";ui._action("guild_apply",[str(g.get("id",""))]),165,42,GREEN)
-		btn.disabled=pending or g.get("members",[]).size()>=Guild.capacity(g) or actor.get("level",1)<g.get("min_level",1) or not _available()
-	if guilds.is_empty():ui._text(ui.center,"В мире пока нет гильдий. Вы можете основать первую.",18,MUTED,true)
-	var nav=ui._h(ui.center,8)
-	var prev=ui._button(nav,"‹ Назад",func():catalog_page-=1;ui._render_center(),100,34)
-	prev.disabled=catalog_page<=0
-	var page=ui._text(nav,"Страница %d / %d · %d гильдий" % [catalog_page+1,pages,guilds.size()],16,MUTED)
-	page.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	page.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	var next=ui._button(nav,"Далее ›",func():catalog_page+=1;ui._render_center(),100,34)
-	next.disabled=catalog_page>=pages-1
+		if not catalog_query.is_empty() and not (str(g.get("name",""))+" "+str(leader.get("nick",""))).to_lower().contains(catalog_query.to_lower()):continue
+		var pending=_pending_application(g,actor)
+		var eligible=_can_apply(g,actor)
+		if catalog_filter==1 and not bool(g.get("open",false)):continue
+		if catalog_filter==2 and bool(g.get("open",false)):continue
+		if catalog_filter==3 and not eligible:continue
+		if catalog_filter==4 and not pending:continue
+		guilds.append(g)
+	guilds.sort_custom(func(a,b):
+		match catalog_sort:
+			1:
+				if int(a.get("level",1))!=int(b.get("level",1)):return int(a.get("level",1))>int(b.get("level",1))
+			2:
+				if a.get("members",[]).size()!=b.get("members",[]).size():return a.get("members",[]).size()>b.get("members",[]).size()
+			3:
+				if str(a.get("name",""))!=str(b.get("name","")):return str(a.get("name","")).nocasecmp_to(str(b.get("name","")))<0
+		return int(order.get(str(a.get("id","")),999))<int(order.get(str(b.get("id","")),999)))
+	var page_size=_catalog_rows_per_page()
+	var pages=maxi(1,ceili(float(guilds.size())/float(page_size)))
+	catalog_page=clampi(catalog_page,0,pages-1)
+	var table=_table(ui.center)
+	var header=_table_row(table,0,true)
+	_catalog_columns(header,["#","БРАТСТВО","ГЛАВА","УР.","СОСТАВ","РЕЙТИНГ","МИН. УР.","СТАТУС","ДЕЙСТВИЕ"],true)
+	for idx in range(catalog_page*page_size,mini(guilds.size(),(catalog_page+1)*page_size)):
+		var g=guilds[idx];var id=str(g.get("id",""))
+		var leader=ui._find_actor(str(g.get("leader_id","")))
+		var row=_table_row(table,idx)
+		row.set_meta("guild_directory_row",id)
+		_column(row,str(order.get(id,idx+1)),43,15,GOLD,false,true)
+		var emblem=ui._h(row,7);emblem.custom_minimum_size.x=268;emblem.size_flags_horizontal=Control.SIZE_EXPAND_FILL;emblem.size_flags_stretch_ratio=1.6
+		ui._texture(emblem,ui.Art.icon("amulet","epic",56) if ui.Art!=null else null,28,28)
+		_column(emblem,str(g.get("name","Гильдия")),190,17,IVORY,true)
+		var leader_button=ui._button(row,str(leader.get("nick","?")),func():ui._profile(str(g.get("leader_id",""))),165,30,MUTED)
+		leader_button.flat=true;leader_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL;leader_button.size_flags_stretch_ratio=1.0;leader_button.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;leader_button.tooltip_text=str(leader.get("nick","?"))
+		_column(row,str(g.get("level",1)),66,16,IVORY,false,true)
+		_column(row,"%d/%d" % [g.get("members",[]).size(),Guild.capacity(g)],105,16,IVORY,false,true)
+		_column(row,ui._fmt(g.get("rating",1000)),112,16,GOLD,false,true)
+		_column(row,str(g.get("min_level",1)),85,16,MUTED,false,true)
+		var pending=_pending_application(g,actor)
+		var room=g.get("members",[]).size()<mini(Guild.capacity(g),maxi(3,int(g.get("recruit_target",Guild.capacity(g)))))
+		var eligible=_can_apply(g,actor)
+		var status="Заявка отправлена" if pending else ("Набор закрыт" if not room else ("Требуется уровень" if int(actor.get("level",1))<int(g.get("min_level",1)) else ("Открытый" if bool(g.get("open",false)) else "По заявке")))
+		var status_label=_column(row,status,152,15,GREEN if eligible and g.get("open",false) else MUTED,false,true)
+		status_label.tooltip_text=status+" · цель набора %d" % g.get("recruit_target",Guild.capacity(g))
+		var btn=ui._button(row,"Ожидание" if pending else ("Вступить" if g.get("open",false) else "Подать заявку"),func():section="members";member_page=0;ui._action("guild_apply",[id]),152,30,GREEN)
+		btn.disabled=not eligible or not _available();btn.tooltip_text=status
+	if guilds.is_empty():
+		var empty=_table_row(table,0)
+		_column(empty,"Нет гильдий, соответствующих выбранным условиям." if not all_guilds.is_empty() else "В этом мире ещё нет гильдий. Вы можете основать первую.",0,17,MUTED,true)
+	_pager(ui.center,catalog_page,pages,guilds.size(),page_size,func(page):catalog_page=page;ui._render_center())
+
+func _catalog_columns(row:Control,labels:Array,header:bool)->void:
+	var size=13 if header else 16
+	var color=MUTED if header else IVORY
+	_column(row,labels[0],43,size,color,false,true)
+	_column(row,labels[1],268,size,color,true,false,1.6)
+	_column(row,labels[2],165,size,color,true,true)
+	for pair in [[3,66],[4,105],[5,112],[6,85],[7,152],[8,152]]:_column(row,labels[pair[0]],pair[1],size,color,false,true)
+
+func _pending_application(g:Dictionary,actor:Dictionary)->bool:
+	for application in g.get("applications",[]):
+		if str(application.get("actor_id",""))==str(actor.get("id","")):return true
+	return false
+
+func _can_apply(g:Dictionary,actor:Dictionary)->bool:
+	var room=g.get("members",[]).size()<mini(Guild.capacity(g),maxi(3,int(g.get("recruit_target",Guild.capacity(g)))))
+	return room and int(actor.get("level",1))>=int(g.get("min_level",1)) and not _pending_application(g,actor)
 
 func _confirm_leave()->void:
 	var dialog=ConfirmationDialog.new()
@@ -158,31 +279,88 @@ func _confirm_leave()->void:
 	dialog.popup_centered(Vector2i(530,200))
 
 func _render_members(guild:Dictionary,actor:Dictionary)->void:
-	ui._heading(ui.center,"Состав братства","Глава назначает ранги; офицеры принимают заявки и созывают совместные активности, ветераны и участники помогают в рейдах.")
-	var members=Guild.members(ui.game,str(guild.get("id","")))
-	for a in members:
-		var card=ui._panel(ui.center,PANEL,EDGE,7)
-		var row=ui._h(card,8)
-		ui._portrait(row,a,45)
-		var info=ui._v(row,2)
-		info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		var id=str(a.get("id",""))
-		ui._text(info,"%s%s · %s" % [a.get("nick","?")," (вы)" if id==str(actor.get("id","")) else "",Guild.rank_name(str(a.get("guild_rank","member")))],19,ui._nick_color(a),true)
-		ui._text(info,"%s · ур. %d · %s · энергия %d · взнос %s" % ["В сети" if a.get("online",id=="player") else "Не в сети",a.get("level",1),ui._power_line(a),ui._energy(a),ui._fmt(a.get("guild_contrib",0))],15,MUTED,true)
-		ui._button(row,"Профиль",func():ui._profile(id),96,36)
+	var tools=ui._h(ui.center,7)
+	ui._text(tools,"Состав братства",24,GOLD)
+	var q=LineEdit.new();q.placeholder_text="Поиск участника";q.text=member_query;q.custom_minimum_size=Vector2(210,32);q.size_flags_horizontal=Control.SIZE_EXPAND_FILL;tools.add_child(q)
+	q.text_submitted.connect(func(value):member_query=value.strip_edges();member_page=0;ui._render_center())
+	ui._button(tools,"Найти",func():member_query=q.text.strip_edges();member_page=0;ui._render_center(),82,32,TEAL)
+	if not member_query.is_empty():ui._button(tools,"Сброс",func():member_query="";member_page=0;ui._render_center(),72,32)
+	var filter=OptionButton.new()
+	for name in ["Все участники","В сети","Не в сети","Глава и офицеры","Ветераны","Новички"]:filter.add_item(name)
+	filter.select(member_filter);filter.custom_minimum_size.x=168;filter.item_selected.connect(func(idx):member_filter=idx;member_page=0;ui._render_center());tools.add_child(filter)
+	var sort=OptionButton.new()
+	for name in ["По званию","По мощи","По уровню","По взносу","По нику"]:sort.add_item(name)
+	sort.select(member_sort);sort.custom_minimum_size.x=140;sort.item_selected.connect(func(idx):member_sort=idx;member_page=0;ui._render_center());tools.add_child(sort)
+	ui._button(tools,"Обязанности",func():_show_roles(),132,32,GOLD)
+	var all_members=Guild.members(ui.game,str(guild.get("id","")))
+	var members:Array=[]
+	for a in all_members:
+		var id=str(a.get("id",""));var rank=str(a.get("guild_rank","member"));var online=bool(a.get("online",id=="player"))
+		if not member_query.is_empty() and not (str(a.get("nick",""))+" "+ui._class(a)+" "+Guild.rank_name(rank)).to_lower().contains(member_query.to_lower()):continue
+		if member_filter==1 and not online or member_filter==2 and online:continue
+		if member_filter==3 and rank not in ["leader","officer"] or member_filter==4 and rank!="veteran" or member_filter==5 and rank!="recruit":continue
+		members.append(a)
+	members.sort_custom(func(a,b):
+		match member_sort:
+			0:
+				if str(a.get("guild_rank","member"))!=str(b.get("guild_rank","member")):return Guild.RANKS.find(str(a.get("guild_rank","member")))<Guild.RANKS.find(str(b.get("guild_rank","member")))
+			1:
+				if ui._stat_power(a)!=ui._stat_power(b):return ui._stat_power(a)>ui._stat_power(b)
+			2:
+				if int(a.get("level",1))!=int(b.get("level",1)):return int(a.get("level",1))>int(b.get("level",1))
+			3:
+				if int(a.get("guild_contrib",0))!=int(b.get("guild_contrib",0)):return int(a.get("guild_contrib",0))>int(b.get("guild_contrib",0))
+		return str(a.get("nick","")).nocasecmp_to(str(b.get("nick","")))<0)
+	var limit=MEMBER_PAGE_SIZE-3 if ui.chat_expanded else MEMBER_PAGE_SIZE
+	var pages=maxi(1,ceili(float(members.size())/float(limit)));member_page=clampi(member_page,0,pages-1)
+	var online_total=all_members.filter(func(a):return bool(a.get("online",str(a.get("id",""))=="player"))).size()
+	ui._text(ui.center,"%d в сети / %d участников · %d мест свободно" % [online_total,all_members.size(),maxi(0,Guild.capacity(guild)-all_members.size())],15,TEAL)
+	var table=_table(ui.center);var header=_table_row(table,0,true)
+	_column(header,"ГЕРОЙ",226,13,MUTED,true,false,1.5)
+	for pair in [["КЛАСС",105],["ЗВАНИЕ",106],["СВЯЗЬ",91],["УР.",57],["ГС",86],["МОЩЬ",112],["ЭНЕРГИЯ",88],["ВЗНОС",96]]:_column(header,pair[0],pair[1],13,MUTED,false,true)
+	_column(header,"УПРАВЛЕНИЕ",365,13,MUTED,false,true)
+	for idx in range(member_page*limit,mini(members.size(),(member_page+1)*limit)):
+		var a=members[idx]
+		var id=str(a.get("id",""));var rank=str(a.get("guild_rank","member"));var online=bool(a.get("online",id=="player"))
+		var row=_table_row(table,idx)
+		row.set_meta("guild_member_row",id)
+		var who=ui._h(row,6);who.custom_minimum_size.x=226;who.size_flags_horizontal=Control.SIZE_EXPAND_FILL;who.size_flags_stretch_ratio=1.5
+		ui._portrait(who,a,30)
+		_column(who,str(a.get("nick","?"))+(" · вы" if id==str(actor.get("id","")) else ""),175,17,ui._nick_color(a),true)
+		_column(row,ui._class(a),105,15,ui._class_color(str(a.get("class_id","warrior"))),false,true)
+		var rank_label=_column(row,Guild.rank_name(rank),106,15,RANK_COLOR.get(rank,MUTED),false,true);rank_label.tooltip_text=str(RANK_INFO.get(rank,""))
+		_column(row,"В сети" if online else "Офлайн",91,15,GREEN if online else MUTED,false,true)
+		_column(row,str(a.get("level",1)),57,16,IVORY,false,true)
+		_column(row,ui._fmt(ui._gear_score(a)),86,15,TEAL,false,true)
+		_column(row,ui._fmt(ui._stat_power(a)),112,16,GOLD,false,true)
+		var energy=ui._energy(a)
+		_column(row,str(energy),88,15,GREEN if energy>=50 else (GOLD if energy>=20 else RED),false,true)
+		_column(row,ui._fmt(a.get("guild_contrib",0)),96,15,IVORY,false,true)
+		var actions=ui._h(row,5);actions.custom_minimum_size.x=365
+		ui._button(actions,"Профиль",func():ui._profile(id),80,29)
 		if _is_leader(actor) and id!=str(actor.get("id","")):
-			var option=OptionButton.new()
-			var ranks=["recruit","member","veteran","officer"]
-			for rank in ranks: option.add_item(Guild.rank_name(rank))
-			option.select(maxi(0,ranks.find(str(a.get("guild_rank","member")))))
-			option.custom_minimum_size=Vector2(120,36)
-			row.add_child(option)
-			var assign=ui._button(row,"Назначить",func():ui._action("guild_set_rank",[id,ranks[option.selected]]),105,36)
-			assign.disabled=not _available()
-		var rank=str(a.get("guild_rank",""))
+			var option=OptionButton.new();var ranks=["recruit","member","veteran","officer"]
+			for r in ranks:option.add_item(Guild.rank_name(r))
+			option.select(maxi(0,ranks.find(rank)));option.custom_minimum_size=Vector2(112,29);actions.add_child(option)
+			var assign=ui._button(actions,"Ранг",func():ui._action("guild_set_rank",[id,ranks[option.selected]]),72,29,TEAL);assign.disabled=not _available();assign.tooltip_text="Назначить выбранное звание"
+		else:_space(actions,189)
 		if ui.game.has_method("guild_kick") and id!=str(actor.get("id","")) and rank!="leader" and (_is_leader(actor) or (str(actor.get("guild_rank",""))=="officer" and rank in ["recruit","member"])):
-			var kick=ui._button(row,"Исключить",func():_confirm_kick(id,str(a.get("nick","?"))),99,36,RED)
-			kick.disabled=not _available()
+			var kick=ui._button(actions,"Исключить",func():_confirm_kick(id,str(a.get("nick","?"))),98,29,RED);kick.disabled=not _available()
+		else:_space(actions,98)
+	if members.is_empty():_column(_table_row(table,0),"По этому фильтру участников нет.",0,17,MUTED,true)
+	_pager(ui.center,member_page,pages,members.size(),limit,func(page):member_page=page;ui._render_center())
+
+func _show_roles()->void:
+	var dialogue=AcceptDialog.new()
+	dialogue.title="Звания и обязанности"
+	dialogue.ok_button_text="Понятно"
+	var body=VBoxContainer.new();body.add_theme_constant_override("separation",8);dialogue.add_child(body)
+	for rank in ["leader","officer","veteran","member","recruit"]:
+		ui._text(body,Guild.rank_name(rank),18,RANK_COLOR[rank])
+		ui._text(body,str(RANK_INFO[rank]),16,IVORY,true)
+	ui.add_child(dialogue)
+	dialogue.confirmed.connect(dialogue.queue_free);dialogue.canceled.connect(dialogue.queue_free)
+	dialogue.popup_centered(Vector2i(610,420))
 
 func _confirm_kick(id:String,nick:String)->void:
 	var d=ConfirmationDialog.new()
@@ -196,51 +374,51 @@ func _confirm_kick(id:String,nick:String)->void:
 	d.popup_centered(Vector2i(530,210))
 
 func _render_recruit(guild:Dictionary,actor:Dictionary)->void:
-	ui._heading(ui.center,"Набор в братство","Заявки и приглашения принадлежат конкретным живым игрокам сервера.")
+	ui._heading(ui.center,"Набор и заявки","Набирайте реальные свободные герои сервера. Вступление зависит от установленной политики и свободных мест.")
 	if not _is_manager(actor):
-		ui._text(ui.center,"Принимать новых членов могут глава и офицеры. Ваша текущая роль: "+Guild.rank_name(str(actor.get("guild_rank","member"))),18,MUTED,true)
+		ui._text(ui.center,"Принимать новых членов могут глава и офицеры. Ваша текущая роль: "+Guild.rank_name(str(actor.get("guild_rank","member"))),17,MUTED,true)
 		return
 	if _is_leader(actor) and ui.game.has_method("guild_set_recruit_policy"):
-		var policy=ui._panel(ui.center,PANEL,EDGE,8)
+		var policy=ui._panel(ui.center,PANEL,EDGE,6)
 		var v=ui._v(policy,5)
-		ui._text(v,"Политика набора",22,GOLD)
-		ui._text(v,"Вместимость растёт с уровнем. Следующий уровень: %d мест. Снижение цели не исключает действующих членов." % Guild.capacity({"level":int(guild.get("level",1))+1}),16,MUTED,true)
-		var row=ui._h(v,7)
-		var count=SpinBox.new();count.min_value=1;count.max_value=Guild.capacity(guild);count.value=clampi(int(guild.get("recruit_target",Guild.capacity(guild))),1,int(count.max_value));count.custom_minimum_size.x=96;row.add_child(count)
+		var row=ui._h(v,9)
+		ui._text(row,"Политика набора",20,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		ui._text(row,"Цель",15,MUTED)
+		var count=SpinBox.new();count.min_value=3;count.max_value=Guild.capacity(guild);count.value=clampi(int(guild.get("recruit_target",Guild.capacity(guild))),3,int(count.max_value));count.custom_minimum_size.x=96;row.add_child(count)
 		var strategy=OptionButton.new()
 		var strategies=["elite","balanced","mass"]
 		for name in ["Элита","Баланс","Массовый набор"]:strategy.add_item(name)
-		strategy.select(maxi(0,strategies.find(str(guild.get("strategy","balanced")))))
-		row.add_child(strategy)
+		strategy.select(maxi(0,strategies.find(str(guild.get("strategy","balanced")))));strategy.custom_minimum_size.x=158;row.add_child(strategy)
 		var open=CheckButton.new();open.text="Открытый";open.button_pressed=guild.get("open",true);row.add_child(open)
-		var minlevel=SpinBox.new();minlevel.min_value=1;minlevel.max_value=100;minlevel.value=guild.get("min_level",1);minlevel.custom_minimum_size.x=85;minlevel.tooltip_text="Минимальный уровень участника";row.add_child(minlevel)
-		var apply=ui._button(row,"Применить",func():ui._action("guild_set_recruit_policy",[int(count.value),strategies[strategy.selected],open.button_pressed,int(minlevel.value)]),112,39,GREEN)
-		apply.disabled=not _available()
-	ui._text(ui.center,"Заявки на вступление",22,GOLD)
-	var applications: Array=guild.get("applications",[])
-	if applications.is_empty():ui._text(ui.center,"Нет ожидающих заявок.",16,MUTED)
-	for application in applications:
-		var id=str(application.get("actor_id",""))
-		var a=ui._find_actor(id)
-		if a.is_empty():continue
-		var row=ui._h(ui.center,7)
-		ui._portrait(row,a,38)
-		ui._text(row,"%s · ур. %d · %s" % [a.get("nick","?"),a.get("level",1),ui._power_line(a)],17,IVORY,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		var yes=ui._button(row,"Принять",func():ui._action("guild_decide_application",[id,true]),105,35,GREEN)
-		var no=ui._button(row,"Отклонить",func():ui._action("guild_decide_application",[id,false]),110,35,RED)
-		yes.disabled=not _available() or guild.get("members",[]).size()>=Guild.capacity(guild)
-		no.disabled=not _available()
-	ui._line(ui.center)
-	ui._text(ui.center,"Свободные игроки",22,GOLD)
+		ui._text(row,"Мин. ур.",15,MUTED)
+		var minlevel=SpinBox.new();minlevel.min_value=1;minlevel.max_value=100;minlevel.value=guild.get("min_level",1);minlevel.custom_minimum_size.x=90;minlevel.tooltip_text="Минимальный уровень участника";row.add_child(minlevel)
+		var apply=ui._button(row,"Применить",func():ui._action("guild_set_recruit_policy",[int(count.value),strategies[strategy.selected],open.button_pressed,int(minlevel.value)]),114,34,GREEN);apply.disabled=not _available()
+		ui._text(v,"Вместимость %d · следующий уровень %d мест. Снижение цели не исключает действующих членов." % [Guild.capacity(guild),Guild.capacity({"level":int(guild.get("level",1))+1})],15,MUTED,true)
+	var applications:Array=guild.get("applications",[])
+	var app_head=ui._h(ui.center,8)
+	ui._text(app_head,"Заявки на вступление · %d" % applications.size(),21,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	if applications.is_empty():ui._text(app_head,"Нет ожидающих заявок",15,MUTED)
+	else:
+		var table=_table(ui.center)
+		for i in range(applications.size()):
+			var id=str(applications[i].get("actor_id",""));var a=ui._find_actor(id)
+			if a.is_empty():continue
+			var row=_table_row(table,i);ui._portrait(row,a,29)
+			_column(row,str(a.get("nick","?")),260,17,ui._nick_color(a),true)
+			_column(row,ui._class(a),130,15,TEAL,false,true)
+			_column(row,"Ур. %d"%a.get("level",1),100,15,IVORY,false,true)
+			_column(row,ui._power_line(a),210,16,GOLD,false,true)
+			ui._button(row,"Профиль",func():ui._profile(id),96,30)
+			var yes=ui._button(row,"Принять",func():ui._action("guild_decide_application",[id,true]),105,30,GREEN)
+			var no=ui._button(row,"Отклонить",func():ui._action("guild_decide_application",[id,false]),110,30,RED)
+			yes.disabled=not _available() or guild.get("members",[]).size()>=mini(Guild.capacity(guild),maxi(3,int(guild.get("recruit_target",Guild.capacity(guild)))))
+			no.disabled=not _available()
 	var search=ui._h(ui.center,7)
-	var input=LineEdit.new()
-	input.placeholder_text="Ник игрока"
-	input.text=search_query
-	input.custom_minimum_size=Vector2(240,40)
-	input.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	input.text_submitted.connect(func(value):search_query=value.strip_edges();ui._render_center())
-	search.add_child(input)
-	ui._button(search,"Найти",func():search_query=input.text.strip_edges();ui._render_center(),93,40)
+	ui._text(search,"Свободные игроки",21,GOLD)
+	var input=LineEdit.new();input.placeholder_text="Ник игрока";input.text=search_query;input.custom_minimum_size=Vector2(240,32);input.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	input.text_submitted.connect(func(value):search_query=value.strip_edges();invite_page=0;ui._render_center());search.add_child(input)
+	ui._button(search,"Найти",func():search_query=input.text.strip_edges();invite_page=0;ui._render_center(),93,32,TEAL)
+	if not search_query.is_empty():ui._button(search,"Сброс",func():search_query="";invite_page=0;ui._render_center(),80,32)
 	var candidates:Array=[]
 	for a in ui.game.npcs:
 		if not str(a.get("guild_id","")).is_empty():continue
@@ -248,124 +426,155 @@ func _render_recruit(guild:Dictionary,actor:Dictionary)->void:
 		candidates.append(a)
 	candidates.sort_custom(func(a,b):
 		if bool(a.get("online",false))!=bool(b.get("online",false)):return bool(a.get("online",false))
-		return int(a.get("level",1))>int(b.get("level",1))
-	)
-	for a in candidates.slice(0,12):
-		var id=str(a.get("id",""))
-		var row=ui._h(ui.center,8)
-		ui._portrait(row,a,35)
-		ui._text(row,"%s · ур. %d · %s" % [a.get("nick","?"),a.get("level",1),"В сети" if a.get("online",false) else "Не в сети"],16,IVORY,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		if int(a.get("level",1))!=int(b.get("level",1)):return int(a.get("level",1))>int(b.get("level",1))
+		return str(a.get("nick",""))<str(b.get("nick","")))
+	var page_size=12 if not ui.chat_expanded else 10
+	var pages=maxi(1,ceili(float(candidates.size())/float(page_size)));invite_page=clampi(invite_page,0,pages-1)
+	var table=_table(ui.center)
+	for i in range(invite_page*page_size,mini(candidates.size(),(invite_page+1)*page_size)):
+		var a=candidates[i];var id=str(a.get("id",""));var row=_table_row(table,i);ui._portrait(row,a,30)
+		_column(row,str(a.get("nick","?")),280,17,ui._nick_color(a),true)
+		_column(row,ui._class(a),130,15,TEAL,false,true)
+		_column(row,"Ур. %d"%a.get("level",1),100,15,IVORY,false,true)
+		_column(row,"В сети" if a.get("online",false) else "Офлайн",108,15,GREEN if a.get("online",false) else MUTED,false,true)
+		_column(row,ui._power_line(a),225,15,GOLD,false,true)
 		var pending=false
 		for invite in guild.get("invitations",[]):
 			if str(invite.get("actor_id",""))==id:pending=true;break
-		var invite=ui._button(row,"Приглашён" if pending else "Пригласить",func():ui._action("guild_invite",[id]),135,35,GREEN)
-		invite.disabled=pending or not _available() or guild.get("members",[]).size()>=Guild.capacity(guild)
-	if candidates.is_empty():ui._text(ui.center,"Свободных игроков по запросу нет.",16,MUTED)
-	elif candidates.size()>12:ui._text(ui.center,"Показаны 12 из %d. Используйте поиск по нику." % candidates.size(),14,MUTED)
+		ui._button(row,"Профиль",func():ui._profile(id),96,30)
+		var invite=ui._button(row,"Приглашён" if pending else "Пригласить",func():ui._action("guild_invite",[id]),135,30,GREEN)
+		invite.disabled=pending or not _available() or guild.get("members",[]).size()>=mini(Guild.capacity(guild),maxi(3,int(guild.get("recruit_target",Guild.capacity(guild)))))
+	if candidates.is_empty():_column(_table_row(table,0),"Свободных игроков по запросу нет.",0,17,MUTED,true)
+	_pager(ui.center,invite_page,pages,candidates.size(),page_size,func(page):invite_page=page;ui._render_center())
 
 func _render_raid(guild:Dictionary,actor:Dictionary)->void:
-	ui._heading(ui.center,"Совместные рейды","Участники используют свои настоящие характеристики и энергию. Групповая добыча попадает в гильдейский банк.")
+	ui._heading(ui.center,"Боссы и совместные рейды","Совместный бой, настоящие участники и общая добыча в гильдейском банке.")
 	ui._formation_selector(ui.center)
 	var catalog=Guild.raid_catalog()
-	var raid: Dictionary={}
+	var raid:Dictionary={}
 	for data in catalog:
 		if int(data.get("id",0))==selected_raid:raid=data
-		var card=ui._panel(ui.center,PANEL,GOLD if int(data.get("id",0))==selected_raid else EDGE,8)
-		var row=ui._h(card,8)
-		ui._texture(row,ui.Art.background("dungeon") if ui.Art!=null else null,90,64,TextureRect.STRETCH_KEEP_ASPECT_COVERED)
-		var v=ui._v(row,3)
-		v.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		ui._text(v,str(data.get("name","Рейд")),21,GOLD,true)
-		ui._text(v,str(data.get("description","")),15,IVORY,true)
-		if not str(data.get("trait_description","")).is_empty():ui._text(v,"Особенность: "+str(data.get("trait_description","")),14,Color("5ce4ed"),true)
-		if int(data.get("boss_power",0))>0:ui._text(v,"Мощь босса: "+ui._fmt(data.get("boss_power",0)),15,GOLD)
-		ui._text(v,"Ур. героя %d · гильдия ур. %d · участников %d–%d · энергия %d" % [data.get("min_level",1),data.get("min_guild_level",1),data.get("min_members",2),data.get("max_members",5),data.get("energy",20)],14,MUTED,true)
-		var b=ui._button(row,"Выбран" if int(data.get("id",0))==selected_raid else "Выбрать",func():selected_raid=int(data.get("id",0));selected_members.clear();ui._render_center(),110,40)
-		b.toggle_mode=true
-		b.set_pressed_no_signal(int(data.get("id",0))==selected_raid)
-	if raid.is_empty() and not catalog.is_empty():
-		raid=catalog[0]
-		selected_raid=int(raid.get("id",0))
+	if raid.is_empty() and not catalog.is_empty():raid=catalog[0];selected_raid=int(raid.get("id",0))
 	if raid.is_empty():return
+	var split=ui._h(ui.center,10)
+	var list_panel=ui._panel(split,PANEL,EDGE,7);list_panel.custom_minimum_size.x=565
+	var list=ui._v(list_panel,5)
+	ui._text(list,"Рейдовые боссы",21,GOLD)
+	for data in catalog:
+		var selected=int(data.get("id",0))==selected_raid
+		var card=ui._panel(list,Color("26343d") if selected else Color("1b2831"),GOLD if selected else EDGE,5)
+		var row=ui._h(card,9)
+		var enemy=ui.Combat.raid_boss(data)
+		ui._portrait(row,enemy,55)
+		var col=ui._v(row,2);col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		ui._text(col,str(data.get("name","Рейд")),20,GOLD if selected else IVORY,true)
+		ui._text(col,"Босс · ур. %d · мощь %s" % [data.get("boss_level",1),ui._fmt(data.get("boss_power",0))],15,MUTED,true)
+		ui._text(col,"Герой %d+ · гильдия %d+ · %d–%d" % [data.get("min_level",1),data.get("min_guild_level",1),data.get("min_members",2),data.get("max_members",5)],14,TEAL,true)
+		var btn=ui._button(row,"Выбран" if selected else "Выбрать",func():selected_raid=int(data.get("id",0));selected_members.clear();ui._render_center(),104,33);btn.toggle_mode=true;btn.set_pressed_no_signal(selected)
+	var detail_panel=ui._panel(split,Color("1b2933"),EDGE,8);detail_panel.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var detail=ui._v(detail_panel,6)
+	var headline=ui._h(detail,7)
+	ui._text(headline,str(raid.get("boss_name","Босс рейда")),26,GOLD,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var remaining=maxi(0,ceili(float(guild.get("next_raid_at",0))-float(ui.game.time_min)))
-	if remaining>0:ui._text(ui.center,"Следующий рейд через %d игровых мин." % remaining,16,GOLD)
+	ui._text(headline,("Готов к рейду" if remaining==0 else "Перезарядка · %d мин."%remaining),16,GREEN if remaining==0 else GOLD)
+	ui._text(detail,str(raid.get("description","")),16,IVORY,true)
+	if not str(raid.get("trait_description","")).is_empty():ui._text(detail,"Механики: "+str(raid.get("trait_description","")),15,TEAL,true)
+	var rewards=ui._h(detail,10)
+	for pair in [["НАГРАДА",ui._fmt(raid.get("gold",0))+" зол. · "+ui._fmt(raid.get("xp",0))+" XP"],["КАЗНА",ui._fmt(raid.get("treasury",0))+" зол."],["ТРОФЕИ",str(raid.get("loot_count",0))+" предмета"],["ЭНЕРГИЯ",str(raid.get("energy",20))]]:
+		_guild_stat(rewards,pair[0],pair[1],"Реальная награда за победу")
+	ui._line(detail)
+	var members=Guild.members(ui.game,str(guild.get("id","")))
+	var eligible:Array=[]
+	for a in members:
+		var id=str(a.get("id",""))
+		var able=bool(a.get("online",id=="player")) and int(a.get("level",1))>=int(raid.get("min_level",1)) and ui._energy(a)>=int(raid.get("energy",20))
+		if able:eligible.append(id)
+		else:selected_members.erase(id)
+	var actor_ready=str(actor.get("id","")) in eligible
 	if _is_manager(actor):
-		var members=Guild.members(ui.game,str(guild.get("id","")))
-		ui._text(ui.center,"Сформировать отряд",22,GOLD)
-		ui._text(ui.center,"Отметьте участников вручную либо оставьте список пустым для автоматического подбора подходящих членов.",16,MUTED,true)
-		var grid=GridContainer.new()
-		grid.columns=3
-		grid.add_theme_constant_override("h_separation",7)
-		ui.center.add_child(grid)
-		var eligible=0
+		var roster_head=ui._h(detail,8)
+		ui._text(roster_head,"Готовые · %d / %d" % [eligible.size(),members.size()],21,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		var filter=CheckButton.new();filter.text="Только готовые";filter.button_pressed=raid_ready_only;filter.toggled.connect(func(on):raid_ready_only=on;ui._render_center(true));roster_head.add_child(filter)
+		ui._button(roster_head,"Автоподбор",func():selected_members.clear();ui._render_center(true),120,30,TEAL)
+		ui._text(detail,"Выберите до %d союзников (+ вы) или оставьте список пустым для автоматического подбора." % (int(raid.get("max_members",5))-1),15,MUTED,true)
+		var grid=GridContainer.new();grid.columns=3;grid.add_theme_constant_override("h_separation",5);grid.add_theme_constant_override("v_separation",3);detail.add_child(grid)
 		for a in members:
-			var id=str(a.get("id",""))
-			var online=bool(a.get("online",id=="player"))
-			var able=online and int(a.get("level",1))>=int(raid.get("min_level",1)) and ui._energy(a)>=int(raid.get("energy",20))
-			if able:eligible+=1
-			else:selected_members.erase(id)
-			if id==str(actor.get("id","")):continue
-			var check=CheckButton.new()
-			check.text="%s · ур.%d · %d эн." % [a.get("nick","?"),a.get("level",1),ui._energy(a)]
-			check.add_theme_font_size_override("font_size",14)
-			check.set_pressed_no_signal(id in selected_members)
-			check.disabled=not able
+			var id=str(a.get("id",""));var able=id in eligible
+			if id==str(actor.get("id","")) or raid_ready_only and not able:continue
+			var check=CheckButton.new();check.text="%s · %d эн." % [a.get("nick","?"),ui._energy(a)];check.add_theme_font_size_override("font_size",15);check.set_pressed_no_signal(id in selected_members);check.disabled=not able;check.tooltip_text="Ур. %d · %s · %s" % [a.get("level",1),ui._class(a),"Готов" if able else "Не готов"]
+			check.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;check.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			check.toggled.connect(func(on):
 				if on and selected_members.size()<int(raid.get("max_members",5))-1:selected_members.append(id)
 				elif on:check.set_pressed_no_signal(false);ui._show_notice("Отряд уже полон.")
-				else:selected_members.erase(id)
-			)
+				else:selected_members.erase(id))
 			grid.add_child(check)
-		var run=ui._button(ui.center,"Начать ручной рейд" if ui.manual_mode else "Собрать отряд и начать рейд",func():ui._battle_action("guild_raid",[selected_raid,selected_members.duplicate()]),0,47,GREEN)
-		run.disabled=not _available() or remaining>0 or eligible<int(raid.get("min_members",2)) or int(guild.get("level",1))<int(raid.get("min_guild_level",1))
-	else:ui._text(ui.center,"Созвать рейд могут глава или офицеры. Вы сможете участвовать, когда вас включат в отряд.",17,MUTED,true)
+		var run=ui._button(detail,"Начать ручной рейд" if ui.manual_mode else "Собрать отряд и начать рейд",func():ui._battle_action("guild_raid",[selected_raid,selected_members.duplicate()]),0,45,GREEN)
+		run.disabled=not _available() or remaining>0 or not actor_ready or eligible.size()<int(raid.get("min_members",2)) or int(guild.get("level",1))<int(raid.get("min_guild_level",1))
+		if run.disabled:run.tooltip_text="Не все требования готовы: уровень гильдии, энергия, уровень участников и срок перезарядки."
+	else:ui._text(detail,"Созвать рейд могут глава или офицеры. Вы сможете участвовать, когда вас включат в отряд.",17,MUTED,true)
 	_render_result(guild.get("last_raid",{}),"Последний рейд")
 
 func _render_war(guild:Dictionary,actor:Dictionary)->void:
-	ui._heading(ui.center,"Войны гильдий","Здесь сталкиваются реальные составы братств. Рейтинг и взносы меняются после честных боёв.")
+	ui._heading(ui.center,"Войны гильдий","Реальные составы, рейтинг и заслуженные награды. Выберите соперника и соберите отряд.")
 	ui._formation_selector(ui.center)
 	if ui.game.has_method("guild_mass_war") and Guild.has_method("mass_war"):
 		var choice=ui._h(ui.center,8)
 		for mode in [false,true]:
-			var button=ui._button(choice,"3–5 бойцов · Малая война" if not mode else "30 × 30 · Массовая война",func():mass_mode=mode;mass_page=0;ui._render_center(),260,44,GOLD)
-			button.toggle_mode=true;button.set_pressed_no_signal(mass_mode==mode)
+			var button=ui._button(choice,"3–5 бойцов · Малая война" if not mode else "30 × 30 · Массовая война",func():mass_mode=mode;mass_page=0;war_page=0;ui._render_center(),260,40,GOLD)
+			button.toggle_mode=true;button.set_pressed_no_signal(mass_mode==mode);button.size_flags_horizontal=Control.SIZE_EXPAND_FILL;ui._nav_skin(button)
 		if mass_mode:_render_mass_war(guild,actor);return
 	var remaining=maxi(0,ceili(float(guild.get("next_war_at",0))-float(ui.game.time_min)))
-	if remaining>0:ui._text(ui.center,"Следующая война через %d игровых мин." % remaining,17,GOLD)
+	var summary=ui._h(ui.center,8)
+	ui._text(summary,"Отряд войны · 3–5 бойцов · 15 энергии",21,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	ui._text(summary,"Готов к войне" if remaining==0 else "Перезарядка · %d мин."%remaining,16,GREEN if remaining==0 else GOLD)
 	if _is_manager(actor):
-		ui._text(ui.center,"Отряд войны · 3–5 бойцов · 15 энергии",21,GOLD)
-		ui._text(ui.center,"Вы можете выбрать союзников или оставить список пустым для автоматического подбора. Ваш герой входит в отряд как инициатор.",15,MUTED,true)
-		var team=GridContainer.new();team.columns=3;team.add_theme_constant_override("h_separation",6);ui.center.add_child(team)
+		var team_card=ui._panel(ui.center,PANEL,EDGE,5)
+		var team_col=ui._v(team_card,4)
+		var team_head=ui._h(team_col,6)
+		ui._text(team_head,"Выберите до 4 союзников (+ вы) или используйте автоподбор.",15,MUTED,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		ui._button(team_head,"Автоподбор",func():selected_war_members.clear();ui._render_center(true),120,30,TEAL)
+		var team=GridContainer.new();team.columns=5;team.add_theme_constant_override("h_separation",6);team.add_theme_constant_override("v_separation",3);team_col.add_child(team)
 		for a in Guild.members(ui.game,str(guild.get("id",""))):
 			var member_id=str(a.get("id",""))
 			if member_id==str(actor.get("id","")):continue
 			var able=bool(a.get("online",false)) and ui._energy(a)>=15
 			if not able:selected_war_members.erase(member_id)
-			var check=CheckButton.new();check.text="%s · %d эн." % [a.get("nick","?"),ui._energy(a)];check.add_theme_font_size_override("font_size",14);check.set_pressed_no_signal(member_id in selected_war_members);check.disabled=not able;team.add_child(check)
+			var check=CheckButton.new();check.text="%s · %d эн." % [a.get("nick","?"),ui._energy(a)];check.add_theme_font_size_override("font_size",15);check.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;check.size_flags_horizontal=Control.SIZE_EXPAND_FILL;check.set_pressed_no_signal(member_id in selected_war_members);check.disabled=not able;team.add_child(check)
 			check.toggled.connect(func(on):
 				if on and selected_war_members.size()<4:selected_war_members.append(member_id)
 				elif on:check.set_pressed_no_signal(false);ui._show_notice("Отряд уже полон.")
-				else:selected_war_members.erase(member_id)
-			)
-	var rivals:Array=ui.game.guilds.duplicate()
+				else:selected_war_members.erase(member_id))
+	else:ui._text(ui.center,"Объявлять войны могут глава и офицеры. Участники помогают в битвах.",16,MUTED,true)
+	var filters=ui._h(ui.center,8)
+	ui._text(filters,"Соперники",21,GOLD)
+	var search=LineEdit.new();search.placeholder_text="Название братства";search.text=war_query;search.size_flags_horizontal=Control.SIZE_EXPAND_FILL;search.custom_minimum_size.y=32
+	search.text_submitted.connect(func(value):war_query=value.strip_edges();war_page=0;ui._render_center())
+	filters.add_child(search);ui._button(filters,"Найти",func():war_query=search.text.strip_edges();war_page=0;ui._render_center(),92,32,TEAL)
+	if not war_query.is_empty():ui._button(filters,"Сброс",func():war_query="";war_page=0;ui._render_center(),80,32)
+	var rivals:Array=[]
+	for rival in ui.game.guilds:
+		if str(rival.get("id",""))==str(guild.get("id","")):continue
+		if not war_query.is_empty() and not str(rival.get("name","")).to_lower().contains(war_query.to_lower()):continue
+		rivals.append(rival)
 	rivals.sort_custom(func(a,b):return int(a.get("rating",1000))>int(b.get("rating",1000)))
-	var count=0
-	for rival in rivals:
-		var id=str(rival.get("id",""))
-		if id==str(guild.get("id","")):continue
-		count+=1
-		if count>24:break
-		var card=ui._panel(ui.center,PANEL,EDGE,6)
-		var row=ui._h(card,8)
-		ui._texture(row,ui.Art.icon("amulet","rare",48) if ui.Art!=null else null,48,48)
-		var v=ui._v(row,2)
-		v.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		ui._text(v,str(rival.get("name","Братство")),20,GOLD,true)
-		ui._text(v,"Ур. %d · %d участников · рейтинг %d · побед %d" % [rival.get("level",1),rival.get("members",[]).size(),rival.get("rating",1000),rival.get("wins",0)],15,MUTED,true)
+	var roster_rows=ceili(float(maxi(0,guild.get("members",[]).size()-1))/5.0)
+	var limit=clampi(11-roster_rows-(2 if ui.chat_expanded else 0),5,11)
+	var pages=maxi(1,ceili(float(rivals.size())/float(limit)));war_page=clampi(war_page,0,pages-1);var table=_table(ui.center)
+	for i in range(war_page*limit,mini(rivals.size(),(war_page+1)*limit)):
+		var rival=rivals[i];var id=str(rival.get("id",""));var row=_table_row(table,i)
+		ui._texture(row,ui.Art.icon("amulet","rare",56) if ui.Art!=null else null,30,30)
+		_column(row,str(rival.get("name","Братство")),270,17,IVORY,true)
+		_column(row,"Ур. %d"%rival.get("level",1),110,15,MUTED,false,true)
+		_column(row,"%d участников"%rival.get("members",[]).size(),145,15,IVORY,false,true)
+		_column(row,"Elo "+ui._fmt(rival.get("rating",1000)),130,16,GOLD,false,true)
+		_column(row,"Побед %d"%rival.get("wins",0),120,15,MUTED,false,true)
+		var cooldown=maxi(0,ceili(float(rival.get("next_war_at",0))-float(ui.game.time_min)))
+		_column(row,"Готов" if cooldown==0 else "Через %d мин."%cooldown,140,15,GREEN if cooldown==0 else MUTED,false,true)
 		if _is_manager(actor):
-			var attack=ui._button(row,"Ручная война" if ui.manual_mode else "Объявить войну",func():ui._battle_action("guild_war",[id,selected_war_members.duplicate()]),172,42,RED)
-			attack.disabled=remaining>0 or not _available() or ui._energy(actor)<15 or float(rival.get("next_war_at",0))>float(ui.game.time_min)
-	if not _is_manager(actor):ui._text(ui.center,"Объявлять войны могут глава и офицеры. Участники помогают в битвах.",16,MUTED,true)
+			var attack=ui._button(row,"Ручная война" if ui.manual_mode else "Объявить войну",func():ui._battle_action("guild_war",[id,selected_war_members.duplicate()]),172,32,RED)
+			attack.disabled=remaining>0 or not _available() or ui._energy(actor)<15 or cooldown>0
+	if rivals.is_empty():_column(_table_row(table,0),"Нет соперников по этому запросу.",0,16,MUTED,true)
+	_pager(ui.center,war_page,pages,rivals.size(),limit,func(page):war_page=page;ui._render_center())
 	_render_result(guild.get("last_war",{}),"Последняя война")
 
 func _mass_ready(guild:Dictionary,allow_player:bool)->Array:
@@ -437,63 +646,57 @@ func _render_mass_war(guild:Dictionary,actor:Dictionary)->void:
 	_render_result(guild.get("last_mass_war",{}),"Последняя массовая война")
 
 func _render_treasury(guild:Dictionary,actor:Dictionary)->void:
-	ui._heading(ui.center,"Казна и банк трофеев","Только реальные взносы участников, заработанное золото и награды совместных активностей.")
-	var split=ui._h(ui.center,8)
-	var p=ui._panel(split,PANEL,EDGE,9)
-	p.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	var pv=ui._v(p,5)
-	ui._text(pv,"Казна: %s зол." % ui._fmt(guild.get("treasury",0)),24,GOLD)
-	ui._text(pv,"Ваш кошелёк: %s золота" % ui._fmt(actor.get("gold",0)),16,MUTED)
-	var amount=SpinBox.new()
-	amount.min_value=1
-	amount.max_value=maxi(1,int(actor.get("gold",0)))
-	amount.value=mini(100,amount.max_value)
-	amount.custom_minimum_size.y=40
-	pv.add_child(amount)
-	var contribute=ui._button(pv,"Внести в казну",func():ui._action("guild_contribute",[int(amount.value)]),0,40,GREEN)
-	contribute.disabled=actor.get("gold",0)<=0 or not _available()
+	ui._heading(ui.center,"Казна и банк трофеев","Только реальные взносы, заработанное золото и трофеи совместных боёв.")
+	var funds=ui._panel(ui.center,PANEL,EDGE,6);var v=ui._v(funds,5)
+	var row=ui._h(v,12)
+	_guild_stat(row,"КАЗНА ГИЛЬДИИ",ui._fmt(guild.get("treasury",0))+" зол.","Реальные накопления гильдии")
+	_guild_stat(row,"ВАШ КОШЕЛЁК",ui._fmt(actor.get("gold",0))+" зол.","Личные средства")
+	_guild_stat(row,"ЛИЧНЫЙ ВЗНОС",ui._fmt(actor.get("guild_contrib",0)),"Вклад в развитие братства")
+	var spacer=ui._spacer(row,0,1);spacer.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var amount=SpinBox.new();amount.min_value=1;amount.max_value=maxi(1,int(actor.get("gold",0)));amount.value=mini(100,amount.max_value);amount.custom_minimum_size=Vector2(120,33);row.add_child(amount)
+	var contribute=ui._button(row,"Внести в казну",func():ui._action("guild_contribute",[int(amount.value)]),152,35,GREEN);contribute.disabled=actor.get("gold",0)<=0 or not _available()
 	var members=Guild.members(ui.game,str(guild.get("id","")))
 	if _is_leader(actor) and not members.is_empty():
-		var grants=ui._panel(split,PANEL,EDGE,9)
-		grants.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		var gv=ui._v(grants,5)
-		ui._text(gv,"Выдать из казны",24,GOLD)
-		var target=OptionButton.new()
+		ui._line(v)
+		var admin=ui._h(v,7);ui._text(admin,"Выдать золото",18,GOLD)
+		var target=OptionButton.new();target.custom_minimum_size.x=195
 		for a in members:target.add_item(str(a.get("nick","?")))
-		gv.add_child(target)
-		var gold=SpinBox.new()
-		gold.min_value=1
-		gold.max_value=maxi(1,int(guild.get("treasury",0)))
-		gold.value=mini(100,gold.max_value)
-		gv.add_child(gold)
-		var grant=ui._button(gv,"Выдать золото",func():ui._action("guild_grant_treasury",[str(members[target.selected].get("id","")),int(gold.value)]),0,40)
-		grant.disabled=guild.get("treasury",0)<=0 or not _available()
+		admin.add_child(target)
+		var gold=SpinBox.new();gold.min_value=1;gold.max_value=maxi(1,int(guild.get("treasury",0)));gold.value=mini(100,gold.max_value);gold.custom_minimum_size.x=105;admin.add_child(gold)
+		var grant=ui._button(admin,"Выдать",func():ui._action("guild_grant_treasury",[str(members[target.selected].get("id","")),int(gold.value)]),100,34);grant.disabled=guild.get("treasury",0)<=0 or not _available()
+		var gap=ui._spacer(admin,0,0);gap.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		if ui.game.has_method("guild_invest"):
-			ui._line(gv)
-			ui._text(gv,"Развитие братства",20,GOLD)
-			var investment=SpinBox.new();investment.min_value=100;investment.max_value=maxi(100,mini(5000,int(guild.get("treasury",0))));investment.value=100;gv.add_child(investment)
-			var invest=ui._button(gv,"Вложить золото в опыт",func():ui._action("guild_invest",[int(investment.value)]),0,40,GREEN)
-			invest.disabled=guild.get("treasury",0)<100 or int(guild.get("level",1))>=20 or not _available()
-			invest.tooltip_text="Безвозвратное вложение 100–5000 золота из казны. Каждые 8 золота дают 1 XP гильдии."
-	ui._text(ui.center,"Банк добычи · %d предметов" % guild.get("bank",[]).size(),24,GOLD)
-	if guild.get("bank",[]).is_empty():ui._text(ui.center,"Банк пуст. Рейды и другие гильдейские победы принесут настоящую добычу.",17,MUTED,true)
-	for item in guild.get("bank",[]):
-		var card=ui._panel(ui.center,PANEL,ui._rarity_color(ui._rarity(item)),6)
-		var row=ui._h(card,7)
-		ui._item_icon(row,item,43)
-		var v=ui._v(row,2)
-		v.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		var title=ui._text(v,str(item.get("name","Предмет")),18,ui._rarity_color(ui._rarity(item)),true)
-		title.tooltip_text=ui._item_details(item)
-		ui._text(v,"Ур. %d · %s" % [item.get("level",1),ui._rarity_name(ui._rarity(item))],14,MUTED,true)
-		if _is_leader(actor) and not members.is_empty():
-			var target=OptionButton.new()
-			for a in members:target.add_item(str(a.get("nick","?")))
-			target.custom_minimum_size.x=150
-			row.add_child(target)
-			var give=ui._button(row,"Выдать",func():ui._action("guild_allocate_loot",[str(item.get("id","")),str(members[target.selected].get("id",""))]),105,36,GREEN)
-			give.disabled=not _available()
-	if not _is_leader(actor):ui._text(ui.center,"Трофеи и золото из банка распределяет глава гильдии. Все выдачи записываются в хронику.",16,MUTED,true)
+			ui._text(admin,"Развитие братства",18,GOLD)
+			var investment=SpinBox.new();investment.min_value=100;investment.max_value=maxi(100,mini(5000,int(guild.get("treasury",0))));investment.value=100;investment.custom_minimum_size.x=105;admin.add_child(investment)
+			var invest=ui._button(admin,"Вложить в опыт",func():ui._action("guild_invest",[int(investment.value)]),146,34,GREEN);invest.disabled=guild.get("treasury",0)<100 or int(guild.get("level",1))>=20 or not _available();invest.tooltip_text="Безвозвратное вложение 100–5000 золота из казны. Каждые 8 золота дают 1 XP гильдии."
+	var bank:Array=guild.get("bank",[])
+	var title=ui._h(ui.center,8)
+	ui._text(title,"Банк добычи · %d предметов"%bank.size(),23,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	if not _is_leader(actor):ui._text(title,"Выдачи разрешены только главе",15,MUTED)
+	var table=_table(ui.center)
+	if bank.is_empty():_column(_table_row(table,0),"Банк пуст. Рейды и гильдейские победы принесут настоящую добычу.",0,17,MUTED,true)
+	else:
+		var head=_table_row(table,0,true)
+		_column(head,"ТРОФЕЙ",350,13,MUTED,true)
+		_column(head,"УРОВЕНЬ",110,13,MUTED,false,true)
+		_column(head,"РЕДКОСТЬ",170,13,MUTED,false,true)
+		_column(head,"ГС",115,13,MUTED,false,true)
+		if _is_leader(actor):_column(head,"ПОЛУЧАТЕЛЬ И ВЫДАЧА",310,13,MUTED,false,true)
+		for i in range(bank.size()):
+			var item=bank[i];var item_id=str(item.get("id",""));var row_item=_table_row(table,i)
+			var trophy=ui._h(row_item,7);trophy.custom_minimum_size.x=350;trophy.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			ui._item_icon(trophy,item,34)
+			var label=_column(trophy,str(item.get("name","Предмет")),290,17,ui._rarity_color(ui._rarity(item)),true);label.tooltip_text=ui._item_details(item)
+			_column(row_item,str(item.get("level",1)),110,16,IVORY,false,true)
+			_column(row_item,ui._rarity_name(ui._rarity(item)),170,16,ui._rarity_color(ui._rarity(item)),false,true)
+			_column(row_item,ui._fmt(ui.Economy.gear_item_score(item)) if ui.Economy.has_method("gear_item_score") else "—",115,16,TEAL,false,true)
+			if _is_leader(actor) and not members.is_empty():
+				var recipient=OptionButton.new();recipient.custom_minimum_size.x=195
+				for a in members:recipient.add_item(str(a.get("nick","?")))
+				row_item.add_child(recipient)
+				var give=ui._button(row_item,"Выдать",func():ui._action("guild_allocate_loot",[item_id,str(members[recipient.selected].get("id",""))]),105,32,GREEN)
+				give.disabled=not _available()
+	_render_result(guild.get("last_raid",{}),"Последняя добыча рейда")
 
 func _render_result(result, title:String)->void:
 	if not result is Dictionary or result.is_empty():return
@@ -515,15 +718,19 @@ func _render_result(result, title:String)->void:
 	if participants.size()>10:ui._text(v,"И ещё %d участников в таблице." % (participants.size()-10),15,MUTED)
 
 func _render_log(guild:Dictionary,_actor:Dictionary)->void:
-	ui._heading(ui.center,"Хроника братства","Все записи основаны на настоящих действиях членов гильдии.")
-	var log: Array=guild.get("log",[])
-	if log.is_empty():ui._text(ui.center,"Хроника только начинается.",17,MUTED)
-	for i in range(log.size()-1,maxi(-1,log.size()-50),-1):
-		var event=log[i]
-		var row=ui._h(ui.center,9)
-		ui._text(row,ui._short_time(float(event.get("time",0))),14,MUTED)
-		var label=ui._text(row,str(event.get("text","")),17,IVORY,true)
-		label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	ui._heading(ui.center,"Хроника и отчёты","Действия участников и результаты, основанные на состоявшихся событиях.")
+	var log:Array=guild.get("log",[]).duplicate()
+	log.reverse()
+	var limit=16 if not ui.chat_expanded else 13
+	var pages=maxi(1,ceili(float(log.size())/float(limit)));log_page=clampi(log_page,0,pages-1)
+	var table=_table(ui.center)
+	if log.is_empty():_column(_table_row(table,0),"Хроника только начинается.",0,17,MUTED,true)
+	for i in range(log_page*limit,mini(log.size(),(log_page+1)*limit)):
+		var event=log[i];var row=_table_row(table,i)
+		_column(row,ui._short_time(float(event.get("time",0))),85,15,MUTED,false,true)
+		_column(row,str(event.get("category","Гильдия")),165,15,TEAL)
+		ui._text(row,str(event.get("text","")),16,IVORY,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	_pager(ui.center,log_page,pages,log.size(),limit,func(page):log_page=page;ui._render_center())
 	_render_result(guild.get("last_raid",{}),"Последний рейд")
 	_render_result(guild.get("last_war",{}),"Последняя война")
 	_render_result(guild.get("last_mass_war",{}),"Последняя массовая война")

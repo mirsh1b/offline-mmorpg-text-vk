@@ -1,12 +1,12 @@
 extends RefCounted
 
 # Manual mode consumes only the live Combat snapshot and permitted choices.
-const GOLD=Color("f6d590")
-const IVORY=Color("f1f8fb")
-const MUTED=Color("bfd2df")
-const GREEN=Color("a0dc8b")
-const RED=Color("f29685")
-const TEAL=Color("5ce4ed")
+const GOLD=Color("e4c28a")
+const IVORY=Color("eee9df")
+const MUTED=Color("adb8bd")
+const GREEN=Color("9cd09b")
+const RED=Color("ea9b8a")
+const TEAL=Color("7dc5c8")
 var ui
 var selected_target:int=-1
 var targets:Array=[]
@@ -50,8 +50,12 @@ func render(owner,snapshot:Dictionary)->void:
 	if ui._catching_up():
 		catchup_label=ui._text(header,"",16,TEAL)
 		refresh_catchup()
-	var field=ui._panel(ui.center,Color("132633"),Color("4caec3"),3)
-	field.custom_minimum_size.y=750
+	var field=ui._panel(ui.center,Color("18242d"),Color("5a6156"),3)
+	# Reserve room for the actual skill descriptions, target and action dock
+	# even when rage becomes available; keep every action visible in 1080p.
+	var logical_height=maxf(980.0,ui.center_scroll.size.y)
+	var field_height=clampi(int(logical_height)-338,560,710)
+	field.custom_minimum_size.y=field_height
 	target_widgets.clear()
 	var script=load("res://scripts/battle_view.gd")
 	visual=script.new() if script!=null and (not mass or mass_visual) else null
@@ -59,7 +63,7 @@ func render(owner,snapshot:Dictionary)->void:
 		field.custom_minimum_size.y=420
 		_mass_formation(field,valid,available,int(choice.get("actor_index",-1)))
 	elif is_instance_valid(visual) and visual.has_method("show_snapshot"):
-		visual.custom_minimum_size.y=750
+		visual.custom_minimum_size.y=field_height
 		visual.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		field.add_child(visual)
 		visual.show_snapshot(state)
@@ -71,7 +75,7 @@ func render(owner,snapshot:Dictionary)->void:
 		if is_instance_valid(visual):visual.free()
 		visual=null
 		var scene=Control.new()
-		scene.custom_minimum_size.y=750
+		scene.custom_minimum_size.y=field_height
 		scene.clip_contents=true
 		field.add_child(scene)
 		ui._background(scene,"arena" if str(state.get("context",{}).get("kind",""))=="arena" else "dungeon")
@@ -83,8 +87,8 @@ func render(owner,snapshot:Dictionary)->void:
 			else:right.append(unit)
 		_put_side(scene,left,0,valid,available,int(choice.get("actor_index",-1)))
 		_put_side(scene,right,1,valid,available,int(choice.get("actor_index",-1)))
-	var choice_box=ui._panel(ui.center,Color("183342"),Color("438da0"),6)
-	var body=ui._v(choice_box,5)
+	var choice_box=ui._panel(ui.center,Color("1b2932"),Color("5a6156"),5)
+	var body=ui._v(choice_box,4)
 	var acting={}
 	for unit in state.get("units",[]):
 		if int(unit.get("index",-1))==int(choice.get("actor_index",-2)):acting=unit;break
@@ -139,7 +143,7 @@ func render(owner,snapshot:Dictionary)->void:
 		var id=str(skill.get("id","basic"))
 		var legal:Array=skill.get("target_indices",valid)
 		skill_targets[id]=legal
-		var card=ui._panel(skill_row,Color("162d39"),Color("3a8094"),6)
+		var card=ui._panel(skill_row,Color("1b2932"),Color("485954"),4)
 		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		var v=ui._v(card,3)
 		var b=ui._button(v,str(skill.get("name","Атака")),func():

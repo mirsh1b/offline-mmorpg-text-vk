@@ -1,13 +1,13 @@
 extends RefCounted
 
-const GOLD=Color("f6d590")
-const TEAL=Color("5ce4ed")
-const IVORY=Color("f1f8fb")
-const MUTED=Color("bfd2df")
-const GREEN=Color("a0dc8b")
-const RED=Color("f29685")
-const EDGE=Color("387e90")
-const PANEL=Color("142c39")
+const GOLD=Color("e4c28a")
+const TEAL=Color("7dc5c8")
+const IVORY=Color("eee9df")
+const MUTED=Color("adb8bd")
+const GREEN=Color("9cd09b")
+const RED=Color("ea9b8a")
+const EDGE=Color("485751")
+const PANEL=Color("1b2932")
 const PAGE_SIZE=10
 var ui
 var Auction
@@ -148,93 +148,75 @@ func _insight_text(item:Dictionary)->String:
 	return "Рынок: %d продаж за %d д. · медиана %s · диапазон %s–%s · последняя %s зол." % [data.get("count",0),data.get("sample_days",7),ui._fmt(data.get("median",0)),ui._fmt(data.get("low",0)),ui._fmt(data.get("high",0)),ui._fmt(data.get("last_price",0))]
 
 func _listing(parent:Control,l:Dictionary,p:Dictionary)->void:
-	var item=l.get("item",{})
-	var id=str(l.get("id",""))
-	var player_id=str(p.get("id",""))
+	var item=l.get("item",{});var id=str(l.get("id",""));var player_id=str(p.get("id",""))
 	var own=str(l.get("seller_id",""))==player_id
 	var high=str(l.get("bidder_id",""))==player_id
 	var r=ui._rarity(item)
-	var card=ui._panel(parent,PANEL,ui._rarity_color(r).darkened(.25),7)
+	var card=PanelContainer.new()
+	card.add_theme_stylebox_override("panel",ui._flat_box(PANEL,ui._rarity_color(r).darkened(.45),8,3,true));parent.add_child(card)
 	var row=ui._h(card,9)
-	ui._item_icon(row,item,58)
-	var desc=ui._v(row,2)
-	desc.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	var title=ui._text(desc,str(item.get("name","Предмет")),20,ui._rarity_color(r),true)
-	title.tooltip_text=ui._item_details(item)
-	ui._text(desc,"Ур. %d · %s · +%d · осталось %d мин." % [item.get("level",1),ui._rarity_name(r),item.get("upgrade",0),ceili(float(l.get("remaining",0)))],14,MUTED,true)
+	ui._item_icon(row,item,48)
+	var desc=ui._v(row,1);desc.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var heading=ui._h(desc,6)
+	var title=ui._text(heading,str(item.get("name","Предмет")),18,ui._rarity_color(r),true)
+	title.tooltip_text=ui._item_details(item);title.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var seller_id=str(l.get("seller_id",""))
+	var seller=ui._button(heading,"Продавец: %s"%l.get("seller_nick","?"),func():ui._profile(seller_id),0,29,GOLD)
+	seller.flat=true;seller.add_theme_font_size_override("font_size",14);seller.disabled=ui._find_actor(seller_id).is_empty()
+	var meta=ui._h(desc,9)
+	ui._text(meta,"Ур. %d · %s · +%d · осталось %d мин." % [item.get("level",1),ui._rarity_name(r),item.get("upgrade",0),ceili(float(l.get("remaining",0)))],14,MUTED,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var rejection=ui._equip_error(p,item)
 	if not rejection.is_empty():
-		# Trading and collecting remain legal even if the hero cannot equip it.
-		var warning=ui._text(desc,"Нельзя надеть: "+rejection,15,RED,true)
+		var warning=ui._text(meta,"Нельзя надеть: "+rejection,14,RED,true)
 		warning.tooltip_text="Торговля предметом не ограничена."
-	ui._text(desc,_insight_text(item),13,TEAL,true)
-	var seller_id=str(l.get("seller_id",""))
-	var seller=ui._button(desc,"Продавец: %s" % l.get("seller_nick","?"),func():ui._profile(seller_id),0,29,GOLD)
-	seller.add_theme_font_size_override("font_size",14)
-	seller.disabled=ui._find_actor(seller_id).is_empty()
-	var controls=ui._v(row,3)
-	controls.custom_minimum_size.x=346
-	var bid=int(l.get("highest_bid",0))
-	var current=int(l.get("start_price",1)) if bid<=0 else bid
-	var next_bid=int(l.get("next_bid",current))
-	var buy_now=int(l.get("buy_now",0))
+	ui._text(desc,_insight_text(item),14,TEAL,true)
+	var controls=ui._v(row,3);controls.custom_minimum_size.x=420
+	var bid=int(l.get("highest_bid",0));var current=int(l.get("start_price",1)) if bid<=0 else bid;var next_bid=int(l.get("next_bid",current));var buy_now=int(l.get("buy_now",0))
 	ui._text(controls,"%s: %s зол. · %s" % ["Старт" if bid==0 else "Ставка",ui._fmt(current),"Ваша ставка" if high else str(l.get("bidder_nick",""))],16,GOLD)
 	if own:
 		if bid==0:
-			var cancel=ui._button(controls,"Снять лот",func():ui._action("auction_cancel",[id]),0,36,RED)
-			cancel.disabled=not _available()
+			var cancel=ui._button(controls,"Снять лот",func():ui._action("auction_cancel",[id]),0,32,RED);cancel.disabled=not _available()
 		else:ui._text(controls,"Есть ставка: лот нельзя снять.",15,MUTED,true)
 		return
 	var actions=ui._h(controls,4)
-	var amount=SpinBox.new()
-	amount.min_value=maxi(1,next_bid)
-	amount.max_value=maxf(amount.min_value,minf(10000000,float(p.get("gold",0))+(bid if high else 0)))
-	amount.value=amount.min_value
-	amount.custom_minimum_size=Vector2(123,36)
-	actions.add_child(amount)
-	var b=ui._button(actions,"Ставка",func():ui._action("auction_bid",[id,int(amount.value)]),0,36,GREEN)
-	b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var amount=SpinBox.new();amount.min_value=maxi(1,next_bid);amount.max_value=maxf(amount.min_value,minf(10000000,float(p.get("gold",0))+(bid if high else 0)));amount.value=amount.min_value;amount.custom_minimum_size=Vector2(104,31);actions.add_child(amount)
+	var b=ui._button(actions,"Ставка",func():ui._action("auction_bid",[id,int(amount.value)]),96,32,GREEN)
 	b.disabled=high or int(p.get("gold",0))<next_bid or not _available()
 	if buy_now>0:
-		var buy=ui._button(controls,"Выкупить: %s зол." % ui._fmt(buy_now),func():ui._action("auction_buy",[id]),0,38,GOLD)
+		var buy=ui._button(actions,"Выкупить: %s зол."%ui._fmt(buy_now),func():ui._action("auction_buy",[id]),0,32,GOLD);buy.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		buy.disabled=int(p.get("gold",0))+(bid if high else 0)<buy_now or not _available()
+	else:b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 
 func _sell(p:Dictionary)->void:
-	ui._heading(ui.center,"Выставить предмет","Лот принадлежит вам до продажи, но предмет резервируется на аукционе. Комиссия выставления 2% (минимум 1), комиссия сделки 5%.")
-	var loot: Array=p.get("inventory",[])
+	ui._heading(ui.center,"Выставить предмет","Лот принадлежит вам до продажи, но предмет резервируется на аукционе. Комиссии: 2% при выставлении (минимум 1), 5% при сделке.")
+	var loot:Array=p.get("inventory",[])
 	if loot.is_empty():
 		ui._text(ui.center,"В инвентаре нет свободных предметов для продажи. Добывайте предметы в боях или открывайте паки.",18,MUTED,true)
-		ui._button(ui.center,"Открыть инвентарь",func():ui._go("inventory"),0,40)
+		ui._button(ui.center,"Открыть инвентарь",func():ui._go("inventory"),205,40)
 		return
-	var box=ui._panel(ui.center,PANEL,EDGE,13)
-	var v=ui._v(box,8)
+	var split=ui._h(ui.center,10)
+	var item_card=ui._panel(split,PANEL,EDGE,8);item_card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var item_view=ui._v(item_card,6)
+	ui._text(item_view,"Предмет и реальная оценка",23,GOLD)
 	var select=OptionButton.new()
-	for it in loot: select.add_item("%s · ур. %d · %s" % [it.get("name","Предмет"),it.get("level",1),ui._rarity_name(ui._rarity(it))])
-	select.custom_minimum_size.y=46
-	v.add_child(select)
-	var estimate=ui._text(v,"",18,GOLD,true)
-	var details=ui._text(v,"",16,IVORY,true)
-	var fields=ui._h(v,9)
-	var left=ui._v(fields,5)
-	left.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	ui._text(left,"Начальная цена, зол.",16,GOLD)
-	var start=SpinBox.new()
-	start.min_value=1;start.max_value=10000000;start.custom_minimum_size.y=43
-	left.add_child(start)
-	var mid=ui._v(fields,5)
-	mid.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	ui._text(mid,"Выкуп, 0 = только ставки",16,GOLD)
-	var now=SpinBox.new()
-	now.min_value=0;now.max_value=10000000;now.custom_minimum_size.y=43
-	mid.add_child(now)
-	var right=ui._v(fields,5)
-	right.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	ui._text(right,"Длительность, мин.",16,GOLD)
-	var dur=SpinBox.new()
-	dur.min_value=60;dur.max_value=1440;dur.step=30;dur.value=180;dur.custom_minimum_size.y=43
-	right.add_child(dur)
+	for it in loot:select.add_item("%s · ур. %d · %s" % [it.get("name","Предмет"),it.get("level",1),ui._rarity_name(ui._rarity(it))])
+	select.custom_minimum_size.y=34;item_view.add_child(select)
+	var item_row=ui._h(item_view,8)
+	var item_art=ui._texture(item_row,null,82,82)
+	var desc=ui._v(item_row,3);desc.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var name=ui._text(desc,"",21,GOLD,true)
+	var estimate=ui._text(desc,"",16,TEAL,true)
+	var details=ui._text(item_view,"",16,IVORY,true)
+	var box=ui._panel(split,Color("1f2c34"),EDGE,8);box.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var v=ui._v(box,7);ui._text(v,"Условия лота",23,GOLD)
+	var start_row=ui._h(v,7);ui._text(start_row,"Начальная цена, зол.",16,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var start=SpinBox.new();start.min_value=1;start.max_value=10000000;start.custom_minimum_size=Vector2(150,34);start_row.add_child(start)
+	var buy_row=ui._h(v,7);ui._text(buy_row,"Выкуп (0 = только ставки)",16,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var now=SpinBox.new();now.min_value=0;now.max_value=10000000;now.custom_minimum_size=Vector2(150,34);buy_row.add_child(now)
+	var dur_row=ui._h(v,7);ui._text(dur_row,"Длительность, мин.",16,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var dur=SpinBox.new();dur.min_value=60;dur.max_value=1440;dur.step=30;dur.value=180;dur.custom_minimum_size=Vector2(150,34);dur_row.add_child(dur)
 	var fee=ui._text(v,"",16,MUTED,true)
-	var list=ui._button(v,"Выставить на аукцион",func():ui._action("auction_list",[str(loot[select.selected].get("id","")),int(start.value),int(now.value),int(dur.value)]),0,49,GREEN)
+	var list=ui._button(v,"Выставить на аукцион",func():ui._action("auction_list",[str(loot[select.selected].get("id","")),int(start.value),int(now.value),int(dur.value)]),0,43,GREEN)
 	var update_fee=func():
 		var amount=int(Auction.listing_fee(int(start.value)))
 		fee.text="Комиссия выставления: %s зол. (не возвращается)." % ui._fmt(amount)
@@ -242,15 +224,11 @@ func _sell(p:Dictionary)->void:
 	var update=func(index):
 		var item=loot[index]
 		var suggested=maxi(1,int(Auction.estimate_price(item,ui.game)))
-		estimate.text=_insight_text(item)
-		details.text=ui._item_details(item)
-		start.value=suggested
-		now.value=mini(10000000,ceili(suggested*1.35))
-		update_fee.call()
-	select.item_selected.connect(update)
-	start.value_changed.connect(func(_value):update_fee.call())
-	now.value_changed.connect(func(_value):update_fee.call())
-	update.call(0)
+		item_art.texture=ui.Art.icon(item,ui.RARITY[ui._rarity(item)],160) if ui.Art!=null else null
+		name.text=str(item.get("name","Предмет"));name.add_theme_color_override("font_color",ui._rarity_color(ui._rarity(item)))
+		estimate.text=_insight_text(item);details.text=ui._item_details(item)
+		start.value=suggested;now.value=mini(10000000,ceili(suggested*1.35));update_fee.call()
+	select.item_selected.connect(update);start.value_changed.connect(func(_value):update_fee.call());now.value_changed.connect(func(_value):update_fee.call());update.call(0)
 
 func _mine(p:Dictionary)->void:
 	ui._heading(ui.center,"Мои лоты и ставки","Предметы с выкупом или выигранной ставкой переходят к покупателю; золото ставки удерживается до расчёта или перебития.")
@@ -274,9 +252,9 @@ func _history(p:Dictionary)->void:
 	var entries=Auction.history(ui.game,str(p.get("id","")) if mine_history else "",100)
 	_pager(ui.center,entries.size())
 	for e in entries.slice(page*PAGE_SIZE,mini(entries.size(),(page+1)*PAGE_SIZE)):
-		var card=ui._panel(ui.center,PANEL,EDGE,6)
+		var card=ui._panel(ui.center,PANEL,EDGE,3)
 		var row=ui._h(card,7)
-		ui._item_icon(row,{"slot":e.get("slot","weapon"),"rarity":e.get("rarity",0)},40)
+		ui._item_icon(row,{"slot":e.get("slot","weapon"),"rarity":e.get("rarity",0)},35)
 		var v=ui._v(row,3)
 		v.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		ui._text(v,str(e.get("item_name","Предмет")),18,ui._rarity_color(int(e.get("rarity",0))),true)

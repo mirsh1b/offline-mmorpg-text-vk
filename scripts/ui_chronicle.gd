@@ -1,10 +1,10 @@
 extends RefCounted
 
-const GOLD=Color("f6d590")
-const IVORY=Color("f1f8fb")
-const MUTED=Color("bfd2df")
-const EDGE=Color("397e91")
-const PAGE_SIZE=15
+const GOLD=Color("e4c28a")
+const IVORY=Color("eee9df")
+const MUTED=Color("adb8bd")
+const EDGE=Color("485751")
+const PAGE_SIZE=16
 var ui
 var filter="Всё"
 var page=0
@@ -70,12 +70,13 @@ func render(owner)->void:
 		var e=all[index]
 		var cat=category(e)
 		var key=str([e.get("time",0),e.get("batch_id",""),e.get("text","")])
-		var card=ui._panel(ui.center,Color("172c37"),EDGE,8)
-		var v=ui._v(card,5)
-		var row=ui._h(v,6)
-		ui._text(row,ui._short_time(float(e.get("time",0))),14,MUTED)
-		ui._text(row,cat,15,GOLD)
-		ui._text(row,str(e.get("text","")),17,IVORY,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		var card=PanelContainer.new()
+		card.add_theme_stylebox_override("panel",ui._flat_box(Color("1d2931") if index%2==0 else Color("17242c"),Color("3d494e"),8,2,true));ui.center.add_child(card)
+		var v=ui._v(card,3)
+		var row=ui._h(v,8)
+		var stamp=ui._text(row,ui._short_time(float(e.get("time",0))),14,MUTED);stamp.custom_minimum_size.x=78
+		var category_label=ui._text(row,cat,15,GOLD);category_label.custom_minimum_size.x=110
+		ui._text(row,str(e.get("text","")),16,IVORY,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		var items=e.get("items",[])
 		if items is Array and not items.is_empty():
 			var count=int(e.get("count",items.size()))

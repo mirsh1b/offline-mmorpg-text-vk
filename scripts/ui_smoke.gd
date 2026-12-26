@@ -30,6 +30,7 @@ func run() -> void:
 		print("UI TAB ",tab," child count ",ui.center.get_child_count()," min ",ui.center.get_combined_minimum_size())
 	# The last page and search must reach members outside top 50.
 	ui._go("ranking")
+	ui.ranking_portraits=true
 	ui.ranking_page=62
 	ui._render_center()
 	await process_frame

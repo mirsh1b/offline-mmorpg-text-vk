@@ -1,14 +1,14 @@
 extends RefCounted
 
 ## Reads the authoritative combat ledger. Missing legacy metrics stay unknown.
-const GOLD=Color("f6d590")
-const IVORY=Color("f1f8fb")
-const MUTED=Color("bfd2df")
-const TEAL=Color("5ce4ed")
-const GREEN=Color("a0dc8b")
-const RED=Color("f29685")
-const PANEL=Color("142c39")
-const EDGE=Color("438da0")
+const GOLD=Color("e4c28a")
+const IVORY=Color("eee9df")
+const MUTED=Color("adb8bd")
+const TEAL=Color("7dc5c8")
+const GREEN=Color("9cd09b")
+const RED=Color("ea9b8a")
+const PANEL=Color("1b2932")
+const EDGE=Color("485751")
 const PAGE=15
 const METRICS={"damage":"Урон нанесён","damage_taken":"Урон получен","shield_absorbed":"Поглощено щитом","shield_damage":"Урон по щиту","shield_granted":"Создано щитов","armor_prevented":"Предотвращено бронёй","overkill":"Избыточный урон","healing":"Исцеление","lifesteal_healed":"Вампиризм","heals":"Исцелений","attacks":"Атак","hits":"Попаданий","misses":"Промахов","dodges":"Уклонений","crits":"Критов","crit_damage":"Крит. урон","cc_applied":"Контроль наложен","cc_turns":"Ходы контроля","cc_received":"Контроль получен","bleeds":"Кровотечения","burns":"Горение","withers":"Истощение","turns":"Ходов","turns_skipped":"Пропущено ходов","kills":"Убийств","deaths":"Смертей","max_hp":"Макс. HP","final_hp":"HP в конце","rage_gained":"Ярость накоплена","rage_spent":"Ярость потрачена","cleave_hits":"Попадания рассечения","cleave_damage":"Урон рассечения"}
 const CLASS_METRICS=["rage_gained","rage_spent","cleave_hits","cleave_damage"]
@@ -88,9 +88,10 @@ func _mvp(parent:Control,mvp,rows:Array)->void:
 		var side=mvp[key]
 		if not side is Dictionary:continue
 		var card=ui._panel(cards,PANEL,EDGE,8);card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		var v=ui._v(card,4)
+		var v=ui._v(card,3)
 		var title="Лидеры стороны I" if str(key) in ["0","a","left","allies"] else ("Лидеры стороны II" if str(key) in ["1","b","right","enemies"] else "Лучшие бойцы")
-		ui._text(v,title,20,GOLD)
+		ui._text(v,title,19,GOLD)
+		var roles=GridContainer.new();roles.columns=2;roles.add_theme_constant_override("h_separation",10);roles.add_theme_constant_override("v_separation",3);v.add_child(roles)
 		for role in side:
 			var entry=side[role]
 			var id="";var name="";var value=""
@@ -101,12 +102,17 @@ func _mvp(parent:Control,mvp,rows:Array)->void:
 				for row in rows:
 					if str(row.get("id",""))==id or str(row.get("index",""))==id:name=str(row.get("nick","?"));break
 			if name.is_empty():continue
-			ui._text(v,"%s: %s%s" % [{"damage":"Урон","tank":"Защита","heal":"Лечение","healing":"Лечение","cc":"Контроль"}.get(str(role),str(role)),name," · "+value if not value.is_empty() else ""],16,TEAL,true)
+			var detail=ui._text(roles,"%s: %s%s" % [{"damage":"Урон","tank":"Защита","heal":"Лечение","healing":"Лечение","cc":"Контроль"}.get(str(role),str(role)),name," · "+value if not value.is_empty() else ""],15,TEAL,true)
+			detail.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 
 func _row(parent:Control,row:Dictionary)->void:
 	var id=str(row.get("id",""));var key=str([id,row.get("index",0)])
-	var card=ui._panel(parent,PANEL,EDGE,4);var v=ui._v(card,4);var h=ui._h(v,8)
-	var name=ui._text(h,str(row.get("nick",id)),17,IVORY);name.custom_minimum_size.x=294;name.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	var card=PanelContainer.new();card.add_theme_stylebox_override("panel",ui._flat_box(PANEL,Color("3c4a4e"),6,2,true));parent.add_child(card)
+	var v=ui._v(card,3);var h=ui._h(v,8)
+	var who=ui._h(h,5);who.custom_minimum_size.x=294
+	var actor=ui._find_actor(id)
+	if not actor.is_empty():ui._portrait(who,actor,25)
+	var name=ui._text(who,str(row.get("nick",id)),16,IVORY);name.size_flags_horizontal=Control.SIZE_EXPAND_FILL;name.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 	name.tooltip_text=str(row.get("nick",id))
 	var side=int(row.get("side",-1));var side_label=ui._text(h,"I" if side==0 else ("II" if side==1 else "—"),15,TEAL if side==0 else RED if side==1 else MUTED);side_label.custom_minimum_size.x=100
 	for pair in [["damage",115],["damage_taken",115],["shield_absorbed",100],["healing",100],["crits",75],["cc_applied",85],["turns",75]]:
@@ -141,10 +147,10 @@ func render_actor(owner,actor:Dictionary)->void:
 	if battles>0:
 		var box=ui._panel(ui.center,PANEL,EDGE,8);var v=ui._v(box,5)
 		ui._text(v,"%d боёв · победы %d · поражения %d" % [battles,totals.get("wins",0),totals.get("losses",0)],22,GOLD)
-		var grid=GridContainer.new();grid.columns=4;grid.add_theme_constant_override("h_separation",8);v.add_child(grid)
+		var grid=GridContainer.new();grid.columns=6;grid.add_theme_constant_override("h_separation",8);grid.add_theme_constant_override("v_separation",5);v.add_child(grid)
 		for metric in METRICS:
 			if not totals.has(metric):continue
-			var card=ui._panel(grid,Color("172e3b"),Color("345d70"),6);card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			var card=ui._panel(grid,Color("1c2933"),Color("43545a"),4);card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			var c=ui._v(card,2);ui._text(c,METRICS[metric],14,MUTED);ui._text(c,_number(totals,metric),20,IVORY)
 			# New class-only counters may be absent from older battle records.
 			ui._text(c,"Сумма учтённых действий" if metric in CLASS_METRICS else "Среднее: %.1f" % (float(totals[metric])/battles),13,TEAL)

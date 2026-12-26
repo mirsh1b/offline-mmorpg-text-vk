@@ -1,0 +1,153 @@
+name: Reviewed Windows release
+
+# Routine main commits never publish anything. The beta request branch is
+# created explicitly by a maintainer after reviewing the exact main commit.
+# Stable publication remains manual and is additionally disabled in the
+# checked-in channel spec until all art/UI gates are met.
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "Independent release channel"
+        required: true
+        type: choice
+        options:
+          - beta
+          - stable
+        default: beta
+      reviewed_sha:
+        description: "Exact reviewed 40-character main commit SHA"
+        required: true
+        type: string
+      windows_reviewed:
+        description: "Windows runtime, save isolation and updater smoke reviewed"
+        required: true
+        type: boolean
+        default: false
+      publish:
+        description: "Publish the validated bundle (otherwise build only)"
+        required: true
+        type: boolean
+        default: false
+  # REST API create-ref and a new branch pushed from Git both produce the
+  # native create event. Existing branch pushes are not release requests.
+  create:
+
+permissions: {}
+concurrency:
+  group: ${{ (github.event_name == 'workflow_dispatch' || (github.event_name == 'create' && github.event.ref_type == 'branch' && github.ref == format('refs/heads/release-request/beta-{0}', github.sha))) && 'rubezh-reviewed-windows-release' || format('rubezh-skipped-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+env:
+  CHANNEL: ${{ github.event_name == 'create' && 'beta' || inputs.channel }}
+  REVIEWED_SHA: ${{ github.event_name == 'create' && github.sha || inputs.reviewed_sha }}
+  WINDOWS_REVIEWED: ${{ github.event_name == 'create' || inputs.windows_reviewed }}
+  PUBLISH_REQUESTED: ${{ github.event_name == 'create' || inputs.publish }}
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  build:
+    if: >-
+      github.repository == 'mirsh1b/offline-mmorpg-text-vk' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'create' && github.event.ref_type == 'branch' && github.ref == format('refs/heads/release-request/beta-{0}', github.sha)))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    outputs:
+      bundle-id: ${{ steps.bundle.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0 # authentic pre-Berserker legacy-save baseline
+          persist-credentials: false
+      - name: Confirm exact reviewed main and run release tool tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -B release/release_tool.py gate --channel "$CHANNEL" --commit "$GITHUB_SHA"
+          python3 -B -m unittest discover -s release -p 'test_*.py' -v
+      - name: Fetch and verify official Godot 4.8 CLI and Windows template
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/rubezh-godot"
+          mkdir -p "$root/bin" "$root/data/godot/export_templates/4.8.stable"
+          base="https://github.com/godotengine/godot-builds/releases/download/4.8-stable"
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' \
+            --retry 3 "$base/Godot_v4.8-stable_linux.x86_64.zip" -o "$root/godot.zip"
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' \
+            --retry 3 "$base/Godot_v4.8-stable_export_templates.tpz" -o "$root/templates.tpz"
+          # GodotBuilder's official asset digests from the exact 4.8-stable release.
+          printf '%s  %s\n' 'df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893' "$root/godot.zip" \
+            'b8469c093e25fab3b78c8e3e12474cd962550116ba363eac7bb83adc9c730c78' "$root/templates.tpz" | sha256sum --check --
+          unzip -p "$root/godot.zip" Godot_v4.8-stable_linux.x86_64 > "$root/bin/godot"
+          chmod 755 "$root/bin/godot"
+          unzip -p "$root/templates.tpz" templates/windows_release_x86_64.exe \
+            > "$root/data/godot/export_templates/4.8.stable/windows_release_x86_64.exe"
+          printf '%s  %s\n' '582330ed96d4981bc408e6db5cf2c46033c5e46c43254f229a6ab1ee1711f9eb' \
+            "$root/data/godot/export_templates/4.8.stable/windows_release_x86_64.exe" | sha256sum --check --
+          test "$("$root/bin/godot" --version)" = 4.8.stable.official.6b1d9928d
+          printf 'GODOT=%s\nXDG_DATA_HOME=%s\n' "$root/bin/godot" "$root/data" >> "$GITHUB_ENV"
+      - name: Test and export changed components; reuse verified unchanged binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -B release/prepare_release.py \
+            --root "$GITHUB_WORKSPACE" --channel "$CHANNEL" --commit "$GITHUB_SHA" \
+            --scratch "$RUNNER_TEMP/rubezh-build" --output "$RUNNER_TEMP/rubezh-bundle" --godot "$GODOT"
+      - name: Retain verified candidate artifacts
+        id: bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rubezh-verified-bundle
+          path: ${{ runner.temp }}/rubezh-bundle/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - name: Retain actual QA logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rubezh-qa-logs
+          path: |
+            ${{ runner.temp }}/rubezh-build/logs/
+            ${{ runner.temp }}/rubezh-build/core-qa/logs/
+            ${{ runner.temp }}/rubezh-build/core-qa/results.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: >-
+      needs.build.result == 'success' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.publish && inputs.windows_reviewed) ||
+       (github.event_name == 'create' && github.event.ref_type == 'branch' && github.ref == format('refs/heads/release-request/beta-{0}', github.sha)))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # Only the isolated publish job gets release/pointer write permission.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.bundle-id }}
+          digest-mismatch: error
+          merge-multiple: true
+          path: ${{ runner.temp }}/rubezh-bundle
+      - name: Verify unchanged reviewed main, create immutable release, verify downloads, advance beta pointer last
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -B release/release_tool.py publish \
+            --root "$GITHUB_WORKSPACE" --channel "$CHANNEL" --commit "$GITHUB_SHA" \
+            --bundle "$RUNNER_TEMP/rubezh-bundle" --scratch "$RUNNER_TEMP/rubezh-public-verify"

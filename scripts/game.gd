@@ -120,7 +120,7 @@ func _visual_qa(mode: String) -> void:
 		qa_class = parts[1]
 		qa_tier = int(parts[2])
 	var qa_nick := "QA облик T%d" % qa_tier if qa_tier >= 0 else "Странник"
-	var qa_world := "Рубеж · визуальные фикстуры QA" if qa_tier >= 0 else "Рубеж · тестовый мир"
+	var qa_world := "Рубеж · визуальные фикстуры QA" if qa_tier >= 0 or mode == "guilds_mass" else "Рубеж · тестовый мир"
 	create_character(qa_nick, 2, qa_class, qa_world, "whale" if mode in ["packs", "cosmetics"] else "f2p", 5193781)
 	set_speed(0)
 	claim_daily()
@@ -198,6 +198,18 @@ func _visual_qa(mode: String) -> void:
 		ui.call("_go", "dungeon")
 		var berserker_result := player_dungeon(0, 1, mode == "berserker_manual")
 		print("QA_BERSERKER actual battle=", berserker_result.get("ok", false), " class=", player.get("class_id"), " error=", berserker_result.get("error", ""))
+	elif mode.begins_with("guilds_"):
+		var requested := mode.trim_prefix("guilds_")
+		var section := "war" if requested == "mass" else "members" if requested == "member" else requested
+		if not section in ["members", "recruit", "raid", "war", "treasury", "log"] or not _qa_prepare_guild_screen(section, requested == "mass"):
+			push_warning("QA: could not prepare real guild screen")
+			return
+		var guild_ui: Variant = ui.get("guild_ui")
+		if guild_ui == null:return
+		guild_ui.section = section
+		guild_ui.mass_mode = requested == "mass"
+		ui.call("_go", "guilds")
+		print("QA_GUILD_SCREEN section=", section, " mass_fixture=", requested == "mass", " actual_members=", Guild.guild_of(self, player).get("members", []).size())
 	elif mode == "tour":
 		ui.call("_go", "city")
 		print("QA_VISUAL_READY city NPC=", npcs.size(), " time=", time_min)
@@ -352,6 +364,34 @@ func _qa_prepare_prestige_fixture(tier: int) -> bool:
 				return false
 	changed.emit()
 	return Economy.gear_visual_tier(player) == tier
+
+func _qa_prepare_guild_screen(section: String, mass_fixture: bool = false) -> bool:
+	# Screen-only QA uses actual actor IDs, actual guild founding and the
+	# shared membership API. Only the explicitly labeled mass fixture skips
+	# the long guild-level prerequisites; no production save is touched.
+	if not OS.has_feature("rubezh_qa") or save_enabled:return false
+	if Guild.guild_of(self, player).is_empty():
+		if not bool(guild_create("QA Стражи Рассвета", true).get("ok", false)):return false
+	var guild: Dictionary = Guild.guild_of(self, player)
+	if guild.is_empty():return false
+	if mass_fixture:guild["level"] = 9
+	var cap: int = Guild.capacity(guild)
+	guild_set_recruit_policy(cap, "mass" if mass_fixture else "balanced", true, 1)
+	var target: int = mini(cap, 30) if mass_fixture else mini(cap, 5 if section == "recruit" else 8)
+	for npc in npcs:
+		if guild["members"].size() >= target:break
+		if not str(npc.get("guild_id", "")).is_empty():continue
+		Guild.apply(self, npc, str(guild["id"]))
+	if section == "recruit":
+		# Real pending applications, via the same closed-guild route as play.
+		guild_set_recruit_policy(cap, "balanced", false, 1)
+		for npc in npcs:
+			if guild.get("applications", []).size() >= 3:break
+			if str(npc.get("guild_id", "")).is_empty():Guild.apply(self, npc, str(guild["id"]))
+	if section in ["treasury", "log"] and int(player.get("gold",0)) >= 25:
+		guild_contribute(25)
+	changed.emit()
+	return guild["members"].size() >= target
 
 func _qa_ready_guild_members(guild: Dictionary, include_player: bool) -> Array:
 	var result: Array = []

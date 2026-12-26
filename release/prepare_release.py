@@ -1,0 +1,262 @@
+#!/usr/bin/env python3
+"""Build a release candidate after source/version/channel and actual Godot tests."""
+from __future__ import annotations
+
+import argparse
+import configparser
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+import release_tool as rel
+
+BASELINE = "81daa8b3176cbf6083cc5a65e9420c24c4ae545f"
+GAME_FEATURES = {"stable": "", "beta": "rubezh_qa"}
+LAUNCHER_FEATURES = {"stable": "rubezh_launcher", "beta": "rubezh_launcher_beta"}
+PRESETS = {
+    ("game", "stable"): "Windows Desktop",
+    ("game", "beta"): "Windows Visual QA",
+    ("launcher", "stable"): "Windows Desktop",
+    ("launcher", "beta"): "Windows Beta",
+}
+GAME_TESTS = [
+    "tests/prestige_integration.gd",
+    "tests/economy_berserker_prestige.gd",
+    "tests/combat_berserker.gd",
+    "tests/combat_berserker_roles.gd",
+    "tests/combat_berserker_balance.gd",
+    "tests/art_prestige_api.gd",
+    "scripts/ui_smoke_classes.gd",
+    "scripts/ui_smoke_layout.gd",
+    "scripts/ui_smoke_party.gd",
+    "scripts/ui_smoke_group.gd",
+]
+# Updater and UI owners provide these independent, non-network regression
+# entrypoints; a missing script blocks a release instead of skipping checks.
+LAUNCHER_TESTS = [
+    "ui/qa/launcher_smoke.gd",
+    "tests/updater_qa.gd",
+]
+
+
+def settings(path: Path) -> configparser.ConfigParser:
+    parser = configparser.ConfigParser(interpolation=None, strict=True, delimiters=("=",))
+    parser.optionxform = str
+    parser.read_string(path.read_text(encoding="utf-8-sig"))
+    return parser
+
+
+def scalar(value: str) -> str:
+    value = value.strip()
+    if value.startswith('"') and value.endswith('"'):
+        return value[1:-1]
+    return value
+
+
+def preflight_project(project: Path, kind: str, channel: str, expected_version: str) -> str:
+    rel.require((project / "project.godot").is_file(), f"{kind} project.godot missing")
+    # Godot project.godot has one top-level assignment before INI sections.
+    # Parse the project [application] block directly without interpreting code.
+    text = (project / "project.godot").read_text(encoding="utf-8-sig")
+    match = re.search(r"(?m)^\[application\]\s*\n(.*?)(?=^\[|\Z)", text, re.S | re.M)
+    rel.require(match is not None, f"{kind} application settings missing")
+    block = "[application]\n" + match[1]
+    app = configparser.ConfigParser(interpolation=None, strict=True, delimiters=("=",))
+    app.optionxform = str
+    app.read_string(block)
+    feature = GAME_FEATURES[channel] if kind == "game" else LAUNCHER_FEATURES[channel]
+    key = "config/version." + feature if channel == "beta" else "config/version"
+    actual_version = scalar(app.get("application", key, fallback=""))
+    rel.require(actual_version == expected_version, f"{kind} version mismatch: source {actual_version!r}, spec {expected_version!r}")
+    rel.version_key(actual_version, channel)
+    cfg = settings(project / "export_presets.cfg")
+    wanted = PRESETS[kind, channel]
+    names = [section for section in cfg.sections() if re.fullmatch(r"preset\.[0-9]+", section)
+             and scalar(cfg.get(section, "name", fallback="")) == wanted]
+    rel.require(len(names) == 1, f"Missing or ambiguous {kind} export preset {wanted}")
+    section = names[0]
+    options = section + ".options"
+    rel.require(scalar(cfg.get(section, "platform", fallback="")) == "Windows Desktop", "Wrong export platform")
+    actual_features = {x.strip() for x in scalar(cfg.get(section, "custom_features", fallback="")).split(",") if x.strip()}
+    if channel == "beta":
+        rel.require(feature in actual_features, f"{kind} beta export lacks isolated channel feature {feature}")
+        if kind == "launcher":
+            rel.require("rubezh_launcher_qa" not in actual_features, "Launcher beta must not use a mocked visual QA build")
+    else:
+        rel.require(not (actual_features & {"rubezh_qa", "rubezh_launcher_qa", "rubezh_launcher_beta"}),
+                    "Stable export must not carry a beta/QA feature")
+    rel.require(scalar(cfg.get(options, "binary_format/architecture", fallback="")) == "x86_64"
+                and scalar(cfg.get(options, "binary_format/embed_pck", fallback="")).lower() == "true",
+                "Export must be Windows x64 standalone embedded PCK")
+    rel.require(not scalar(cfg.get(options, "custom_template/release", fallback="")),
+                "Custom release template is not pinned to our verified Godot build")
+    rel.require(scalar(cfg.get(options, "debug/export_console_wrapper", fallback="0")) == "0",
+                "Unexpected console wrapper/second executable")
+    rel.require(scalar(cfg.get(options, "codesign/enable", fallback="false")).lower() == "false",
+                "Code signing requires a separately approved release policy")
+    return wanted
+
+
+def strict_art(project: Path) -> None:
+    base = project / "assets" / "art" / "generated"
+    suffixes = ("_novice", "_mid", "", "_prestige_1", "_prestige_2", "_prestige_3", "_prestige_4")
+    names = [f"hero_{cls}{suffix}.png" for cls in ("warrior", "assassin", "mage", "berserker") for suffix in suffixes]
+    names += [f"hero_berserker{suffix}_attack.png" for suffix in suffixes]
+    missing = [name for name in names if not (base / name).is_file()]
+    rel.require(not missing, "Stable art gate: missing " + ", ".join(missing))
+    hashes = set()
+    for name in names:
+        path = base / name
+        with path.open("rb") as f:
+            rel.require(f.read(8) == bytes.fromhex("89504e470d0a1a0a"), f"Invalid PNG: {name}")
+        hashes.add(rel.sha256_file(path))
+    rel.require(len(hashes) == len(names), "Stable art gate: duplicated idle or attack sprites")
+
+
+def checked_run(args: list[str], *, cwd: Path, env: dict, log: Path,
+                timeout: int = 450, reject_script_errors: bool = True) -> None:
+    print("QA:", " ".join(args), flush=True)
+    with log.open("wb") as stream:
+        result = subprocess.run(args, cwd=cwd, env=env, stdout=stream, stderr=subprocess.STDOUT, timeout=timeout)
+    raw = log.read_text(encoding="utf-8", errors="replace")
+    bad = re.search(r"SCRIPT ERROR:|FAIL(?:ED|URE)?[: ]|failures=[1-9]|FAILURES=[1-9]", raw) if reject_script_errors else None
+    if result.returncode != 0 or bad:
+        print(raw[-12000:], file=sys.stderr)
+        raise rel.ReleaseError(f"QA failed: {args[-1]}, exit={result.returncode} ({log.name})")
+    print(raw[-1000:], flush=True)
+
+
+def copy_game(root: Path, target: Path) -> None:
+    target.mkdir()
+    for name in ("project.godot", "export_presets.cfg"):
+        shutil.copy2(root / name, target / name)
+    for name in ("assets", "scenes", "scripts", "tests"):
+        shutil.copytree(root / name, target / name, ignore=shutil.ignore_patterns(".godot", "__pycache__", "*.exe", "*.save"))
+
+
+def copy_launcher(root: Path, target: Path) -> None:
+    shutil.copytree(root / "launcher", target, ignore=shutil.ignore_patterns(".godot", "__pycache__", "*.exe", "*.save"))
+
+
+def run_script(godot: Path, project: Path, script: str, env: dict, logs: Path, *, suffix: list[str] | None = None) -> None:
+    rel.require((project / script).is_file(), f"Required QA script missing: {script}")
+    args = [str(godot), "--headless", "--path", str(project), "--script", "res://" + script]
+    if suffix:
+        args += ["--", *suffix]
+    checked_run(args, cwd=project, env=env, log=logs / (script.replace("/", "-") + ".log"), timeout=450)
+
+
+def game_qa(godot: Path, source: Path, project: Path, scratch: Path, env: dict, logs: Path, channel: str) -> None:
+    checked_run([str(godot), "--headless", "--path", str(project), "--check-only", "--script", "res://scripts/game.gd"],
+                cwd=project, env=env, log=logs / "game-parse.log")
+    checked_run(["bash", "tests/run_core_regression.sh", str(scratch / "core-qa")], cwd=project,
+                env={**env, "GODOT": str(godot)}, log=logs / "game-core.log", timeout=2400)
+    for script in GAME_TESTS:
+        run_script(godot, project, script, env, logs)
+    run_script(godot, project, "tests/world_berserker_qa.gd", env, logs, suffix=["progression"])
+    if channel == "stable":
+        run_script(godot, project, "tests/art_prestige_assets.gd", env, logs, suffix=["--atlas=" + str(scratch / "art-atlas.png")])
+    else:
+        print("Beta: strict production art gate intentionally not claimed; separate channel and save required", flush=True)
+    # Test the actual pre-upgrade save rather than synthesizing old schema
+    # from current scripts; the fixture remains temporary and isolated.
+    old = scratch / "legacy-project"
+    # Git archive contains only trusted committed files; stage outside source.
+    old.mkdir()
+    archive = subprocess.run(["git", "-C", str(source), "archive", BASELINE], check=True, stdout=subprocess.PIPE).stdout
+    subprocess.run(["tar", "-xf", "-", "-C", str(old)], input=archive, check=True)
+    shutil.copy2(project / "tests" / "prestige_save_compatibility.gd", old / "tests" / "prestige_save_compatibility.gd")
+    fixture = scratch / "legacy-fixture"
+    fixture.mkdir()
+    old_env = {**env, "XDG_DATA_HOME": str(scratch / "legacy-old-data")}
+    new_env = {**env, "XDG_DATA_HOME": str(scratch / "legacy-new-data")}
+    checked_run([str(godot), "--headless", "--path", str(old), "--script", "res://tests/prestige_save_compatibility.gd",
+                 "--", "--write-legacy=" + str(fixture)], cwd=old, env=old_env, log=logs / "legacy-write.log")
+    checked_run([str(godot), "--headless", "--path", str(project), "--script", "res://tests/prestige_save_compatibility.gd",
+                 "--", "--legacy-dir=" + str(fixture)], cwd=project, env=new_env, log=logs / "legacy-read.log")
+
+
+def check_commit(source: Path, commit: str) -> None:
+    rel.require(rel.SHA_RE.fullmatch(commit) is not None, "Invalid source commit")
+    actual = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
+    rel.require(actual == commit, "Checked-out source differs from reviewed commit")
+    status = subprocess.check_output(["git", "-C", str(source), "status", "--porcelain", "--untracked-files=normal"], text=True)
+    rel.require(not status.strip(), "Release requires a clean tracked checkout")
+
+
+def prepare(source: Path, channel: str, commit: str, output: Path, godot: Path, scratch: Path) -> None:
+    check_commit(source, commit)
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        rel.reviewed_ref(channel, commit, os.environ.get("GH_TOKEN"))
+    rel.require(godot.is_file(), "Verified Godot CLI missing")
+    version = subprocess.check_output([str(godot), "--version"], text=True).strip()
+    rel.require(version == "4.8.stable.official.6b1d9928d", "Unexpected Godot version/build hash")
+    versions, _ = rel.read_config(source, channel)
+    state = rel.channel_state(channel, os.environ.get("GH_TOKEN"))
+    changed = rel.changed_components(versions, channel, state.manifest)
+    # Validate selected source configuration before downloading packages,
+    # exporting or running release code.
+    for kind in changed:
+        preflight_project(source if kind == "game" else source / "launcher", kind, channel, versions[kind])
+    if channel == "stable" and "game" in changed:
+        strict_art(source)
+    scratch.mkdir(parents=True, exist_ok=False)
+    output.mkdir(parents=True, exist_ok=False)
+    logs = scratch / "logs"
+    logs.mkdir()
+    # Do not let the GitHub read token leak to Godot/runtime tests. Public
+    # binary downloads and manifest validation use no Authorization header.
+    env = os.environ.copy()
+    for key in ("GH_TOKEN", "GITHUB_TOKEN"):
+        env.pop(key, None)
+    for kind, filename in rel.FILES.items():
+        dest = output / filename
+        if kind not in changed:
+            assert state.manifest is not None
+            rel.download_asset(state.manifest[kind], kind, channel, dest)
+            continue
+        project = scratch / kind
+        if kind == "game":
+            copy_game(source, project)
+        else:
+            copy_launcher(source, project)
+        preset = preflight_project(project, kind, channel, versions[kind])
+        checked_run([str(godot), "--headless", "--path", str(project), "--editor", "--import"],
+                    cwd=project, env=env, log=logs / f"{kind}-import.log", timeout=600)
+        # Isolate all QA-generated user data from export template directory
+        # and from the developer's production game save namespace.
+        qa_env = {**env, "XDG_DATA_HOME": str(scratch / f"{kind}-qa-data")}
+        if kind == "game":
+            game_qa(godot, source, project, scratch, qa_env, logs, channel)
+        else:
+            for script in LAUNCHER_TESTS:
+                run_script(godot, project, script, qa_env, logs)
+        checked_run([str(godot), "--headless", "--path", str(project), "--export-release", preset, str(dest)],
+                    cwd=project, env=env, log=logs / f"{kind}-export.log", timeout=600)
+        rel.verify_exe(dest)
+    rel.write_bundle(source, channel, output, commit, state)
+    rel.verify_bundle(source, channel, output, commit, state)
+    print("Verified candidate bundle (not published):", output, flush=True)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--channel", choices=("stable", "beta"), required=True)
+    parser.add_argument("--commit", required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--scratch", type=Path, required=True)
+    parser.add_argument("--godot", type=Path, required=True)
+    args = parser.parse_args()
+    prepare(args.root.resolve(), args.channel, args.commit, args.output.resolve(), args.godot.resolve(), args.scratch.resolve())
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (rel.ReleaseError, OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
+        print(f"Release blocked: {exc}", file=sys.stderr)
+        sys.exit(1)

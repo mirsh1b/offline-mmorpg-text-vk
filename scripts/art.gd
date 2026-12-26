@@ -2397,6 +2397,67 @@ static func _portrait_generated(tex:Texture2D,size:int,key:String,skin:int)->Tex
 	dst.blend_rect(image,Rect2i(Vector2i.ZERO,Vector2i(size,size)),Vector2i.ZERO)
 	return ImageTexture.create_from_image(dst)
 
+## Raw exact-source weapon-only alpha. Use this for static portrait/roster
+## compositions before the original source crop; never use a separately cropped mask.
+static func weapon_mask_source(actor:Variant,skin:int=0,pose:String="idle")->Texture2D:
+	var key:String=_class_key(actor)
+	if key not in HERO_CLASSES:return null
+	var tier:int=_appearance_tier(actor)
+	var visual_pose:String=pose
+	var source:Texture2D=_generated_unit(key,skin,visual_pose,tier)
+	if source==null and visual_pose!="idle":
+		visual_pose="idle"
+		source=_generated_unit(key,skin,visual_pose,tier)
+	if source==null:return null
+	var prefix:String=hero_asset_key(key,tier)
+	var candidates:PackedStringArray=[prefix+"_%d_"%posmod(skin,4)+visual_pose,prefix+"_"+visual_pose]
+	if visual_pose=="idle":
+		candidates.append(prefix+"_%d"%posmod(skin,4))
+		candidates.append(prefix)
+	for name in candidates:
+		if _asset(name)==source:
+			var raw:Texture2D=_asset(name+"_weapon_mask")
+			if raw!=null and raw.get_size()==source.get_size():return raw
+			break
+	return null
+
+## Alpha-only weapon emission mask. Authoring follows the exact source outfit
+## dimensions and never crops the mask independently from the body. The caller
+## applies color/intensity from real equipped weapon_upgrade, not gear visual tier.
+static func weapon_mask(actor:Variant,size:int=144,skin:int=0,pose:String="idle")->Texture2D:
+	var key:String=_class_key(actor)
+	if key not in HERO_CLASSES:return null
+	var tier:int=_appearance_tier(actor)
+	var visual_pose:String=pose
+	var source:Texture2D=_generated_unit(key,skin,visual_pose,tier)
+	if source==null and visual_pose!="idle":
+		visual_pose="idle"
+		source=_generated_unit(key,skin,visual_pose,tier)
+	if source==null:return null
+	var cache_key:String="weapon_mask_%s_%d_%s_%d_%d"%[key,tier,visual_pose,size,skin]
+	if _cache.has(cache_key):return _cache[cache_key]
+	var mask:Texture2D=weapon_mask_source(actor,skin,visual_pose)
+	if mask==null:return null
+	var im:Image=source.get_image()
+	var alpha:Image=mask.get_image()
+	if im==null or alpha==null or im.is_empty() or alpha.is_empty() or im.get_size()!=alpha.get_size():return null
+	if im.is_compressed():im.decompress()
+	if alpha.is_compressed():alpha.decompress()
+	im.convert(Image.FORMAT_RGBA8)
+	alpha.convert(Image.FORMAT_RGBA8)
+	var r:Rect2i=im.get_used_rect()
+	if r.has_area():
+		im=im.get_region(r)
+		alpha=alpha.get_region(r)
+	var k:float=minf(float(size)*.96/im.get_width(),float(size)*.97/im.get_height())
+	var wh:=Vector2i(maxi(1,roundi(im.get_width()*k)),maxi(1,roundi(im.get_height()*k)))
+	alpha.resize(wh.x,wh.y,Image.INTERPOLATE_LANCZOS)
+	var dest:Image=_img(size,size)
+	dest.blend_rect(alpha,Rect2i(Vector2i.ZERO,wh),Vector2i((size-wh.x)/2,size-wh.y-2))
+	var rendered:=ImageTexture.create_from_image(dest)
+	_put_dynamic(cache_key,rendered)
+	return rendered
+
 static func sprite_pose(class_id:Variant,pose:String,size:int=144,skin:int=0)->Texture2D:
 	var key:String=_class_key(class_id)
 	var tier:int=_appearance_tier(class_id)

@@ -5,6 +5,13 @@ extends RefCounted
 const Economy = preload("res://scripts/economy.gd")
 const STAT_KEYS = ["hp", "atk", "matk", "def", "speed", "crit", "crit_dmg", "dodge", "lifesteal"]
 const MAX_ACTIONS: int = 72
+const BERSERKER_RAGE_MAX: int = 3
+const BERSERKER_PEN: float = 0.26
+const BERSERKER_EXPOSURE: float = 0.18
+const BERSERKER_SWEEP: float = 1.45
+const BERSERKER_SPLASH: float = 0.65
+const BERSERKER_BURST: float = 1.75
+const BERSERKER_BURST_CRIT: float = 0.18
 const CLASS_DATA = {
 	"warrior": {
 		"name": "Воин", "hp": 167.0, "atk": 30.0, "matk": 8.0, "def": 18.0, "speed": 98.0,
@@ -34,6 +41,16 @@ const CLASS_DATA = {
 			{"name": "Огненная волна", "type": "active", "description": "Доступно с третьей атаки, восстановление 3 хода: наносит 150% магического урона, поджигает цель и усиливается против группы врагов."},
 			{"name": "Чародейский щит", "type": "active", "description": "Доступно с пятой атаки, восстановление 5 ходов: создаёт щит на 20% максимального здоровья."},
 			{"name": "Чародейское проникновение", "type": "passive", "description": "Магические атаки игнорируют 28% защиты противника."},
+		],
+	},
+	"berserker": {
+		"name": "Берсерк", "hp": 153.0, "atk": 38.0, "matk": 6.0, "def": 13.0, "speed": 98.0,
+		"crit": 0.13, "crit_dmg": 1.80, "dodge": 0.045, "lifesteal": 0.025,
+		"growth": [19.0, 5.4, 1.3, 1.85, 0.7],
+		"skills": [
+			{"name": "Рассекающий удар", "type": "active", "description": "С третьей атаки, восстановление 3 хода: 145% физического урона (+25% за каждого дополнительного живого врага в стае) и 65% по двум ближайшим доступным целям в переднем ряду. Не достаёт защищённый тыл."},
+			{"name": "Кровавый натиск", "type": "active", "description": "С пятой атаки, восстановление 5 ходов: тратит 3 ярости, наносит 175% физического урона с +18 п.п. к шансу критического удара. До окончания следующего своего хода получает на 18% больше прямого урона."},
+			{"name": "Ярость берсерка", "type": "passive", "description": "Двуручный меч игнорирует 26% защиты врага. Обычная атака и прямое попадание по собственному здоровью дают по 1 ярости (до 3); щита и защитной стойки нет."},
 		],
 	},
 }
@@ -197,10 +214,12 @@ static func _catalog(difficulty: String)->Array:
 			stage["loot_chance"]=1.0 if boss else 0.92
 			stage["loot_weights"]=(config["boss_weights"] if boss else config["weights"]).duplicate()
 			stage["set_chance"]=float(config["boss_set_chance"] if boss else config["set_chance"])
-			# Players can deliberately farm a particular set from a fixed stage.
-			# First three stages target Vanguard/Shadow/Arcanum; bosses can roll any.
+			# Old classes retain their original fixed farm targets. Berserkers
+			# can target their own set on stage three; callers choose the family
+			# per actual reward recipient (including party/NPC rewards).
 			stage["set_family"]=["vanguard","shadow","arcanum",difficulty][i]
-			stage["set_description"]="Комплект: %s" % ["Авангард","Тень","Арканум","любой из трёх"][i]
+			stage["set_description"]="Комплект: %s" % ["Авангард","Тень","Арканум / Клятва сокрушителя (Берсерк)","любой из четырёх"][i]
+			if i==2:stage["set_families"]=["arcanum","berserker"]
 			if boss:stage["unique_item"]="Печать: "+str(stage["enemy"])
 		result.append(d)
 	_endgame_cache[difficulty]=result
@@ -380,7 +399,7 @@ static func _summary(actor: Dictionary, st: Dictionary, include_visuals: bool=tr
 	}
 
 static func _state(actor: Dictionary, st: Dictionary, initiative: float, include_visuals: bool=true) -> Dictionary:
-	return {
+	var result: Dictionary = {
 		"summary": _summary(actor, st, include_visuals), "stats": st, "hp": int(st["hp"]), "max_hp": int(st["hp"]),
 		"next_time": initiative, "actions": 0, "next_primary":3, "next_utility":5, "side":0,
 		"shield": roundi(float(st["hp"])*0.22) if "bulwark" in actor.get("traits",[]) else 0,
@@ -394,6 +413,26 @@ static func _state(actor: Dictionary, st: Dictionary, initiative: float, include
 		"cc_applied":0,"cc_turns":0,"cc_received":0,"bleeds":0,"burns":0,"withers":0,"stun_source":-1,
 		"turns_taken":0,"turns_skipped":0,"kills":0,"deaths":0,"formation_row":0,"formation_col":0,
 	}
+	if result["summary"]["class_id"]=="berserker":
+		result.merge({"rage":0,"rage_gained":0,"rage_spent":0,"exposed_turns":0,"cleave_hits":0,"cleave_damage":0},true)
+	return result
+
+static func _is_berserker(fighter:Dictionary)->bool:
+	return str(fighter["summary"]["class_id"])=="berserker"
+
+static func _gain_rage(fighter:Dictionary)->void:
+	if not _is_berserker(fighter) or int(fighter["hp"])<=0:return
+	var previous:int=int(fighter.get("rage",0))
+	fighter["rage"]=mini(BERSERKER_RAGE_MAX,previous+1)
+	fighter["rage_gained"]=int(fighter.get("rage_gained",0))+int(fighter["rage"])-previous
+
+static func _rage_view(fighter:Dictionary,row:Dictionary)->void:
+	# Extra state is intentionally class-only: old v4 sessions and compact
+	# rows for the original three classes keep their exact previous schema.
+	if _is_berserker(fighter):
+		row["rage"]=int(fighter.get("rage",0))
+		row["rage_max"]=BERSERKER_RAGE_MAX
+		row["exposed"]=int(fighter.get("exposed_turns",0))>0
 
 static func _alive_count(fighter: Dictionary) -> int:
 	if int(fighter["hp"]) <= 0:
@@ -421,6 +460,9 @@ static func _effects(fighter: Dictionary) -> Array:
 	if int(fighter.get("wither_turns",0))>0:result.append("Ослабление")
 	if _trait(fighter,"fury") and int(fighter["hp"])>0 and float(fighter["hp"])<float(fighter["max_hp"])*0.50:result.append("Ярость")
 	if _trait(fighter,"stone_skin"):result.append("Каменная кожа")
+	if _is_berserker(fighter) and int(fighter["hp"])>0:
+		if int(fighter.get("rage",0))>0:result.append("Ярость %d/%d" % [fighter["rage"],BERSERKER_RAGE_MAX])
+		if int(fighter.get("exposed_turns",0))>0:result.append("Уязвимость")
 	return result
 
 # Unit indices are stable throughout a battle. Events carry exact snapshots, allowing
@@ -436,6 +478,7 @@ static func _unit_row(fighter: Dictionary, index: int, include_stats: bool = fal
 		"hp":int(fighter["hp"]),"max_hp":int(fighter["max_hp"]),"shield":int(fighter["shield"]),
 		"effects":_effects(fighter),"alive":int(fighter["hp"])>0,"alive_count":_alive_count(fighter),
 	}
+	_rage_view(fighter,row)
 	if include_stats:
 		row["stats"]=summary["stats"].duplicate(true)
 		row["report"]=_fighter_report(fighter,index,-1)
@@ -451,9 +494,11 @@ static func _unit_rows(ctx: Dictionary, include_stats: bool = false) -> Array:
 # Static names, gear/cosmetics and visual identity are transmitted once in
 # initial_units. A massive replay transmits only exact mutable row values.
 static func _compact_row(fighter:Dictionary,index:int)->Dictionary:
-	return {"index":index,"side":int(fighter["side"]),"hp":int(fighter["hp"]),"max_hp":int(fighter["max_hp"]),
+	var row:Dictionary={"index":index,"side":int(fighter["side"]),"hp":int(fighter["hp"]),"max_hp":int(fighter["max_hp"]),
 		"shield":int(fighter["shield"]),"effects":_effects(fighter),"alive":int(fighter["hp"])>0,
 		"alive_count":_alive_count(fighter),"formation_row":int(fighter["formation_row"]),"formation_col":int(fighter["formation_col"])}
+	_rage_view(fighter,row)
+	return row
 
 static func _side_stats(ctx: Dictionary, side: int) -> Dictionary:
 	var result: Dictionary={"hp":0,"max_hp":0,"shield":0,"alive_count":0,"alive_units":0,"unit_count":0,"damage":0,"healing":0,"effects":[]}
@@ -513,6 +558,9 @@ static func _deal(ctx: Dictionary, source_id: int, target_id: int, points: int, 
 	var before_hp:int=int(target["hp"])
 	var dealt:int=mini(before_hp,amount-blocked)
 	target["hp"]=before_hp-dealt
+	# Only actual direct HP damage grants rage; shield absorption, dodged hits,
+	# DoTs, and retaliation are not a second source of the resource.
+	if kind=="attack" and dealt>0:_gain_rage(target)
 	source["damage_done"]+=dealt
 	target["damage_taken"]+=dealt
 	source["shield_damage"]+=blocked
@@ -573,6 +621,10 @@ static func _age_buffs(ctx: Dictionary, actor_id: int) -> void:
 					_status(ctx, actor_id, actor_id, "Стойка завершена", "%s выходит из защитной стойки." % _nick(actor))
 				"shadow_turns":
 					_status(ctx, actor_id, actor_id, "Выход из тени", "%s выходит из тени." % _nick(actor))
+	if int(actor.get("exposed_turns",0))>0:
+		actor["exposed_turns"]-=1
+		if int(actor["exposed_turns"])==0:
+			_status(ctx,actor_id,actor_id,"Уязвимость прошла","%s возвращает меч в боевую позицию." % _nick(actor))
 
 static func _enemy_indices(ctx: Dictionary, actor_id: int, alive_only: bool = true) -> Array:
 	var result: Array=[]
@@ -623,7 +675,11 @@ static func _basic_name(cls: String) -> String:
 	match cls:
 		"assassin":return "Быстрый клинок"
 		"mage":return "Магический снаряд"
+		"berserker":return "Размашистый удар"
 		_:return "Удар"
+
+static func _utility_ready(actor:Dictionary)->bool:
+	return int(actor["actions"])+1>=int(actor.get("next_utility",5)) and (not _is_berserker(actor) or int(actor.get("rage",0))>=BERSERKER_RAGE_MAX)
 
 static func _legal_skills(actor: Dictionary) -> Array:
 	var cls: String=str(actor["summary"]["class_id"])
@@ -632,13 +688,13 @@ static func _legal_skills(actor: Dictionary) -> Array:
 	var result: Array=[{"id":"basic","name":_basic_name(cls),"description":"Обычная атака. Активные способности восстанавливаются."}]
 	if count>=int(actor.get("next_primary",3)):
 		result.append({"id":"primary","name":class_skills[0]["name"],"description":class_skills[0]["description"]})
-	if count>=int(actor.get("next_utility",5)):
+	if _utility_ready(actor):
 		result.append({"id":"utility","name":class_skills[1]["name"],"description":class_skills[1]["description"]})
 	return result
 
 static func _auto_skill(actor: Dictionary) -> String:
 	var count: int=int(actor["actions"])+1
-	if count>=int(actor.get("next_utility",5)):return "utility"
+	if _utility_ready(actor):return "utility"
 	if count>=int(actor.get("next_primary",3)):return "primary"
 	return "basic"
 
@@ -662,10 +718,10 @@ static func _formation(fighters:Array)->void:
 		for i in range(fighters.size()):
 			if int(fighters[i]["side"])!=side:continue
 			var cls:String=fighters[i]["summary"]["class_id"]
-			var priority:int=0 if cls=="warrior" else (1 if cls=="assassin" else 2)
+			var priority:int=0 if cls=="warrior" else (1 if cls=="berserker" else (2 if cls=="assassin" else 3))
 			var preference:String=str(fighters[i]["summary"].get("combat_formation","auto"))
 			if preference=="front":priority=-1
-			elif preference=="back":priority=3
+			elif preference=="back":priority=4
 			ordered.append({"index":i,"priority":priority,"def":float(fighters[i]["stats"]["def"]),"hp":float(fighters[i]["max_hp"])})
 		ordered.sort_custom(func(a,b):
 			if a["priority"]!=b["priority"]:return int(a["priority"])<int(b["priority"])
@@ -730,12 +786,14 @@ static func _strike(ctx: Dictionary, actor_id: int, target_id: int, rng: RandomN
 		return
 	var base: float=float(st["matk"] if magical else st["atk"])
 	var group_ratio: float=float(_alive_count(actor))/float(actor["summary"]["group_size"])
-	var defense: float=float(dst["def"])*(0.72 if magical else 1.0)
+	var defense: float=float(dst["def"])*(0.72 if magical else (1.0-BERSERKER_PEN if cls=="berserker" else 1.0))
 	var armor_scale: float=110.0+7.0*float(target["summary"]["level"])
 	var reduction: float=armor_scale/(armor_scale+1.7*defense)
 	if int(target["guard_turns"])>0:reduction*=0.76
 	actor["hits"]+=1
-	var crit: bool=rng.randf()<float(st["crit"])
+	var crit_chance:float=float(st["crit"])
+	if cls=="berserker" and ability=="rage_burst":crit_chance=minf(0.83,crit_chance+BERSERKER_BURST_CRIT)
+	var crit: bool=rng.randf()<crit_chance
 	var random_roll:float=rng.randf_range(0.90,1.10)
 	var before_mitigation:float=base*multiplier*random_roll*group_ratio
 	var rolled_damage:float=base*multiplier*random_roll*reduction*group_ratio
@@ -747,7 +805,13 @@ static func _strike(ctx: Dictionary, actor_id: int, target_id: int, rng: RandomN
 		var threshold: float=float(target["max_hp"])*0.15
 		if rolled_damage>threshold:rolled_damage=threshold+(rolled_damage-threshold)*0.65
 	target["armor_prevented"]+=maxi(0,roundi(before_mitigation)-maxi(1,roundi(rolled_damage)))
+	# Vulnerability is applied to incoming direct damage after mitigation.
+	# It does not change armor_prevented or amplify reflected damage or DoTs.
+	if int(target.get("exposed_turns",0))>0:rolled_damage*=1.0+BERSERKER_EXPOSURE
 	var dealt:int=_deal(ctx,actor_id,target_id,maxi(1,roundi(rolled_damage)),"attack",skill,crit)
+	if cls=="berserker" and ability=="cleave":
+		actor["cleave_hits"]=int(actor.get("cleave_hits",0))+1
+		actor["cleave_damage"]=int(actor.get("cleave_damage",0))+dealt
 	if crit:actor["crit_damage"]+=dealt
 	if dealt>0:_heal(ctx,actor_id,roundi(float(dealt)*float(st["lifesteal"])))
 	var reflection: float=0.10 if str(target["summary"]["class_id"])=="warrior" else 0.0
@@ -822,6 +886,21 @@ static func _act(ctx: Dictionary, actor_id: int, rng: RandomNumberGenerator, tar
 			skill="Скрытый клинок"
 			multiplier=1.20
 			ability="bleed"
+	elif cls=="berserker":
+		match choice:
+			"basic":
+				_gain_rage(actor)
+			"primary":
+				skill="Рассекающий удар"
+				multiplier=BERSERKER_SWEEP*(1.0+0.25*float(maxi(0,_alive_count(target)-1)))
+			"utility":
+				actor["rage"]=int(actor.get("rage",0))-BERSERKER_RAGE_MAX
+				actor["rage_spent"]=int(actor.get("rage_spent",0))+BERSERKER_RAGE_MAX
+				actor["exposed_turns"]=2 # aged at the end of this action and the next
+				skill="Кровавый натиск"
+				multiplier=BERSERKER_BURST
+				ability="rage_burst"
+				_status(ctx,actor_id,actor_id,skill,"%s тратит %d ярости и раскрывает защиту до следующего хода." % [_nick(actor),BERSERKER_RAGE_MAX])
 	else:
 		if choice=="utility":
 			skill="Чародейский щит"
@@ -839,7 +918,20 @@ static func _act(ctx: Dictionary, actor_id: int, rng: RandomNumberGenerator, tar
 	# Every target is its own actual fighter with distinct rolls, armor, HP,
 	# status timers and initiative. Splash effects are a separate real hit.
 	var secondary_targets: Array=[]
-	if choice=="primary" and bool(ctx.get("team_mode",false)) and (cls=="mage" or bool(actor["summary"]["boss"])):
+	if choice=="primary" and cls=="berserker" and bool(ctx.get("team_mode",false)):
+		# A physical sweep cannot reach a protected row. Determine its at most
+		# two splash targets before the main strike, so killing a tank does
+		# not grant a mid-action shortcut through the formation.
+		for i in _legal_targets(ctx,actor_id,"primary"):
+			if int(i)!=target_id:secondary_targets.append(i)
+		var col:int=int(target["formation_col"])
+		var fighters:Array=ctx["fighters"]
+		secondary_targets.sort_custom(func(x,y):
+			var dx:int=absi(int(fighters[int(x)]["formation_col"])-col)
+			var dy:int=absi(int(fighters[int(y)]["formation_col"])-col)
+			return dx<dy if dx!=dy else int(x)<int(y))
+		if secondary_targets.size()>2:secondary_targets.resize(2)
+	elif choice=="primary" and bool(ctx.get("team_mode",false)) and (cls=="mage" or bool(actor["summary"]["boss"])):
 		for i in _enemy_indices(ctx,actor_id):
 			if int(i)!=target_id:secondary_targets.append(i)
 		if bool(ctx.get("mass_mode",false)):
@@ -859,6 +951,8 @@ static func _act(ctx: Dictionary, actor_id: int, rng: RandomNumberGenerator, tar
 		if cls=="mage":
 			var splash: float=0.95*(1.0+0.34*float(maxi(0,_alive_count(ctx["fighters"][alt])-1)))
 			_strike(ctx,actor_id,int(alt),rng,"Огненная волна",splash,"burn",0.55)
+		elif cls=="berserker":
+			_strike(ctx,actor_id,int(alt),rng,"Рассекающий удар",BERSERKER_SPLASH,"cleave")
 		else:
 			_strike(ctx,actor_id,int(alt),rng,"Ударная волна",0.72,"",0.0)
 	_age_buffs(ctx,actor_id)
@@ -971,11 +1065,13 @@ static func battle_choice(session: Dictionary) -> Dictionary:
 	var skills:Array=_legal_skills(actor)
 	for skill in skills:skill["target_indices"]=_legal_targets(session,actor_id,str(skill["id"]))
 	var recommended:String=_auto_skill(actor)
-	return {
+	var choice:Dictionary={
 		"waiting":true,"actor_index":actor_id,"actor_id":str(actor["summary"]["id"]),
 		"actor_name":_nick(actor),"targets":targets,"skills":skills,
 		"recommended_target":_ai_target(session,actor_id,recommended),"recommended_skill":recommended,
 	}
+	_rage_view(actor,choice)
+	return choice
 
 static func _restore_battle_rng(session: Dictionary) -> RandomNumberGenerator:
 	var rng:=RandomNumberGenerator.new()
@@ -1058,6 +1154,9 @@ static func _fighter_report(f:Dictionary,index:int,winner:int)->Dictionary:
 	report["absorbed"]=report["shield_absorbed"]
 	report["crit_hits"]=report["crits"]
 	report["tanking"]=int(report["damage_taken"])+int(report["shield_absorbed"])
+	if _is_berserker(f):
+		for key in ["rage_gained","rage_spent","cleave_hits","cleave_damage"]:report[key]=int(f.get(key,0))
+		_rage_view(f,report)
 	return report
 
 static func _mvp(rows:Array,side:int)->Dictionary:

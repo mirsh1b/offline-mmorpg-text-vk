@@ -34,6 +34,7 @@ static func role(a:Dictionary)->String:
 	match str(a.get("class_id","warrior")):
 		"warrior":return "Защитник"
 		"assassin":return "Ближний бой"
+		"berserker":return "Мощный ближний бой"
 		_:return "Магический урон"
 static func get_party(game,id:String)->Dictionary:
 	if id.is_empty():return {}
@@ -94,7 +95,7 @@ static func _score(game,leader:Dictionary,a:Dictionary,roster:Array=[])->Diction
 	var rep:float=float(a.get("wins",0))/actual_matches if actual_matches>=5 else 0.5
 	var ranks:float=absf(float(a.get("rating",1000))-float(leader.get("rating",1000)))/800.0
 	var same_guild:bool=not str(a.get("guild_id","")).is_empty() and str(a.get("guild_id",""))==str(leader.get("guild_id",""))
-	var has_role:bool=false
+	var has_role:bool=role(leader)==role(a)
 	for member in roster:
 		if role(member)==role(a):has_role=true
 	var gap_weight:float=lerpf(0.28,0.055,trust)

@@ -22,7 +22,7 @@ const ENERGY_MAX := 100.0
 const ENERGY_REGEN := 2.0
 const ENERGY_COST := {"dungeon": 12, "tower": 15, "arena": 10, "boss": 20, "guild_raid": 20, "guild_war": 15, "guild_mass_war": 25, "party_dungeon": 15}
 const SPEEDS := [0, 1, 5, 20]
-const CLASSES := ["warrior", "assassin", "mage"]
+const CLASSES := ["warrior", "assassin", "mage", "berserker"]
 const MODES := ["f2p", "small", "medium", "whale", "sandbox"]
 const RARITY_NAMES := ["Обычный", "Необычный", "Редкий", "Эпический", "Легендарный", "Мифический"]
 const BOSS_INTERVAL := 120
@@ -93,10 +93,29 @@ func _ready() -> void:
 func _visual_qa(mode: String) -> void:
 	save_enabled = false
 	save_path = OS.get_executable_path().get_base_dir().path_join("rubezh_qa_%d.save" % OS.get_process_id())
+	_qa_configure_capture_window()
 	await get_tree().process_frame
 	if mode == "creation":
+		await _qa_capture_visual(mode)
 		return
-	create_character("Странник", 2, "warrior", "Рубеж · тестовый мир", "whale" if mode in ["packs", "cosmetics"] else "f2p", 5193781)
+	var qa_class := "berserker" if mode in ["berserker_hero", "berserker_battle", "berserker_manual"] else "warrior"
+	var qa_tier := -1
+	var gallery_mode := mode.begins_with("gallery_")
+	if gallery_mode:
+		qa_class = mode.trim_prefix("gallery_")
+		if not qa_class in CLASSES:
+			push_warning("QA: expected gallery_<class>")
+			return
+	if mode.begins_with("prestige_"):
+		var parts := mode.split("_")
+		if parts.size() != 3 or not parts[1] in CLASSES or not parts[2].is_valid_int() or int(parts[2]) < 0 or int(parts[2]) > 6:
+			push_warning("QA: expected prestige_<class>_<0..6>")
+			return
+		qa_class = parts[1]
+		qa_tier = int(parts[2])
+	var qa_nick := "QA облик T%d" % qa_tier if qa_tier >= 0 else "Странник"
+	var qa_world := "Рубеж · визуальные фикстуры QA" if qa_tier >= 0 else "Рубеж · тестовый мир"
+	create_character(qa_nick, 2, qa_class, qa_world, "whale" if mode in ["packs", "cosmetics"] else "f2p", 5193781)
 	set_speed(0)
 	claim_daily()
 	var free_reward := Economy.open_pack(player, "free", 1, calendar_minutes(), rng)
@@ -155,7 +174,25 @@ func _visual_qa(mode: String) -> void:
 	if ui == null or not ui.has_method("_go"):
 		push_warning("QA UI not ready")
 		return
-	if mode == "tour":
+	if qa_tier >= 0:
+		if not _qa_prepare_prestige_fixture(qa_tier):
+			push_warning("QA: prestige fixture did not meet the requested tier")
+			return
+		ui.call("_go", "hero")
+		print("QA_PRESTIGE_FIXTURE class=", player["class_id"], " requested=", qa_tier, " actual=", Economy.gear_visual_tier(player), " GS=", Economy.gear_score(player), " XP/gear/proof inputs are isolated QA fixtures")
+	elif gallery_mode:
+		ui.call("_go", "hero")
+		await get_tree().process_frame
+		await get_tree().process_frame
+		if is_instance_valid(ui.get("tier_gallery_view")) and is_instance_valid(ui.get("center_scroll")):
+			ui.get("center_scroll").ensure_control_visible(ui.get("tier_gallery_view"))
+	elif mode == "berserker_hero":
+		ui.call("_go", "hero")
+	elif mode in ["berserker_battle", "berserker_manual"]:
+		ui.call("_go", "dungeon")
+		var berserker_result := player_dungeon(0, 1, mode == "berserker_manual")
+		print("QA_BERSERKER actual battle=", berserker_result.get("ok", false), " class=", player.get("class_id"), " error=", berserker_result.get("error", ""))
+	elif mode == "tour":
 		ui.call("_go", "city")
 		print("QA_VISUAL_READY city NPC=", npcs.size(), " time=", time_min)
 		await get_tree().create_timer(1.0).timeout
@@ -221,6 +258,94 @@ func _visual_qa(mode: String) -> void:
 	else:
 		ui.call("_go", mode)
 	print("QA_VISUAL_READY ", mode, " NPC=", npcs.size(), " time=", time_min)
+	await _qa_capture_visual(mode)
+
+func _qa_configure_capture_window() -> void:
+	# Capture is only reachable in the dedicated Visual QA export. Never
+	# resize/reskin a production player's window or inspect their save.
+	if not OS.has_feature("rubezh_qa") or not OS.get_cmdline_user_args().has("--rubezh-capture") or DisplayServer.get_name() == "headless":
+		return
+	for arg in OS.get_cmdline_user_args():
+		if not arg.begins_with("--rubezh-size="):
+			continue
+		var parts := arg.trim_prefix("--rubezh-size=").split("x")
+		if parts.size() != 2 or not parts[0].is_valid_int() or not parts[1].is_valid_int():
+			push_warning("QA: expected --rubezh-size=1920x1080")
+			return
+		var target := Vector2i(int(parts[0]), int(parts[1]))
+		if target.x < 640 or target.y < 480 or target.x > 3840 or target.y > 2160:
+			push_warning("QA: capture window outside supported bounds")
+			return
+		get_window().borderless = true
+		get_window().size = target
+		return
+
+func _qa_capture_visual(mode: String) -> void:
+	# This is a raw frame from the actual running renderer, not a mockup.
+	# Only the QA export may write a PNG beside its own executable.
+	var args := OS.get_cmdline_user_args()
+	if not OS.has_feature("rubezh_qa") or not args.has("--rubezh-capture"):
+		return
+	if DisplayServer.get_name() == "headless":
+		push_warning("QA: visual capture requires a live renderer")
+		if args.has("--rubezh-capture-quit"): get_tree().quit(1)
+		return
+	await get_tree().process_frame
+	await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var frame := get_viewport().get_texture().get_image()
+	if frame == null or frame.is_empty():
+		push_warning("QA: live renderer returned no frame")
+		if args.has("--rubezh-capture-quit"): get_tree().quit(1)
+		return
+	var safe_mode := mode.validate_filename().left(64)
+	var size := frame.get_size()
+	var path := OS.get_executable_path().get_base_dir().path_join("rubezh_qa_frame_%s_%dx%d_%d.png" % [safe_mode, size.x, size.y, OS.get_process_id()])
+	var result := frame.save_png(path)
+	print("QA_RAW_FRAME mode=", mode, " size=", size, " file=", path, " result=", result)
+	if args.has("--rubezh-capture-quit"):
+		get_tree().quit(0 if result == OK else 1)
+
+func _qa_prepare_prestige_fixture(tier: int) -> bool:
+	# Explicit isolated visual fixture, never a production progression path.
+	# Populate prerequisites and real equipped owned items; do not set a visual tier.
+	if not OS.has_feature("rubezh_qa") or save_enabled or tier < 0 or tier > 6:
+		return false
+	if tier == 0:
+		return Economy.gear_visual_tier(player) == 0
+	var counts := [0, 3, 4, 5, 5, 6, 7]
+	var item_levels := [1, 20, 75, 40, 65, 80, 95]
+	var rarities := [0, 2, 3, 3, 4, 4, 4]
+	var ranks := [0, 0, 0, 0, 0, 5, 8]
+	player["level"] = item_levels[tier] if tier < 4 else [75, 90, 100][tier - 4]
+	player["xp"] = 0
+	player["gold"] = 1000000000 # QA-only upgrade budget; actual upgrade prices are still debited.
+	if tier >= 4:
+		for i in range(5):
+			player["progress"][str(i)] = 4
+			player["progress"]["elite_%d" % i] = 4
+	if tier >= 5:
+		player["progress"]["heroic_0"] = 4
+	if tier >= 6:
+		for i in range(5):
+			player["progress"]["heroic_%d" % i] = 4
+		player["tower"] = 100
+	for i in range(counts[tier]):
+		var slot: String = Economy.SLOTS[i]
+		var rarity: int = 5 if tier == 6 and i < 2 else rarities[tier]
+		var weights := [0, 0, 0, 0, 0, 0]
+		weights[rarity] = 100
+		var item := Economy.generate_item(item_levels[tier], weights, rng, "Визуальная фикстура QA", slot, str(player["class_id"]))
+		var receipt := "qa_prestige:%d:%s" % [tier, slot]
+		if not bool(Economy.assign_reward_item(player, item, receipt).get("ok", false)):
+			return false
+		if not bool(Economy.equip(player, str(item["id"])).get("ok", false)):
+			return false
+		for j in range(ranks[tier]):
+			if not bool(Economy.upgrade(player, str(item["id"])).get("ok", false)):
+				return false
+	changed.emit()
+	return Economy.gear_visual_tier(player) == tier
 
 func _qa_ready_guild_members(guild: Dictionary, include_player: bool) -> Array:
 	var result: Array = []
@@ -649,7 +774,7 @@ func _reward(actor: Dictionary, gold: int, xp: int, loot: Dictionary) -> Diction
 	notify_reward(actor, result)
 	return result
 
-const COMBAT_STAT_FIELDS := ["damage", "damage_taken", "shield_absorbed", "shield_damage", "shield_granted", "armor_prevented", "overkill", "healing", "lifesteal_healed", "heals", "attacks", "hits", "misses", "dodges", "crits", "crit_damage", "cc_applied", "cc_turns", "cc_received", "bleeds", "burns", "withers", "turns", "turns_skipped", "kills", "deaths"]
+const COMBAT_STAT_FIELDS := ["damage", "damage_taken", "shield_absorbed", "shield_damage", "shield_granted", "armor_prevented", "overkill", "healing", "lifesteal_healed", "heals", "attacks", "hits", "misses", "dodges", "crits", "crit_damage", "cc_applied", "cc_turns", "cc_received", "bleeds", "burns", "withers", "turns", "turns_skipped", "kills", "deaths", "rage_gained", "rage_spent", "cleave_hits", "cleave_damage"]
 
 func record_battle_stats(result: Dictionary, kind: String, receipt_id: String = "") -> void:
 	# True resolution counters are present even on silent NPC combats. History
@@ -782,6 +907,11 @@ func _dungeon_context(actor: Dictionary, dungeon_id: int, stage: int, difficulty
 	var min_level := maxi(int(dungeon.get("min_level", 1)), int(entry.get("min_level", 1)))
 	if int(actor.get("level", 1)) < min_level:
 		return _actor_error(actor, "Требуется %d уровень." % min_level)
+	var set_family := str(entry.get("set_family", ""))
+	# New class can deliberately farm its set; existing classes keep their
+	# original fixed Arcanum target. Group context is built per actual member.
+	if str(actor.get("class_id", "")) == "berserker" and "berserker" in entry.get("set_families", []):
+		set_family = "berserker"
 	return {
 		"ok": true, "kind": "dungeon", "dungeon_id": dungeon_id, "stage": stage, "difficulty": difficulty, "progress_key": progress_key, "progress_field": progress_field,
 		"title": "%s · %sэтап %d" % [dungeon.get("name", ""), "Элитный · " if difficulty == "elite" else ("Героический · " if difficulty == "heroic" else ""), stage],
@@ -789,7 +919,7 @@ func _dungeon_context(actor: Dictionary, dungeon_id: int, stage: int, difficulty
 		"enemy": combat_module.enemy(dungeon_id, stage, difficulty) if mode_api else Combat.enemy(dungeon_id, stage), "gold": int(entry.get("gold", 20)), "xp": int(entry.get("xp", 12)),
 		"loot": {"chance": float(entry.get("loot_chance", 0.6)), "tier": int(entry.get("loot_tier", int(actor.get("level", 1)))),
 			"weights": entry.get("loot_weights", []), "source": str(entry.get("source", dungeon.get("name", "Подземелье"))),
-			"unique_item": str(entry.get("unique_item", "")), "set_chance": float(entry.get("set_chance", 0.0)), "set_family": str(entry.get("set_family", "")), "set_id": str(entry.get("set_id", ""))}
+			"unique_item": str(entry.get("unique_item", "")), "set_chance": float(entry.get("set_chance", 0.0)), "set_family": set_family, "set_id": str(entry.get("set_id", ""))}
 	}
 
 func _complete_dungeon(actor: Dictionary, ctx: Dictionary, result: Dictionary) -> Dictionary:

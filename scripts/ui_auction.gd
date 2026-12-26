@@ -19,6 +19,7 @@ var sort_mode=0
 var min_level=1
 var max_level=100
 var set_filter=""
+var equippable_only=false
 var page=0
 var mine_history=true
 
@@ -98,12 +99,17 @@ func _buy(p:Dictionary)->void:
 	ui._text(more,"до",15,MUTED)
 	var high=SpinBox.new();high.min_value=1;high.max_value=100;high.value=max_level;high.custom_minimum_size.x=96;more.add_child(high)
 	var sets=OptionButton.new()
-	var set_values=["","any","none","vanguard","shadow","arcanum"]
-	for label in ["Все предметы","Только комплекты","Без комплекта","Авангард","Тень","Арканум"]:sets.add_item(label)
+	var set_values=["","any","none","vanguard","shadow","arcanum","berserker"]
+	for label in ["Все предметы","Только комплекты","Без комплекта","Авангард","Тень","Арканум","Клятва сокрушителя"]:sets.add_item(label)
 	sets.select(maxi(0,set_values.find(set_filter)))
 	more.add_child(sets)
+	var compatibility=CheckButton.new()
+	compatibility.text="Можно надеть"
+	compatibility.button_pressed=equippable_only
+	compatibility.tooltip_text="Показывать только лоты, которые герой может надеть прямо сейчас: уровень и совместимость класса."
+	more.add_child(compatibility)
 	ui._button(more,"Применить фильтры",func():
-		min_level=mini(int(low.value),int(high.value));max_level=maxi(int(low.value),int(high.value));set_filter=set_values[sets.selected];query=input.text.strip_edges();page=0;ui._render_center()
+		min_level=mini(int(low.value),int(high.value));max_level=maxi(int(low.value),int(high.value));set_filter=set_values[sets.selected];equippable_only=compatibility.button_pressed;query=input.text.strip_edges();page=0;ui._render_center()
 	,180,37,TEAL)
 	var cap=ui._text(more,"Цена — только реальные сделки, не оценка рынка",14,MUTED,true);cap.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var listings:Array=[]
@@ -115,7 +121,9 @@ func _buy(p:Dictionary)->void:
 		var has_set=not str(item.get("set_id","")).is_empty()
 		if set_filter=="any" and not has_set:continue
 		if set_filter=="none" and has_set:continue
-		if set_filter not in ["","any","none"] and str(item.get("set_family",""))!=set_filter:continue
+		# Filter the item's actual set, not the dungeon loot family's random pool.
+		if set_filter not in ["","any","none"] and str(item.get("set_id",""))!=set_filter:continue
+		if equippable_only and not ui._equip_error(p,item).is_empty():continue
 		if not query.is_empty() and not (str(item.get("name",""))+" "+str(l.get("seller_nick",""))).to_lower().contains(query.to_lower()):continue
 		listings.append(l)
 	listings.sort_custom(func(a,b):
@@ -154,6 +162,11 @@ func _listing(parent:Control,l:Dictionary,p:Dictionary)->void:
 	var title=ui._text(desc,str(item.get("name","Предмет")),20,ui._rarity_color(r),true)
 	title.tooltip_text=ui._item_details(item)
 	ui._text(desc,"Ур. %d · %s · +%d · осталось %d мин." % [item.get("level",1),ui._rarity_name(r),item.get("upgrade",0),ceili(float(l.get("remaining",0)))],14,MUTED,true)
+	var rejection=ui._equip_error(p,item)
+	if not rejection.is_empty():
+		# Trading and collecting remain legal even if the hero cannot equip it.
+		var warning=ui._text(desc,"Нельзя надеть: "+rejection,15,RED,true)
+		warning.tooltip_text="Торговля предметом не ограничена."
 	ui._text(desc,_insight_text(item),13,TEAL,true)
 	var seller_id=str(l.get("seller_id",""))
 	var seller=ui._button(desc,"Продавец: %s" % l.get("seller_nick","?"),func():ui._profile(seller_id),0,29,GOLD)

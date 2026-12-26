@@ -15,6 +15,8 @@ var action_buttons:Array[Button]=[]
 var skill_targets:Dictionary={}
 var selected_label:Label
 var acting_name="Герой"
+var acting_class=""
+var actions_available=false
 var target_widgets:Dictionary={}
 var target_picker:OptionButton
 var target_options:Array[int]=[]
@@ -37,6 +39,7 @@ func render(owner,snapshot:Dictionary)->void:
 	ui._text(header,title,29,GOLD,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	ui._text(header,"ХОД %02d" % int(state.get("turn",state.get("rounds",state.get("events",[]).size()+1))),22,TEAL)
 	var available=bool(choice.get("waiting",state.get("waiting",false))) and not ui._catching_up() and not ui.manual_auto_play
+	actions_available=available
 	var mode=ui._text(header,"АВТОХОДЫ" if ui.manual_auto_play else "РУЧНОЙ РЕЖИМ",16,GOLD)
 	if mass:
 		for view in [true,false]:
@@ -86,8 +89,25 @@ func render(owner,snapshot:Dictionary)->void:
 	for unit in state.get("units",[]):
 		if int(unit.get("index",-1))==int(choice.get("actor_index",-2)):acting=unit;break
 	acting_name=str(acting.get("nick","Герой"))
+	acting_class=ui._class(acting) if acting.has("class_id") else ""
+	if str(acting.get("class_id",""))=="berserker" and (acting.has("rage") or choice.has("rage")):
+		var rage=int(acting.get("rage",choice.get("rage",0)))
+		var maximum=maxi(1,int(acting.get("rage_max",choice.get("rage_max",3))))
+		var charge=ui._h(body,8)
+		var rage_label=ui._text(charge,"Ярость %d/%d" % [rage,maximum],17,RED)
+		rage_label.tooltip_text="Ресурс берсерка: Кровавый натиск требует заполнения ярости и окончания восстановления."
+		var meter=ProgressBar.new()
+		meter.max_value=maximum;meter.value=rage;meter.show_percentage=false;meter.custom_minimum_size=Vector2(105,12)
+		meter.add_theme_stylebox_override("fill",ui._style(Color("bc5d4b"),RED,1,1))
+		charge.add_child(meter)
+		var utility_ready=false
+		for skill in choice.get("skills",[]):
+			if str(skill.get("id",""))=="utility":utility_ready=true;break
+		var status="Кровавый натиск готов" if utility_ready else "Кровавый натиск: требуется полная ярость и готовность"
+		ui._text(charge,status,15,TEAL if utility_ready else MUTED,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		if bool(acting.get("exposed",choice.get("exposed",false))):ui._text(charge,"Уязвимость",15,RED)
 	var chooser=ui._h(body,5)
-	selected_label=ui._text(chooser,"Ход: %s · цель: %s" % [acting_name,_target_name()],18,TEAL)
+	selected_label=ui._text(chooser,_choice_title(),18,TEAL,true)
 	selected_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	target_picker=null
 	target_options.clear()
@@ -129,6 +149,7 @@ func render(owner,snapshot:Dictionary)->void:
 			b.icon=ui.Art.skill_icon(str(acting.get("class_id","warrior")),id,36)
 			b.icon_alignment=HORIZONTAL_ALIGNMENT_LEFT
 		b.set_meta("skill_id",id)
+		b.set_meta("skill_description",str(skill.get("description","")))
 		b.disabled=not available or selected_target not in legal
 		b.tooltip_text="Эта способность недоступна для выбранной цели." if selected_target not in legal else str(skill.get("description",""))
 		action_buttons.append(b)
@@ -180,6 +201,8 @@ func _mass_formation(parent:Control,valid:Array,available:bool,acting:int)->void
 			nick.tooltip_text="%s · уровень %d · ряд %d · позиция %d · HP %d/%d · %s" % [a.get("nick","?"),a.get("level",1),int(a.get("formation_row",0))+1,int(a.get("formation_col",0))+1,health,a.get("max_hp",0),", ".join(a.get("effects",[]))]
 			if a.has("gear_score"):nick.tooltip_text+=" · ГС %s" % ui._fmt(a.gear_score)
 			if a.has("power"):nick.tooltip_text+=" · Мощь %s" % ui._fmt(a.power)
+			if a.has("rage"):nick.tooltip_text+=" · Ярость %d/%d" % [a.rage,a.get("rage_max",3)]
+			if bool(a.get("exposed",false)):nick.tooltip_text+=" · Уязвимость"
 			nick.disabled=not available or idx not in valid;nick.toggle_mode=true;nick.set_pressed_no_signal(idx==selected_target)
 			if idx in valid:
 				if not target_widgets.has(idx):target_widgets[idx]=[]
@@ -269,12 +292,15 @@ func _select_target(id:int)->void:
 	for key in target_widgets:
 		for button in target_widgets[key]:
 			if is_instance_valid(button):button.set_pressed_no_signal(int(key)==id)
-	if is_instance_valid(selected_label):selected_label.text="Ход: %s · цель: %s" % [acting_name,_target_name()]
+	if is_instance_valid(selected_label):selected_label.text=_choice_title()
 	for b in action_buttons:
 		if is_instance_valid(b):
 			var legal:Array=skill_targets.get(str(b.get_meta("skill_id","")),[])
-			b.disabled=ui.manual_auto_play or ui._catching_up() or id not in legal
-			b.tooltip_text="Эта способность недоступна для выбранной цели." if id not in legal else ""
+			b.disabled=not actions_available or ui.manual_auto_play or ui._catching_up() or id not in legal
+			b.tooltip_text="Эта способность недоступна для выбранной цели." if id not in legal else str(b.get_meta("skill_description",""))
+
+func _choice_title()->String:
+	return "Ход: %s%s · цель: %s" % [acting_name," ("+acting_class+")" if not acting_class.is_empty() else "",_target_name()]
 
 func _target_name()->String:
 	for t in targets:

@@ -11,8 +11,12 @@ const RED = Color("f29685")
 const RARITY = ["common", "uncommon", "rare", "epic", "legendary", "mythic"]
 const SLOT_KEYS = ["weapon", "helmet", "chest", "gloves", "boots", "ring", "amulet"]
 const SLOT_NAMES = {"weapon":"Оружие", "helmet":"Шлем", "chest":"Доспех", "gloves":"Перчатки", "boots":"Сапоги", "ring":"Кольцо", "amulet":"Амулет"}
-const CLASS_NAMES = {"warrior":"Воин", "assassin":"Убийца", "mage":"Маг"}
-const CLASS_DESCRIPTIONS = {"warrior":"Стойкость • оглушение • отражение", "assassin":"Скорость • крит • кровотечение", "mage":"Магия • щиты • массовый урон"}
+const CLASS_NAMES = {"warrior":"Воин", "assassin":"Убийца", "mage":"Маг", "berserker":"Берсерк"}
+const CLASS_DESCRIPTIONS = {"warrior":"Стойкость • оглушение • отражение", "assassin":"Скорость • крит • кровотечение", "mage":"Магия • щиты • массовый урон", "berserker":"Двуручный меч • ярость • без щита"}
+# Economy owns the actual wardrobe tier; these names are only for compatibility
+# when the base-version scripts are used on their own before integration.
+const VISUAL_TIER_NAMES=["Базовый","Усиленный","Элитный","Трофейный","Реликтовый","Легендарный","Астральный"]
+const HERO_TIER_SUFFIXES=["_novice","_mid","","_prestige_1","_prestige_2","_prestige_3","_prestige_4"]
 const MODE_NAMES = {"f2p":"F2P — без доната", "small":"Малый донатер", "medium":"Средний донатер", "whale":"Кит", "sandbox":"Песочница — безлимит"}
 const TAB_DATA = [["city","Город"],["hero","Герой"],["inventory","Инвентарь"],["dungeon","Подземелья"],["tower","Башня"],["arena","Арена"],["boss","Мировой босс"],["packs","Сундуки"],["shop","Магазин"],["vip","VIP"],["ranking","Рейтинг"],["guilds","Гильдии"],["auction","Аукцион"],["seasons","Сезоны"],["party","Группа"],["chat","Чат"]]
 var Art
@@ -105,7 +109,11 @@ var city_donor_key = ""
 var boss_timer: Label
 var boss_challenge: Button
 var preview_title: Label
+var preview_missing: Label
+var preview_material: ShaderMaterial
 var portrait_preview: TextureRect
+var header_portrait:TextureRect
+var tier_gallery_view:Control
 var class_buttons: Dictionary = {}
 var avatar_label: Label
 var mode_option: OptionButton
@@ -505,12 +513,16 @@ func _mythic_equipped(a: Dictionary) -> int:
 	return count
 
 func _class(a: Dictionary) -> String:
-	return CLASS_NAMES.get(str(a.get("class_id","warrior")),"Воин")
+	return CLASS_NAMES.get(str(a.get("class_id","warrior")),"Герой")
 
 func _portrait(parent: Control, actor: Dictionary, size_px: int) -> TextureRect:
-	var t=_texture(parent,Art.portrait(actor,clampi(size_px*2,64,256),int(actor.get("avatar",0))) if Art != null else null,size_px,size_px)
+	var t=_texture(parent,_portrait_texture(actor,size_px),size_px,size_px)
 	t.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
 	return t
+
+func _portrait_texture(actor:Dictionary,size_px:int)->Texture2D:
+	if Art==null or _hero_art_missing(actor):return null
+	return Art.portrait(actor,clampi(size_px*2,64,256),int(actor.get("avatar",0)))
 
 func _item_icon(parent: Control, it: Dictionary, size_px: int) -> TextureRect:
 	var t=_texture(parent,Art.icon(it,RARITY[_rarity(it)],clampi(size_px*2,64,200)) if Art != null else null,size_px,size_px)
@@ -557,7 +569,7 @@ func _formation_selector(parent:Control)->void:
 	var row=_h(panel,8)
 	var text_col=_v(row,2);text_col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	_text(text_col,"Ваше место в отряде",20,GOLD)
-	_text(text_col,"Передний ряд принимает обычные удары; дальний защищён до падения переднего. Убийца может обходить строй способностью.",15,MUTED,true)
+	_text(text_col,"Передний ряд принимает обычные удары; дальний защищён до падения переднего. Убийца может обходить строй способностью. Автопорядок: Воин → Берсерк → Убийца → Маг; ряд зависит от состава отряда.",15,MUTED,true)
 	var choice=OptionButton.new()
 	choice.custom_minimum_size=Vector2(210,44)
 	var options=["auto","front","back"]
@@ -615,13 +627,48 @@ func _go(tab: String) -> void:
 	_render_center()
 
 func _class_color(class_id:String)->Color:
-	return {"warrior":Color("efb963"),"assassin":Color("cba2f7"),"mage":Color("5de1ef")}.get(class_id,TEAL)
+	return {"warrior":Color("efb963"),"assassin":Color("cba2f7"),"mage":Color("5de1ef"),"berserker":Color("ef8c79")}.get(class_id,TEAL)
 
 func _has_cosmetics()->bool:
 	return Economy!=null and Economy.has_method("cosmetics_catalog") and game.has_method("equip_cosmetic")
 
+# Equipment/proofs are authoritative for live heroes; compact combat snapshots
+# lack equipment and already carry their evaluated visual tier.
+func _visual_tier(a:Dictionary)->int:
+	if a.has("equipment") and Economy!=null and Economy.has_method("gear_visual_tier"):
+		return clampi(int(Economy.gear_visual_tier(a)),0,6)
+	return clampi(int(a.get("gear_visual_tier",0)),0,6)
+
+func _visual_tier_name(tier:int)->String:
+	if Economy!=null and Economy.has_method("gear_visual_name"):return str(Economy.gear_visual_name(tier))
+	return VISUAL_TIER_NAMES[clampi(tier,0,6)]
+
+func _hero_art_key(a:Dictionary)->String:
+	var variant=str(a.get("art_variant",""))
+	return str(a.get("class_id","")) if variant.is_empty() else variant
+
+# Gallery uses the exact authored asset, not a forged live equipment/snapshot
+# field, nor the fallback sprite of another class or tier.
+func _tier_art(a:Dictionary,tier:int)->Texture2D:
+	if Art==null or not CLASS_NAMES.has(_hero_art_key(a)):return null
+	if Art.has_method("hero_asset_key"):return Art._asset(Art.hero_asset_key(a,tier))
+	return Art._asset("hero_"+_hero_art_key(a)+HERO_TIER_SUFFIXES[clampi(tier,0,6)])
+
+func _hero_art_missing(a:Dictionary)->bool:
+	return CLASS_NAMES.has(_hero_art_key(a)) and _tier_art(a,_visual_tier(a))==null
+
+func _missing_art_label(parent:Control,top:float,bottom:float)->Label:
+	var label=_label("Графика\nнедоступна",17,MUTED)
+	label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+	label.anchor_left=.08;label.anchor_right=.92
+	label.anchor_top=top;label.anchor_bottom=bottom
+	label.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	parent.add_child(label)
+	return label
+
 func _hero_texture(a:Dictionary)->Texture2D:
-	if Art==null:return null
+	if Art==null or _hero_art_missing(a):return null
 	if Art.has_method("full_hero"):return Art.full_hero(a,int(a.get("avatar",0)))
 	return Art.sprite(a,520,int(a.get("avatar",0)))
 
@@ -666,6 +713,7 @@ void fragment(){
 	var mat=ShaderMaterial.new()
 	mat.shader=shader
 	mat.set_shader_parameter("accent",_class_color(str(a.get("class_id","warrior"))))
+	if creation:preview_material=mat
 	glow.material=mat
 	stage.add_child(glow)
 	var frame=Panel.new()
@@ -687,6 +735,9 @@ void fragment(){
 	hero.offset_right=-8
 	hero.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	stage.add_child(hero)
+	var missing_label=_missing_art_label(stage,.14,.75)
+	missing_label.visible=_hero_art_missing(a)
+	if creation:preview_missing=missing_label
 	var badge=PanelContainer.new()
 	badge.add_theme_stylebox_override("panel",_metal_frame(Color("112e40"),Color("7bd9e8"),5,true))
 	badge.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
@@ -792,7 +843,7 @@ func _portrait_button(parent:Control,actor:Dictionary,height_px:int,selected:boo
 	return button
 
 func _class_role(id:String)->String:
-	return {"warrior":"ЗАЩИТНИК","assassin":"ДУЭЛЯНТ","mage":"ЗАКЛИНАТЕЛЬ"}.get(id,"ГЕРОЙ")
+	return {"warrior":"ЗАЩИТНИК","assassin":"ДУЭЛЯНТ","mage":"ЗАКЛИНАТЕЛЬ","berserker":"ТЯЖЁЛЫЙ БЛИЖНИЙ БОЙ"}.get(id,"ГЕРОЙ")
 
 func _class_card(parent:Control,key:String,action:Callable,selected:bool)->Button:
 	var actor={"class_id":key,"avatar":0,"equipment":{}}
@@ -806,6 +857,7 @@ func _class_card(parent:Control,key:String,action:Callable,selected:bool)->Butto
 	tex.anchor_left=.055;tex.anchor_right=.945;tex.anchor_top=.035;tex.anchor_bottom=.77
 	tex.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	b.add_child(tex)
+	if _hero_art_missing(actor):_missing_art_label(b,.17,.60)
 	_portrait_footer(b,accent,.69,false)
 	var content=MarginContainer.new()
 	content.anchor_left=.085;content.anchor_right=.915;content.anchor_top=.704;content.anchor_bottom=.963
@@ -830,9 +882,13 @@ func _class_card(parent:Control,key:String,action:Callable,selected:bool)->Butto
 func _roster_card(parent:Control,a:Dictionary,top_text:String,line1:String,line2:String,line3:String,action:Callable,selected:bool=false,height_px:int=228)->Button:
 	var accent=_class_color(str(a.get("class_id","warrior")))
 	var b=_portrait_button(parent,a,height_px,selected,true)
-	b.tooltip_text="%s · %s · %s · %s" % [line1,line2,line3,_power_line(a)]
+	var tier=_visual_tier(a)
+	var missing=_hero_art_missing(a)
+	if not line2.contains(_class(a)):line2=_class(a)+" · "+line2
+	b.tooltip_text="%s · %s · %s · %s · Облик %d/6: %s" % [line1,line2,line3,_power_line(a),tier,_visual_tier_name(tier)]
+	if missing:b.tooltip_text+=" · Графика недоступна"
 	# Only actually equipped cosmetic layers are shown; the art remains behind the portrait.
-	if Art.has_method("cosmetic_layers"):
+	if not missing and Art.has_method("cosmetic_layers"):
 		var layers=Art.cosmetic_layers(a,420)
 		for slot in ["aura","wing"]:
 			var tex=layers.get(slot,null)
@@ -845,14 +901,24 @@ func _roster_card(parent:Control,a:Dictionary,top_text:String,line1:String,line2
 			layer.mouse_filter=Control.MOUSE_FILTER_IGNORE
 			b.add_child(layer)
 	var portrait=TextureRect.new()
-	if Art.has_method("roster_portrait"):portrait.texture=Art.roster_portrait(a,420,int(a.get("avatar",0)))
-	else:portrait.texture=Art.portrait(a,360,int(a.get("avatar",0)))
+	if not missing:
+		if Art.has_method("roster_portrait"):portrait.texture=Art.roster_portrait(a,420,int(a.get("avatar",0)))
+		else:portrait.texture=Art.portrait(a,360,int(a.get("avatar",0)))
 	portrait.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
 	portrait.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	portrait.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
 	portrait.anchor_left=.09;portrait.anchor_right=.92;portrait.anchor_top=.06;portrait.anchor_bottom=.68
 	portrait.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	b.add_child(portrait)
+	if missing:_missing_art_label(b,.17,.40).add_theme_font_size_override("font_size",13)
+	var tier_chip=_label("Облик %d/6" % tier,12,IVORY)
+	tier_chip.anchor_left=.13;tier_chip.anchor_right=.70
+	tier_chip.anchor_top=.035;tier_chip.anchor_bottom=.135
+	tier_chip.add_theme_color_override("font_shadow_color",Color("101b22"))
+	tier_chip.add_theme_constant_override("shadow_offset_x",1)
+	tier_chip.add_theme_constant_override("shadow_offset_y",1)
+	tier_chip.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	b.add_child(tier_chip)
 	var gs=_has_gear_score()
 	_portrait_footer(b,accent,.55 if gs else .61,true)
 	var overlay=MarginContainer.new()
@@ -1000,7 +1066,14 @@ func _refresh_mode_budget()->void:
 func _change_avatar(delta: int) -> void:
 	selected_avatar = posmod(selected_avatar+delta,6)
 	avatar_label.text = "Облик %d" % (selected_avatar+1)
-	if Art != null: portrait_preview.texture = _hero_texture({"class_id":selected_class,"avatar":selected_avatar})
+	_refresh_creation_preview()
+
+func _refresh_creation_preview()->void:
+	var actor={"class_id":selected_class,"avatar":selected_avatar,"equipment":{}}
+	if is_instance_valid(preview_title):preview_title.text=_class(actor)
+	if is_instance_valid(portrait_preview):portrait_preview.texture=_hero_texture(actor)
+	if is_instance_valid(preview_missing):preview_missing.visible=_hero_art_missing(actor)
+	if is_instance_valid(preview_material):preview_material.set_shader_parameter("accent",_class_color(selected_class))
 
 func _choose_class(key: String) -> void:
 	selected_class = key
@@ -1008,8 +1081,7 @@ func _choose_class(key: String) -> void:
 		class_buttons[k].set_pressed_no_signal(k == key)
 		if class_buttons[k].has_meta("slant_mat"):class_buttons[k].get_meta("slant_mat").set_shader_parameter("selected",1.0 if k==key else 0.0)
 		if class_buttons[k].has_meta("selected_marker"):class_buttons[k].get_meta("selected_marker").visible=k==key
-	if is_instance_valid(preview_title):preview_title.text=CLASS_NAMES.get(selected_class,"Герой")
-	if Art != null: portrait_preview.texture = _hero_texture({"class_id":selected_class,"avatar":selected_avatar})
+	_refresh_creation_preview()
 
 func _create_character() -> void:
 	if game.get("save_load_error")!=null and not str(game.get("save_load_error")).is_empty():return
@@ -1042,7 +1114,7 @@ func _build_shell() -> void:
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var header_row=_h(card,5)
 		if data[0]=="gold" or data[0]=="crystals":_texture(header_row,Art.icon("gold" if data[0]=="gold" else "crystal","legendary" if data[0]=="gold" else "rare",29) if Art!=null else null,29,29)
-		elif data[0]=="hero":_portrait(header_row,_actor(),29)
+		elif data[0]=="hero":header_portrait=_portrait(header_row,_actor(),29)
 		var col = _v(header_row,1)
 		col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		var caption=_text(col,data[1],13,MUTED)
@@ -1187,9 +1259,10 @@ func _refresh_live() -> void:
 	for speed in [0,1,5,20]:
 		var key = "speed_%d" % speed
 		if header_labels.has(key): header_labels[key].set_pressed_no_signal(int(game.time_scale)==speed)
-	var side_key = str([p.get("level",1),p.get("xp",0),p.get("equipment",{}),p.get("vip",0),p.get("rating",0),p.get("donated",0),p.get("cosmetic_equipped",{}),_energy(p),_catching_up()])
+	var side_key = str([p.get("level",1),p.get("xp",0),p.get("equipment",{}),p.get("vip",0),p.get("rating",0),p.get("donated",0),p.get("cosmetic_equipped",{}),_energy(p),_catching_up(),_visual_tier(p)])
 	if side_key != last_side_key:
 		last_side_key = side_key
+		if is_instance_valid(header_portrait):header_portrait.texture=_portrait_texture(p,29)
 		_render_left(p)
 	var feed = game.events
 	var feed_key = str([feed.size(),feed.back() if not feed.is_empty() else {},game.rare_drops.size(),game.rare_drops.back() if not game.rare_drops.is_empty() else {}])
@@ -1197,7 +1270,7 @@ func _refresh_live() -> void:
 		last_feed_key = feed_key
 		_refresh_feed(feed)
 	var top = game.leaderboard("rating",5)
-	var top_key = str(top.map(func(a): return [a.get("id",""),a.get("rating",0),a.get("vip",0),a.get("nick","")]))
+	var top_key = str(top.map(func(a): return [a.get("id",""),a.get("rating",0),a.get("vip",0),a.get("nick",""),_visual_tier(a),hash(a.get("cosmetic_equipped",{}))]))
 	if top_key != last_top_key:
 		last_top_key = top_key
 		_clear(right_top)
@@ -1300,6 +1373,7 @@ func _render_left(p: Dictionary) -> void:
 	name_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_text(name_col,str(p.get("nick","Герой")),21,_nick_color(p),true)
 	_text(name_col,"%s · ур. %d" % [_class(p),int(p.get("level",1))],16,IVORY)
+	_text(name_col,"Облик %d/6" % _visual_tier(p),14,TEAL)
 	_text(name_col,"VIP %d · %s" % [int(p.get("vip",0)),game.league(int(p.get("rating",1000)))],15,MUTED,true)
 	var need = maxi(1,int(Economy.xp_needed(int(p.get("level",1)))) if Economy != null else 100)
 	var progress = ProgressBar.new()
@@ -1370,8 +1444,8 @@ func _stat_value(k: String, v) -> String:
 func _view_signature() -> String:
 	var p = _actor()
 	match current_tab:
-		"hero": return str([p.get("equipment",{}),p.get("gold",0),p.get("level",1),p.get("rating",0),p.get("vip",0)])
-		"inventory": return str([hash(p.get("inventory",[])),hash(p.get("equipment",{})),p.get("gold",0)])
+		"hero": return str([p.get("equipment",{}),p.get("gold",0),p.get("level",1),p.get("rating",0),p.get("vip",0),_visual_tier(p),hash(p.get("cosmetic_equipped",{}))])
+		"inventory": return str([hash(p.get("inventory",[])),hash(p.get("equipment",{})),p.get("gold",0),p.get("level",1),_visual_tier(p)])
 		"dungeon": return str([p.get("progress",{}),p.get("level",1),_energy(p)])
 		"tower": return str([p.get("tower",0),p.get("level",1),_stat_power(p),_energy(p)])
 		"arena": return str([p.get("rating",0),p.get("wins",0),p.get("losses",0),_energy(p)])
@@ -1379,7 +1453,7 @@ func _view_signature() -> String:
 		"shop": return str([p.get("gold",0),p.get("budget",0),p.get("donated",0),p.get("vip",0),p.get("level",1)])
 		"vip": return str([p.get("vip",0),p.get("donated",0),p.get("last_daily",0),int(_calendar()/1440)])
 		"collection": return str([hash(p.get("collections",{})),hash(p.get("inventory",[])),hash(p.get("equipment",{})),p.get("titles",[]),p.get("active_title","")])
-		"wardrobe": return str([p.get("cosmetic_equipped",{}),p.get("cosmetic_unlocks",{}),p.get("vip",0),p.get("tower",0),p.get("progress",{}),p.get("titles",[]),p.get("cosmetic_achievements",{})])
+		"wardrobe": return str([p.get("cosmetic_equipped",{}),p.get("cosmetic_unlocks",{}),p.get("vip",0),p.get("tower",0),p.get("progress",{}),p.get("titles",[]),p.get("cosmetic_achievements",{}),_visual_tier(p)])
 		"guilds":
 			if guild_ui!=null and not str(p.get("guild_id","")).is_empty() and guild_ui.section in ["members","raid","war","log"]:
 				var module=load("res://scripts/guilds.gd")
@@ -1389,7 +1463,7 @@ func _view_signature() -> String:
 				return str([guild.get("level",1),guild.get("xp",0),guild.get("treasury",0),guild.get("rating",1000),guild.get("recruit_target",0),hash(guild.get("log",[])),live,int(game.time_min) if guild_ui.section in ["raid","war"] else -1])
 		"profile":
 			var a = _find_actor(selected_profile)
-			return str([a.get("level",0), a.get("equipment",{}),a.get("cosmetic_equipped",{}), a.get("activity",""), a.get("rating",0),a.get("donated",0),a.get("memory",[]),a.get("metrics",{}),a.get("gold",0),a.get("crystals",0),a.get("online",false),_energy(a),_energy(p)])
+			return str([a.get("level",0), a.get("equipment",{}),a.get("cosmetic_equipped",{}), a.get("activity",""), a.get("rating",0),a.get("donated",0),a.get("memory",[]),a.get("metrics",{}),a.get("gold",0),a.get("crystals",0),a.get("online",false),_energy(a),_energy(p),_visual_tier(a)])
 	return ""
 
 func _refresh_current_tab() -> void:
@@ -1549,7 +1623,7 @@ func _refresh_city() -> void:
 		return int(a.get("budget",0))>int(b.get("budget",0))
 	)
 	board=board.slice(0,3)
-	var key = str(board.map(func(a):return [a.get("id",""),a.get("donated",0),a.get("budget",0),a.get("vip",0),_mythic_equipped(a),a.get("level",1),hash(a.get("cosmetic_equipped",{}))]))
+	var key = str(board.map(func(a):return [a.get("id",""),a.get("donated",0),a.get("budget",0),a.get("vip",0),_mythic_equipped(a),a.get("level",1),_visual_tier(a),hash(a.get("cosmetic_equipped",{}))]))
 	if key==city_donor_key: return
 	city_donor_key=key
 	_clear(city_donors)
@@ -1568,10 +1642,17 @@ func _refresh_city() -> void:
 		var appearance=_cosmetic_names(a)
 		if not appearance.is_empty():link.tooltip_text="Облик: "+appearance
 
+func _equip_error(actor:Dictionary,item:Dictionary)->String:
+	if Economy!=null and Economy.has_method("equip_rejection"):return str(Economy.equip_rejection(actor,item))
+	if int(item.get("level",1))>int(actor.get("level",1)):return "Требуется уровень %d." % int(item.get("level",1))
+	return ""
+
 func _item_details(it: Dictionary) -> String:
 	if it.is_empty(): return "Пустой слот"
 	var lines: PackedStringArray = []
 	lines.append("%s · ур. %s · %s" % [it.get("name","Предмет"),it.get("level",1),_rarity_name(_rarity(it))])
+	if str(it.get("slot",""))=="weapon" and str(it.get("weapon_type",""))=="two_handed_sword":
+		lines.append("Двуручный меч · класс Берсерк")
 	if Economy!=null and Economy.has_method("gear_item_score"):lines.append("ГС предмета: "+_fmt(Economy.gear_item_score(it)))
 	if int(it.get("upgrade",0))>0: lines.append("Улучшение +%d" % it.get("upgrade",0))
 	if not str(it.get("set_id","")).is_empty():lines.append("КОМПЛЕКТ: "+str(it.get("set_name",it.get("set_id",""))))
@@ -1602,7 +1683,11 @@ func _screen_hero() -> void:
 	var xp=ProgressBar.new();xp.max_value=maxi(1,int(Economy.xp_needed(int(p.get("level",1)))) if Economy!=null else 100);xp.value=p.get("xp",0);xp.show_percentage=false;xp.custom_minimum_size.y=13;hv.add_child(xp)
 	_text(hv,"Опыт: %s / %s" % [_fmt(p.get("xp",0)),_fmt(xp.max_value)],15,MUTED)
 	if _has_gear_score():_text(hv,"ГС — надетые вещи · Мощь — итоговая сила",15,TEAL,true)
-	if Economy.has_method("gear_visual_tier"):_text(hv,"Облик снаряжения: "+["Базовый","Усиленный","Элитный"][clampi(int(Economy.gear_visual_tier(p)),0,2)],16,GOLD)
+	_text(hv,"Облик снаряжения %d/6: %s" % [_visual_tier(p),_visual_tier_name(_visual_tier(p))],16,GOLD,true)
+	_button(hv,"Сравнить 7 обликов",func():
+		if is_instance_valid(tier_gallery_view):center_scroll.ensure_control_visible(tier_gallery_view)
+	,0,38,TEAL)
+	if str(p.get("class_id",""))=="berserker":_text(hv,"Двуручный меч · без щита",16,_class_color("berserker"),true)
 	_text(hv,"Рейтинг %s · %s" % [_fmt(p.get("rating",1000)),game.league(int(p.get("rating",1000)))],18,GOLD,true)
 	_text(hv,"Победы / поражения: %d / %d · VIP %d" % [p.get("wins",0),p.get("losses",0),p.get("vip",0)],16,IVORY,true)
 	if not str(p.get("active_title","")).is_empty():_text(hv,"Титул: "+str(p.get("active_title","")),17,GOLD,true)
@@ -1657,10 +1742,12 @@ func _screen_hero() -> void:
 			var sc=_panel(skills,Color("193241"),Color("3a8094"),6);sc.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			var sv=_v(sc,3)
 			_text(sv,str(sk.get("name","Способность")),19,GOLD)
-			_text(sv,"Активная" if sk.get("type","")=="active" else "Пассивная",13,TEAL)
+			var kind=str(sk.get("type",""))
+			_text(sv,{"basic":"Базовая атака","active":"Активная","passive":"Пассивная"}.get(kind,kind),13,TEAL)
 			_text(sv,str(sk.get("description","")),16,IVORY,true)
 
 	_formation_selector(center)
+	tier_gallery_view=_visual_tier_gallery(center,p)
 	if Economy!=null and Economy.has_method("set_status"):
 		var sets=Economy.set_status(p)
 		for status in sets:
@@ -1674,6 +1761,40 @@ func _screen_hero() -> void:
 				var words:PackedStringArray=[]
 				for key in tier_stats:words.append(_stat_name(str(key))+" "+_stat_value(str(key),tier_stats[key]))
 				_text(v,"%d предмета · %s%s" % [tier,"Активно: " if active else "Закрыто: ",", ".join(words)],16,GREEN if active else MUTED,true)
+
+func _visual_tier_gallery(parent:Control,a:Dictionary)->Control:
+	var current=_visual_tier(a)
+	var box=_panel(parent,Color("132b3a"),Color("438ca3"),10)
+	var body=_v(box,7)
+	_text(body,"Семь обликов снаряжения · "+_class(a),24,GOLD,true)
+	_text(body,"Текущий облик: %d/6 · %s. Меняется только от фактически надетых вещей и подтверждённых достижений; ниже — образцы, не экипировка." % [current,_visual_tier_name(current)],15,MUTED,true)
+	var grid=GridContainer.new()
+	grid.columns=7
+	grid.add_theme_constant_override("h_separation",6)
+	grid.add_theme_constant_override("v_separation",6)
+	body.add_child(grid)
+	for tier in range(7):
+		var is_current=tier==current
+		var card=_panel(grid,Color("193344"),GOLD if is_current else Color("3b7284"),5)
+		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		card.set_meta("visual_tier",tier)
+		card.set_meta("active_visual_tier",is_current)
+		var content=_v(card,3)
+		var name_label=_text(content,"%d · %s" % [tier,_visual_tier_name(tier)],15,GOLD if is_current else IVORY,true)
+		name_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		var tex=_tier_art(a,tier)
+		var preview=_texture(content,tex,100,150)
+		preview.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		preview.tooltip_text=_visual_tier_name(tier)
+		if tex==null:
+			# An honest empty state: the slot is not promoted as a finished image.
+			preview.custom_minimum_size.y=112
+			var missing_label=_text(content,"Графика недоступна",14,MUTED,true)
+			missing_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		card.set_meta("visual_art_available",tex!=null)
+		var status=_text(content,"ТЕКУЩИЙ" if is_current else "Образец",13,TEAL if is_current else MUTED)
+		status.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	return box
 
 func _screen_inventory() -> void:
 	var p = _actor()
@@ -1736,6 +1857,8 @@ func _screen_inventory() -> void:
 		cell.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		cell.clip_contents=true
 		cell.tooltip_text=_item_details(it)
+		var rejection=_equip_error(p,it)
+		if not rejection.is_empty():cell.tooltip_text+="\nНе подходит: "+rejection
 		cell.add_theme_stylebox_override("normal",_metal_frame(Color("152d3c"),GOLD if selected else color,5,true))
 		cell.add_theme_stylebox_override("hover",_metal_frame(Color("285169"),color.lightened(.3),5,true))
 		cell.add_theme_stylebox_override("pressed",_metal_frame(Color("246178"),GOLD,5,true))
@@ -1776,7 +1899,12 @@ func _screen_inventory() -> void:
 	_item_icon(detail,found,100)
 	var title = _text(detail,str(found.get("name","Предмет")),21,_rarity_color(_rarity(found)),true)
 	var id = str(found.get("id",""))
-	_button(detail,"Надеть",func():selected_item="";_action("equip",[id]),0,43,GREEN)
+	var rejection=_equip_error(p,found)
+	var equip_button=_button(detail,"Надеть" if rejection.is_empty() else "Надеть нельзя",func():selected_item="";_action("equip",[id]),0,43,GREEN)
+	equip_button.disabled=not rejection.is_empty()
+	if not rejection.is_empty():
+		equip_button.tooltip_text=rejection
+		_text(detail,rejection,16,RED,true)
 	_button(detail,"Продать за %s" % _fmt(found.get("sell_price",0)),func():selected_item="";_action("sell",[id]))
 	if Economy != null:
 		var cost = Economy.upgrade_cost(found)
@@ -1784,7 +1912,7 @@ func _screen_inventory() -> void:
 		up.disabled = _actor().get("gold",0)<cost
 
 	_text(detail,_item_details(found),16,IVORY,true)
-	if Economy != null:
+	if Economy != null and rejection.is_empty():
 		var cmp = Economy.compare_items(p,found)
 		var score = int(cmp.get("score_delta",0))
 		_text(detail,"Оценка сборки: %s%d" % ["+" if score>=0 else "",score],17,GREEN if score>0 else RED)
@@ -1797,6 +1925,8 @@ func _screen_inventory() -> void:
 			var power_delta=_stat_power(hypothetical)-_stat_power(p)
 			_text(detail,"ГС после замены: %s (%+d)" % [_fmt(_gear_score(hypothetical)),gs_delta],17,GREEN if gs_delta>0 else RED if gs_delta<0 else MUTED,true)
 			_text(detail,"Мощь после замены: %s (%+d)" % [_fmt(_stat_power(hypothetical)),power_delta],17,GREEN if power_delta>0 else RED if power_delta<0 else MUTED,true)
+			var next_tier=_visual_tier(hypothetical)
+			if next_tier!=_visual_tier(p):_text(detail,"Облик после замены: %d/6 · %s" % [next_tier,_visual_tier_name(next_tier)],16,TEAL,true)
 		var delta = cmp.get("delta",{})
 		if delta is Dictionary:
 			for key in delta:
@@ -1870,7 +2000,10 @@ func _screen_dungeon() -> void:
 		_text(col,"%02d · %s" % [stage_num,stage.get("name","Этап")],20,GOLD if unlocked else MUTED)
 		_text(col,"Ур. %s · %s зол. / %s опыта · Мощь %s · Лут %.0f%%" % [stage.get("min_level",1),_fmt(stage.get("gold",0)),_fmt(stage.get("xp",0)),_fmt(_stat_power(enemy)),float(stage.get("loot_chance",0))*100.0],15,MUTED,true)
 		if not str(stage.get("trait_description","")).is_empty():_text(col,"Особенность: "+str(stage.get("trait_description","")),14,TEAL,true)
-		if stage.has("set_chance") and float(stage.get("set_chance",0))>0:_text(col,"%s · %s%% среди редких+" % [stage.get("set_description",stage.get("set_family","Комплект")),str(snappedf(float(stage.get("set_chance",0))*100.0,.01))],14,GOLD,true)
+		if stage.has("set_chance") and float(stage.get("set_chance",0))>0:
+			var set_label=str(stage.get("set_description",stage.get("set_family","Комплект")))
+			if str(p.get("class_id",""))=="berserker" and "berserker" in stage.get("set_families",[]):set_label="Комплект: Клятва сокрушителя"
+			_text(col,"%s · %s%% среди редких+" % [set_label,str(snappedf(float(stage.get("set_chance",0))*100.0,.01))],14,GOLD,true)
 		if not str(stage.get("unique_item","")).is_empty():
 			_text(col,"Именной трофей (1% среди редких+): "+str(stage.get("unique_item","")),14,Color("efc45d"),true)
 		if party_ui!=null and game.has_method("party_create"):_button(row,"Группа",func():party_ui.goal_id=selected_dungeon;party_ui.goal_stage=stage_num;party_ui.goal_mode=selected_difficulty;_go("party"),100,39,TEAL)
@@ -2057,6 +2190,7 @@ func _screen_profile() -> void:
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_text(info,"%s · ур. %d" % [a.get("nick","?"),a.get("level",1)],29,_nick_color(a),true)
 	_text(info,"%s · %s" % [_class(a),a.get("archetype","Житель")],18,IVORY,true)
+	_text(info,"Облик снаряжения %d/6 · %s" % [_visual_tier(a),_visual_tier_name(_visual_tier(a))],16,GOLD,true)
 	_text(info,"%s · %s" % ["В сети" if a.get("online",false) else "Не в сети",a.get("activity","Отдых")],16,GREEN if a.get("online",false) else MUTED,true)
 	_text(info,"Энергия %d/100 · усталость игровой сессии %d%% · %s" % [_energy(a),roundi(float(a.get("fatigue",0))*100),a.get("schedule",{}).get("chronotype","Свой график")],15,MUTED,true)
 	if a.has("burnout"):
@@ -2364,6 +2498,7 @@ func _screen_wardrobe()->void:
 	_hero_stage(showcase,p,440,510)
 	_text(showcase,str(p.get("nick","Герой")),25,_nick_color(p),true)
 	_text(showcase,"%s · VIP %d" % [_power_line(p),p.get("vip",0)],18,GOLD,true)
+	_text(showcase,"Облик снаряжения %d/6 · %s" % [_visual_tier(p),_visual_tier_name(_visual_tier(p))],16,TEAL,true)
 	var names=_cosmetic_names(p)
 	_text(showcase,"Надето: "+(names if not names.is_empty() else "Без особых обликов"),16,TEAL,true)
 	if game.has_method("select_title"):
@@ -2509,10 +2644,15 @@ func _screen_shop() -> void:
 		var c = _panel(gear,Color("211e2a"),Color("746e46"),5)
 		c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var row = _h(c,5)
-		_item_icon(row,{"slot":slot,"rarity":1},43)
+		var label=str(SLOT_NAMES.get(slot,slot))
+		var icon_item={"slot":slot,"rarity":1}
+		if slot=="weapon" and str(p.get("class_id",""))=="berserker":
+			label="Двуручный меч"
+			icon_item.merge({"name":label,"affinity":"berserker","weapon_type":"two_handed_sword"})
+		_item_icon(row,icon_item,43)
 		var col = _v(row,2)
 		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_text(col,SLOT_NAMES.get(slot,slot),16,IVORY)
+		_text(col,label,16,IVORY,true)
 		var b = _button(col,"%s зол." % _fmt(product.get("price",0)),func():_action("buy_gear",[slot]),0,34)
 		b.disabled = p.get("gold",0)<product.get("price",0)
 		b.tooltip_text = "70% необычный, 27% редкий, 3% эпический предмет"

@@ -10,7 +10,8 @@ const RED=Color("f29685")
 const PANEL=Color("142c39")
 const EDGE=Color("438da0")
 const PAGE=15
-const METRICS={"damage":"Урон нанесён","damage_taken":"Урон получен","shield_absorbed":"Поглощено щитом","shield_damage":"Урон по щиту","shield_granted":"Создано щитов","armor_prevented":"Предотвращено бронёй","overkill":"Избыточный урон","healing":"Исцеление","lifesteal_healed":"Вампиризм","heals":"Исцелений","attacks":"Атак","hits":"Попаданий","misses":"Промахов","dodges":"Уклонений","crits":"Критов","crit_damage":"Крит. урон","cc_applied":"Контроль наложен","cc_turns":"Ходы контроля","cc_received":"Контроль получен","bleeds":"Кровотечения","burns":"Горение","withers":"Истощение","turns":"Ходов","turns_skipped":"Пропущено ходов","kills":"Убийств","deaths":"Смертей","max_hp":"Макс. HP","final_hp":"HP в конце"}
+const METRICS={"damage":"Урон нанесён","damage_taken":"Урон получен","shield_absorbed":"Поглощено щитом","shield_damage":"Урон по щиту","shield_granted":"Создано щитов","armor_prevented":"Предотвращено бронёй","overkill":"Избыточный урон","healing":"Исцеление","lifesteal_healed":"Вампиризм","heals":"Исцелений","attacks":"Атак","hits":"Попаданий","misses":"Промахов","dodges":"Уклонений","crits":"Критов","crit_damage":"Крит. урон","cc_applied":"Контроль наложен","cc_turns":"Ходы контроля","cc_received":"Контроль получен","bleeds":"Кровотечения","burns":"Горение","withers":"Истощение","turns":"Ходов","turns_skipped":"Пропущено ходов","kills":"Убийств","deaths":"Смертей","max_hp":"Макс. HP","final_hp":"HP в конце","rage_gained":"Ярость накоплена","rage_spent":"Ярость потрачена","cleave_hits":"Попадания рассечения","cleave_damage":"Урон рассечения"}
+const CLASS_METRICS=["rage_gained","rage_spent","cleave_hits","cleave_damage"]
 const SORTS=["damage","damage_taken","shield_absorbed","healing","crits","cc_applied","turns","kills"]
 var ui
 var sort_key="damage"
@@ -144,7 +145,9 @@ func render_actor(owner,actor:Dictionary)->void:
 		for metric in METRICS:
 			if not totals.has(metric):continue
 			var card=ui._panel(grid,Color("172e3b"),Color("345d70"),6);card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-			var c=ui._v(card,2);ui._text(c,METRICS[metric],14,MUTED);ui._text(c,_number(totals,metric),20,IVORY);ui._text(c,"Среднее: %.1f" % (float(totals[metric])/battles),13,TEAL)
+			var c=ui._v(card,2);ui._text(c,METRICS[metric],14,MUTED);ui._text(c,_number(totals,metric),20,IVORY)
+			# New class-only counters may be absent from older battle records.
+			ui._text(c,"Сумма учтённых действий" if metric in CLASS_METRICS else "Среднее: %.1f" % (float(totals[metric])/battles),13,TEAL)
 	else:ui._text(ui.center,"Подробные боевые показатели пока не накоплены.",18,MUTED,true)
 	if str(actor.get("id",""))==str(ui._actor().get("id","")):
 		var boards=actor.get("combat_scoreboards",[])

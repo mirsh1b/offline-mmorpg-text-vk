@@ -32,9 +32,22 @@ func _initialize()->void:
 	check(game.equip_cosmetic("wing","wing_vip8")["ok"],"actual earned cosmetic")
 	check(Economy.gear_score(p)==initial and Combat.power(p)==pre_vip_power,"VIP purchase and wings do not inflate GS/power")
 	var old:Dictionary=p["equipment"]["weapon"]
-	var reward:=Economy.grant_rewards(p,0,0,{"chance":1.0,"tier":20,"weights":[0,0,0,0,0,100],"slot":"weapon","source":"QA actual drop"},game.rng)
-	var item:Dictionary=reward["items"][0]
-	check(Economy.gear_score(p)==initial,"inventory drop does not affect GS")
+	var item:Dictionary={}
+	# Loot is global across all four weapon affinities. Retain every real
+	# drop, including unwearable two-handed swords; this GS transaction needs
+	# an eligible weapon as its replacement, not a bypass of the class rule.
+	for i in range(32):
+		var reward:=Economy.grant_rewards(p,0,0,{"chance":1.0,"tier":20,"weights":[0,0,0,0,0,100],"slot":"weapon","source":"QA actual drop"},game.rng)
+		var candidate:Dictionary=reward["items"][0]
+		if Economy.can_equip_item(p,candidate):
+			item=candidate
+			break
+	check(not item.is_empty(),"actual eligible weapon drop")
+	if item.is_empty():
+		game.free()
+		quit(1)
+		return
+	check(Economy.gear_score(p)==initial,"inventory drops do not affect GS")
 	check(Economy.gear_item_score(item)>Economy.gear_item_score(old),"higher actual item level/rarity/stats greater GS")
 	check(game.equip(str(item["id"]))["ok"],"actual gear equip")
 	var worn:int=Economy.gear_score(p)

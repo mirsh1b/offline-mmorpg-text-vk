@@ -487,6 +487,13 @@ static func _available(game, actor: Dictionary, min_level: int, energy: int, all
 		return allow_human and not game.offline_catchup_active and not game.player_resting and game.manual_pending.is_empty()
 	return bool(actor.get("online",false))
 
+static func _role_counts(roster:Array)->Dictionary:
+	var counts:Dictionary={}
+	for a in roster:
+		var cls:String=str(a.get("class_id","warrior"))
+		counts[cls]=int(counts.get(cls,0))+1
+	return counts
+
 static func _team(game, guild: Dictionary, initiator: Dictionary, preferred: Array, minimum: int, maximum: int, min_level: int, energy: int, allow_human: bool) -> Array:
 	var result: Array=[]
 	var ids: Dictionary={}
@@ -514,10 +521,26 @@ static func _team(game, guild: Dictionary, initiator: Dictionary, preferred: Arr
 			continue
 		var score: float=float(Combat.power(a))*(1.0+0.03*float(4-maxi(0,RANKS.find(_rank(a)))))
 		candidates.append({"actor":a,"score":score})
-	candidates.sort_custom(func(x,y):return float(x["score"])>float(y["score"]))
-	for row in candidates:
-		if result.size()>=maximum:break
-		result.append(row["actor"])
+	# Prefer complementary real classes at comparable power. A heavy melee
+	# fighter fills an offensive role distinct from the tank; no forced quotas.
+	# Explicit manual rosters are untouched above. Stable ties retain roster order.
+	var counts:Dictionary=_role_counts(result)
+	while result.size()<maximum and not candidates.is_empty():
+		var best:int=-1
+		var best_score:float=-INF
+		for i in candidates.size():
+			var row:Dictionary=candidates[i]
+			var cls:String=str(row["actor"].get("class_id","warrior"))
+			var boost:float=0.10/(1.0+float(counts.get(cls,0)))
+			var score:float=float(row["score"])*(1.0+boost)
+			if score>best_score:
+				best_score=score
+				best=i
+		var selected:Dictionary=candidates[best]["actor"]
+		var selected_class:String=str(selected.get("class_id","warrior"))
+		counts[selected_class]=int(counts.get(selected_class,0))+1
+		result.append(selected)
+		candidates.remove_at(best)
 	return result if result.size()>=minimum else []
 
 static func _ids(team: Array) -> Array:
@@ -886,11 +909,13 @@ static func _auto_allocate(game, guild: Dictionary, leader: Dictionary) -> bool:
 				continue
 			if a["id"]=="player" and (game.offline_catchup_active or game.player_resting):
 				continue
-			if int(item.get("level",1))>int(a["level"]):
+			if not Economy.can_equip_item(a,item):
+				continue
+			if game.has_method("actor_in_manual_battle") and game.actor_in_manual_battle(str(a["id"])):
 				continue
 			var cls: String=str(a.get("class_id","warrior"))
 			var old: Dictionary=a.get("equipment",{}).get(str(item.get("slot","")),{})
-			var gain: float=Economy.item_score(item,cls)-Economy.item_score(old,cls)
+			var gain: float=float(Economy.compare_items(a,item).get("score_delta",0.0))
 			var need: float=clampf(gain/maxf(1.0,Economy.item_score(old,cls)), -0.5,2.0)
 			var contribution_ratio: float=float(contribution[id].get("damage",0))/maxf(1.0,total_damage)
 			var score: float=need*(0.6+0.9*sociability)+contribution_ratio*(1.4+0.7*risk)
@@ -955,6 +980,10 @@ static func _admission_score(game,guild: Dictionary,leader: Dictionary,applicant
 		"elite":score=relative*0.45+builds*0.24+activity*0.15+skill_evidence*0.12+raid_evidence*0.08+familiarity
 		"mass":score=social*0.52+activity*0.30+relative*0.12+familiarity+0.12
 		_:score=relative*0.32+social*0.24+activity*0.20+builds*0.12+skill_evidence*0.08+familiarity
+	# A small recruitment preference for an underrepresented combat role.
+	# Does not override real level, membership or leadership requirements.
+	var class_counts:Dictionary=_role_counts(roster)
+	score+=0.07/(1.0+float(class_counts.get(str(applicant.get("class_id","warrior")),0)))
 	return score+game.rng.randf_range(-0.08,0.08)
 
 static func _admit(game,guild: Dictionary,manager: Dictionary,applicant_id: String)->bool:

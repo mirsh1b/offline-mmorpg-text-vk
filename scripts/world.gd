@@ -28,7 +28,8 @@ const PROFILES = {
 const TRAITS = ["activity", "aggression", "luck", "builds", "risk", "donation", "persistence", "sociability"]
 const ARCHETYPE_COUNTS = {"Задрот":24, "Донатер":28, "Кит":5, "Казуал":43, "Коллекционер":17, "PvP-фанат":24, "PvE-фармер":27, "Экономный":12, "Новичок":12, "Оптимизатор":8}
 const LEGAL_NAMES = ["Каратель", "Лисса", "xXКолянXx", "DarkLord", "Санёк228", "Морозко", "Ведьмак", "Медведь", "Nika", "Гремлин", "Серафим", "ZloyKot", "Kira", "Лесник", "Тихий", "Invoker", "Морриган", "Тень", "Волчара", "Zmey", "Рубин", "Варя", "Valkyrie", "Арчи", "НочнаяСова", "Капкан", "Сыч", "Лёд", "Камень", "Марфа", "Паштет", "Плюшка", "Алхимик", "Sirius", "Нубасик", "Розочка", "Мечник", "Чумной", "ПапинТанк", "Moonlight", "GreyFox", "Огненный", "БелыйШум", "Vortex", "ТихийЁж", "Пончик", "МяуМаг", "Шахтёр", "ТурбоГном", "Кустик", "Клятва", "ВолчьяКровь", "НочнойДозор", "Вечерний", "Рыжая", "Шип", "Nord", "Леденец", "Гефест", "Мурка", "Локи", "Клык", "ДедМазай", "Воробей", "Шторм", "Астра", "Eclipse", "Дымок", "RedWolf", "Витязь", "Мышь", "Вереск", "Туман", "Молот", "Норд", "Охотница", "Солнечная", "Ястреб", "Лютый", "Ратник", "Грибник", "Сокол", "Шаман", "Хрусталь", "Ведьма", "Волшебник", "Кассандра", "КотУчёный", "Буревестник", "Борей", "Оникс", "Кошмар", "Сумрак", "Химерка", "Пепел", "Ледышка", "Тайга", "Аметист", "Омут", "Серый"]
-const CLASSES = ["warrior", "assassin", "mage"]
+const CLASSES = ["warrior", "assassin", "mage", "berserker"]
+const CLASS_SET_FAMILIES = {"warrior":"vanguard", "assassin":"shadow", "mage":"arcanum", "berserker":"berserker"}
 const PACK_IDS = ["mythic", "legendary", "elite", "normal"]
 static var _dungeon_cache: Dictionary = {}
 
@@ -182,7 +183,11 @@ static func _generate_identity(rng: RandomNumberGenerator, kind: String, class_i
 			"Казуал", "Новичок": main_interest = "Гильдия" if rng.randf()<float(profile["sociability"]) else "Подземелья"
 	var focus = ["Атака","Живучесть","Скорость","Крит","Баланс","Вампиризм"][rng.randi_range(0,5)]
 	if rng.randf()<0.25:
-		focus = "Живучесть" if class_id=="warrior" else ("Скорость" if class_id=="assassin" else "Атака")
+		match class_id:
+			"warrior": focus="Живучесть"
+			"assassin": focus="Скорость"
+			"berserker": focus=["Атака","Крит","Вампиризм"][rng.randi_range(0,2)]
+			_: focus="Атака"
 	var dungeon_id = rng.randi_range(0,4)
 	var dungeon_names = ["Лес гоблинов","Заброшенные шахты","Склеп мёртвых","Вулканическая крепость","Логово древнего дракона"]
 	return {"preferred_activity":main_interest,"favorite_dungeon":dungeon_id,"favorite_dungeon_name":dungeon_names[dungeon_id],"build_focus":focus,"favorite_slot":["weapon","helmet","chest","gloves","boots","ring","amulet"][rng.randi_range(0,6)],"chat_style":["Лаконичный","Дружелюбный","Саркастичный","Хвастливый","Спокойный","Молчаливый"][rng.randi_range(0,5)],"stability":rng.randf_range(0.06,0.98),"ambition":rng.randf_range(0.25,1.0),"novelty":rng.randf_range(0.05,0.95),"frugality":clampf(1.0-float(profile["donation"])*0.45+rng.randf_range(-0.45,0.05),0.05,1.0),"competitive_memory":rng.randf_range(0.10,1.0)}
@@ -394,6 +399,8 @@ static func _refresh_goals(a: Dictionary) -> void:
 		goals.append("Покорить героические подземелья" if level>=75 else "Достичь 75 уровня для героической сложности")
 	if _dungeons_complete(a) and int(a.get("tower",0)) < 100:
 		goals.append("Покорить этаж %d Башни" % (int(a.get("tower",0))+1))
+	if level>=75 and Economy.gear_visual_tier(a)<6:
+		goals.append("Усилить настоящую экипировку и получить новые трофеи")
 	a["goals"] = goals
 
 static func ensure_season(game)->void:
@@ -756,6 +763,10 @@ static func _try_pack(game, a: Dictionary, just_funded: bool = false) -> bool:
 	var pack_interest=1.35 if _focus(a)=="Коллекция" else (0.65 if _focus(a)=="Экономика" else 1.0)
 	if mode in ["medium","whale"] and style!="Импульсивный" and not just_funded and int(a.get("last_pack_level",0))>=int(a.get("level",1))-1 and _gear_age(a)<3.0:
 		pack_interest*=0.30 if style=="Планирующий" else 0.62
+	if int(a.get("level",1))>=75:
+		# Level cap is not gear cap. Budgeted pack purchases may still improve
+		# the real late-game build even when the average equipped level is high.
+		pack_interest=maxf(pack_interest, (1.0 if _focus(a)=="Коллекция" else 0.65)*_late_gear_need(a))
 	var frugality=float(a.get("identity",{}).get("frugality",0.5))
 	# Decisions depend on actual remaining currency and on inventory/build needs.
 	if crystals >= mythic_price and (mode == "whale" or mode == "medium") and (just_funded or rng.randf() < 0.66*pack_interest):
@@ -818,8 +829,29 @@ static func _record_loot(game, a: Dictionary, items: Array, from_pack: bool = fa
 static func _focus(a:Dictionary)->String:
 	return str(a.get("season",{}).get("focus",a.get("identity",{}).get("preferred_activity","Подземелья")))
 
+static func wanted_set_family(a:Dictionary)->String:
+	return str(CLASS_SET_FAMILIES.get(str(a.get("class_id","warrior")),"vanguard"))
+
+static func stage_targets_set(stage:Dictionary,family:String)->bool:
+	return not family.is_empty() and (str(stage.get("set_family",""))==family or family in stage.get("set_families",[]))
+
+static func _late_gear_need(a:Dictionary)->float:
+	# Only equipped, usable pieces count; inventory and cosmetics have no value
+	# towards this decision. The tier itself continues to be computed by Economy.
+	var sum:float=0.0
+	var equipped:Dictionary=a.get("equipment",{})
+	for slot in Economy.SLOTS:
+		var item:Dictionary=equipped.get(slot,{})
+		if item.is_empty() or not Economy.can_equip_item(a,item):
+			sum+=1.0
+			continue
+		var level_gap:float=clampf(float(90-int(item.get("level",1)))/60.0,0.0,1.0)
+		var rarity_gap:float=clampf(float(4-int(item.get("rarity",0)))/4.0,0.0,1.0)
+		sum+=maxf(level_gap,rarity_gap)
+	return sum/float(Economy.SLOTS.size())
+
 static func _build_score(a:Dictionary,item:Dictionary)->float:
-	if item.is_empty():return 0.0
+	if item.is_empty() or not Economy.can_equip_item(a,item):return 0.0
 	var id:Dictionary=a.get("identity",{})
 	var stats:Dictionary=item.get("stats",{})
 	var cls=str(a.get("class_id","warrior"))
@@ -831,6 +863,10 @@ static func _build_score(a:Dictionary,item:Dictionary)->float:
 		"Скорость":bonus=float(stats.get("speed",0))*2.4+float(stats.get("dodge",0))*85.0
 		"Крит":bonus=float(stats.get("crit",0))*125.0+float(stats.get("crit_dmg",0))*65.0
 		"Вампиризм":bonus=float(stats.get("lifesteal",0))*220.0+float(stats.get("hp",0))*0.08
+	if cls=="berserker":
+		# A two-handed physical bruiser is not a shield tank or magic user.
+		# These are shopping/equipment preferences only, never combat bonuses.
+		bonus+=float(stats.get("atk",0))*0.30+float(stats.get("crit_dmg",0))*18.0+float(stats.get("lifesteal",0))*24.0
 	var builds=float(a.get("profile",{}).get("builds",0.5))
 	# Expert builders weight real stats highly. Other NPCs may value rarity more.
 	return base + bonus*lerpf(0.9,0.50,builds) + float(item.get("rarity",0))*lerpf(3.0,0.2,builds)
@@ -843,7 +879,7 @@ static func _maybe_equip(game, a: Dictionary, force: bool = false) -> void:
 	var set_slots:Dictionary={}
 	for item in equipped.values()+a.get("inventory",[]):
 		var set_id=str(item.get("set_id",""))
-		if set_id.is_empty() or int(item.get("level",1))>int(a.get("level",1)):continue
+		if set_id.is_empty() or not Economy.can_equip_item(a,item):continue
 		if not set_slots.has(set_id):set_slots[set_id]={}
 		set_slots[set_id][str(item.get("slot",""))]=true
 	for slots in set_slots.values():
@@ -853,7 +889,7 @@ static func _maybe_equip(game, a: Dictionary, force: bool = false) -> void:
 			Economy.quick_equip(a)
 			return
 	for item in a.get("inventory",[]):
-		if int(item.get("level",1))>int(a.get("level",1)):continue
+		if not Economy.can_equip_item(a,item):continue
 		var slot=str(item.get("slot",""))
 		var best:Dictionary=candidates.get(slot,equipped.get(slot,{}))
 		if _build_score(a,item)>_build_score(a,best)*1.002:
@@ -878,6 +914,12 @@ static func _try_maintenance(game, a: Dictionary) -> bool:
 				game.add_event("Коллекция","%s завершил коллекцию «%s» и получил звание!"%[a["nick"],title],{"important":true,"actor_id":a["id"],"context":"collection"})
 				WorldChat.say(game,a,"Собрал коллекцию «%s»!"%title,0.65,"Мир",{"kind":"collection"})
 				return true
+	var late_build:bool=int(a.get("level",1))>=75
+	# Late-game loot can keep the bag full indefinitely. Let residents spend
+	# legitimately earned gold on long-lived pieces before vendor maintenance
+	# occasionally so rank progression is not starved by constant selling.
+	if late_build and rng.randf()<0.20+0.20*float(profile["builds"]):
+		if _try_equipment_upgrade(a,true,true):return true
 	if inv.size() > 25 or (inv.size() > 8 and rng.randf() < 0.13):
 		_maybe_equip(game, a, true)
 		var before = int(a.get("gold", 0))
@@ -894,6 +936,9 @@ static func _try_maintenance(game, a: Dictionary) -> bool:
 				var equipped: Dictionary = a.get("equipment", {}).get(str(item.get("slot", "")), {})
 				if equipped.is_empty() or int(item.get("rarity", 0)) >= (4 if collector else 5) or not str(item.get("set_id","")).is_empty():
 					continue
+				# Eligibility includes actor level. Keep future-level alternatives
+				# through this score-based cleanup rather than treating them as zero value.
+				if int(item.get("level",1))>int(a.get("level",1)):continue
 				var old_enough = int(item.get("level", 1)) + 3 <= int(a.get("level", 1))
 				var candidate_score = _build_score(a,item)
 				var current_score = _build_score(a,equipped)
@@ -919,23 +964,33 @@ static func _try_maintenance(game, a: Dictionary) -> bool:
 				a["activity"] = "Покупает снаряжение за золото"
 				_maybe_equip(game, a, true)
 				return true
-	if gold >= 250 and not equip.is_empty() and rng.randf() < 0.09 + float(profile["builds"]) * 0.13:
-		var choices: Array = []
-		for slot in equip:
-			var it = equip[slot]
-			if it is Dictionary and not it.is_empty():
-				choices.append(it)
-		var fav=str(a.get("identity",{}).get("favorite_slot",""))
-		choices.sort_custom(func(x,y):
-			var sx=int(x.get("upgrade",0)) - (2 if str(x.get("slot",""))==fav else 0)
-			var sy=int(y.get("upgrade",0)) - (2 if str(y.get("slot",""))==fav else 0)
-			return sx<sy)
-		if not choices.is_empty():
-			var item: Dictionary = choices[0]
-			var result: Dictionary = Economy.upgrade(a, str(item.get("id", "")))
-			if bool(result.get("ok", false)):
-				a["activity"] = "Улучшает экипировку"
-				return true
+	if gold >= 250 and not equip.is_empty() and rng.randf() < 0.09 + float(profile["builds"]) * 0.13 + (0.10 if late_build else 0.0):
+		return _try_equipment_upgrade(a,late_build)
+	return false
+
+static func _try_equipment_upgrade(a:Dictionary,late_build:bool,stable_only:bool=false)->bool:
+	var choices:Array=[]
+	var gold:int=int(a.get("gold",0))
+	for it in a.get("equipment",{}).values():
+		if not it is Dictionary or it.is_empty() or not Economy.can_equip_item(a,it):continue
+		var cost:int=Economy.upgrade_cost(it)
+		if cost<=0 or (late_build and cost>gold):continue
+		if stable_only and (int(it.get("level",0))<70 or int(it.get("rarity",0))<3):continue
+		choices.append(it)
+	var fav=str(a.get("identity",{}).get("favorite_slot",""))
+	choices.sort_custom(func(x,y):
+		var sx=int(x.get("upgrade",0)) - (2 if str(x.get("slot",""))==fav else 0)
+		var sy=int(y.get("upgrade",0)) - (2 if str(y.get("slot",""))==fav else 0)
+		if late_build:
+			# Do not first sink ranks into obsolete items from act one.
+			sx-=int(x.get("rarity",0))*2+int(int(x.get("level",1))/15)
+			sy-=int(y.get("rarity",0))*2+int(int(y.get("level",1))/15)
+		return sx<sy)
+	if choices.is_empty():return false
+	var result:Dictionary=Economy.upgrade(a,str(choices[0]["id"]))
+	if bool(result.get("ok",false)):
+		a["activity"]="Улучшает экипировку"
+		return true
 	return false
 
 static func _try_special_pve(game, a: Dictionary) -> bool:
@@ -1025,6 +1080,9 @@ static func _farm(game, a: Dictionary) -> bool:
 	var desire_completion=lerpf(0.75,1.35,ambition)
 	var threshold=lerpf(1.32,0.65,float(profile["risk"]))
 	var decision_noise=lerpf(0.25,0.06,float(profile["luck"]))
+	var wanted_family=wanted_set_family(a)
+	var owned_set:int=collection_book.get("sets",{}).get(wanted_family,{}).size()
+	var late_need:float=_late_gear_need(a) if lv>=75 else 0.0
 	for difficulty in mode_choices:
 		var complete=_dungeons_complete(a,str(difficulty))
 		for dungeon in _cached_dungeons(str(difficulty)):
@@ -1047,14 +1105,22 @@ static func _farm(game, a: Dictionary) -> bool:
 				if lv>=95:xp_weight*=clampf(float(Economy.MAX_LEVEL-lv)/5.0,0.0,1.0)
 				var gold_weight=0.8 if kind=="Экономный" else 0.25
 				var score=float(stage_cfg.get("xp",1))*xp_weight+float(stage_cfg.get("gold",1))*gold_weight
-				var set_family=str(stage_cfg.get("set_family",""))
-				var wanted_family="vanguard" if str(a["class_id"])=="warrior" else ("shadow" if str(a["class_id"])=="assassin" else "arcanum")
-				var owned_set:int=collection_book.get("sets",{}).get(wanted_family,{}).size()
 				if difficulty!="normal" and (collection_focus or lv>=95):
 					var set_value=float(stage_cfg.get("set_chance",0.0))*2500.0
-					if set_family==wanted_family and owned_set<7:set_value*=1.35
+					if stage_targets_set(stage_cfg,wanted_family) and owned_set<7:set_value*=1.35
 					if owned_set>=7:set_value*=0.35
 					score+=float(stage_cfg.get("loot_chance",0.0))*(float(stage_cfg.get("loot_tier",1))*2.5+set_value)
+				if difficulty!="normal" and lv>=75:
+					# Reward potential, not a grant: higher-level, better rarity pools
+					# are attractive as existing gear becomes obsolete at endgame.
+					var weights:Array=stage_cfg.get("loot_weights",[])
+					var total:float=0.0
+					var high:float=0.0
+					for r in weights.size():
+						total+=float(weights[r])
+						if r>=3:high+=float(weights[r])*(1.0+float(r-3)*0.8)
+					var loot_level=float(stage_cfg.get("loot_tier",1))
+					score+=late_need*float(stage_cfg.get("loot_chance",0.0))*loot_level*loot_level*0.40*high/maxf(1.0,total)
 				if collection_focus and stage_cfg.has("unique_item") and Economy.UNIQUE_BOSS_ITEMS.has(str(stage_cfg["unique_item"])):
 					var wanted=str(stage_cfg["unique_item"])
 					var owned=false
@@ -1150,6 +1216,25 @@ static func _player_busy(game) -> bool:
 	var pending: Variant = game.get("manual_pending")
 	return bool(game.offline_catchup_active) or bool(game.player_resting) or (pending is Dictionary and not pending.is_empty())
 
+static func _class_matchup_cost(a:Dictionary,b:Dictionary)->float:
+	# Soft, imperfect knowledge of the actual class kits. The AI prefers
+	# targets whose armour suits its penetration and is wary of dodge/range.
+	# Ratings, true power, social ties and risk remain the dominant choices.
+	var own:String=str(a.get("class_id","warrior"))
+	var enemy:String=str(b.get("class_id","warrior"))
+	var expertise:float=clampf(float(a.get("profile",{}).get("builds",0.5)),0.0,1.0)
+	var modifier:float=0.0
+	if own=="berserker":
+		match enemy:
+			"warrior":modifier=-0.16
+			"assassin":modifier=0.09
+			"mage":modifier=0.12
+	elif enemy=="berserker":
+		match own:
+			"warrior":modifier=0.10
+			"assassin","mage":modifier=-0.08
+	return modifier*lerpf(0.4,1.0,expertise)
+
 static func _choose_target(game, a: Dictionary) -> Dictionary:
 	var rng: RandomNumberGenerator = game.rng
 	var own_power = maxf(1.0, float(Combat.power(a)))
@@ -1188,6 +1273,7 @@ static func _choose_target(game, a: Dictionary) -> Dictionary:
 		score -= float(bond.get("rivalry",0.0))*float(a.get("identity",{}).get("competitive_memory",0.5))*0.85
 		score += Relations.friendship(a,b)*1.35 + float(bond.get("trust",0.0))*0.25
 		score += absf(log(maxf(0.05, ratio / desired))) * (1.45 if rich else 2.4)
+		score += _class_matchup_cost(a,b)
 		score += rng.randf_range(0.0, lerpf(1.1, 0.35, float(profile["luck"])))
 		if ratio > (1.05 if rich else 1.4) and float(profile["risk"]) < 0.8:
 			score += 3.0

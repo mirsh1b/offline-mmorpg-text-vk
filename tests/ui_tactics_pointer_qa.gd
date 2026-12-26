@@ -42,7 +42,7 @@ func pointer_target(c:Node,caption:String,rect:Rect2,identity:Dictionary)->bool:
 	for k in identity:
 		if not c.has_meta(k) or c.get_meta(k)!=identity[k]:return false
 	return true
-func pointer_snapshot(c:Control)->String:
+func pointer_snapshot(c:Variant)->String:
 	if not is_instance_valid(c):return "freed"
 	if not c.is_inside_tree():return "detached#"+str(c.get_instance_id())
 	return "%s#%d %s"%[c.get_path(),c.get_instance_id(),c.get_global_rect()]

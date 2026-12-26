@@ -41,7 +41,12 @@ func _process(delta:float)->void:
 	# High replay speed compresses movement, but a cue has at least ~100 ms
 	# wall time. Oldest clips are evicted before new cues consume the arena.
 	for i in range(clips.size()-1,-1,-1):
-		var c:Dictionary=clips[i];c.age+=delta*minf(speed,float(c.span)/.10)
+		var c:Dictionary=clips[i]
+		# A prototype windup travels on the same presentation clock as the
+		# actual event tween. At ×8/×16 it may be compressed into a brief
+		# flash, but cannot trail behind after that event already impacts.
+		var rate:float=speed if Painterly.enabled(c.cue) and c.phase=="windup" and not mass else minf(speed,float(c.span)/.10)
+		c.age+=delta*rate
 		if float(c.age)>=float(c.span):clips.remove_at(i)
 	queue_redraw()
 	if clips.is_empty():set_process(false)

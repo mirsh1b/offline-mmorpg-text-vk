@@ -20,6 +20,10 @@ class NativeProbe extends BattleView:
 	func _step()->void:
 		if running and not completed and index<events.size():actual_event_started.emit(index,events[index])
 		super._step()
+	signal actual_impact_finished(event_index:int,raw:Dictionary)
+	func _impact(ev:Dictionary)->void:
+		super._impact(ev)
+		actual_impact_finished.emit(index-1,ev)
 var ready_path:String=""
 var recorder_path:String=""
 var proof_dir:String=""
@@ -80,6 +84,97 @@ func cue_clip(view:BattleView,index:int,phase:String)->Dictionary:
 	for clip in view._ability_layer.clips:
 		if clip.get("phase")==phase and int(clip.cue.get("visual_event_index",-1))==index+1:return clip
 	return {}
+# All additional edge fixtures are real isolated Combat sessions; the user
+# sees only the three pinned prior positive events in the native video.
+func _edge_fixture(cls:String,seed:int,hp_scale:float,foe_class:String)->Dictionary:
+	var a:Dictionary=Economy.init_player({"id":"edge_"+cls,"nick":"QA "+cls,"class_id":cls,"level":20,"avatar":0},"f2p",rng(seed+17))
+	var b:Dictionary=Combat._make_enemy("edge_guard",{"enemy":"QA страж","class_id":foe_class,"level":20,"boss":true,"hp_scale":hp_scale,"attack_scale":.12,"group_size":1,"traits":["bulwark","phase"],"art_variant":"tower_guard"})
+	var session:Dictionary=Combat.begin_battle([a],[b],rng(seed),[a.id],true)
+	for j in 12:
+		if not Combat.battle_choice(session).get("waiting",false):break
+		var choice:Dictionary=legal_choice(session,"primary")
+		if choice.is_empty():break
+		if not Combat.battle_step(session,int(choice.target),str(choice.id)).get("ok",false):break
+	return Combat.battle_result(session) if session.get("finished",false) else Combat.battle_forfeit(session)
+func _collect_edge(raw:Dictionary,cls:String,out:Dictionary)->void:
+	if not raw.get("ok",false):return
+	var target_skill:String=EXPECTED[cls].skill
+	for j in raw.get("events",[]).size():
+		var ev:Dictionary=raw.events[j]
+		if int(ev.actor)!=0 or str(ev.skill)!=target_skill:continue
+		var kinds:Array=[]
+		if str(ev.kind)=="miss":kinds.append("miss")
+		elif str(ev.kind)=="attack":
+			if int(ev.damage)==0 and int(ev.absorbed)>0:kinds.append("full_absorb")
+			if int(ev.damage)>0 and int(ev.absorbed)>0:kinds.append("partial_absorb")
+			if int(ev.damage)>0 and bool(ev.crit):kinds.append("crit")
+		for kind in kinds:
+			if not out.has(kind):out[kind]={"raw":raw,"index":j,"class":cls}
+func _speed_replay(shell:Control,raw:Dictionary,ndx:int,rate:float,label:String)->void:
+	var view:=NativeProbe.new();view.size_flags_vertical=Control.SIZE_EXPAND_FILL;view.size_flags_horizontal=Control.SIZE_EXPAND_FILL;shell.add_child(view)
+	var before:String=Worker.digest(raw);var reached:=[false];var count:=[0]
+	view.visible_events_changed.connect(func(n:int,terminal:bool):count[0]=n)
+	view.actual_impact_finished.connect(func(i:int,ev:Dictionary):
+		if i!=ndx:return
+		var c:Dictionary=cue_clip(view,ndx,"impact")
+		check(not c.is_empty() and Painterly.enabled(c.get("cue",{})),label+" actual impact clip")
+		if not c.is_empty():
+			check(int(c.cue.damage)==int(ev.damage) and int(c.cue.absorbed)==int(ev.absorbed),label+" exact damage + absorption")
+			check(int(count[0])==ndx+1,label+" exact visible prefix")
+			check(cue_clip(view,ndx,"windup").is_empty(),label+" no stale windup after contact")
+			if str(ev.kind)=="miss":check(not c.cue.contact and c.cue.label=="ПРОМАХ",label+" actual miss has no contact")
+			if int(ev.damage)==0 and int(ev.absorbed)>0:check(c.cue.contact and c.cue.label=="БЛОК %d"%ev.absorbed and not c.cue.crit,label+" true full block, no fake HP loss")
+			if int(ev.damage)>0 and int(ev.absorbed)>0:check(c.cue.contact and str(c.cue.label).contains(str(ev.damage)),label+" partial block keeps actual HP value")
+			if int(ev.damage)>0 and bool(ev.crit):check(c.cue.crit and str(c.cue.label).begins_with("КРИТ!"),label+" actual crit")
+		check(view._ability_layer.clips.size()<=24,label+" bounded clips")
+		reached[0]=true
+		print("PAINTERLY_EDGE_ACTUAL ",label," rate=",rate," event_index=",i," skill=",ev.skill," kind=",ev.kind," HP=",ev.damage," absorb=",ev.absorbed," crit=",ev.crit)
+	)
+	view.set_speed(rate);view.play(raw)
+	var deadline:int=Time.get_ticks_msec()+7000
+	while not bool(reached[0]) and view.running and Time.get_ticks_msec()<deadline:await process_frame
+	check(reached[0],label+" actual canonical event reached")
+	view.skip();await process_frame
+	check(view._ability_layer.clips.is_empty() and view._prototype_active_actor==-1,label+" skip cleanup")
+	for body in view.fighters:check(body.scale==Vector2.ONE and is_equal_approx(body.position.y,358.0),label+" restored grounded pose")
+	check(Worker.digest(raw)==before,label+" immutable raw result")
+	view.queue_free();await process_frame
+func _skip_anticipation(shell:Control)->void:
+	var view:=NativeProbe.new();view.size_flags_vertical=Control.SIZE_EXPAND_FILL;shell.add_child(view)
+	var raw:Dictionary=raw_results[0];var ndx:int=int(EXPECTED.warrior.index);var before:String=Worker.digest(raw);var started:=[false];var count:=[0]
+	view.actual_event_started.connect(func(i:int,_ev:Dictionary):
+		if i==ndx:started[0]=true
+	)
+	view.visible_events_changed.connect(func(n:int,_terminal:bool):count[0]=n)
+	view.set_speed(1.0);view.play(raw)
+	var deadline:int=Time.get_ticks_msec()+10000
+	while not bool(started[0]) and view.running and Time.get_ticks_msec()<deadline:await process_frame
+	check(started[0] and int(count[0])==ndx and not cue_clip(view,ndx,"windup").is_empty(),"skip during actual pre-impact anticipation")
+	view.skip();await process_frame
+	check(view._ability_layer.clips.is_empty() and view._prototype_active_actor==-1 and view.completed,"skip clears actual active approach/brush")
+	for body in view.fighters:check(body.scale==Vector2.ONE and is_equal_approx(body.position.y,358.0),"skip restores grounded pose")
+	check(Worker.digest(raw)==before,"skip never modifies canonical raw result")
+	view.queue_free();await process_frame
+func _extra_headless_checks(shell:Control)->void:
+	# Same pinned target event at both compressed playback speeds.
+	for rate in [8.0,16.0]:
+		for i in CLASSES.size():
+			var cls:String=CLASSES[i]
+			await _speed_replay(shell,raw_results[i],int(EXPECTED[cls].index),rate,"same real "+cls+" ×"+str(int(rate)))
+	var edges:Dictionary={}
+	for i in CLASSES.size():_collect_edge(raw_results[i],CLASSES[i],edges)
+	for n in 24:
+		if edges.size()>=4:break
+		var cls:String=CLASSES[n%CLASSES.size()]
+		var scale_value:float=[5.5,2.2,3.4,8.0][int(n/3)%4]
+		var raw:Dictionary=_edge_fixture(cls,81001+n,scale_value,"assassin" if n%4==0 else "warrior")
+		_collect_edge(raw,cls,edges)
+	for key in ["miss","full_absorb","partial_absorb","crit"]:
+		check(edges.has(key),"actual generated edge case "+key)
+		if edges.has(key):
+			var e:Dictionary=edges[key]
+			await _speed_replay(shell,e.raw,int(e.index),8.0,"actual "+key+" "+str(e["class"]))
+	await _skip_anticipation(shell)
 func _run()->void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--ready="):ready_path=arg.trim_prefix("--ready=")
@@ -175,6 +270,8 @@ func _run()->void:
 		for body in view.fighters:check(body.scale==Vector2.ONE and is_equal_approx(body.position.y,358.0),cls+" grounded settled body and recoil reset")
 		check(Worker.digest(raw)==source_hash and game.rng.state==initial_rng,cls+" canonical result and Game RNG unchanged")
 		view.queue_free();await process_frame
+	if headless_only:await _extra_headless_checks(shell)
+	check(game.rng.state==initial_rng,"extended prototype presentation keeps Game RNG unchanged")
 	check(Painterly._stamps.size()==4 and Painterly._anchors.size()<=96,"bounded texture and geometrical caches")
 	print("NATIVE_PAINTERLY_SHOWCASE ","PASS" if failures==0 else "FAIL"," checks=",checks," failures=",failures," styles=3 elapsed_ms=",Time.get_ticks_msec()-video_start," renderer=",DisplayServer.get_name()," git=",source_sha," save_enabled=",game.save_enabled)
 	quit(0 if failures==0 else 1)

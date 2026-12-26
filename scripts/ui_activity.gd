@@ -64,14 +64,19 @@ static func active_state(state:Dictionary)->Dictionary:
 
 static func manual_locked(state:Dictionary)->bool:return bool(active_state(state).get("manual",false))
 
+static func shared_clock(game:Variant)->bool:
+	if game==null or not game.has_method("coop_speed_choices"):return false
+	var coop:Node=game.get_node_or_null("/root/CoopSession")
+	return coop!=null and coop.has_method("create_guest_character") and str(coop.call("status").get("mode",""))=="host"
+
 static func blocked(game:Variant,method:String,args:Array=[])->bool:
 	if not enabled(game):return false
 	var s:=current(game);var a:=active_state(s)
 	if method in ["save_game","activity_cancel_fast_forward"]:return false
 	if flag(s.get("pending_save",false)):return true
 	if not bool(s.get("ok",false)):return true
-	if method=="set_speed":return flag(s.get("fast_forward",false)) or (manual_locked(s) and (args.is_empty() or not int(args[0]) in [0,1]))
-	if method=="activity_advance_until_wake":return str(a.get("kind",""))!="sleep" or flag(s.get("fast_forward",false))
+	if method=="set_speed":return flag(s.get("fast_forward",false)) or (not shared_clock(game) and manual_locked(s) and (args.is_empty() or not int(args[0]) in [0,1]))
+	if method=="activity_advance_until_wake":return shared_clock(game) or str(a.get("kind",""))!="sleep" or flag(s.get("fast_forward",false))
 	if method in ["manual_step","manual_auto","manual_forfeit"]:return not manual_locked(s) or str(a.get("status",""))!="manual_wait" or int(a.get("remaining_ms",0))<=0
 	if method=="set_auto_farm" and not args.is_empty() and not bool(args[0]):return false
 	# An independent passive defense can coincide with rest/sleep only; Game
@@ -123,7 +128,7 @@ func refresh()->void:
 	elif save_pending:text="Операция ожидает подтверждения сохранения"
 	elif not a.is_empty():
 		var remaining:=int(a.get("remaining_ms",0));var kind:=str(a.get("kind",""))
-		text=kind_name(kind)+" · "+("решение: "+time_text(remaining)+" · ×1" if a.get("status","")=="manual_wait" else ("осталось "+time_text(remaining)+" игрового времени" if remaining>0 else "ожидание расчёта текущего события"))
+		text=kind_name(kind)+" · "+("решение: "+time_text(remaining)+(" · ×%d"%int(ui.game.time_scale) if shared_clock(ui.game) else " · ×1") if a.get("status","")=="manual_wait" else ("осталось "+time_text(remaining)+" игрового времени" if remaining>0 else "ожидание расчёта текущего события"))
 		if int(ui.game.time_scale)==0 and not advancing:text+=" · пауза"
 		if advancing:text+=" · перемотка до пробуждения"
 	if defense is Dictionary and not defense.is_empty():
@@ -145,7 +150,7 @@ func refresh()->void:
 		physiology.text="Нагрузка %d%%"%clampi(roundi(float(phys.get("fatigue_percent",0))),0,100)
 		physiology.tooltip_text="Нагрузка бодрствования, отдельно от боевой энергии. До предела: "+time_text(int(phys.get("awake_remaining_ms",0)))+". Сон или длительный отдых восстанавливают её."
 	save_retry.visible=save_pending
-	forward.visible=str(a.get("kind",""))=="sleep" or advancing
+	forward.visible=not shared_clock(ui.game) and (str(a.get("kind",""))=="sleep" or advancing)
 	forward.text="Стоп перемотки" if advancing else "До пробуждения"
 	forward.disabled=save_pending or (not advancing and blocked(ui.game,"activity_advance_until_wake"))
 	forward.tooltip_text="Явное продвижение настоящего игрового мира; дела всех NPC продолжаются. Не отменяет сон и не выдаёт наград."
@@ -166,7 +171,7 @@ func rest_menu()->void:
 	for minutes in [5,10,15]:
 		var b=ui._button(row,"%d мин."%minutes,func():ui._close_modal();ui._action("rest_player",[minutes]),120,40,ui.GREEN);b.set_meta("activity_rest_minutes",minutes)
 	ui._line(v);ui._text(v,"Сон · 6–8 игровых часов",18,ui.TEAL)
-	ui._text(v,"Сон снижает накопленную нагрузку. После начала можно явно промотать мир до пробуждения или оставить обычную скорость.",15,ui.MUTED,true)
+	ui._text(v,"Сон снижает накопленную нагрузку. Пока герой спит, общее время и действия других героев продолжаются с выбранной хозяином скоростью." if shared_clock(ui.game) else "Сон снижает накопленную нагрузку. После начала можно явно промотать мир до пробуждения или оставить обычную скорость.",15,ui.MUTED,true)
 	var sleep_row=ui._h(v,6)
 	for hours in [6,7,8]:
 		var b=ui._button(sleep_row,"%d ч."%hours,func():ui._close_modal();ui._action("sleep_player",[hours*60,false]),120,40,ui.GREEN);b.set_meta("activity_sleep_minutes",hours*60)

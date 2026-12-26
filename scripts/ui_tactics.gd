@@ -125,12 +125,42 @@ func _trap_focus(shade:Control)->void:
 					c.accept_event();shade.queue_free()
 			)
 
+func _modal_focus_context()->Dictionary:
+	var actor:Dictionary=ui._actor()
+	return {"tab":ui.current_tab,"profile":ui.selected_profile,"actor_id":str(actor.get("id","")),"guild_section":ui.guild_ui.section if ui.current_tab=="guilds" and ui.guild_ui!=null else "","role":_role_snapshot(actor)}
+
+func _restore_modal_focus(prior_ref:WeakRef,context:Dictionary,caption:String,identity:Dictionary)->void:
+	if not is_instance_valid(ui) or not ui.is_inside_tree() or _modal_focus_context()!=context or is_instance_valid(ui.modal):return
+	for child in ui.get_children():
+		if child is Control and child.is_visible_in_tree() and child.has_meta("tactics_modal_overlay"):return
+	var previous:Control=prior_ref.get_ref() as Control if prior_ref!=null else null
+	if is_instance_valid(previous) and previous.is_inside_tree() and previous.is_visible_in_tree() and previous.focus_mode!=Control.FOCUS_NONE and (not previous is BaseButton or not previous.disabled):
+		previous.grab_focus();return
+	# A live refresh may have replaced the old button. Restore focus only
+	# when the same context still has exactly one matching live affordance.
+	if identity.is_empty() or not is_instance_valid(ui.center):return
+	var nodes:Array=[];_focus_nodes(ui.center,nodes)
+	var matches:Array=[]
+	for node in nodes:
+		if not node is BaseButton or str(node.get("text"))!=caption:continue
+		var same:bool=true
+		for k in identity:
+			if not node.has_meta(k) or node.get_meta(k)!=identity[k]:same=false;break
+		if same:matches.append(node)
+	if matches.size()==1:matches[0].grab_focus()
+
 func _modal(title:String,tag:String,confirm_text:String,confirm_meta:String,height:int=470,allow_cancel:bool=true)->Dictionary:
 	var prior:Control=ui.get_viewport().gui_get_focus_owner()
 	# The live guild refresh may free the focus owner while this modal is open.
 	# Capture a WeakRef rather than a freed Object in the deferred tree signal.
 	var prior_ref:WeakRef=weakref(prior) if is_instance_valid(prior) else null
-	var shade=ColorRect.new();shade.color=Color(0.03,0.07,0.10,0.77);shade.mouse_filter=Control.MOUSE_FILTER_STOP;shade.focus_mode=Control.FOCUS_ALL;shade.z_index=100;shade.set_meta(tag,true)
+	var focus_context:Dictionary=_modal_focus_context()
+	var prior_caption:String=str(prior.get("text")) if prior is BaseButton else ""
+	var focus_identity:Dictionary={}
+	if is_instance_valid(prior):
+		for k in prior.get_meta_list():
+			if str(k).begins_with("tactics_"):focus_identity[k]=prior.get_meta(k)
+	var shade=ColorRect.new();shade.color=Color(0.03,0.07,0.10,0.77);shade.mouse_filter=Control.MOUSE_FILTER_STOP;shade.focus_mode=Control.FOCUS_ALL;shade.z_index=100;shade.set_meta(tag,true);shade.set_meta("tactics_modal_overlay",true)
 	ui.add_child(shade);shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var center=CenterContainer.new();center.mouse_filter=Control.MOUSE_FILTER_IGNORE;shade.add_child(center);center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var panel=ui._panel(center,Color("192a32"),Color("7c9b9b"),10);panel.custom_minimum_size=Vector2(700,height);panel.mouse_filter=Control.MOUSE_FILTER_STOP;panel.set_meta("tactics_modal_panel",true)
@@ -145,10 +175,7 @@ func _modal(title:String,tag:String,confirm_text:String,confirm_meta:String,heig
 	if allow_cancel:
 		var cancel=ui._button(footer,"Отмена",shade.queue_free,120,40,MUTED);cancel.set_meta("tactics_modal_cancel",true);cancel.add_theme_font_size_override("font_size",18)
 	var ok=ui._button(footer,confirm_text,func():pass,220,43,GOLD);ok.set_meta(confirm_meta,true);ok.add_theme_font_size_override("font_size",18)
-	shade.tree_exited.connect(func():
-		var previous:Control=prior_ref.get_ref() as Control if prior_ref!=null else null
-		if is_instance_valid(previous) and previous.is_inside_tree() and previous.is_visible_in_tree():previous.grab_focus()
-	)
+	shade.tree_exited.connect(func():call_deferred("_restore_modal_focus",prior_ref,focus_context,prior_caption,focus_identity))
 	shade.grab_focus()
 	_trap_focus(shade)
 	return {"overlay":shade,"body":body,"ok":ok}

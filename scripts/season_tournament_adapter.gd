@@ -52,7 +52,7 @@ static func _register(game,c:Dictionary,a:Dictionary,kind:String)->bool:
 	return Bracket.register(c,kind,{"guild_id":g["id"],"name":g["name"],"manager_id":a["id"],"rating":int(g.get(rating_key,1000)),"registered_ms":Scheduler.now_ms(game)},Scheduler.now_ms(game))
 
 static func register_player(game,kind:String)->Dictionary:
-	if not game.activity_scheduler_enabled() or game.offline_catchup_active or game.activity_busy("player"):return _bad("Дождитесь окончания текущего действия.")
+	if not game.activity_scheduler_enabled() or game.offline_catchup_active or game.activity_busy("player") or not game._activity_clock_error.is_empty() or not game._activity_unsaved.is_empty():return _bad("Дождитесь окончания текущего действия или подтверждения сохранения.")
 	var before:Dictionary=game.season_tournaments.duplicate(true)
 	var c:=_cycle(game)
 	var problem:=_registration_problem(game,c,game.player,kind)
@@ -66,7 +66,7 @@ static func register_player(game,kind:String)->Dictionary:
 	return {"ok":true}
 
 static func rsvp_player(game,kind:String,match_id:String,yes:bool)->Dictionary:
-	if not game.activity_scheduler_enabled() or game.offline_catchup_active or game.activity_busy("player"):return _bad("Дождитесь окончания текущего действия.")
+	if not game.activity_scheduler_enabled() or game.offline_catchup_active or game.activity_busy("player") or not game._activity_clock_error.is_empty() or not game._activity_unsaved.is_empty():return _bad("Дождитесь окончания текущего действия или подтверждения сохранения.")
 	var before:Dictionary=game.season_tournaments.duplicate(true)
 	var c:=_cycle(game)
 	var g:=Guild.guild_of(game,game.player)
@@ -139,7 +139,7 @@ static func tick(game)->void:
 	var c:=_cycle(game)
 	var now:int=Scheduler.now_ms(game)
 	for recorded in game.season_tournaments["cycles"]:Bracket.advance(recorded,now)
-	Bracket.compact(game.season_tournaments,now)
+	if now%3600000==0:Bracket.compact(game.season_tournaments,now)
 	if c.is_empty():return
 	if now<Bracket.registration_end(c):
 		if now%3600000!=0:return
@@ -247,13 +247,15 @@ static func _name(board:Dictionary,id:String)->String:
 	if id.is_empty():return "Нет участника"
 	return str(board["entries"].get(id,{}).get("name","Гильдия"))
 
-static func _ready_count(game,row:Dictionary,gid:String,kind:String)->int:
+static func _ready_count(game,row:Dictionary,gid:String,kind:String)->Dictionary:
 	var g:=Guild.get_guild(game,gid)
-	if g.is_empty():return 0
-	var count:=0
-	for a in Guild.members(game,gid):
-		if Bracket.consented(row,gid,str(a["id"]),_joined_ms(a)) and _eligible(a,g,kind) and Guild._available(game,a,20 if kind=="guild_mass_war" else 1,25 if kind=="guild_mass_war" else 15,true):count+=1
-	return count
+	var count:=0;var manager:=false
+	if not g.is_empty():
+		for a in Guild.members(game,gid):
+			if Bracket.consented(row,gid,str(a["id"]),_joined_ms(a)) and _eligible(a,g,kind) and Guild._available(game,a,20 if kind=="guild_mass_war" else 1,25 if kind=="guild_mass_war" else 15,true):
+				count+=1
+				if Guild._can_manage(g,a):manager=true
+	return {"count":count,"manager":manager}
 
 static func status(game,kind:String,epoch_id:String="")->Dictionary:
 	# Bounded read model. Never copies stored Combat event archives into UI
@@ -284,7 +286,7 @@ static func status(game,kind:String,epoch_id:String="")->Dictionary:
 	var b:Dictionary=c["modes"][kind]
 	var own:=Guild.guild_of(game,game.player)
 	var own_id:String=str(own.get("id",""))
-	var active_allowed:bool=is_current and game.activity_scheduler_enabled() and not game.offline_catchup_active and not game.activity_busy("player")
+	var active_allowed:bool=is_current and game.activity_scheduler_enabled() and not game.offline_catchup_active and not game.activity_busy("player") and game._activity_clock_error.is_empty() and game._activity_unsaved.is_empty()
 	var registration_open:bool=is_current and now<Bracket.registration_end(c) and not b["closed"]
 	var problem:String=_registration_problem(game,c,game.player,kind) if is_current else "Исторический сезон."
 	if not active_allowed and problem.is_empty():problem="Дождитесь окончания текущего действия."
@@ -300,13 +302,15 @@ static func status(game,kind:String,epoch_id:String="")->Dictionary:
 		var rows:Array=[]
 		for row in round_rows:
 			var gids:Array=row["guild_ids"];var e:Dictionary=row["result"]
-			var ui_row:Dictionary={"id":row["id"],"guild_ids":gids.duplicate(),"names":[_name(b,gids[0]),_name(b,gids[1])],"status":row["status"],"open_ms":row["open_ms"],"close_ms":row["close_ms"],"winner":row["winner"],"winner_name":_name(b,row["winner"]) if not row["winner"].is_empty() else "","consent":[0,0],"ready":[0,0],"own":not own_id.is_empty() and own_id in gids,"rsvp":"","can_rsvp":false,"receipt":"","started_ms":-1,"ended_ms":-1}
+			var ui_row:Dictionary={"id":row["id"],"guild_ids":gids.duplicate(),"names":[_name(b,gids[0]),_name(b,gids[1])],"status":row["status"],"open_ms":row["open_ms"],"close_ms":row["close_ms"],"winner":row["winner"],"winner_name":_name(b,row["winner"]) if not row["winner"].is_empty() else "","consent":[0,0],"ready":[0,0],"manager_ready":[false,false],"own":not own_id.is_empty() and own_id in gids,"rsvp":"","can_rsvp":false,"receipt":"","started_ms":-1,"ended_ms":-1}
 			for side in [0,1]:
 				for aid in row["rsvp"].get(gids[side],{}):
 					var response:Dictionary=row["rsvp"][gids[side]][aid]
 					var still_current:bool=not is_current or row["status"]!="waiting" or (game.get_actor(aid).get("guild_id")==gids[side] and response.get("joined_ms")==_joined_ms(game.get_actor(aid)))
 					if bool(response.get("yes",false)) and still_current:ui_row["consent"][side]+=1
-				if is_current and row["status"]=="waiting" and now>=int(row["open_ms"]) and now<int(row["close_ms"]):ui_row["ready"][side]=_ready_count(game,row,gids[side],kind)
+				if is_current and row["status"]=="waiting" and now>=int(row["open_ms"]) and now<int(row["close_ms"]):
+					var available:=_ready_count(game,row,gids[side],kind)
+					ui_row["ready"][side]=available["count"];ui_row["manager_ready"][side]=available["manager"]
 			if ui_row["own"]:
 				var reply:Dictionary=row["rsvp"].get(own_id,{}).get("player",{})
 				ui_row["rsvp"]=("yes" if reply.get("yes")==true else ("no" if reply.get("yes")==false else "")) if reply.get("joined_ms")==_joined_ms(game.player) else ""

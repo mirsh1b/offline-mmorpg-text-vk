@@ -341,7 +341,11 @@ static func _ids_from_side(side:Array)->Array:
 		out.append(a["id"])
 	return out
 static func _session_matches(j:Dictionary,session:Dictionary)->bool:
-	if Tactics.has_tournament_metadata(j["context"]) or (bool(j.get("legacy",false)) and not Tactics.valid_legacy_manual(j["context"],session)):return false
+	# Auto Worker completions also pass through this validator. Ordinary
+	# tournament sessions are valid; only mixed provenance is forbidden.
+	if not Tactics.valid_mode_context(str(j["kind"]),j["context"],j["manual"],j["legacy"],j["options"].get("controlled_ids",[])):return false
+	if Tactics.has_tournament_metadata(j["context"]) and Tactics.has_mode_metadata(session):return false
+	if bool(j.get("legacy",false)) and not Tactics.valid_legacy_manual(j["context"],session):return false
 	var plan:Dictionary=j["context"].get("tactic_plan",{})
 	if not j["legacy"] and not Tactics.valid_bound(plan,j["context"],j["left"],j["right"],j["manual"]):return false
 	if session.get("tactic_plan",{})!=plan or not Tactics.valid_evidence(plan,session.get("tactic_events",[])):return false

@@ -140,7 +140,7 @@ func render_actor(owner,actor:Dictionary)->void:
 	if actor.is_empty():ui._text(ui.center,"Игрок не найден.",18,RED);return
 	ui._heading(ui.center,"Статистика · "+str(actor.get("nick","?")),"Карьера, вклад в бою и подробности сохранённых сражений.")
 	var back=ui._h(ui.center,7)
-	ui._button(back,"‹ Профиль",func():ui._profile(str(actor.get("id",""))),120,38,TEAL)
+	ui._button(back,"‹ Профиль",func():ui._profile(str(actor.get("id","")),true),120,38,TEAL)
 	if str(actor.get("id",""))==str(ui._actor().get("id","")):ui._button(back,"‹ Герой",func():ui._go("hero"),100,38)
 	var totals=actor.get("combat_stats_totals",{})
 	var battles=int(totals.get("battles",0))

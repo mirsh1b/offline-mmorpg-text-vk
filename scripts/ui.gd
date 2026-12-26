@@ -62,6 +62,9 @@ var selected_avatar = 0
 var selected_mode = "f2p"
 var selected_profile = ""
 var profile_return="ranking"
+var profile_return_state:Dictionary={}
+# Present only during a detail view opened from its actor's profile.
+var profile_detail_parent:Dictionary={}
 var profile_section="overview"
 var history_actor_id=""
 var history_filter="all"
@@ -728,10 +731,12 @@ func _show_notice(message: String) -> void:
 		banner.tooltip_text=banner.text
 		banner.add_theme_color_override("font_color",MUTED)
 
-func _go(tab: String) -> void:
+func _go(tab: String, detail_parent:Dictionary={}) -> void:
 	if _manual_active() and tab!="manual":
 		_show_notice("Завершите пошаговое сражение или доверьте его автобою.")
 		return
+	# Ordinary navigation must not accidentally revive a previous profile.
+	profile_detail_parent=detail_parent
 	current_tab = tab
 	for key in nav_buttons:
 		var button = nav_buttons[key]
@@ -2103,11 +2108,21 @@ func _refresh_boss() -> void:
 	boss_challenge.disabled = not active or attempted or not level_ok or _energy(p)<20 or _catching_up()
 	boss_challenge.text = "Охота уже завершена в этом цикле" if attempted else ("Требуется 3 уровень" if not level_ok else (("Вызов · 20 энергии" if _energy(p)>=20 else "Недостаточно энергии") if active else "Мировой босс спит"))
 
+func _profile_context(id:String)->Dictionary:
+	if current_tab!="profile" or selected_profile!=id:return {}
+	return {"actor":selected_profile,"section":profile_section,"return_tab":profile_return,"return_state":profile_return_state}
+
+func _show_actor_history(id:String)->void:
+	history_actor_id=id
+	history_filter="all"
+	history_page=0
+	_go("history",_profile_context(id))
+
 func _show_actor_stats(id:String)->void:
 	stats_actor_id=id
 	stats_ui.actor_page=0
 	stats_ui.actor_expanded=""
-	_go("stats")
+	_go("stats",_profile_context(id))
 
 func _has_scoreboard(record:Dictionary)->bool:
 	var rows=record.get("scoreboard",record.get("rows",[]))
@@ -2127,14 +2142,45 @@ func _show_scoreboard(record:Dictionary)->void:
 	stats_ui.expanded=""
 	_go("scoreboard")
 
-func _profile(id: String) -> void:
-	if current_tab not in ["profile","battle","manual"]:profile_return=current_tab
+func _profile(id: String, return_from_detail:bool=false) -> void:
+	# The owner link in History/Stats is a return, not a new profile entry.
+	# Links to other actors still use the current screen as their origin.
+	var restoring:bool=return_from_detail and current_tab in ["history","stats"] and profile_detail_parent.get("actor","")==id
+	if restoring:
+		profile_return=profile_detail_parent["return_tab"]
+		profile_return_state=profile_detail_parent["return_state"]
+		profile_section=profile_detail_parent["section"]
+	elif current_tab not in ["profile","battle","manual"]:
+		profile_return=current_tab
+		profile_return_state={}
+		match current_tab:
+			"history":
+				profile_return_state={"actor":history_actor_id,"filter":history_filter,"page":history_page,"parent":profile_detail_parent}
+			"stats":
+				profile_return_state={"actor":stats_actor_id,"page":stats_ui.actor_page,"expanded":stats_ui.actor_expanded,"parent":profile_detail_parent}
 	if id==str(_actor().get("id","")):
 		_go("hero")
 		return
-	if selected_profile!=id:profile_section="overview"
+	if not restoring and selected_profile!=id:profile_section="overview"
 	selected_profile=id
 	_go("profile")
+
+func _back_from_profile()->void:
+	var origin=profile_return if profile_return!="profile" else "ranking"
+	# Another actor's profile may itself open History/Stats. Restore the
+	# original detail actor and filters, including its own parent profile.
+	var state=profile_return_state
+	if not state.is_empty():
+		match origin:
+			"history":
+				history_actor_id=state["actor"]
+				history_filter=state["filter"]
+				history_page=state["page"]
+			"stats":
+				stats_actor_id=state["actor"]
+				stats_ui.actor_page=state["page"]
+				stats_ui.actor_expanded=state["expanded"]
+	_go(origin,state.get("parent",{}))
 
 func _find_actor(id: String) -> Dictionary:
 	if str(_actor().get("id",""))==id: return _actor()

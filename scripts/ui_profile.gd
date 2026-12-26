@@ -12,7 +12,7 @@ func _screen_profile() -> void:
 	var head=ui._h(ui.center,8)
 	var origin=ui.profile_return if ui.profile_return!="profile" else "ranking"
 	var origin_label=str({"ranking":"Рейтинг","guilds":"Гильдии","arena":"Арена","city":"Город","party":"Группа","chat":"Чат","auction":"Аукцион","stats":"Статистика","history":"История"}.get(origin,"Назад"))
-	ui._button(head,"‹ "+origin_label,func():ui._go(origin),135,35)
+	ui._button(head,"‹ "+origin_label,func():ui._back_from_profile(),135,35)
 	if a.is_empty():
 		ui._text(head,"Игрок не найден.",23,ui.RED);return
 	ui._text(head,"Профиль · "+str(a.get("nick","?")),27,ui._nick_color(a),true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -36,7 +36,7 @@ func _screen_profile() -> void:
 		"history":
 			ui._heading(ui.center,"История сражений")
 			ui._history(ui.center,a,false,14)
-			ui._button(ui.center,"Вся история игрока",func():ui.history_actor_id=str(a.get("id",""));ui.history_filter="all";ui.history_page=0;ui._go("history"),0,35,ui.TEAL)
+			ui._button(ui.center,"Вся история игрока",func():ui._show_actor_history(str(a.get("id",""))),0,35,ui.TEAL)
 		_:_profile_overview(a)
 
 func _profile_overview(a:Dictionary)->void:
@@ -229,7 +229,7 @@ func _screen_history()->void:
 	for pair in [["all","Все"],["arena","Арена"],["pve","PvE"],["guild","Гильдии"]]:
 		var b=ui._button(tabs,pair[1],func():ui.history_filter=pair[0];ui.history_page=0;ui._render_center(),0,40)
 		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL;b.toggle_mode=true;b.set_pressed_no_signal(ui.history_filter==pair[0])
-	ui._button(tabs,"Профиль",func():ui._profile(ui.history_actor_id),120,40)
+	ui._button(tabs,"Профиль",func():ui._profile(ui.history_actor_id,true),120,40)
 	var logs:Array=[]
 	var source=a.get("history",[])
 	for idx in range(source.size()-1,-1,-1):

@@ -5,6 +5,8 @@ const Timing=preload("res://scripts/ui_group_timing.gd")
 const BattleMetrics=preload("res://scripts/ui_battle_metrics_bridge.gd")
 const CameraMemory=preload("res://scripts/mass_camera_memory.gd")
 var _tactical_camera=CameraMemory.new()
+const AbilityPresentation=preload("res://scripts/ability_event_presentation.gd")
+var _ability_prefix=AbilityPresentation.new()
 const GOLD=Color("e4c28a")
 const IVORY=Color("eee9df")
 const MUTED=Color("adb8bd")
@@ -41,7 +43,7 @@ var timing_job_id=""
 func render(owner,snapshot:Dictionary)->void:
 	ui=owner
 	state=snapshot
-	if state.is_empty():_tactical_camera.reset();return
+	if state.is_empty():_tactical_camera.reset();_ability_prefix.reset();return
 	var choice=state.get("choice",{})
 	var active:Dictionary=Timing.status(ui.game).get("active",{})
 	var timed=bool(active.get("manual",false))
@@ -52,6 +54,7 @@ func render(owner,snapshot:Dictionary)->void:
 	if session_token.is_empty() and ui.game.manual_pending is Dictionary:
 		session_token=str(ui.game.manual_pending.get("nonce",""))
 	var camera:Dictionary=_tactical_camera.advance(state,session_token)
+	var presentation_start:int=_ability_prefix.advance(state,session_token)
 	var manual_wait=not timed or active.get("status","")=="manual_wait"
 	timer_label=null;timer_bar=null;speed_control=null;auto_control=null;forfeit_control=null
 	targets=choice.get("targets",[])
@@ -109,7 +112,7 @@ func render(owner,snapshot:Dictionary)->void:
 		visual.custom_minimum_size.y=field_height
 		visual.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		field.add_child(visual)
-		visual.show_snapshot(state,session_token)
+		visual.show_snapshot(state,session_token,presentation_start)
 		if mass:
 			visual.tactical_camera_changed.connect(func(moved:Dictionary):_tactical_camera.remember(moved))
 			visual.restore_tactical_camera(camera)

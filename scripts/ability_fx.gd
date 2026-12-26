@@ -47,7 +47,7 @@ func _sparks(p:Vector2,c:Color,t:float,s:float,count:int,angle:float=0.0)->void:
 		var dir:=Vector2.from_angle(angle+float(i)*TAU/count+(i%2)*.24)
 		var at:=p+dir*(8.0+42.0*t)*s
 		_glow_line(at-dir*(6.0+5.0*t)*s,at,c,1.9*s,(1.0-t)*.85)
-func _draw_projectile(style:String,a:Vector2,b:Vector2,t:float,s:float,c:Color)->void:
+func _draw_projectile(style:String,a:Vector2,b:Vector2,t:float,s:float,c:Color,external_arrow:bool=false)->void:
 	var dir:Vector2=(b-a).normalized()
 	if dir.is_zero_approx():return
 	var n:=dir.orthogonal();var bowed:float=0.0 if style in ["arcane_bolt","aim_arrow"] else -10.0*s*sin(PI*t)
@@ -67,6 +67,13 @@ func _draw_projectile(style:String,a:Vector2,b:Vector2,t:float,s:float,c:Color)-
 			_glow_line(p-dir*65*s,p,c,4*s,fade)
 			_poly_ring(p,10*s,4,t*TAU,c,2*s,fade)
 		_:
+			if external_arrow:
+				# Existing equipped bow arrow already flies; supporting trail only.
+				var length:float=(52.0 if style=="aim_arrow" else 24.0)*s
+				_glow_line(p-dir*length,p-dir*8*s,c,1.8*s,fade*.75)
+				if style=="volley_arrow":
+					for i in 2:_arc(p-dir*(12.0+i*10.0)*s,(6.0+i*3.0)*s,dir.angle()+PI*.7,dir.angle()+PI*1.3,_alpha(c,fade*.65),1.5*s)
+				return
 			# One shaft per actual event. Volley has a teal woven trail, not
 			# additional phantom arrows or implied targets.
 			var length:float=(52.0 if style=="aim_arrow" else 33.0)*s
@@ -130,6 +137,19 @@ func _draw_status(style:String,p:Vector2,t:float,s:float,c:Color,alpha:float)->v
 			_arc(p,r,PI,TAU,_alpha(c,alpha*.6),2*s)
 		_:
 			_arc(p,r,t*1.3,t*1.3+TAU,_alpha(c,alpha),2*s)
+func _draw_passive(p:Dictionary,at:Vector2,t:float,s:float)->void:
+	var alpha:float=(1.0-t)*.65
+	match str(p.get("style","")):
+		"cold_focus":_poly_ring(at-Vector2(0,25*s),8*s,4,PI*.25,Color("dcb7ff"),1.6*s,alpha)
+		"arcane_pen":_arc(at,20*s,t*TAU,t*TAU+PI*.8,_alpha(Color("8dd5ff"),alpha),1.5*s)
+		"keen_eye":
+			# Always-on archer accuracy modifier, NOT a target-mark proc.
+			var eye:=at-Vector2(0,23*s);_arc(eye,6*s,0,TAU,_alpha(Color("ffe6a1"),alpha),1.4*s)
+		"rage_gain":
+			# Only actual before/post rage deltas enter this cue.
+			var n:int=clampi(int(p.get("rage",0)),0,3)
+			for i in n:draw_circle(at+Vector2((i-1)*7*s,-28*s),2.1*s,_alpha(Color("f48485"),alpha))
+
 func _draw()->void:
 	for clip in clips:
 		var cue:Dictionary=clip.cue;var style:String=cue.style;var kind:String=cue.kind
@@ -140,10 +160,17 @@ func _draw()->void:
 		# Windup never draws a future hit, block, crit, status or damage.
 		if phase=="windup" or (phase=="full" and direct and t<.44):
 			var progress:float=t if phase=="windup" else t/.44
-			if style in RANGED:_draw_projectile(style,a,b,progress,s,c)
-			elif direct:_draw_blade(style,a+dir*14*s,dir,progress,s,c,sin(PI*progress)*.9)
+			if style in RANGED:_draw_projectile(style,a,b,progress,s,c,bool(cue.get("external_arrow",false)))
+			elif direct:
+				if style=="shield_bash":_draw_status("shield_bash",a+dir*15*s,progress,s,c,sin(PI*progress)*.9)
+				else:
+					_draw_blade(style,a+dir*14*s,dir,progress,s,c,sin(PI*progress)*.9)
+					if style=="shadow_cut":
+						for i in 2:_arc(a-dir*(12.0+i*10.0)*s,(15.0+i*4.0)*s,dir.angle()+PI*.55,dir.angle()+PI*1.45,_alpha(c,sin(PI*progress)*.44),2*s)
 			continue
 		if phase=="full" and direct:t=clampf((t-.44)/.56,0.0,1.0);fade=1.0-t
+		for passive in cue.get("passives",[]):
+			if passive is Dictionary:_draw_passive(passive,a if passive.get("at")=="actor" else b,t,s)
 		if is_miss:
 			# Miss is evasive/noncontact, not a red impact on the target.
 			_arc(b+dir.orthogonal()*13*s,(18+16*t)*s,dir.angle()+.2,dir.angle()+PI*.8,_alpha(Color("c9d9e8"),fade*.85),2*s);continue

@@ -15,6 +15,12 @@ const CosmeticRigScript=preload("res://scripts/cosmetic_rig.gd")
 const WeaponGlow=preload("res://scripts/weapon_glow.gd")
 const BowVFX=preload("res://scripts/bow_projectile_fx.gd")
 const HUD=preload("res://scripts/battle_hud_skin.gd")
+const AbilityPresentation=preload("res://scripts/ability_event_presentation.gd")
+const AbilityFX=preload("res://scripts/ability_fx.gd")
+var _ability_layer:Node2D
+var _manual_fx_cursor=AbilityPresentation.new()
+var _presentation_rows:Dictionary={}
+var _presentation_count:int=0
 const W: float = 960.0
 const H: float = 476.0
 const GOLD = Color("#dcb773")
@@ -35,6 +41,7 @@ var fighters: Array[Node2D] = []
 var group_sprites: Array = [[], []]
 var event_tween: Tween
 var time_tweens: Array[Tween] = []
+var _readable_label_tweens:Array[Tween]=[]
 var _generation: int = 0
 var _impact_nodes: Array[Node] = []
 var _background_key: String = "arena"
@@ -204,12 +211,14 @@ func _scene_for(actor: Dictionary) -> String:
 
 func _clear_replay() -> void:
 	_generation+=1
+	if is_instance_valid(_ability_layer):_ability_layer.clear()
+	_presentation_rows.clear();_presentation_count=0
 	if is_instance_valid(event_tween):
 		event_tween.kill()
 	for t in time_tweens:
 		if is_instance_valid(t):
 			t.kill()
-	time_tweens.clear()
+	time_tweens.clear();_readable_label_tweens.clear()
 	for n in _impact_nodes:
 		if is_instance_valid(n):
 			n.queue_free()
@@ -244,11 +253,15 @@ func _team_field() -> Control:
 	)
 	return team_view
 
-func show_snapshot(snapshot:Dictionary,session_token:String="") -> void:
+func show_snapshot(snapshot:Dictionary,session_token:String="",presentation_start:int=-1) -> void:
 	var camera:Dictionary=_manual_camera.advance(snapshot,session_token)
+	var fx_start:int=presentation_start
+	if fx_start<0:
+		var token:String=session_token if not session_token.is_empty() else "standalone-view:%d"%get_instance_id()
+		fx_start=_manual_fx_cursor.advance(snapshot,token,session_token.is_empty())
 	var view:Control=_team_field()
 	_camera_manual_mode=true
-	view.show_snapshot(snapshot)
+	view.show_snapshot(snapshot,fx_start)
 	restore_tactical_camera(camera)
 
 func restore_tactical_camera(camera:Dictionary)->void:
@@ -262,6 +275,7 @@ func set_target(index:int) -> void:
 	if is_instance_valid(team_view):team_view.set_target(index)
 
 func play(battle_result: Dictionary) -> void:
+	_manual_fx_cursor.reset()
 	_ensure_stage()
 	if bool(battle_result.get("team_mode",false)) or battle_result.get("initial_units",[]).size()>2:
 		_team_field().play(battle_result)
@@ -285,8 +299,11 @@ func play(battle_result: Dictionary) -> void:
 	stage.skill_text="Сражение начинается"
 	stage.log_text="Исход определяется боевым движком"
 	stage.energy=0.0
-	stage.effects=[[],[]]
-	stage.shields=[0,0]
+	_presentation_rows=AbilityPresentation.initial_rows(result);_presentation_count=0
+	var initial_a:Dictionary=AbilityPresentation.initial_unit(result,0)
+	var initial_b:Dictionary=AbilityPresentation.initial_unit(result,1)
+	stage.effects=[initial_a.get("effects",[]),initial_b.get("effects",[])]
+	stage.shields=[int(initial_a.get("shield",0)),int(initial_b.get("shield",0))]
 	var a: Dictionary = result.get("a",{})
 	var b: Dictionary = result.get("b",{})
 	stage.names=[str(a.get("nick",result.get("a_name","Герой"))),str(b.get("nick",result.get("b_name","Соперник")))]
@@ -344,6 +361,7 @@ func play(battle_result: Dictionary) -> void:
 
 func set_speed(mult: float) -> void:
 	speed_multiplier = clampf(mult,0.25,16.0)
+	if is_instance_valid(_ability_layer):_ability_layer.set_speed(speed_multiplier)
 	if is_instance_valid(team_view):team_view.set_speed(speed_multiplier)
 	for node in fighters:
 		if is_instance_valid(node):
@@ -353,7 +371,7 @@ func set_speed(mult: float) -> void:
 		event_tween.set_speed_scale(speed_multiplier)
 	for t in time_tweens:
 		if is_instance_valid(t) and t.is_valid():
-			t.set_speed_scale(speed_multiplier)
+			t.set_speed_scale(minf(speed_multiplier,4.0) if t in _readable_label_tweens else speed_multiplier)
 
 func skip() -> void:
 	if is_instance_valid(team_view):
@@ -395,6 +413,31 @@ func _berserker_pose(actor: int, pose: String) -> bool:
 			if is_instance_valid(weapon):weapon.visible=false # exact owner weapon is already drawn
 	return true
 
+func _ability_cue(ev:Dictionary)->Dictionary:
+	var actor:int=int(ev.get("actor",-1));var target:int=int(ev.get("target",-1))
+	if actor not in [0,1] or target not in [0,1]:return {}
+	var actor_row:Dictionary=result.get("a",{}) if actor==0 else result.get("b",{})
+	var target_row:Dictionary=result.get("a",{}) if target==0 else result.get("b",{})
+	# Only use pre-event HP/rage after the exact sequential visible prefix.
+	if _presentation_count==index-1:
+		actor_row=_presentation_rows.get(actor,actor_row);target_row=_presentation_rows.get(target,target_row)
+	else:
+		# Seeking a nonsequential source index never invents pre-event state.
+		actor_row=actor_row.duplicate();target_row=target_row.duplicate()
+		for k in ["hp","max_hp","rage"]:actor_row.erase(k);target_row.erase(k)
+	var cue:Dictionary=AbilityPresentation.describe(ev,actor_row,target_row)
+	if not cue.is_empty():cue["external_arrow"]=str(actor_row.get("class_id",""))=="archer"
+	return cue
+
+func _ability_emit(cue:Dictionary,phase:String)->void:
+	if cue.is_empty():return
+	if not is_instance_valid(_ability_layer):
+		_ability_layer=AbilityFX.new();stage.add_child(_ability_layer)
+	_ability_layer.set_speed(speed_multiplier)
+	var a:Vector2=Vector2(305,265) if cue.actor==0 else Vector2(655,265)
+	var b:Vector2=Vector2(305,265) if cue.target==0 else Vector2(655,265)
+	_ability_layer.add_cue(cue,a,b,phase,1.0)
+
 func _step() -> void:
 	if not running or completed:
 		return
@@ -419,9 +462,11 @@ func _step() -> void:
 	event_tween=create_tween().set_speed_scale(speed_multiplier)
 	var g: int = _generation
 	var posed:bool=false
+	var cue:Dictionary=_ability_cue(ev)
+	_ability_emit(cue,"windup")
 	if kind in ["attack","miss"] and actor!=target and not ranged:
 		posed=_berserker_pose(actor,"attack")
-		event_tween.tween_property(fighters[actor],"position",start+Vector2(64*direction,-10),.12).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+		event_tween.tween_property(fighters[actor],"position",start+Vector2(64*direction*float(cue.get("motion",1.0)),-10),.12).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
 		if posed:event_tween.parallel().tween_property(fighters[actor],"rotation",direction*.075,.12)
 		event_tween.tween_callback(func(): 
 			if g==_generation and running:
@@ -435,7 +480,7 @@ func _step() -> void:
 		event_tween.tween_callback(func():
 			if g==_generation and running:
 				if archer:_bow_projectile(actor,target,crit)
-				else:_projectile(actor,target,crit)
+				elif str(cue.get("style","hit"))=="hit":_projectile(actor,target,crit)
 		)
 		if archer:event_tween.tween_interval(.14) # actual ranged stance, no melee dash
 		else:event_tween.tween_property(fighters[actor],"position",start+Vector2(10*direction,-15),.14).set_trans(Tween.TRANS_QUAD)
@@ -486,55 +531,33 @@ func _apply_snapshots(ev: Dictionary) -> void:
 				sp.modulate.a=1.0
 
 func _impact(ev: Dictionary) -> void:
-	var actor: int = clampi(int(ev.get("actor",0)),0,1)
-	var target: int = clampi(int(ev.get("target",1-actor)),0,1)
-	var kind: String = str(ev.get("kind","attack"))
-	var amount: int = int(ev.get("amount",0))
-	var crit: bool = bool(ev.get("crit",false))
-	var color: Color = _fx_color(kind,crit)
-	var at: Vector2 = Vector2(305,265) if target==0 else Vector2(655,265)
+	var cue:Dictionary=_ability_cue(ev)
+	var target:int=clampi(int(ev.get("target",0)),0,1)
+	var at:Vector2=Vector2(305,265) if target==0 else Vector2(655,265)
 	stage.log_text=str(ev.get("text",""))
-	stage.energy=.9 if crit else .28
+	stage.energy=(.9 if bool(cue.get("crit",false)) else .28) if bool(cue.get("contact",false)) else 0.0
 	_apply_snapshots(ev)
+	if _presentation_count==index-1:
+		AbilityPresentation.observe(_presentation_rows,ev);_presentation_count=index
 	visible_events_changed.emit(index,false)
-	var above: String = ""
-	match kind:
-		"miss": above="ПРОМАХ"
-		"heal": above="+%d"%amount
-		"shield": above="ЩИТ +%d"%amount
-		"stun": above="ОГЛУШЕНИЕ"
-		"status": above=str(ev.get("skill","ЭФФЕКТ"))
-		_: 
-			above="−%d"%amount
-			if crit:
-				above="КРИТ! "+above
-	if int(ev.get("absorbed",0))>0 and amount==0:
-		above="БЛОК"
-	_damage_label(above,at,color,crit)
-	_particles(at,color,20 if crit else 10)
-	if kind in ["attack","dot","reflect"] and stage.hp[target]>0:
-		var p: Vector2 = fighters[target].position
-		var t: Tween = _track(create_tween().set_speed_scale(speed_multiplier))
+	if cue.is_empty():return
+	_ability_emit(cue,"impact")
+	if not str(cue.label).is_empty():_damage_label(cue.label,at,cue.label_color,cue.crit)
+	# Only real HP loss flinches the target; a block/miss/forfeit never hurts.
+	if int(cue.damage)>0 and stage.hp[target]>0:
+		var p:Vector2=fighters[target].position
+		var t:Tween=_track(create_tween().set_speed_scale(speed_multiplier))
 		t.tween_property(fighters[target],"position",p+Vector2(-10 if target==0 else 10,-4),.065)
 		t.parallel().tween_property(fighters[target],"modulate",Color(1.0,.55,.44,1),.065)
 		t.tween_property(fighters[target],"position",p,.13)
 		t.parallel().tween_property(fighters[target],"modulate",Color.WHITE,.14)
-	var skill:String=str(ev.get("skill",""))
-	if kind in ["attack","reflect"] and actor!=target:
-		if skill.contains("Огн") or skill.contains("Гор"):
-			_fire_burst(at,crit)
-		elif skill.contains("Маг") or skill.contains("Чарод"):
-			_magic_sigil(at,color)
-		else:
-			_slash(at,actor,color)
-	elif kind in ["shield","heal","status","stun"]:
-		if kind=="shield" or skill.contains("Стальная"):
-			_magic_sigil(at+Vector2(0,30),Color("#8cd9f1"))
-		else:
-			_ring(at+Vector2(0,26),color)
 
 func _damage_label(value: String, at: Vector2, col: Color, crit: bool) -> void:
-	var label := Label.new()
+	_impact_nodes=_impact_nodes.filter(func(n):return is_instance_valid(n) and not n.is_queued_for_deletion())
+	var live:Array=_impact_nodes.filter(func(n):return n is Label and n.has_meta("combat_cue_label"))
+	if live.size()>=8:
+		var oldest:Label=live.front();oldest.hide();oldest.queue_free()
+	var label := Label.new();label.set_meta("combat_cue_label",true)
 	label.text=value
 	label.add_theme_font_override("font",stage.font)
 	label.add_theme_font_size_override("font_size",32 if crit else 25)
@@ -548,7 +571,8 @@ func _damage_label(value: String, at: Vector2, col: Color, crit: bool) -> void:
 	label.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	stage.add_child(label)
 	_impact_nodes.append(label)
-	var t: Tween = _track(create_tween().set_speed_scale(speed_multiplier))
+	var t: Tween = _track(create_tween().set_speed_scale(minf(speed_multiplier,4.0)))
+	_readable_label_tweens=_readable_label_tweens.filter(func(x):return is_instance_valid(x) and x.is_valid());_readable_label_tweens.append(t)
 	t.tween_property(label,"position:y",label.position.y-48,.62).set_trans(Tween.TRANS_QUINT).set_ease(Tween.EASE_OUT)
 	t.parallel().tween_property(label,"modulate:a",0.0,.4).set_delay(.22)
 	t.tween_callback(label.queue_free)
@@ -660,6 +684,7 @@ func _projectile(actor: int,target: int,crit: bool) -> void:
 	t.tween_callback(orb.queue_free)
 
 func _complete() -> void:
+	if is_instance_valid(_ability_layer):_ability_layer.clear()
 	if completed:
 		return
 	running=false

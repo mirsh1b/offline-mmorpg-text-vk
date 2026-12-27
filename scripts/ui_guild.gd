@@ -11,9 +11,10 @@ const RED = Color("ea9b8a")
 const TEAL = Color("7dc5c8")
 const PANEL = Color("1b2630")
 const EDGE = Color("4b514c")
-const RANK_COLOR = {"leader":GOLD,"officer":TEAL,"veteran":Color("b8a4d8"),"member":IVORY,"recruit":MUTED}
+const RANK_COLOR = {"leader":GOLD,"deputy":Color("d4b8ff"),"officer":TEAL,"veteran":Color("b8a4d8"),"member":IVORY,"recruit":MUTED}
 const RANK_INFO = {
-	"leader":"Глава: определяет набор, назначает ранги, распределяет казну и трофеи, созывает рейды и войны.",
+	"leader":"Глава: определяет набор, назначает ранги и заместителя, распределяет казну и трофеи, созывает рейды и войны.",
+	"deputy":"Заместитель: все текущие рабочие права главы, кроме передачи руководства и назначения или отзыва заместителя. Собственное карьерное звание сохраняется.",
 	"officer":"Офицер: приглашает, принимает заявки, исключает новичков и участников, созывает рейды и войны.",
 	"veteran":"Ветеран: опытный участник, вносит вклад и участвует в совместных боях.",
 	"member":"Участник: вносит вклад в казну и участвует в общих боях.",
@@ -92,8 +93,8 @@ func render(owner) -> void:
 	_guild_stat(row,"УЧАСТНИКИ","%d/%d" % [guild.get("members",[]).size(),Guild.capacity(guild)],"Цель набора: %d" % guild.get("recruit_target",Guild.capacity(guild)))
 	_guild_stat(row,"РЕЙТИНГ",ui._fmt(guild.get("rating",1000)),"%d побед · %d поражений" % [guild.get("wins",0),guild.get("losses",0)])
 	_guild_stat(row,"КАЗНА",ui._fmt(guild.get("treasury",0))+" зол.","Ваш взнос: "+ui._fmt(actor.get("guild_contrib",0)))
-	var rank=str(actor.get("guild_rank","member"))
-	_guild_stat(row,"ВАШЕ ЗВАНИЕ",Guild.rank_name(rank),str(RANK_INFO.get(rank,"")))
+	var rank:String=Guild.member_role(guild,actor)
+	_guild_stat(row,"ВАША РОЛЬ",Guild.rank_name(rank),str(RANK_INFO.get(rank,"")))
 	ui._button(row,"Реестр",func():browse_mode=true;ui._render_center(),84,34,TEAL)
 	ui._button(row,"Обновить",ui._render_center,100,34,TEAL)
 	ui._button(row,"Выйти",func():_confirm_leave(),76,34,RED).disabled=not _available() or Timing.pending_record(guild)
@@ -198,10 +199,13 @@ func _pager(parent:Control,page:int,pages:int,count:int,display_count:int,update
 	var next=ui._button(line,"Далее ›",func():update.call(page+1),105,30,TEAL);next.disabled=page>=pages-1
 
 func _is_leader(actor:Dictionary)->bool:
-	return str(actor.get("guild_rank",""))=="leader"
+	return Guild._is_leader(Guild.guild_of(ui.game,actor),actor)
+
+func _leader_ops(actor:Dictionary)->bool:
+	return Guild.leader_operations(Guild.guild_of(ui.game,actor),actor)
 
 func _is_manager(actor:Dictionary)->bool:
-	return str(actor.get("guild_rank","")) in ["leader","officer"]
+	return bool(Guild.member_rights(Guild.guild_of(ui.game,actor),actor).get("can_recruit",false))
 
 func _available()->bool:
 	return not ui._catching_up() and not ui._manual_active() and not Timing.busy(ui.game) and not Timing.pending_record(Guild.guild_of(ui.game,ui._actor()))
@@ -379,7 +383,45 @@ func _confirm_leave()->void:
 	ui.add_child(dialog)
 	dialog.popup_centered(Vector2i(530,200))
 
+func _confirm_deputy(id:String,nick:String,appoint:bool)->void:
+	var dialog=ConfirmationDialog.new()
+	dialog.title="Назначить заместителя?" if appoint else "Отозвать полномочия?"
+	dialog.dialog_text="%s сможет управлять набором, рангами, казной, добычей и боями. Предыдущий заместитель потеряет эти права. Передать руководство или назначить другого заместителя он не сможет."%nick if appoint else "Будущие полномочия %s будут прекращены. Уже законно начатые бои сохранят свой результат."%nick
+	dialog.ok_button_text="Назначить" if appoint else "Отозвать"
+	dialog.cancel_button_text="Отмена"
+	dialog.confirmed.connect(func():ui._action("guild_set_deputy",[id,appoint]);dialog.queue_free())
+	dialog.canceled.connect(dialog.queue_free);ui.add_child(dialog);dialog.popup_centered(Vector2i(610,245))
+
+func _deputy_controls(guild:Dictionary,actor:Dictionary)->void:
+	var row=ui._h(ui.center,8)
+	var deputy:Dictionary=ui._find_actor(str(guild.get("deputy_id","")))
+	var current:bool=not deputy.is_empty() and Guild.member_role(guild,deputy)=="deputy"
+	var label=ui._text(row,"Заместитель: "+str(deputy.get("nick","Герой")) if current else "Заместитель: не назначен",17,GOLD,true)
+	label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	if not _is_leader(actor) or not ui.game.has_method("guild_set_deputy"):return
+	var candidates:Array=Guild.members(ui.game,str(guild["id"])).filter(func(a):return a.get("id")!=guild.get("leader_id"))
+	if not candidates.is_empty():
+		var picker=OptionButton.new();picker.custom_minimum_size.x=190
+		for a in candidates:picker.add_item(str(a.get("nick","Герой")))
+		row.add_child(picker)
+		var select_index:int=0
+		if current:
+			for i in range(candidates.size()):
+				if candidates[i]["id"]==deputy["id"]:select_index=i;break
+		picker.select(select_index)
+		var appoint=ui._button(row,"Назначить",func():
+			var target:Dictionary=candidates[picker.selected]
+			_confirm_deputy(str(target["id"]),str(target.get("nick","Герой")),true)
+		,125,32,TEAL)
+		appoint.set_meta("guild_deputy_appoint",true)
+		appoint.disabled=not _available() or candidates[picker.selected].get("id")==guild.get("deputy_id","")
+		picker.item_selected.connect(func(idx):appoint.disabled=not _available() or candidates[idx].get("id")==guild.get("deputy_id",""))
+	if current:
+		var revoke=ui._button(row,"Отозвать",func():_confirm_deputy(str(deputy["id"]),str(deputy.get("nick","Герой")),false),112,32,RED)
+		revoke.set_meta("guild_deputy_revoke",true);revoke.disabled=not _available()
+
 func _render_members(guild:Dictionary,actor:Dictionary)->void:
+	_deputy_controls(guild,actor)
 	var tools=ui._h(ui.center,7)
 	ui._text(tools,"Состав братства",24,GOLD)
 	var q=LineEdit.new();q.placeholder_text="Поиск участника";q.text=member_query;q.custom_minimum_size=Vector2(210,32);q.size_flags_horizontal=Control.SIZE_EXPAND_FILL;tools.add_child(q)
@@ -387,7 +429,7 @@ func _render_members(guild:Dictionary,actor:Dictionary)->void:
 	ui._button(tools,"Найти",func():member_query=q.text.strip_edges();member_page=0;ui._render_center(),82,32,TEAL)
 	if not member_query.is_empty():ui._button(tools,"Сброс",func():member_query="";member_page=0;ui._render_center(),72,32)
 	var filter=OptionButton.new()
-	for name in ["Все участники","В сети","Не в сети","Глава и офицеры","Ветераны","Новички"]:filter.add_item(name)
+	for name in ["Все участники","В сети","Не в сети","Руководство","Ветераны","Новички"]:filter.add_item(name)
 	var member_classes=ui._available_classes()
 	for cls in member_classes:filter.add_item(_class_filter_label(cls))
 	member_filter=clampi(member_filter,0,filter.item_count-1)
@@ -399,16 +441,16 @@ func _render_members(guild:Dictionary,actor:Dictionary)->void:
 	var all_members=Guild.members(ui.game,str(guild.get("id","")))
 	var members:Array=[]
 	for a in all_members:
-		var id=str(a.get("id",""));var rank=str(a.get("guild_rank","member"));var online=bool(a.get("online",id=="player"))
+		var id=str(a.get("id",""));var rank:String=Guild.member_role(guild,a);var online=bool(a.get("online",id=="player"))
 		if not member_query.is_empty() and not (str(a.get("nick",""))+" "+ui._class(a)+" "+Guild.rank_name(rank)).to_lower().contains(member_query.to_lower()):continue
 		if member_filter==1 and not online or member_filter==2 and online:continue
-		if member_filter==3 and rank not in ["leader","officer"] or member_filter==4 and rank!="veteran" or member_filter==5 and rank!="recruit":continue
+		if member_filter==3 and rank not in ["leader","deputy","officer"] or member_filter==4 and rank!="veteran" or member_filter==5 and rank!="recruit":continue
 		if member_filter>=6 and str(a.get("class_id",""))!=member_classes[member_filter-6]:continue
 		members.append(a)
 	members.sort_custom(func(a,b):
 		match member_sort:
 			0:
-				if str(a.get("guild_rank","member"))!=str(b.get("guild_rank","member")):return Guild.RANKS.find(str(a.get("guild_rank","member")))<Guild.RANKS.find(str(b.get("guild_rank","member")))
+				if Guild.role_order(guild,a)!=Guild.role_order(guild,b):return Guild.role_order(guild,a)<Guild.role_order(guild,b)
 			1:
 				if ui._stat_power(a)!=ui._stat_power(b):return ui._stat_power(a)>ui._stat_power(b)
 			2:
@@ -426,7 +468,7 @@ func _render_members(guild:Dictionary,actor:Dictionary)->void:
 	_column(header,"УПРАВЛЕНИЕ",365,13,MUTED,false,true)
 	for idx in range(member_page*limit,mini(members.size(),(member_page+1)*limit)):
 		var a=members[idx]
-		var id=str(a.get("id",""));var rank=str(a.get("guild_rank","member"));var online=bool(a.get("online",id=="player"))
+		var id=str(a.get("id",""));var rank:String=Guild.member_role(guild,a);var online=bool(a.get("online",id=="player"))
 		var row=_table_row(table,idx)
 		row.set_meta("guild_member_row",id)
 		var who=ui._h(row,6);who.custom_minimum_size.x=226;who.size_flags_horizontal=Control.SIZE_EXPAND_FILL;who.size_flags_stretch_ratio=1.5
@@ -445,13 +487,13 @@ func _render_members(guild:Dictionary,actor:Dictionary)->void:
 		_column(row,ui._fmt(a.get("guild_contrib",0)),96,15,IVORY,false,true)
 		var actions=ui._h(row,5);actions.custom_minimum_size.x=365
 		ui._button(actions,"Профиль",func():ui._profile(id),80,29)
-		if _is_leader(actor) and id!=str(actor.get("id","")):
+		if _leader_ops(actor) and id!=str(actor.get("id","")) and id!=str(guild.get("leader_id","")):
 			var option=OptionButton.new();var ranks=["recruit","member","veteran","officer"]
 			for r in ranks:option.add_item(Guild.rank_name(r))
-			option.select(maxi(0,ranks.find(rank)));option.custom_minimum_size=Vector2(112,29);actions.add_child(option)
+			option.select(maxi(0,ranks.find(str(a.get("guild_rank","member")))));option.custom_minimum_size=Vector2(112,29);actions.add_child(option)
 			var assign=ui._button(actions,"Ранг",func():ui._action("guild_set_rank",[id,ranks[option.selected]]),72,29,TEAL);assign.disabled=not _available();assign.tooltip_text="Назначить выбранное звание"
 		else:_space(actions,189)
-		if ui.game.has_method("guild_kick") and id!=str(actor.get("id","")) and rank!="leader" and (_is_leader(actor) or (str(actor.get("guild_rank",""))=="officer" and rank in ["recruit","member"])):
+		if ui.game.has_method("guild_kick") and Guild._can_kick(guild,actor,a):
 			var kick=ui._button(actions,"Исключить",func():_confirm_kick(id,str(a.get("nick","?"))),98,29,RED);kick.disabled=not _available()
 		else:_space(actions,98)
 	if members.is_empty():_column(_table_row(table,0),"По этому фильтру участников нет.",0,17,MUTED,true)
@@ -462,7 +504,7 @@ func _show_roles()->void:
 	dialogue.title="Звания и обязанности"
 	dialogue.ok_button_text="Понятно"
 	var body=VBoxContainer.new();body.add_theme_constant_override("separation",8);dialogue.add_child(body)
-	for rank in ["leader","officer","veteran","member","recruit"]:
+	for rank in ["leader","deputy","officer","veteran","member","recruit"]:
 		ui._text(body,Guild.rank_name(rank),18,RANK_COLOR[rank])
 		ui._text(body,str(RANK_INFO[rank]),16,IVORY,true)
 		if Guild.has_method("rank_rights"):
@@ -609,9 +651,9 @@ func _confirm_kick(id:String,nick:String)->void:
 func _render_recruit(guild:Dictionary,actor:Dictionary)->void:
 	ui._heading(ui.center,"Набор и заявки","Набирайте реальные свободные герои сервера. Вступление зависит от установленной политики и свободных мест.")
 	if not _is_manager(actor):
-		ui._text(ui.center,"Принимать новых членов могут глава и офицеры. Ваша текущая роль: "+Guild.rank_name(str(actor.get("guild_rank","member"))),17,MUTED,true)
+		ui._text(ui.center,"Принимать новых членов могут глава, заместитель и офицеры. Ваша текущая роль: "+Guild.rank_name(Guild.member_role(guild,actor)),17,MUTED,true)
 		return
-	if _is_leader(actor) and ui.game.has_method("guild_set_recruit_policy"):
+	if _leader_ops(actor) and ui.game.has_method("guild_set_recruit_policy"):
 		var policy=ui._panel(ui.center,PANEL,EDGE,6)
 		var v=ui._v(policy,5)
 		var row=ui._h(v,9)
@@ -897,7 +939,7 @@ func _render_treasury(guild:Dictionary,actor:Dictionary)->void:
 	var amount=SpinBox.new();amount.min_value=1;amount.max_value=maxi(1,int(actor.get("gold",0)));amount.value=mini(100,amount.max_value);amount.custom_minimum_size=Vector2(120,33);row.add_child(amount)
 	var contribute=ui._button(row,"Внести в казну",func():ui._action("guild_contribute",[int(amount.value)]),152,35,GREEN);contribute.disabled=actor.get("gold",0)<=0 or not _available()
 	var members=Guild.members(ui.game,str(guild.get("id","")))
-	if _is_leader(actor) and not members.is_empty():
+	if _leader_ops(actor) and not members.is_empty():
 		ui._line(v)
 		var admin=ui._h(v,7);ui._text(admin,"Выдать золото",18,GOLD)
 		var target=OptionButton.new();target.custom_minimum_size.x=195
@@ -915,7 +957,7 @@ func _render_treasury(guild:Dictionary,actor:Dictionary)->void:
 		ui._text(policy_row,"Правило трофеев",18,GOLD)
 		var policy=str(guild.get("loot_policy","need_contribution"))
 		ui._text(policy_row,Guild.loot_policy_name(policy),17,TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		if _is_leader(actor) and ui.game.has_method("guild_set_loot_policy"):
+		if _leader_ops(actor) and ui.game.has_method("guild_set_loot_policy"):
 			var policies=["need_contribution","need","contribution"]
 			if Guild.loot_policy_name("leader_share")!=Guild.loot_policy_name("need_contribution"):policies.append("leader_share")
 			var picker=OptionButton.new()
@@ -926,7 +968,7 @@ func _render_treasury(guild:Dictionary,actor:Dictionary)->void:
 	var bank:Array=guild.get("bank",[])
 	var title=ui._h(ui.center,8)
 	ui._text(title,"Банк добычи · %d предметов"%bank.size(),23,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	if not _is_leader(actor):ui._text(title,"Выдачи разрешены только главе",15,MUTED)
+	if not _leader_ops(actor):ui._text(title,"Выдачи разрешены главе и заместителю",15,MUTED)
 	var table=_table(ui.center)
 	if bank.is_empty():_column(_table_row(table,0),"Банк пуст. Рейды и гильдейские победы принесут настоящую добычу.",0,17,MUTED,true)
 	else:
@@ -936,7 +978,7 @@ func _render_treasury(guild:Dictionary,actor:Dictionary)->void:
 		_column(head,"РЕДКОСТЬ",170,13,MUTED,false,true)
 		_column(head,"ГС",115,13,MUTED,false,true)
 		if Guild.has_method("loot_candidates"):_column(head,"ОБСУЖДЕНИЕ",135,13,MUTED,false,true)
-		if _is_leader(actor):_column(head,"ПОЛУЧАТЕЛЬ И ВЫДАЧА",310,13,MUTED,false,true)
+		if _leader_ops(actor):_column(head,"ПОЛУЧАТЕЛЬ И ВЫДАЧА",310,13,MUTED,false,true)
 		for i in range(bank.size()):
 			var item=bank[i];var item_id=str(item.get("id",""));var row_item=_table_row(table,i)
 			var trophy=ui._h(row_item,7);trophy.custom_minimum_size.x=350;trophy.size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -949,7 +991,7 @@ func _render_treasury(guild:Dictionary,actor:Dictionary)->void:
 				var candidates=Guild.loot_candidates(ui.game,str(guild.get("id","")),item_id)
 				var inspect=ui._button(row_item,"Кандидаты · %d"%candidates.size(),func():_loot_candidates(guild,item,candidates),135,31,TEAL)
 				inspect.tooltip_text="Подтверждённый вклад в бой, потребность и оценка по правилу на момент добычи."
-			if _is_leader(actor) and not members.is_empty():
+			if _leader_ops(actor) and not members.is_empty():
 				var recipient=OptionButton.new();recipient.custom_minimum_size.x=195
 				for a in members:recipient.add_item(str(a.get("nick","?")))
 				row_item.add_child(recipient)
@@ -1070,7 +1112,7 @@ func public_signature()->String:
 	var g=Guild.get_guild(ui.game,public_guild_id)
 	if g.is_empty():return "guild_removed"
 	var live=Guild.members(ui.game,public_guild_id).map(func(a):return [a.get("id",""),a.get("level",1),a.get("guild_rank",""),a.get("online",false),a.get("rating",1000),hash(a.get("equipment",{})),a.get("combat_formation","auto")])
-	return str([g.get("level",1),g.get("leader_id",""),g.get("rating",1000),g.get("raid_count",0),g.get("war_count",0),g.get("mass_war_count",0),live])
+	return str([g.get("level",1),g.get("leader_id",""),g.get("deputy_revision",0),g.get("rating",1000),g.get("raid_count",0),g.get("war_count",0),g.get("mass_war_count",0),live])
 
 func _render_public(guild:Dictionary,actor:Dictionary)->void:
 	var m=_public_metrics(guild)
@@ -1124,7 +1166,7 @@ func _public_roster(guild:Dictionary,actor:Dictionary)->void:
 	ui._button(tools,"Найти",func():public_query=q.text.strip_edges();public_page=0;ui._render_center(),82,32,TEAL)
 	if not public_query.is_empty():ui._button(tools,"Сброс",func():public_query="";public_page=0;ui._render_center(),72,32)
 	var filter=OptionButton.new()
-	for name in ["Все участники","В сети","Не в сети","Глава и офицеры","Ветераны","Новички"]:filter.add_item(name)
+	for name in ["Все участники","В сети","Не в сети","Руководство","Ветераны","Новички"]:filter.add_item(name)
 	var public_classes=ui._available_classes()
 	for cls in public_classes:filter.add_item(_class_filter_label(cls))
 	public_filter=clampi(public_filter,0,filter.item_count-1)
@@ -1136,17 +1178,17 @@ func _public_roster(guild:Dictionary,actor:Dictionary)->void:
 	var members:Array=[]
 	var metrics:Dictionary={}
 	for a in all:
-		var id=str(a.get("id",""));var rank=str(a.get("guild_rank","member"));var online=bool(a.get("online",id=="player"))
+		var id=str(a.get("id",""));var rank:String=Guild.member_role(guild,a);var online=bool(a.get("online",id=="player"))
 		if not public_query.is_empty() and not (str(a.get("nick",""))+" "+ui._class(a)+" "+Guild.rank_name(rank)+" "+_public_role(a)).to_lower().contains(public_query.to_lower()):continue
 		if public_filter==1 and not online or public_filter==2 and online:continue
-		if public_filter==3 and rank not in ["leader","officer"] or public_filter==4 and rank!="veteran" or public_filter==5 and rank!="recruit":continue
+		if public_filter==3 and rank not in ["leader","deputy","officer"] or public_filter==4 and rank!="veteran" or public_filter==5 and rank!="recruit":continue
 		if public_filter>=6 and str(a.get("class_id",""))!=public_classes[public_filter-6]:continue
 		members.append(a)
 		metrics[id]={"gear":ui._gear_score(a),"power":ui._stat_power(a)}
 	members.sort_custom(func(a,b):
 		var aa=0;var bb=0
 		match public_sort:
-			0:aa=-Guild.RANKS.find(str(a.get("guild_rank","member")));bb=-Guild.RANKS.find(str(b.get("guild_rank","member")))
+			0:aa=-Guild.role_order(guild,a);bb=-Guild.role_order(guild,b)
 			1:aa=int(a.get("level",1));bb=int(b.get("level",1))
 			2:aa=int(metrics[str(a.get("id",""))].gear);bb=int(metrics[str(b.get("id",""))].gear)
 			3:aa=int(metrics[str(a.get("id",""))].power);bb=int(metrics[str(b.get("id",""))].power)
@@ -1160,7 +1202,7 @@ func _public_roster(guild:Dictionary,actor:Dictionary)->void:
 	for pair in [["КЛАСС",120],["ЗВАНИЕ",125],["СВЯЗЬ",95],["УР.",60],["ГС",90],["МОЩЬ",115],["ELO",95],["БОЕВАЯ РОЛЬ · ПРЕДПОЧТЕНИЕ",270]]:_column(header,pair[0],pair[1],13,MUTED,pair[1]==270,true)
 	_column(header,"ПРОФИЛЬ",140,13,MUTED,false,true)
 	for idx in range(public_page*limit,mini(members.size(),(public_page+1)*limit)):
-		var a=members[idx];var id=str(a.get("id",""));var rank=str(a.get("guild_rank","member"));var online=bool(a.get("online",id=="player"))
+		var a=members[idx];var id=str(a.get("id",""));var rank:String=Guild.member_role(guild,a);var online=bool(a.get("online",id=="player"))
 		var row=_table_row(table,idx);row.set_meta("guild_public_member_row",id)
 		var who=ui._h(row,6);who.custom_minimum_size.x=240;who.size_flags_horizontal=Control.SIZE_EXPAND_FILL;who.size_flags_stretch_ratio=1.3
 		ui._portrait(who,a,30)

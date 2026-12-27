@@ -1,6 +1,7 @@
 extends RefCounted
 const TacticExperience=preload("res://scripts/tactics_experience.gd")
 const GuildTactics=preload("res://scripts/guild_tactics.gd")
+const GuildAuthority=preload("res://scripts/guild_authority.gd")
 ## Validation of authoritative ownership, before any loaded world is installed.
 ## Historical snapshots (manual fighters, combat/career reports, loot news,
 ## collection and receipt ledgers) intentionally repeat item IDs and are not
@@ -68,8 +69,15 @@ static func validate(data:Dictionary)->String:
 	if not TacticExperience.valid_receipt_links(all_actors,data.get("activity_data",{})):return "Квитанции опыта тактики не соответствуют завершённым боям."
 	var actors_by_id:Dictionary={}
 	for a in all_actors:actors_by_id[a.get("id","")]=a
+	var peer_ids:Dictionary={}
+	for a in peers:peer_ids[a.get("id","")]=true
 	for guild:Dictionary in data.get("guilds",[]):
-		if not GuildTactics.valid_state(guild,actors_by_id):return "Повреждено назначение командира (%s)."%guild.get("id","")
+		if not GuildAuthority.valid_state(guild,actors_by_id,data.get("time_min",0.0)):return "Повреждены полномочия заместителя (%s)."%guild.get("id","")
+		if guild.has("deputy_revision"):
+			if not GuildAuthority.is_leader(guild,actors_by_id.get(guild.get("leader_id",""),{})):return "Повреждён глава гильдии (%s)."%guild.get("id","")
+			for member_id in guild.get("members",[]):
+				if member_id!=guild.get("leader_id") and actors_by_id.get(member_id,{}).get("guild_rank")=="leader":return "Повторный глава гильдии (%s)."%guild.get("id","")
+		if not GuildTactics.valid_state(guild,actors_by_id,peer_ids):return "Повреждено назначение командира (%s)."%guild.get("id","")
 		error=_inventory(guild.get("bank",[]),str(guild.get("id",""))+"/bank",seen)
 		if not error.is_empty():return error
 	var auction:Variant=data.get("auction_state",{})

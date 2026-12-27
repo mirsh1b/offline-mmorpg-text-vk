@@ -1,6 +1,7 @@
 extends RefCounted
 ## Pure sealed command provenance and experience projection. Does not read
 ## equipment, currency, donations, character level, stats or combat RNG.
+const Authority=preload("res://scripts/guild_authority.gd")
 const VERSION:=1
 const XP_SCALE:=20.0
 const XP_EXPONENT:=1.5
@@ -80,14 +81,22 @@ static func valid(plan:Variant,left:Array,right:Array)->bool:
 		for id in ids:
 			if not plan["consents"].get(id) is bool:return false
 		if plan["consents"].values().count(true)<2:return false
-		if auth.size()!=4 or not auth.get("source") in ["player_confirmation","npc_leader"] or (auth["source"]=="player_confirmation")!=(auth["authorized_by"]=="player") or not auth.get("appointment") is Dictionary:return false
+		if not auth.get("appointment") is Dictionary:return false
 		var appointment:Dictionary=auth["appointment"]
-		if appointment.get("npc_id")!=plan["issuer_id"] or appointment.get("leader_id")!=auth["authorized_by"] or appointment.get("revision")!=plan["revision"]:return false
+		if appointment.get("npc_id")!=plan["issuer_id"] or not appointment.get("leader_id") is String or str(appointment["leader_id"]).is_empty() or appointment.get("revision")!=plan["revision"]:return false
+		var deputy:bool=auth.has("deputy")
+		if deputy:
+			var delegated:Variant=auth["deputy"]
+			if auth.size()!=5 or not auth.get("source") in ["player_deputy_confirmation","npc_deputy"] or (auth["source"]=="player_deputy_confirmation")!=(auth["authorized_by"]=="player") or not Authority.valid_snapshot(delegated) or delegated["id"]!=auth["authorized_by"] or appointment["leader_id"]==auth["authorized_by"]:return false
+		elif auth.size()!=4 or not auth.get("source") in ["player_confirmation","npc_leader"] or (auth["source"]=="player_confirmation")!=(auth["authorized_by"]=="player") or appointment["leader_id"]!=auth["authorized_by"]:return false
 		for k in ["joined_at","time","accepted_at"]:
 			if not (appointment.get(k) is float or appointment.get(k) is int) or not is_finite(float(appointment[k])):return false
 		if float(appointment["accepted_at"])<float(appointment["time"]):return false
-		# A NPC leader cannot accept on behalf of the actual player.
-		if "player" in ids and plan["consents"]["player"]!=(auth["source"]=="player_confirmation" and not plan["manual"]):return false
+		if appointment.has("deputy_authority"):
+			var issuing:Variant=appointment["deputy_authority"]
+			if not Authority.valid_snapshot(issuing) or issuing["id"] in [appointment["npc_id"],appointment["leader_id"]] or float(issuing["updated_at"])>float(appointment["time"]):return false
+		# An NPC manager cannot accept on behalf of the actual player.
+		if "player" in ids and plan["consents"]["player"]!=(auth["source"] in ["player_confirmation","player_deputy_confirmation"] and not plan["manual"]):return false
 		var commander:Dictionary=left[ids.find(plan["issuer_id"])]
 		if plan["profile"]!=profile(commander):return false
 	else:return false
@@ -160,7 +169,13 @@ static func valid_bound(plan:Variant,context:Dictionary,left:Array,right:Array,m
 	if context["kind"]=="guild_raid":
 		if not context.get("raid_id") is int or context["right_ids"]!=["raid_%d"%context["raid_id"]]:return false
 	elif not context.get("enemy_guild_id") is String or str(context["enemy_guild_id"]).is_empty() or context["enemy_guild_id"]==context["guild_id"]:return false
-	if plan["mode"]=="npc" and context.has("started_at") and float(plan["authorization"]["appointment"]["accepted_at"])>float(context["started_at"]):return false
+	if plan["mode"]=="npc":
+		var auth:Dictionary=plan["authorization"]
+		if context.has("started_at") and float(auth["appointment"]["accepted_at"])>float(context["started_at"]):return false
+		if auth.has("deputy") or auth["appointment"].has("deputy_authority"):
+			if not (context.get("started_at") is int or context.get("started_at") is float) or not is_finite(float(context["started_at"])):return false
+			if auth.has("deputy") and float(auth["deputy"]["updated_at"])>float(context["started_at"]):return false
+			if auth["appointment"].has("deputy_authority") and float(auth["appointment"]["deputy_authority"]["updated_at"])>float(context["started_at"]):return false
 	return plan["manual"]==manual and plan["binding"]==binding(context,left,right,manual)
 
 static func valid_evidence(plan:Dictionary,events:Variant)->bool:

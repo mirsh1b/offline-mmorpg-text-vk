@@ -1425,9 +1425,10 @@ func _activity_after_complete(completion: Dictionary) -> void:
 		market_completion=bool(coop.observe_market_completion(completion,market_before))
 	var guest_completion:bool=coop!=null and coop.has_method("observe_guest_completion") and bool(coop.observe_guest_completion(completion))
 	var positive_npc:bool=not human and not affects_human and category=="combat" and _activity_positive_npc_tactic_award(completion,action,result)
-	var external_due:bool=positive_npc or guest_completion or market_completion
+	var deputy_change:bool=category=="action" and bool(result.get("deputy_changed",false))
+	var external_due:bool=positive_npc or guest_completion or market_completion or deputy_change
 	if external_due and save_enabled and not offline_catchup_active and not _activity_unsaved.is_empty():
-		# Another real award, peer receipt or market event belongs in the
+		# Another real award, peer receipt, market event or deputy change belongs in the
 		# newest frozen generation. Never let an older async write clear it.
 		_activity_unsaved["generation"]=maxi(int(_activity_unsaved.get("generation",0)),_save_generation+1)
 		if _coop_v5 and (guest_completion or market_completion) and not affects_human and not action.has("tournament"):
@@ -2223,10 +2224,12 @@ func _guild_action(method: String, args: Array, success: String = "") -> Diction
 	# Founding/dissolution, treasury and physical loot have immediate
 	# economic consequences. Founding also removes pending requests across
 	# guilds; grants/allocation/leave may change other members and relations.
-	if not activity_scheduler_enabled() and method in ["create", "leave", "contribute", "invest", "grant_treasury", "allocate_loot"]:
+	var local_guild:Dictionary=Guild.guild_of(self,player)
+	var deputy_sensitive:bool=not str(local_guild.get("deputy_id","")).is_empty() and method in ["kick","set_rank","accept_invite"]
+	if not activity_scheduler_enabled() and (method in ["create", "leave", "contribute", "invest", "grant_treasury", "allocate_loot", "set_deputy"] or deputy_sensitive):
 		var own: Dictionary = Guild.guild_of(self, player)
-		var affected: Array = guilds if method == "create" else [own]
-		var actor_ids: Array = own.get("members", []) if method in ["leave", "grant_treasury", "allocate_loot"] else []
+		var affected: Array = guilds if method in ["create","accept_invite"] else [own]
+		var actor_ids: Array = own.get("members", []) if method in ["leave", "grant_treasury", "allocate_loot", "kick", "set_rank", "accept_invite"] else []
 		var before := _economy_checkpoint(actor_ids, affected, true)
 		return _finish_durable_economy(module.callv(method, full_args), before, success)
 	if method in ["tactics_offer","tactics_revoke"]:
@@ -2266,6 +2269,10 @@ func guild_kick(target_id: String) -> Dictionary:
 
 func guild_set_rank(target_id: String, rank: String) -> Dictionary:
 	return _guild_action("set_rank", [target_id, rank], "Ранг обновлён.")
+
+func guild_set_deputy(target_id:String,appoint:bool)->Dictionary:
+	if not _activity_clock_error.is_empty():return _reject("Игровые часы остановлены из-за ошибки.")
+	return _guild_action("set_deputy",[target_id,appoint],"Заместитель назначен." if appoint else "Полномочия заместителя отозваны.")
 
 func guild_contribute(gold: int) -> Dictionary:
 	return _guild_action("contribute", [gold], "Золото внесено в казну.")
@@ -2965,7 +2972,7 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 		return false
 	if not GroupTiming.validate_loaded(data.get("activity_data",{}),data.get("parties",[]),data.get("team_arena_data",{}),seen_ids):
 		return false
-	if not Guild.validate_scheduled(data.get("guilds",[]),data.get("activity_data",{}),seen_ids,pending,loaded_actor_map):
+	if not Guild.validate_scheduled(data.get("guilds",[]),data.get("activity_data",{}),seen_ids,pending,loaded_actor_map,loaded_accounts):
 		return false
 	if not TimedEconomy.validate_loaded(data.get("activity_data",{}),loaded_actor_map,data.get("auction_state",{})):
 		return false

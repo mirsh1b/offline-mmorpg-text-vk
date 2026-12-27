@@ -291,7 +291,7 @@ static func _plan(game,actor:Dictionary,dungeon_id:int,stage:int,difficulty:Stri
 	if not _leader(p,actor) and (dungeon_id!=int(p["dungeon_id"]) or stage!=int(p["stage"]) or difficulty!=str(p["difficulty"])):
 		return _bad("Выберите назначенную лидером цель.")
 	var human:bool=_human_actor(game,str(actor["id"]))
-	if human and actor["id"]!="player":return _bad("Участие гостя в совместном бою требует отдельного согласия.")
+	if human and actor["id"]!="player" and (not game.has_method("coop_battle_preparing") or not game.coop_battle_preparing("party_dungeon",str(actor["id"]))):return _bad("Участие гостя в совместном бою требует отдельного согласия.")
 	if not human and _has_human(game,p["members"]):return _bad("Ожидаем решения игрока.")
 	var roster:Array=members(game,str(p["id"]))
 	var team:Array=[actor]
@@ -302,7 +302,7 @@ static func _plan(game,actor:Dictionary,dungeon_id:int,stage:int,difficulty:Stri
 			if ids.has(id):continue
 			var a:Dictionary=_actor(game,id)
 			if a.is_empty() or party_of(game,a)!=p:return _bad("В составе нет такого участника.")
-			if game.has_method("coop_real_human") and game.coop_real_human(id):return _bad("Гость ещё не подтвердил участие в совместном бою.")
+			if game.has_method("coop_real_human") and game.coop_real_human(id) and (not game.has_method("coop_battle_candidate") or not game.coop_battle_candidate(id)):return _bad("Гость ещё не подтвердил участие в совместном бою.")
 			ids[id]=true;team.append(a)
 	else:
 		for a in roster:
@@ -370,6 +370,10 @@ static func prepare_scheduled(game,actor:Dictionary,dungeon_id:int,stage:int,dif
 static func start_scheduled(game,actor:Dictionary,dungeon_id:int,stage:int,difficulty:String="normal",member_ids:Array=[],manual:bool=false)->Dictionary:
 	var plan=prepare_scheduled(game,actor,dungeon_id,stage,difficulty,member_ids,manual)
 	if not bool(plan["ok"]):return plan
+	return commit_prepared(game,plan)
+
+static func commit_prepared(game,plan:Dictionary)->Dictionary:
+	# Same actual mode reservation and locks, never a parallel battle.
 	var ctx:Dictionary=plan["context"];var p=get_party(game,str(ctx["party_id"]))
 	var reserved=Scheduler.reserve_combat(game,"party_dungeon",ctx,plan["left"],plan["right"],plan["costs"],plan["options"])
 	if not bool(reserved["ok"]):return reserved
@@ -477,7 +481,7 @@ static func _settle_party(game,context:Dictionary,result:Dictionary,job_id:Strin
 	result["title"]=context["title"];result["kind"]="party_dungeon";result["summary"]=text
 	result["participants"]=context["left_ids"];result["receipt"]=str(context["nonce"]);result["reward"]=rewards.get(str(context["actor_id"]),{});result["individual_rewards"]=rewards
 	if game.has_method("record_battle_stats"):game.record_battle_stats(result,"party_dungeon",str(context["nonce"]))
-	if not job_id.is_empty() and not "player" in p["members"] and won and not bool(result.get("forfeit",false)):
+	if not job_id.is_empty() and not _has_human(game,p["members"]) and won and not bool(result.get("forfeit",false)):
 		# Autonomous party goals change from actual completed wins, not an
 		# unknown/pending fighter result. A job-local seed prevents worker-order RNG.
 		var r=RandomNumberGenerator.new();r.seed=hash(str(reward_seed)+":party_goal")

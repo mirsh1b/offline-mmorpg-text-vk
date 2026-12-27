@@ -27,6 +27,7 @@ const CoopEconomy = preload("res://scripts/coop_economy.gd")
 const CoopSocial=preload("res://scripts/coop_social.gd")
 const PeerTrade=preload("res://scripts/peer_trade.gd")
 const CoopTrade=preload("res://scripts/coop_trade_adapter.gd")
+const CoopBattle=preload("res://scripts/coop_battle_contract.gd")
 # Integration branch only: all mode adapters and global chronology must pass
 # before this constant becomes true in a user-facing build. Tests explicitly
 # enable the staged bridge; there is no production UI toggle for partial timing.
@@ -94,6 +95,7 @@ var _activity_unsaved: Dictionary = {}
 var _coop_default_save_path:String=""
 var _coop_controlled_actor_id:String=""
 var _coop_dispatch_actor_id:String=""
+var _coop_battle_scope:Dictionary={}
 var _activity_clock_error := ""
 var _sleep_fast_forward := false
 var _sleep_restore_speed := 1
@@ -243,8 +245,34 @@ func coop_set_dispatch_actor(id:String)->void:
 func coop_controls_actor(id:String)->bool:
 	return coop_real_human(id) and id==_coop_controlled_actor_id
 
+func coop_battle_prepare_scope(kind:String,aid:String,candidates:Array)->void:
+	_coop_battle_scope={"phase":"prepare","kind":kind,"actor":aid,"candidates":candidates.duplicate()} if _coop_v5 and kind in CoopBattle.KINDS else {}
+func coop_battle_preparing(kind:String,aid:String)->bool:
+	return _coop_v5 and _coop_battle_scope.get("phase")=="prepare" and _coop_battle_scope.get("kind")==kind and _coop_battle_scope.get("actor")==aid
+func coop_battle_candidate(aid:String)->bool:
+	return _coop_v5 and _coop_battle_scope.get("phase")=="prepare" and aid in _coop_battle_scope.get("candidates",[])
+func coop_battle_reserve_scope(seal:Dictionary)->void:
+	_coop_battle_scope={"phase":"reserve","seal":seal.duplicate(true)} if _coop_v5 and seal.get("world")==world_nonce else {}
+func coop_battle_clear_scope()->void:_coop_battle_scope.clear()
+
+func coop_battle_render_authority(job_id:String,recipient:String)->Dictionary:
+	# Actual host-only settling raw job authority for separate render attachment.
+	var j:Dictionary=ActivityScheduler.job(self,job_id)
+	if not _coop_v5 or not coop_real_human(recipient) or j.get("status")!="settling" or not CoopBattle.valid_job(j) or j.get("digest")!=CoopBattle.Worker.digest(j.get("result",{})):return {"ok":false}
+	var binding:Dictionary=CoopBattle.binding(j,recipient)
+	if binding.is_empty() or coop_account(recipient).get("jobs",{}).get(job_id)!=binding:return {"ok":false}
+	var roster:Array=[];var index:int=0
+	for side in [0,1]:
+		for a in (j["left"] if side==0 else j["right"]):
+			roster.append({"id":str(a["id"]),"index":index,"side":side,"public_identity_art_hp":true,"public_gear_score":a["id"]==recipient,"public_frame":true})
+			index+=1
+	return {"ok":true,"job_id":job_id,"recipient_id":recipient,"request_seq":binding["request_seq"],"source_digest":j["digest"],"ordered_public_roster":roster}
+
 func coop_allows_reservation(ids:Array,passive:Array=[],kind:String="",context:Dictionary={})->bool:
 	if _coop_trade_indeterminate:return false
+	if context.has(CoopBattle.KEY):
+		var seal:Variant=context[CoopBattle.KEY]
+		return _coop_v5 and _coop_battle_scope.get("phase")=="reserve" and seal is Dictionary and seal==_coop_battle_scope.get("seal") and seal.get("world")==world_nonce and seal.get("kind")==kind and seal.get("humans")==CoopBattle.human_ids(ids) and passive.is_empty()
 	# One explicit exception to individual guest custody: the real party
 	# leader accepts the exact applicant\u0027s already-submitted request.
 	# No auto human consent, no shared combat or passive enrollment here.
@@ -1337,6 +1365,7 @@ func _activity_settle(packet: Dictionary) -> Dictionary:
 	var tournament_proof:Dictionary=TournamentAdapter.completion_evidence(self,packet)
 	if not bool(tournament_proof.get("ok",false)):return tournament_proof
 	var captured_report:Dictionary=_battle_reports.capture(self,packet)
+	var combat_social_before:Dictionary=CoopSocial.capture(self) if _coop_v5 and kind in ["party_dungeon","guild_raid","guild_war","guild_mass_war"] else {}
 	var prior := {"level":int(actor.get("level",1)),"progress":actor.get("progress",{}).duplicate(true),"heroic_completion_announced":bool(actor.get("heroic_completion_announced",false))}
 	ctx["reward_seed"] = int(packet["reward_seed"])
 	ctx["activity_receipt_id"] = str(packet["receipt"]) + ":" + kind
@@ -1358,6 +1387,7 @@ func _activity_settle(packet: Dictionary) -> Dictionary:
 			result["passive_ids"] = packet.get("passive_ids",[]).duplicate()
 			result["passive_defense"] = not result["passive_ids"].is_empty()
 			result = World.apply_arena_result(self, actor, rival, result)
+			if ctx.has(CoopBattle.KEY) and result.get("ok",false):result["individual_rewards"]={str(actor["id"]):result.get("reward",{}),str(rival["id"]):result.get("opponent_reward",{})}
 			result["kind"] = "arena"; result["title"] = ctx["title"]
 		_: return {"ok":false,"error":"Обработчик режима ещё не подключён."}
 	if not bool(result.get("ok", false)): return result
@@ -1366,6 +1396,7 @@ func _activity_settle(packet: Dictionary) -> Dictionary:
 	result["canonical_job_id"] = str(packet["job_id"]);result["start_ms"] = int(packet["start_ms"]);result["ended_ms"] = int(packet["ended_ms"])
 	result["canonical_duration_ms"] = int(packet["duration_ms"]);result["manual_wait_ms"] = int(packet["manual_wait_ms"])
 	var completed: Dictionary = {"ok":true,"category":"combat","result":result,"actor_id":str(actor["id"]),"action":ctx,"prior":prior,"_report_capture":captured_report}
+	if not combat_social_before.is_empty():completed["_coop_social_before"]=combat_social_before
 	var origin: Dictionary = _provenance.capture_reward(self,packet,result,actor_id)
 	if not origin.is_empty():completed["_origin_capture"]=origin
 	return completed
@@ -1430,13 +1461,16 @@ func _activity_after_complete(completion: Dictionary) -> void:
 		elif action_kind == "team_attendance":
 			world_module.on_team_attendance_completed(self,actor,result)
 	var human := str(outcome.get("actor_id","")) == "player"
+	var shared_host:bool=category=="combat" and action.has(CoopBattle.KEY) and "player" in action[CoopBattle.KEY].get("humans",[])
+	var present_human:bool=human or shared_host
 	if human and category == "economy":
 		if action_kind in ["pack_open","daily","collection_claim","tower_claim"]: notify_reward(player,result)
 		if action_kind == "buy_crystals" and int(player.get("vip",0)) > int(outcome.get("prior",{}).get("vip",0)):
 			add_event("VIP","%s повысил VIP до %d!" % [player.get("nick",""),player.get("vip",0)])
 	if human and category == "rest":
 		add_event("Отдых","%s отдыхал %d мин. Энергия +%d." % [player.get("nick",""),int(result.get("minutes",0)),int(result.get("restored",0))])
-	if human and category=="combat" and not bool(action.get("auto_farm",false)):
+	if shared_host:last_action={} # a repeat requires new explicit human consent
+	if human and not shared_host and category=="combat" and not bool(action.get("auto_farm",false)):
 		# Durable snapshot must contain current repeat/farm context; do not
 		# wait until presentation after the atomic write to assign it.
 		last_action={"kind":action.get("kind",""),"dungeon_id":action.get("dungeon_id",0),"stage":action.get("stage",1),"difficulty":action.get("difficulty","normal"),"progress_key":action.get("progress_key","0"),"floor":action.get("floor",1),"npc_id":action.get("npc_id",""),"member_ids":action.get("left_ids",[]),"size":action.get("size",0),"target_team_id":action.get("right_team_id",""),"asynchronous":action.get("asynchronous",false)}
@@ -1460,6 +1494,15 @@ func _activity_after_complete(completion: Dictionary) -> void:
 	var positive_npc:bool=not human and not affects_human and category=="combat" and _activity_positive_npc_tactic_award(completion,action,result)
 	var deputy_change:bool=category=="action" and bool(result.get("deputy_changed",false))
 	var external_due:bool=positive_npc or guest_completion or market_completion or social_completion or deputy_change
+	var presented:Dictionary=outcome
+	if shared_host:
+		# Detached local viewer projection only. Never change canonical side,
+		# winner/source digest or another participant\u0027s actual reward.
+		presented=outcome.duplicate(true)
+		var local_result:Dictionary=presented["result"]
+		var contribution:Dictionary=result.get("contributions",{}).get("player",{})
+		local_result["viewer_side"]=int(contribution.get("side",-1));local_result["viewer_won"]=local_result["viewer_side"]==int(result.get("winner",-2))
+		local_result["reward"]=result.get("individual_rewards",{}).get("player",{}).duplicate(true)
 	if external_due and save_enabled and not offline_catchup_active and not _activity_unsaved.is_empty():
 		# Another real award, peer receipt, market/social event or deputy change belongs in the
 		# newest frozen generation. Never let an older async write clear it.
@@ -1469,15 +1512,15 @@ func _activity_after_complete(completion: Dictionary) -> void:
 	if (affects_human or action.has("tournament") or (external_due and _activity_unsaved.is_empty())) and save_enabled and not offline_catchup_active:
 		if not save_game():
 			var buffer:Array=_activity_unsaved.get("presentations",[])
-			if human:buffer.append(outcome.duplicate(true))
+			if present_human:buffer.append(presented.duplicate(true))
 			_activity_unsaved={"generation":_save_generation+1,"presentations":buffer}
 			notice.emit((save_load_error+" " if not save_load_error.is_empty() else "")+"Результат ожидает сохранения. Новые действия недоступны до успешной записи.")
 			changed.emit()
 			return
-	if human and not offline_catchup_active:
+	if present_human and not offline_catchup_active:
 		# save_enabled=false is only an explicit in-memory QA mode; production
 		# completion signals always follow the successful atomic write.
-		_activity_present_outcome(outcome,save_enabled)
+		_activity_present_outcome(presented,save_enabled)
 
 func _coop_after_social_service(before:Dictionary)->void:
 	var coop:Node=get_node_or_null("/root/CoopSession")
@@ -2915,7 +2958,7 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 	var loaded_trade:Variant=data.get("coop_trade",PeerTrade.fresh_state())
 	if _coop_v5:
 		if not is_finite(float(data.get("time_min",0.0))) or float(data.get("time_min",0.0))<0.0:return false
-		if not data.has("peer_actors") or not data.has("coop_accounts") or not CoopAccounts.validate(loaded_peers,loaded_accounts,data.get("activity_data",{}),ActivityScheduler.to_ms(float(data.get("time_min",0.0)))):return _save_problem("Некорректные записи героев совместного мира.")
+		if not data.has("peer_actors") or not data.has("coop_accounts") or not CoopAccounts.validate(loaded_peers,loaded_accounts,data.get("activity_data",{}),ActivityScheduler.to_ms(float(data.get("time_min",0.0))),str(data.get("world_nonce",""))):return _save_problem("Некорректные записи героев совместного мира.")
 		if not data.has("coop_trade") or not PeerTrade.valid_state(loaded_trade,CoopTrade.registered_ids(loaded_accounts),ActivityScheduler.to_ms(float(data.get("time_min",0.0)))):return _save_problem("Некорректная запись прямого обмена.")
 	elif data.has("peer_actors") or data.has("coop_accounts") or data.has("coop_trade"):return _save_problem("Совместный мир нельзя открывать как одиночный.")
 	if loaded_player.is_empty() or loaded_npcs.size() != NPC_COUNT:
@@ -3001,6 +3044,7 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 	# V5 adds physical peer custody. The read-only market audit includes
 	# actual blocked escrow as well as actor bags/equipment and guild banks.
 	# Solo v4 keeps its historical validation contract unchanged.
+	if _coop_v5 and not CoopBattle.validate_loaded(data.get("activity_data",{}),loaded_actor_map,loaded_accounts,str(data.get("world_nonce",""))):return _save_problem("Некорректное согласие участников совместного боя.")
 	if _coop_v5 and not MarketCustody.custody(loaded_actor_map,data.get("guilds",[]),data.get("auction_state",{})).get("ok",false):
 		return _save_problem("Некорректное владение предметами совместного мира.")
 	if not WorldChatPolicy.validate_guild_chat_rows(data.get("chat",[]),seen_ids,float(data.get("time_min",0.0)),loaded_actor_map):
@@ -3056,7 +3100,7 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 	# StageA v5 had no market event ledger; an empty additive field is not a backfilled transaction.
 	for account in coop_accounts.values():
 		if not account.has("market_events"):account["market_events"]=[]
-	_coop_controlled_actor_id="";_coop_dispatch_actor_id=""
+	_coop_controlled_actor_id="";_coop_dispatch_actor_id="";_coop_battle_scope.clear()
 	_rebuild_actor_index()
 	guilds.assign(data.get("guilds", []))
 	parties.assign(data.get("parties", []))

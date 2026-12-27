@@ -201,7 +201,7 @@ static func _valid_audience(row:Dictionary,snapshot:Dictionary,humans:Dictionary
 			# assert a future tenure; old tenure is never visible after rejoin.
 			var actual:Variant=humans[id].get("party_tenure",0)
 			if not actual is int or audience[id]["tenure"]>actual:return false
-			if audience[id]["tenure"]==actual and not current.is_empty() and audience[id]!=current:return false
+			if audience[id]["tenure"]==actual and (current.is_empty() or audience[id]!=current):return false
 		elif not current.is_empty() and roundi(current["joined_min"]*60000.0)<row["world_ms"] and audience[id]!=current:
 			return false
 	return true
@@ -255,7 +255,12 @@ static func project(live_snapshot:Dictionary,confirmed_snapshot:Dictionary,froze
 	var channels:Dictionary={}
 	for channel in CHANNELS:
 		var allowed:bool=not contacts.is_empty() if channel in ["world","direct"] else current[channel].size()>1
-		channels[channel]={"can_send":allowed,"rows":[]}
+		# Opaque own scope identity prevents a composer draft crossing a real
+		# guild/party leave/rejoin, without revealing another human's tenure.
+		var own:Dictionary=current[channel].get(viewer_id,{}) if channel in ["guild","party"] else {}
+		var scope_key:String=Worker.digest({"world":current["world_nonce"],"viewer":viewer_id,"channel":channel,"own":own})
+		if scope_key.is_empty():return {}
+		channels[channel]={"can_send":allowed,"scope_key":scope_key,"rows":[]}
 	for row in frozen_ledger["messages"]:
 		var channel:String=row["channel"]
 		if channel=="direct" and not row["audience"].has(viewer_id):continue

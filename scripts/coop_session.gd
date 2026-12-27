@@ -4,9 +4,10 @@ extends Node
 ## StageA: one distinct created durable human peer in a dedicated v5 world.
 ## Trusted Radmin/explicit LAN only; never transmit a host save or credentials.
 signal status_changed
-const PROTOCOL:int=2
+const PROTOCOL:int=3
 const ACTIONS:Array=["rest","sleep","dungeon","tower","pack_open","pack_buy","equip","quick_equip","unequip","upgrade","sell","sell_rarity","buy_gear","buy_crystals","daily","collection_claim","tower_claim","auction_list","auction_buy","auction_bid","auction_cancel","auction_claim","cosmetic_equip","title_equip"]
 const CoopEconomy=preload("res://scripts/coop_economy.gd")
+const CoopTrade=preload("res://scripts/coop_trade_adapter.gd")
 const Accounts=preload("res://scripts/coop_accounts.gd")
 const Scheduler=preload("res://scripts/activity_scheduler.gd")
 const Worker=preload("res://scripts/activity_combat_worker.gd")
@@ -30,6 +31,14 @@ var _confirmed_views:Dictionary={}
 var _confirmed_market_events:Dictionary={}
 var _view_revision:int=0
 var _market_revision:int=0
+# Trade proposals are transient, never part of a client or durable world.
+# Only the separately verified server ledger can produce a trade receipt.
+var _trade:Variant=null
+var _trade_revision:int=0
+var _last_trade_request:String=""
+var _last_submitted_trade:bool=false
+var _trade_response:Dictionary={}
+var _trade_response_revision:int=-1
 var _views:Dictionary={}
 var _view_revisions:Dictionary={}
 var _session_id:String=""
@@ -145,6 +154,7 @@ func host(port:int=7000,bind_address:String="127.0.0.1")->Dictionary:
 	var err:int=net.create_server(port,1)
 	if err!=OK:return _fail("Не удалось открыть локальный порт: %d."%err)
 	_peer=net;multiplayer.multiplayer_peer=_peer
+	_trade=null;_trade_revision=0;_last_trade_request="";_trade_response.clear();_trade_response_revision=-1
 	_port=port;_bind_address=bind_address;_invite_code=_token();_session_id=_token();_epoch="";_guest_peer_id=0;_last_seq=0;_revision=0
 	if _invite_code.length()!=32 or _session_id.length()!=32:
 		disconnect_session();return _fail("Не удалось создать код локальной сессии.")
@@ -172,10 +182,12 @@ func join(address:String,port:int,code:String,account_id:String="",reconnect_tok
 	if err!=OK:return _fail("Не удалось подключиться: %d."%err)
 	_peer=net;multiplayer.multiplayer_peer=_peer
 	mode="joining";_port=port;_bind_address=address;_join_code=code;_join_account=account_id;_join_token=reconnect_token;_join_elapsed=0.0
+	_trade_response.clear();_trade_response_revision=-1;_last_submitted_trade=false
 	_epoch="";_session_id="";_next_seq=0;_pending_command=false;_mirror.clear();_views.clear();_view_revisions.clear();_last_ack.clear();_last_receipt.clear();_registration_candidate="";_registration_token=""
 	_message="Подключаемся к хосту…";status_changed.emit()
 	return {"ok":true,"pending":true}
 func disconnect_session()->void:
+	_trade=null;_trade_revision+=1;_last_trade_request="";_last_submitted_trade=false;_trade_response.clear();_trade_response_revision=-1
 	var old_mode:String=mode
 	if old_mode=="host":
 		var game:Node=_g()
@@ -196,6 +208,8 @@ func _peer_disconnected(id:int)->void:
 	if not _authority():return
 	if id==_unverified_peer:_unverified_peer=0
 	if id!=_guest_peer_id:return
+	# The old connection's uncommitted offers and both consents are gone.
+	_trade=null;_trade_revision+=1;_last_trade_request=""
 	_guest_peer_id=0;_epoch="";_last_seq=0;_registering_peer=false;_registration_dispatch.clear();_registration_candidate=""
 	var game:Node=_g()
 	if game!=null:game.coop_set_controlled_actor("")
@@ -235,6 +249,7 @@ func _welcome_actor(id:String)->void:
 	_guest_actor_id=id;_registering_peer=false;_registration_dispatch.clear();_registration_candidate=""
 	_guest_jobs=account.get("jobs",{});_last_receipt=account.get("receipt",{}).duplicate(true)
 	game.coop_set_controlled_actor(id)
+	_trade=null;_trade_revision+=1;_last_trade_request=""
 	_guest_cache=_confirmed_actor_view(game.get_actor(id));_last_seq=0;_last_ack.clear()
 	_message="Игрок подключён как собственный сохранённый герой."
 	_rpc_welcome.rpc_id(_guest_peer_id,PROTOCOL,_session_id,_epoch,id)
@@ -317,6 +332,7 @@ func _rpc_welcome(version:int,session:String,epoch:String,actor_id:String)->void
 		token=_join_token
 	if not Accounts.hex(token,32):return
 	_credential={"account_id":actor_id,"reconnect_token":token,"confirmed":true}
+	_trade_response.clear();_trade_response_revision=-1;_last_submitted_trade=false
 	mode="guest";_session_id=session;_epoch=epoch;_guest_actor_id=actor_id;_join_code="";_join_account="";_join_token="";_registration_candidate="";_registration_token="";_next_seq=0;_pending_command=false;_revision=-1
 	_last_ack={"ok":true,"durable_identity":true,"actor_id":actor_id}
 	_message="Ваш сохранённый герой подключён."
@@ -340,7 +356,7 @@ func _pending_save()->bool:
 	return _game_ready() and bool(game.activity_status().get("pending_save",false))
 func _custody_blocked()->bool:
 	var game:Node=_g()
-	return _pending_save() or not _pending_receipts.is_empty() or not _pending_market_events.is_empty() or (is_instance_valid(game) and not game._activity_clock_error.is_empty())
+	return _pending_save() or not _pending_receipts.is_empty() or not _pending_market_events.is_empty() or (_trade!=null and _trade.committing()) or (is_instance_valid(game) and (game._coop_trade_indeterminate or not game._activity_clock_error.is_empty()))
 
 func _send_snapshot()->void:
 	if not _authority() or _guest_peer_id<=1 or _registering_peer:return
@@ -354,15 +370,24 @@ func _send_snapshot()->void:
 	_revision+=1
 	if not pending:_guest_cache=_confirmed_actor_view(a)
 	var info:Dictionary={"actor":_guest_cache.duplicate(true),"world":_world_view(),"activity":game.activity_status(_guest_actor_id),"pending_save":pending,"last_receipt":_last_receipt.duplicate(true),"supported_actions":ACTIONS.duplicate(),"economy_revision":_view_revision,"market_revision":_market_revision,"message":str(game._activity_clock_error) if not game._activity_clock_error.is_empty() else ("Результат ожидает сохранения." if pending else "")}
+	# The timeline carries only a change signal, not another player's offer/
+	# inventory. Trade views are explicit viewer-scoped authenticated requests.
+	info["trade_revision"]=_trade_revision
+	info["trade_available"]=not pending and _trade_ready()
 	_rpc_snapshot.rpc_id(_guest_peer_id,_session_id,_epoch,_revision,info)
 @rpc("authority","call_remote","reliable")
 func _rpc_snapshot(session:String,epoch:String,revision:int,info:Dictionary)->void:
 	if mode!="guest" or multiplayer.get_remote_sender_id()!=1 or session!=_session_id or epoch!=_epoch or revision<=_revision:return
 	if not info.get("actor") is Dictionary or info["actor"].get("id")!=_guest_actor_id or not info.get("world") is Dictionary or not info.get("activity") is Dictionary or not info.get("pending_save") is bool:return
+	if not info.get("trade_revision") is int or info["trade_revision"]<0 or not info.get("trade_available") is bool:return
+	# A revoked/stale proposal response is not a cache of current terms.
+	if _trade_response.has("offer") and (not info["trade_available"] or info["trade_revision"]!=_trade_response_revision):
+		_trade_response.clear();_trade_response_revision=-1
 	_revision=revision;_mirror=info.duplicate(true)
 	if info.get("last_receipt") is Dictionary:_last_receipt=info["last_receipt"].duplicate(true)
 	status_changed.emit()
 func _valid_action(action:String,args:Dictionary)->bool:
+	if action in CoopTrade.Commands:return CoopTrade.valid_command(action,args)
 	if action=="rest":return args.size()==1 and args.get("minutes") is int and int(args["minutes"]) in range(5,16)
 	if action=="sleep":return args.size()==1 and args.get("minutes") is int and int(args["minutes"]) in range(360,481)
 	if action in ["dungeon","tower"]:return args.is_empty()
@@ -371,6 +396,9 @@ func submit(action:String,args:Dictionary={})->Dictionary:
 	if mode!="guest" or _peer==null or _pending_command or _epoch.is_empty() or _mirror.is_empty():return _fail("Нет готового подключения к хосту.")
 	if not _valid_action(action,args):return _fail("Эта команда не поддерживается гостем.")
 	if bool(_mirror.get("pending_save",false)):return _fail("Хост сохраняет результат.")
+	var trade_command:bool=action in CoopTrade.Commands
+	if trade_command and not _mirror.get("trade_available",false):return _fail("Обмен сейчас недоступен.")
+	_last_submitted_trade=trade_command
 	_next_seq+=1;_pending_command=true;_command_elapsed=0.0
 	_rpc_command.rpc_id(1,_session_id,_epoch,_next_seq,action,args)
 	status_changed.emit()
@@ -387,9 +415,20 @@ func _rpc_command(session:String,epoch:String,seq:int,action:String,args:Diction
 	# Do not replay an old network command. Repeated last seq gets the actual
 	# previous acknowledgment, never a new reservation/reward.
 	if seq==_last_seq and not _last_ack.is_empty():
+		# Trade shares the existing ordered command channel. A last-sequence
+		# retransmission can receive only the exact same typed trade response.
+		if action in CoopTrade.Commands or _last_ack.has("trade"):
+			if not CoopTrade.valid_command(action,args) or Worker.digest([action,args])!=_last_trade_request:return
 		_rpc_ack.rpc_id(sender,_session_id,_epoch,_last_ack);return
 	if seq<1 or seq>1000000000 or seq!=_last_seq+1:return
-	_last_seq=seq
+	_last_seq=seq;_last_trade_request=""
+	if action in CoopTrade.Commands:
+		var trade_result:Dictionary
+		if not CoopTrade.valid_command(action,args):trade_result=_fail("Недопустимая команда обмена.")
+		else:
+			_last_trade_request=Worker.digest([action,args])
+			trade_result=_trade_dispatch(_guest_actor_id,action,args)
+		_trade_ack(seq,trade_result);_send_snapshot();return
 	var game:Node=_g()
 	if not _valid_action(action,args):_ack(seq,false,"Недопустимая команда гостя.");return
 	if not _game_ready() or _pending_save() or _custody_blocked() or not game._activity_clock_error.is_empty():
@@ -433,9 +472,54 @@ func _rollback_job(game,id:String,action:String)->bool:
 @rpc("authority","call_remote","reliable")
 func _rpc_ack(session:String,epoch:String,ack:Dictionary)->void:
 	if mode!="guest" or multiplayer.get_remote_sender_id()!=1 or session!=_session_id or epoch!=_epoch or ack.get("request_seq")!=_next_seq:return
+	var trade_reply:bool=ack.has("trade")
+	if trade_reply!=_last_submitted_trade:return
+	if trade_reply and (not ack["trade"] is Dictionary or not ack.get("trade_revision") is int or ack["trade_revision"]<0):return
 	_last_ack=ack.duplicate(true);_pending_command=false
-	_message=("Нет изменений." if ack.get("noop",false) else "Резерв сохранён на хосте.") if ack.get("ok",false) else str(ack.get("error","Команда отклонена."))
+	if trade_reply:
+		_trade_response=ack["trade"].duplicate(true);_trade_response_revision=ack["trade_revision"]
+		if _trade_response.has("offer") and (_trade_response_revision<int(_mirror.get("trade_revision",0)) or not _mirror.get("trade_available",false)):
+			_trade_response.clear();_trade_response_revision=-1
+		_message="Обмен сохранён." if ack.get("durable_trade",false) else ("" if ack.get("ok",false) else str(ack.get("error","Обмен недоступен.")))
+	else:_message=("Нет изменений." if ack.get("noop",false) else "Резерв сохранён на хосте.") if ack.get("ok",false) else str(ack.get("error","Команда отклонена."))
 	status_changed.emit()
+
+func _trade_ready()->bool:
+	var game:Node=_g()
+	return _authority() and _game_ready() and not _registering_peer and _guest_peer_id>1 and not _guest_actor_id.is_empty() and _host_world_nonce==str(game.world_nonce) and game.coop_controls_actor(_guest_actor_id) and not game._coop_trade_indeterminate
+
+func _trade_dispatch(actor_id:String,action:String,args:Dictionary)->Dictionary:
+	if not _trade_ready() or _custody_blocked() or not CoopTrade.valid_command(action,args) or not actor_id in ["player",_guest_actor_id]:return _fail("Обмен сейчас недоступен.")
+	if _trade==null:
+		var candidate=CoopTrade.new()
+		if not candidate.bind(_g(),self,_token()):return _fail("Не удалось открыть журнал обмена.")
+		_trade=candidate
+	var result:Dictionary=_trade.execute(actor_id,action,args)
+	# A view itself may invalidate stale accepted terms. Notify the other
+	# party that it must request current terms, not retry an old confirmation.
+	var view_changed:bool=_trade.take_view_change()
+	if view_changed or not action in ["trade_view","trade_receipt"]:_trade_revision+=1
+	if result.get("committed",false) and not result.get("already_committed",false):
+		# The exact same generation was verified by the synchronous adapter;
+		# host_saved suppressed its own-view publication until that proof.
+		_publish_committed_views(_committed_proof)
+		_g().changed.emit()
+	return result
+
+func host_trade(action:String,args:Dictionary={})->Dictionary:
+	# This local entry point is not an RPC. The counterparty is the actual
+	# current authenticated guest, never a caller-provided identity.
+	if mode!="host":return _fail("Обмен доступен только в совместном мире.")
+	var result:Dictionary=_trade_dispatch("player",action,args)
+	_send_snapshot();status_changed.emit();return result
+
+func _trade_ack(seq:int,result:Dictionary)->void:
+	# Not a Scheduler reservation/receipt: an offer or one consent alone
+	# carries no durable success. Only the exact trade receipt is durable.
+	_last_ack={"ok":bool(result.get("ok",false)),"error":str(result.get("error","")),"request_seq":seq,"trade":result.duplicate(true),"trade_revision":_trade_revision,"durable_trade":bool(result.get("committed",false))}
+	if _authority() and _guest_peer_id>1:_rpc_ack.rpc_id(_guest_peer_id,_session_id,_epoch,_last_ack)
+	status_changed.emit()
+
 func host_set_speed(mult:int)->Dictionary:
 	var game:Node=_g()
 	if mode!="host" or not _game_ready() or not mult in game.coop_speed_choices() or not game._activity_clock_error.is_empty():return _fail("Скорость меняет только действующий хост.")
@@ -527,7 +611,7 @@ func host_saved(generation:int,snapshot:Dictionary)->void:
 		_g()._activity_clock_error="Нарушена связь квитанции гостя и сохранённого мира."
 	_publish_committed_views(snapshot)
 
-func local_world_actions_allowed()->bool:return mode=="solo" or (mode=="host" and _g()!=null and _g().save_enabled)
+func local_world_actions_allowed()->bool:return mode=="solo" or (mode=="host" and _g()!=null and _g().save_enabled and not _g()._coop_trade_indeterminate)
 func note_market_change()->void:
 	if mode=="host":_market_revision+=1
 
@@ -632,19 +716,33 @@ func world_replacement_allowed()->bool:
 	if _peer!=null or _guest_peer_id!=0 or not _pending_receipts.is_empty() or not _pending_market_events.is_empty():return false
 	var game:Node=_g()
 	if is_instance_valid(game):
+		if game._coop_trade_indeterminate:return false
 		for account in game.coop_accounts.values():
 			if not account.get("jobs",{}).is_empty():return false
 	return true
 func status()->Dictionary:
 	var game:Node=_g()
 	var info:Dictionary={"mode":mode,"connected":mode in ["guest","registering"] or (mode=="host" and _guest_peer_id>1),"listening":_authority(),"world_ready":_game_ready() if mode in ["host","solo"] else not _mirror.is_empty(),"needs_character":mode=="registering" or (mode=="host" and game!=null and game.player.is_empty()),"message":_message,"port":_port,"bind_address":_bind_address,"invite_code":_invite_code if mode=="host" else "","actor_id":_guest_actor_id if mode=="guest" else "player" if mode in ["host","solo"] else "","actor":{},"guest_actor":{},"world":{},"activity":{},"pending_save":false,"pending_command":_pending_command,"last_ack":_last_ack.duplicate(true),"last_receipt":_last_receipt.duplicate(true),"supported_actions":ACTIONS.duplicate() if mode=="guest" else [],"credential":_credential.duplicate(true) if mode!="host" and mode!="solo" else {},"views":_views.duplicate(true) if mode=="guest" else {},"view_revisions":_view_revisions.duplicate(true) if mode=="guest" else {}}
+	# The shared last ACK is useful for ordering/error status only. In
+	# particular the host must not receive the guest's private projection,
+	# and a stale proposal may not linger in this secondary cache.
+	info["last_ack"].erase("trade")
 	if mode in ["host","solo"] and _game_ready():
-		info["actor"]=_actor_view(game.player);info["world"]=_world_view();info["activity"]=game.activity_status();info["pending_save"]=_pending_save()
+		info["actor"]={} if game._coop_trade_indeterminate else _actor_view(game.player);info["world"]=_world_view();info["activity"]=game.activity_status();info["pending_save"]=_custody_blocked()
+		if mode=="host":
+			info["trade_available"]=_trade_ready() and not _custody_blocked()
+			info["trade_revision"]=_trade_revision
+			info["trade_actions"]=CoopTrade.Commands.duplicate()
+			if game._coop_trade_indeterminate:info["message"]=game._activity_clock_error
 		if mode=="host" and not _guest_actor_id.is_empty():
 			if not _custody_blocked():_guest_cache=_confirmed_actor_view(game.get_actor(_guest_actor_id))
 			info["guest_actor"]=_guest_cache.duplicate(true)
 	elif mode=="guest":
-		for key in ["actor","world","activity","pending_save","economy_revision","market_revision"]:
+		info["trade_actions"]=CoopTrade.Commands.duplicate()
+		# A proposal response is valid only for this exact advertised revision.
+		info["trade_response"]=_trade_response.duplicate(true)
+		info["trade_response_revision"]=_trade_response_revision
+		for key in ["actor","world","activity","pending_save","economy_revision","market_revision","trade_revision","trade_available"]:
 			if _mirror.has(key):info[key]=_mirror[key]
 		if not str(_mirror.get("message","")).is_empty():info["message"]=_mirror["message"]
 	return info

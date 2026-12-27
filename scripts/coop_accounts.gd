@@ -31,7 +31,7 @@ static func _receipt_valid(r:Variant,actor_id:String,activity:Dictionary,clock_m
 	if not r.get("seq") is int or int(r["seq"])<1 or r.get("id")!="activity_job:%d"%int(r["seq"]) or not r.get("kind") in ACTIONS or not r.get("end_ms") is int or int(r["end_ms"])<0 or int(r["end_ms"])>clock_ms or not hex(r.get("digest"),64):return false
 	var result:Dictionary=r["result"]
 	if r.has("battle"):
-		if not CoopBattle.valid_completed_link(r["battle"],str(r["kind"])) or not actor_id in r["battle"]["humans"] or r["battle"]["request_seqs"].get(actor_id)!=r["request_seq"] or not result.get("viewer_side") is int or not result["viewer_side"] in [0,1] or result.get("events_omitted")!=true or not result.get("won") is bool:return false
+		if not CoopBattle.valid_completed_link(r["battle"],str(r["kind"])) or not actor_id in r["battle"]["humans"] or r["battle"]["request_seqs"].get(actor_id)!=r["request_seq"] or not result.get("viewer_side") is int or not result["viewer_side"] in [0,1] or result.get("events_omitted")!=true or not result.get("won") is bool or not result.get("winner") in [0,1] or bool(result["won"])!=(int(result["viewer_side"])==int(result["winner"])):return false
 	elif result.has("viewer_side") or r["kind"] in ["party_dungeon","guild_raid","guild_war","guild_mass_war"]:return false
 	# Only the explicit guest result projection may survive a restart.
 	for key in result:

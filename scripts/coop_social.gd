@@ -86,7 +86,7 @@ static func _own_view(a:Dictionary,actors:Dictionary,groups:Array,which:String,c
 			permissions["set_rank"]=rights.get("can_set_rank",false);permissions["set_deputy"]=leader
 			permissions["treasury"]=rights.get("can_treasury",false);permissions["allocate_loot"]=rights.get("can_allocate_loot",false);permissions["policy"]=rights.get("can_change_policy",false)
 		else:
-			own["target_size"]=int(group.get("target_size",3));own["difficulty"]=str(group.get("difficulty","normal"));own["dungeon_id"]=int(group.get("dungeon_id",0));own["stage"]=int(group.get("stage",1))
+			own["party_tenure"]=int(a.get("party_tenure",0));own["target_size"]=int(group.get("target_size",3));own["difficulty"]=str(group.get("difficulty","normal"));own["dungeon_id"]=int(group.get("dungeon_id",0));own["stage"]=int(group.get("stage",1))
 		permissions["invite"]=manager;permissions["decide"]=manager;permissions["kick"]=manager;permissions["contribute"]=is_guild
 		permissions["set_goal"]=not is_guild and leader;permissions["disband"]=not is_guild and leader
 		if manager:
@@ -120,15 +120,15 @@ static func current(game,aid:String,which:String)->Dictionary:
 	return _own_view(a,actors,game.guilds if which=="guild" else game.parties,which,float(game.time_min))
 static func _authority(view:Dictionary)->Dictionary:
 	var own:Dictionary=view.get("own",{})
-	return {"id":own.get("id",""),"role":own.get("role",""),"leader_id":own.get("leader_id",""),"joined_ms":own.get("joined_ms",0),"deputy_id":own.get("deputy_id",""),"deputy_revision":own.get("deputy_revision",0)}
+	return {"id":own.get("id",""),"role":own.get("role",""),"leader_id":own.get("leader_id",""),"joined_ms":own.get("joined_ms",0),"party_tenure":own.get("party_tenure",0),"deputy_id":own.get("deputy_id",""),"deputy_revision":own.get("deputy_revision",0)}
 static func live_access(game,aid:String,which:String,confirmed:Dictionary)->bool:
 	if confirmed.get("actor_id")!=aid:return false
 	var a:Dictionary=game.get_actor(aid)
 	if a.is_empty() or not game.coop_real_human(aid):return false
 	var is_guild:bool=which=="guild";var g:Dictionary=Guild.guild_of(game,a) if is_guild else Party.party_of(game,a)
-	var scope:Dictionary={"id":"","role":"","leader_id":"","joined_ms":0,"deputy_id":"","deputy_revision":0}
+	var scope:Dictionary={"id":"","role":"","leader_id":"","joined_ms":0,"party_tenure":0,"deputy_id":"","deputy_revision":0}
 	if not g.is_empty() and aid in g.get("members",[]):
-		scope={"id":g["id"],"role":Guild.member_role(g,a) if is_guild else ("leader" if g.get("leader_id")==aid else "member"),"leader_id":g["leader_id"],"joined_ms":roundi(float(a.get("guild_joined_at",0.0))*60000.0) if is_guild else 0,"deputy_id":str(g.get("deputy_id","")) if is_guild else "","deputy_revision":int(g.get("deputy_revision",0)) if is_guild else 0}
+		scope={"id":g["id"],"role":Guild.member_role(g,a) if is_guild else ("leader" if g.get("leader_id")==aid else "member"),"leader_id":g["leader_id"],"joined_ms":roundi(float(a.get("guild_joined_at",0.0))*60000.0) if is_guild else 0,"party_tenure":int(a.get("party_tenure",0)) if not is_guild else 0,"deputy_id":str(g.get("deputy_id","")) if is_guild else "","deputy_revision":int(g.get("deputy_revision",0)) if is_guild else 0}
 	return scope==_authority(confirmed)
 static func guard(game,aid:String,kind:String,args:Dictionary,confirmed:Dictionary)->bool:
 	var which:String=section(kind)
@@ -208,7 +208,7 @@ static func _scope_delta(game,a:Dictionary,which:String)->Dictionary:
 	var aid:String=str(a["id"]);var is_guild:bool=which=="guild"
 	var group:Dictionary=Guild.guild_of(game,a) if is_guild else Party.party_of(game,a)
 	var all:Array=game.guilds if is_guild else game.parties
-	var authority:Dictionary={"id":group.get("id",""),"role":Guild.member_role(group,a) if is_guild and not group.is_empty() else ("leader" if group.get("leader_id")==aid else "member" if not group.is_empty() else ""),"leader_id":group.get("leader_id",""),"joined_ms":roundi(float(a.get("guild_joined_at",0.0))*60000.0) if is_guild else 0,"deputy_id":str(group.get("deputy_id","")) if is_guild else "","deputy_revision":int(group.get("deputy_revision",0)) if is_guild else 0}
+	var authority:Dictionary={"id":group.get("id",""),"role":Guild.member_role(group,a) if is_guild and not group.is_empty() else ("leader" if group.get("leader_id")==aid else "member" if not group.is_empty() else ""),"leader_id":group.get("leader_id",""),"joined_ms":roundi(float(a.get("guild_joined_at",0.0))*60000.0) if is_guild else 0,"party_tenure":int(a.get("party_tenure",0)) if not is_guild else 0,"deputy_id":str(group.get("deputy_id","")) if is_guild else "","deputy_revision":int(group.get("deputy_revision",0)) if is_guild else 0}
 	var manager:bool=Guild._can_manage(group,a) if is_guild else group.get("leader_id")==aid
 	var incoming:Array=[];var outgoing:Array=[]
 	for g in all:

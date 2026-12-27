@@ -3,6 +3,7 @@ extends RefCounted
 ## Game owns the chronological clock, mode-specific validation/settlement,
 ## save transactions and UI. No actor state or reward is changed on a worker.
 const Tactics=preload("res://scripts/tactics_experience.gd")
+const CoopBattle=preload("res://scripts/coop_battle_contract.gd")
 const Combat=preload("res://scripts/combat.gd")
 const Worker=preload("res://scripts/activity_combat_worker.gd")
 const Physiology=preload("res://scripts/rest_physiology.gd")
@@ -237,7 +238,8 @@ static func reserve_combat(game,kind:String,context:Dictionary,left:Array,right:
 	var defense=_passive_contract(kind,context,lanes,opts)
 	if not defense["ok"]:return defense
 	var passive:Array=defense["ids"]
-	if game.has_method("coop_allows_reservation") and not game.coop_allows_reservation(participants,passive):return _bad("Этот герой находится под управлением гостя.")
+	if context.has(CoopBattle.KEY) and (not game.has_method("coop_allows_reservation") or not CoopBattle.valid_bound(kind,context,lanes["left"],lanes["right"],participants,passive,costs,opts,now_ms(game))):return _bad("Не подтверждён согласованный совместный бой.")
+	if game.has_method("coop_allows_reservation") and not game.coop_allows_reservation(participants,passive,kind,context):return _bad("Этот герой находится под управлением гостя.")
 	if not passive.is_empty():
 		for aid in participants:
 			if not aid in passive and costs.get(aid)!=10:return _bad("Активный вызов арены требует ровно 10 энергии участника.")
@@ -260,7 +262,7 @@ static func reserve_combat(game,kind:String,context:Dictionary,left:Array,right:
 static func reserve_activity(game,kind:String,context:Dictionary,participants:Array,costs:Dictionary={},units:int=1)->Dictionary:
 	# Non-combat adapter validates/reserves gold/items/etc in the SAME start
 	# transaction. The scheduler owns only energy, occupation and completion.
-	if not kind in NONCOMBAT or not _plain_context(context) or not Tactics.valid_mode_context(kind,context,false,false):return _bad("Некорректное действие.")
+	if not kind in NONCOMBAT or context.has(CoopBattle.KEY) or not _plain_context(context) or not Tactics.valid_mode_context(kind,context,false,false):return _bad("Некорректное действие.")
 	if game.has_method("coop_allows_reservation") and not game.coop_allows_reservation(participants,[],kind,context):return _bad("Этот герой находится под управлением гостя.")
 	var data=ensure_data(game);var charge=_prepare_costs(game,data,participants,costs,kind)
 	if not charge["ok"]:return charge
@@ -537,6 +539,7 @@ static func complete(game,id:String,settler:Callable)->Dictionary:
 	if not phys["ok"]:return phys
 	if j["digest"]!=Worker.digest(j["result"]) or str(j["digest"]).is_empty():return _bad("Целостность результата нарушена.")
 	if j["category"]=="combat" and not _result_matches(j,j["result"]):return _bad("Некорректный боевой результат.")
+	if j["context"].has(CoopBattle.KEY) and not CoopBattle.valid_job(j):return _bad("Некорректное согласие участников совместного боя.")
 	if not settler.is_valid():return _bad("Не найден обработчик результата.")
 	# Handler MUST first validate all context/receipt/escrow/roster fields,
 	# then mutate Game state once on the main thread, without yielding or
@@ -557,6 +560,7 @@ static func complete(game,id:String,settler:Callable)->Dictionary:
 	_release_locks(data,j)
 	data["jobs"].erase(id);data["last_completed_ms"]=j["end_ms"]
 	var receipt:Dictionary={"id":id,"seq":j["seq"],"kind":j["kind"],"end_ms":j["end_ms"],"digest":j["digest"]}
+	if j["context"].has(CoopBattle.KEY):receipt[CoopBattle.KEY]=CoopBattle.completed_link(j["context"][CoopBattle.KEY],j["kind"])
 	# Both direct Guild fixture settlement and Game's combat envelope return
 	# the same canonical XP receipt. Bind issuer/seal/source/XP into the
 	# scheduler ring after actual settlement, not into the pre-XP result.
@@ -576,7 +580,7 @@ static func adopt_legacy_manual(game,kind:String,context:Dictionary,session:Dict
 	# Additive old v4 journal migration. Legacy manual start already charged
 	# energy and applied mode locks in the old Game; never charge again, reroll
 	# or invent elapsed wall-clock time. Retain the exact old tactical session.
-	if not kind in MODES or not Tactics.valid_legacy_manual(context,session) or not Worker.plain(context) or not Worker.plain(session) or not bool(session.get("ok",false)) or not session.get("rng_seed") is int or not session.get("initial_units") is Array:return _bad("Невозможно восстановить старый ручной бой.")
+	if not kind in MODES or context.has(CoopBattle.KEY) or not Tactics.valid_legacy_manual(context,session) or not Worker.plain(context) or not Worker.plain(session) or not bool(session.get("ok",false)) or not session.get("rng_seed") is int or not session.get("initial_units") is Array:return _bad("Невозможно восстановить старый ручной бой.")
 	var data=ensure_data(game);var participants:Array=[];var lanes:Array=[[],[]];var seen:Dictionary={}
 	var logical=duration_ms(session)
 	if logical<0:return _bad("Некорректное старое игровое время.")
@@ -616,7 +620,7 @@ static func adopt_legacy_manual(game,kind:String,context:Dictionary,session:Dict
 		j["session"]=session.duplicate(true);j["digest"]=Worker.digest(j["session"]);j["status"]="manual_wait";j["turn_ms"]=j["start_ms"];j["deadline_ms"]=int(j["turn_ms"])+MANUAL_GRACE_MS;j["due_ms"]=j["deadline_ms"]
 	return _commit_reservation(game,data,j)
 
-static func _valid_receipts(data:Dictionary)->bool:
+static func _valid_receipts(data:Dictionary,coop:bool=false)->bool:
 	if data["receipts"].size()>RECEIPT_LIMIT:return false
 	var seen:Dictionary={};var last:int=-1
 	for row in data["receipts"]:
@@ -624,6 +628,8 @@ static func _valid_receipts(data:Dictionary)->bool:
 		var seq:int=int(row["seq"]);var ended:int=int(row["end_ms"]);var id:String=row["id"]
 		if seq<1 or seq>int(data["seq"]) or id!="activity_job:%d"%seq or seen.has(id) or data["jobs"].has(id) or str(row["digest"]).length()!=64 or str(row.get("kind","")) not in MODES+NONCOMBAT:return false
 		if ended<0 or ended<last:return false
+		if row.has(CoopBattle.KEY):
+			if not coop or row.size()!=6 or row.has("tactics") or not CoopBattle.valid_completed_link(row[CoopBattle.KEY],str(row["kind"])):return false
 		if row.has("tactics"):
 			var tactical:Variant=row["tactics"]
 			if not tactical is Dictionary or tactical.size()!=8 or not row["kind"] in ["guild_raid","guild_war","guild_mass_war"]:return false
@@ -706,6 +712,9 @@ static func _valid_job(j:Variant,id:Variant,data:Dictionary,actor_ids:Dictionary
 	for field in ["options","session","result"]:
 		if not j.get(field) is Dictionary:return false
 	if not j.get("digest") is String:return false
+	if j["context"].has(CoopBattle.KEY) and (not coop_speed or j["category"]!="combat" or not CoopBattle.valid_job(j)):return false
+	for field in ["options","session","result"]:
+		if j[field].has(CoopBattle.KEY):return false
 	if not Tactics.valid_mode_context(str(j.get("kind","")),j["context"],j["manual"],j["legacy"],j["options"].get("controlled_ids",[])) or Tactics.has_mode_metadata(j["options"]):return false
 	if Tactics.has_tournament_metadata(j["context"]) and (j["options"].has("manual") or Tactics.has_mode_metadata(j["session"]) or Tactics.has_mode_metadata(j["result"])):return false
 	if j["category"]=="noncombat" and (Tactics.has_mode_metadata(j["session"]) or Tactics.has_mode_metadata(j["result"]) or Tactics.has_mode_metadata(j["options"])):return false
@@ -766,7 +775,7 @@ static func validate_loaded(value:Variant,actor_ids:Dictionary,manual:Dictionary
 		if not data.get(field) is int:return false
 	if int(data["version"])!=VERSION or int(data["seq"])<0 or int(data["last_completed_ms"])<-1:return false
 	if not data.get("jobs") is Dictionary or not data.get("busy") is Dictionary or not data.get("receipts") is Array:return false
-	if not _valid_receipts(data) or (clock_ms>=0 and int(data["last_completed_ms"])>clock_ms):return false
+	if not _valid_receipts(data,coop_speed) or (clock_ms>=0 and int(data["last_completed_ms"])>clock_ms):return false
 	if not data.get("defense_busy",{}) is Dictionary or not Physiology.validate_loaded(data.get("physiology",{}),actor_ids,clock_ms):return false
 	var derived:Dictionary={};var defensive:Dictionary={};var manual_id:String=""
 	for id in data["jobs"]:

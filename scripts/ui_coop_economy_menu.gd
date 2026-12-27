@@ -154,11 +154,11 @@ func _legal(s:Dictionary,v:Dictionary,e:Dictionary)->bool:
 		"pack_buy","pack_open":
 			var row:Dictionary=_row(v,"packs",args.get("pack_id"));var n:Variant=args.get("count")
 			if row.is_empty() or not n is int or n<1:return false
-			if action=="pack_buy":return row.get("price")==expected.get("price") and row.get("currency")==expected.get("currency") and n<=int(row.get("buy_max",0)) and row.get("currency") in ["gold","crystals"] and row.price>0 and int(v.get(row.currency,0))>=row.price*n
+			if action=="pack_buy":return row.get("price") is int and row.get("price")==expected.get("price") and row.get("currency")==expected.get("currency") and n<=int(row.get("buy_max",0)) and row.get("currency") in ["gold","crystals"] and row.price>0 and int(v.get(row.currency,0))>=row.price*n
 			return n<=int(row.get("open_max",0)) and row.get("weights")==expected.get("weights") and row.get("pity")==expected.get("pity")
 		"buy_crystals":
 			var row:Dictionary=_row(v,"crystal_offers",args.get("offer_id"));var n:Variant=args.get("count")
-			return not row.is_empty() and row.get("virtual_only")==true and row.get("price")==expected.get("price") and row.get("crystals")==expected.get("crystals") and n is int and n>=1 and n<=int(row.get("max_count",0))
+			return not row.is_empty() and row.get("virtual_only")==true and row.get("price") is int and row.price>0 and row.get("crystals") is int and row.crystals>0 and row.get("price")==expected.get("price") and row.get("crystals")==expected.get("crystals") and n is int and n>=1 and n<=int(row.get("max_count",0))
 		"daily":
 			var quotes:Dictionary=v.get("action_quotes",{});var daily:Dictionary=quotes.get("daily",{})
 			return daily.get("available")==true and daily.get("reward")==expected.get("reward") and quotes.get("day")==expected.get("day")
@@ -338,7 +338,7 @@ func _packs(v:Dictionary)->void:
 	var packs:Array=_rows(v,"packs")
 	if packs.is_empty():ui._text(rows,"Хозяин ещё не предоставил каталог и доступные количества паков.",16,menu.MUTED,true);return
 	for row in packs:
-		if not row is Dictionary or not row.get("id") is String or not row.get("open_max") is int or not row.get("buy_max") is int:continue
+		if not row is Dictionary or not row.get("id") is String or not row.get("open_max") is int or not row.get("buy_max") is int or not row.get("price") is int or not row.get("currency") in ["free","gold","crystals"]:continue
 		var id:String=row.id;var card:PanelContainer=ui._panel(rows,Color("211e2a"),Color("746e46"),5);var c:VBoxContainer=ui._v(card,3)
 		ui._text(c,str(row.get("name","Пак")),19,menu.GOLD)
 		ui._text(c,"%s · доступно открытий: %d · цена за один: %s"%[str(row.get("description","")),row.get("available",0),"бесплатно" if row.currency=="free" else "%s %s"%[ui._fmt(row.price),_money_name(row.currency)]],15,menu.MUTED,true)
@@ -357,7 +357,7 @@ func _crystals(v:Dictionary)->void:
 	var offers:Array=_rows(v,"crystal_offers")
 	if offers.is_empty():ui._text(rows,"Хозяин ещё не предоставил виртуальные предложения.",16,menu.MUTED,true);return
 	for row in offers:
-		if not row is Dictionary or row.get("virtual_only")!=true or not row.get("id") is String or not row.get("max_count") is int:continue
+		if not row is Dictionary or row.get("virtual_only")!=true or not row.get("id") is String or not row.get("max_count") is int or not row.get("price") is int or row.price<=0 or not row.get("crystals") is int or row.crystals<=0:continue
 		var card:PanelContainer=ui._panel(rows,Color("211e2a"),Color("746e46"),5);var line:HBoxContainer=ui._h(card,6)
 		var c:VBoxContainer=ui._v(line,2);c.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		ui._text(c,str(row.get("name","Кристаллы")),18,menu.IVORY,true)

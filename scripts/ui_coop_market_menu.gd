@@ -70,8 +70,11 @@ func _legal_base(s:Dictionary,v:Dictionary,m:Dictionary,action:String)->bool:
 	return _active() and s.get("mode")=="guest" and bool(s.get("connected",false)) and economy_menu._fresh(s,v) and not economy_menu._busy(s) and _fresh(s,m) and m.get("quote_ready")==true and action in s.get("supported_actions",[])
 func _request(s:Dictionary,m:Dictionary)->void:
 	if s.get("mode")!="guest" or not s.get("connected",false) or not s.get("world_ready",false) or bool(s.get("pending_save",false)):return
-	var now:int=Time.get_ticks_msec()
-	if now-last_request<(2300 if _fresh(s,m) else 850):return
+	var now:int=Time.get_ticks_msec();var fresh:bool=_fresh(s,m)
+	# A full public catalogue can contain 1200 lots. Refresh on actual
+	# revision/quote age or newly available actor rather than every heartbeat.
+	if fresh and _time(s,m)-int(m.get("quote_world_ms",0))<20000 and (m.get("quote_ready",false) or economy_menu._busy(s)):return
+	if now-last_request<(2300 if fresh else 850):return
 	last_request=now;menu.session.request_view("market")
 
 func _lot(m:Dictionary,id:String)->Dictionary:
@@ -142,7 +145,7 @@ func _catalog(s:Dictionary,v:Dictionary,m:Dictionary)->void:
 		var line:HBoxContainer=ui._h(c,6);ui._item_icon(line,it,40)
 		var col:VBoxContainer=ui._v(line,1);col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		var title:Label=ui._text(col,_label(it),17,ui._rarity_color(ui._rarity(it)),true);title.tooltip_text=_item_tip(it)
-		ui._text(col,"Продавец: %s · старт: %s · ставка: %s · осталось %.1f мин."%[lot.get("seller_nick","—"),ui._fmt(lot.get("start_price",0)),ui._fmt(lot.get("highest_bid",0)),float(lot.get("remaining",0.0))],14,menu.MUTED,true)
+		ui._text(col,"Продавец: %s · старт: %s · ставка: %s · при проверке оставалось %.1f мин."%[lot.get("seller_nick","—"),ui._fmt(lot.get("start_price",0)),ui._fmt(lot.get("highest_bid",0)),float(lot.get("remaining",0.0))],14,menu.MUTED,true)
 		var actions:HBoxContainer=ui._h(c,5)
 		if lot.get("seller_id")==id:
 			_lot_button(actions,"Отменить лот","auction_cancel",lot,{"listing_id":lot.id},126)

@@ -757,7 +757,7 @@ static func _npc_manager(game, guild: Dictionary) -> Dictionary:
 
 static func _available(game, actor: Dictionary, min_level: int, energy: int, allow_human: bool) -> bool:
 	# StageC social membership is not StageD combat assent.
-	if game.has_method("coop_real_human") and game.coop_real_human(str(actor.get("id",""))):return false
+	if game.has_method("coop_real_human") and game.coop_real_human(str(actor.get("id",""))) and (not game.has_method("coop_battle_candidate") or not game.coop_battle_candidate(str(actor["id"]))):return false
 	if actor.is_empty() or int(actor.get("level",1))<min_level or game.energy_of(actor)-_team_energy(game,actor)<energy or _actor_busy(game,actor):
 		return false
 	if _timed(game) and game.has_method("activity_physiology_enabled") and game.activity_physiology_enabled() and not Scheduler.physiology_view(game,str(actor["id"])).get("can_active",true):return false
@@ -983,6 +983,7 @@ static func _finish_raid(game,context: Dictionary,result: Dictionary,reward_rng:
 	result["participants"]=fought
 	result["summary"]=text
 	result["reward"]=rewards.get(str(actor["id"]),{})
+	if context.has("coop_battle"):result["individual_rewards"]=rewards
 	result["loot_count"]=generated.size()
 	result["guild"]=guild
 	result["message"]=text
@@ -1000,7 +1001,7 @@ static func mass_ready(game,guild_id:String,allow_human:bool=true)->Dictionary:
 	return {"ready":unlocked and ready_ids.size()>=30 and cooldown<=0.0 and str(g.get("pending_war","")).is_empty() and str(g.get("pending_raid","")).is_empty(),
 		"count":ready_ids.size(),"eligible":ready_ids,"required":30,"required_guild_level":9,"required_level":20,"energy":25,"cooldown_left":cooldown,"unlocked":unlocked}
 
-static func _prepare_war(game,actor:Dictionary,target_guild_id:String,member_ids:Array,mass:bool=false,attend_human:bool=false,plan_only:bool=false,tournament_enemy_ids:Variant=null)->Dictionary:
+static func _prepare_war(game,actor:Dictionary,target_guild_id:String,member_ids:Array,mass:bool=false,attend_human:bool=false,plan_only:bool=false,tournament_enemy_ids:Variant=null,coop_enemy_ids:Variant=null)->Dictionary:
 	if not _real_actor(game,actor):return _bad("Герой недоступен.")
 	var guild:Dictionary=guild_of(game,actor)
 	var enemy:Dictionary=get_guild(game,target_guild_id)
@@ -1020,12 +1021,15 @@ static func _prepare_war(game,actor:Dictionary,target_guild_id:String,member_ids
 	var min_level:int=20 if mass else 1
 	var energy:int=25 if mass else 15
 	var exact:bool=tournament_enemy_ids is Array
-	var right:Array=_team(game,enemy,{},tournament_enemy_ids if exact else [],maximum if exact else minimum,maximum,min_level,energy,exact and attend_human)
+	var coop_exact:bool=coop_enemy_ids is Array and not coop_enemy_ids.is_empty()
+	var preferred_enemy:Array=tournament_enemy_ids if exact else (coop_enemy_ids if coop_exact else [])
+	var right:Array=_team(game,enemy,{},preferred_enemy,maximum if exact else minimum,maximum,min_level,energy,(exact or coop_exact) and attend_human)
 	if right.is_empty():
 		return _bad("У противника нет 30 готовых онлайн-бойцов ур.20+ с энергией 25." if mass else "У противника недостаточно онлайн-бойцов с энергией.")
 	var left:Array=_team(game,guild,actor,member_ids,maximum if exact else minimum,right.size(),min_level,energy,human)
 	if left.is_empty():
 		return _bad("Нужны ровно 30 готовых онлайн-бойцов ур.20+ с энергией 25." if mass else "Нужны минимум три онлайн-бойца с энергией 15.")
+	if coop_exact and right.size()!=left.size():return _bad("Точные согласованные составы должны быть одинакового размера.")
 	right.resize(left.size())
 	if mass and (left.size()!=30 or right.size()!=30):return _bad("Обе реальные команды обязаны собрать 30 бойцов.")
 	var ids:Dictionary={}
@@ -1167,6 +1171,7 @@ static func _finish_war(game,context: Dictionary,result: Dictionary,reward_rng:R
 	result["summary"]=text
 	result["rating_delta"]=delta
 	result["reward"]=fighter_rewards.get(str(actor["id"]),{})
+	if context.has("coop_battle"):result["individual_rewards"]=fighter_rewards
 	result["guild"]=guild
 	result["message"]=text
 	if game.has_method("record_battle_stats"):game.record_battle_stats(result,str(context.get("kind","guild_raid")),str(context["nonce"]))
@@ -1911,6 +1916,10 @@ static func prepare_scheduled(game,actor:Dictionary,kind:String,parameters:Dicti
 	var tournament:Variant=parameters.get("tournament")
 	var exact_enemy:Variant=parameters.get("tournament_enemy_ids")
 	var approved:Dictionary={}
+	var coop_enemy:Variant=null
+	if parameters.has("coop_enemy_ids"):
+		if not game.has_method("coop_battle_preparing") or not game.coop_battle_preparing(kind,str(actor["id"])) or not parameters["coop_enemy_ids"] is Array or manual or kind=="guild_raid" or TacticExperience.has_mode_metadata(parameters):return _bad("Нет разрешённого совместного состава.")
+		coop_enemy=parameters["coop_enemy_ids"]
 	var is_tournament:bool=TacticExperience.has_tournament_metadata(parameters)
 	if is_tournament:
 		if kind=="guild_raid" or manual or parameters.has("manual") or parameters.has("controlled_ids") or parameters.has("tournament_joined_ms") or TacticExperience.has_tactical_metadata(parameters) or not parameters.has("tournament") or not parameters.has("tournament_enemy_ids") or not tournament is Dictionary or not tournament.get("epoch") is String or not tournament.get("match_id") is String or not exact_enemy is Array:return _bad("Турнир доступен только в обычном автоматическом режиме с двумя точными составами.")
@@ -1921,7 +1930,7 @@ static func prepare_scheduled(game,actor:Dictionary,kind:String,parameters:Dicti
 		if not approved.get("ok",false):return approved
 	for key in ["tactic_plan","tactic_events","tactic_ended_by","tactic_disabled","tactic_command","tactics_receipt","tactics"]:
 		if parameters.has(key):return _bad("Некорректное происхождение плана.")
-	var plan:Dictionary=_prepare_raid(game,actor,int(parameters.get("raid_id",-1)),member_ids,human,true) if kind=="guild_raid" else _prepare_war(game,actor,str(parameters.get("target_guild_id","")),member_ids,kind=="guild_mass_war",human,true,exact_enemy)
+	var plan:Dictionary=_prepare_raid(game,actor,int(parameters.get("raid_id",-1)),member_ids,human,true) if kind=="guild_raid" else _prepare_war(game,actor,str(parameters.get("target_guild_id","")),member_ids,kind=="guild_mass_war",human,true,exact_enemy,coop_enemy)
 	if not plan.get("ok",false):return plan
 	var ctx:Dictionary=plan["context"];var rollback:Dictionary={}
 	if is_tournament:
@@ -1964,6 +1973,9 @@ static func start_scheduled(game,actor:Dictionary,kind:String,parameters:Diction
 	if not _real_actor(game,actor):return _bad("Герой недоступен.")
 	var plan:Dictionary=prepare_scheduled(game,actor,kind,parameters,manual)
 	if not plan.get("ok",false):return plan
+	return commit_prepared(game,kind,plan)
+
+static func commit_prepared(game,kind:String,plan:Dictionary)->Dictionary:
 	var ctx:Dictionary=plan["context"]
 	var result:Dictionary=Scheduler.reserve_combat(game,kind,ctx,plan["left"],plan["right"],plan["costs"],plan["options"])
 	if not result.get("ok",false):return result

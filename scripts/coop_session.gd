@@ -6,6 +6,8 @@ extends Node
 signal status_changed
 const PROTOCOL:int=3
 const CoopSocial=preload("res://scripts/coop_social.gd")
+const CoopBattle=preload("res://scripts/coop_battle_contract.gd")
+const SharedBattle=preload("res://scripts/coop_shared_battle.gd")
 const ACTIONS:Array=["rest","sleep","dungeon","tower","pack_open","pack_buy","equip","quick_equip","unequip","upgrade","sell","sell_rarity","buy_gear","buy_crystals","daily","collection_claim","tower_claim","auction_list","auction_buy","auction_bid","auction_cancel","auction_claim","cosmetic_equip","title_equip"]+CoopSocial.ACTIONS
 const CoopEconomy=preload("res://scripts/coop_economy.gd")
 const Accounts=preload("res://scripts/coop_accounts.gd")
@@ -28,6 +30,7 @@ var _committed_proof:Dictionary={}
 var _committed_generation:int=0
 var _pending_market_events:Array=[]
 var _pending_social:Array=[]
+var _shared_battle:Variant=null
 var _pending_social_generation:int=0
 var _confirmed_views:Dictionary={}
 var _confirmed_market_events:Dictionary={}
@@ -152,7 +155,7 @@ func host(port:int=7000,bind_address:String="127.0.0.1")->Dictionary:
 	if _invite_code.length()!=32 or _session_id.length()!=32:
 		disconnect_session();return _fail("Не удалось создать код локальной сессии.")
 	if not game.player.is_empty() and _host_world_nonce!=str(game.world_nonce):
-		_guest_actor_id="";_guest_jobs.clear();_pending_receipts.clear();_pending_market_events.clear();_pending_social.clear();_pending_social_generation=0;_last_receipt.clear();_guest_cache.clear();_confirmed_views.clear();_confirmed_market_events.clear();_view_revision=0;_market_revision=0
+		_guest_actor_id="";_guest_jobs.clear();_pending_receipts.clear();_pending_market_events.clear();_pending_social.clear();_pending_social_generation=0;_shared_battle=null;_last_receipt.clear();_guest_cache.clear();_confirmed_views.clear();_confirmed_market_events.clear();_view_revision=0;_market_revision=0
 	_host_world_nonce=str(game.world_nonce)
 	_registering_peer=false;_registration_candidate="";_registration_dispatch.clear()
 	if not game.coop_accounts.is_empty():
@@ -183,7 +186,7 @@ func disconnect_session()->void:
 	if old_mode=="host":
 		var game:Node=_g()
 		if game!=null:game.coop_set_controlled_actor("")
-		_guest_peer_id=0;_epoch="";_invite_code="";_session_id="";_last_seq=0;_registering_peer=false;_registration_dispatch.clear();_registration_candidate=""
+		_guest_peer_id=0;_epoch="";_invite_code="";_session_id="";_last_seq=0;_registering_peer=false;_registration_dispatch.clear();_registration_candidate="";_shared_battle=null
 	else:
 		mode="choose";_mirror.clear();_views.clear();_view_revisions.clear();_last_ack.clear();_last_receipt.clear();_guest_actor_id="";_epoch="";_session_id="";_join_code="";_join_account="";_join_token="";_registration_candidate="";_registration_token="";_pending_command=false
 	var old:ENetMultiplayerPeer=_peer;_peer=null
@@ -199,7 +202,7 @@ func _peer_disconnected(id:int)->void:
 	if not _authority():return
 	if id==_unverified_peer:_unverified_peer=0
 	if id!=_guest_peer_id:return
-	_guest_peer_id=0;_epoch="";_last_seq=0;_registering_peer=false;_registration_dispatch.clear();_registration_candidate=""
+	_guest_peer_id=0;_epoch="";_last_seq=0;_registering_peer=false;_registration_dispatch.clear();_registration_candidate="";_shared_battle=null
 	var game:Node=_g()
 	if game!=null:game.coop_set_controlled_actor("")
 	_message="Гость отключён. Его собственный герой сохранён в мире."
@@ -360,6 +363,9 @@ func _send_snapshot()->void:
 	for which in CoopSocial.SECTIONS:
 		if not CoopSocial.live_access(game,_guest_actor_id,which,_confirmed_views.get(_guest_actor_id,{}).get(which,{})):social_blocked=true
 	var info:Dictionary={"social_revision":_view_revision,"social_blocked":social_blocked,"actor":_guest_cache.duplicate(true),"world":_world_view(),"activity":game.activity_status(_guest_actor_id),"pending_save":pending,"last_receipt":_last_receipt.duplicate(true),"supported_actions":ACTIONS.duplicate(),"economy_revision":_view_revision,"market_revision":_market_revision,"message":str(game._activity_clock_error) if not game._activity_clock_error.is_empty() else ("Результат ожидает сохранения." if pending else "")}
+	info["battle_offer"]=_shared_battle.view(_guest_actor_id) if _shared_battle!=null and not pending else {}
+	info["battle_revision"]=int(_shared_battle.revision) if _shared_battle!=null else 0
+	info["battle_actions"]=SharedBattle.COMMANDS.duplicate()
 	_rpc_snapshot.rpc_id(_guest_peer_id,_session_id,_epoch,_revision,info)
 @rpc("authority","call_remote","reliable")
 func _rpc_snapshot(session:String,epoch:String,revision:int,info:Dictionary)->void:
@@ -374,6 +380,7 @@ func _valid_action(action:String,args:Dictionary)->bool:
 	if action=="rest":return args.size()==1 and args.get("minutes") is int and int(args["minutes"]) in range(5,16)
 	if action=="sleep":return args.size()==1 and args.get("minutes") is int and int(args["minutes"]) in range(360,481)
 	if action in ["dungeon","tower"]:return args.is_empty()
+	if action in SharedBattle.COMMANDS:return SharedBattle.valid_command(action,args)
 	if action in CoopSocial.ACTIONS:return CoopSocial.valid_command(action,args)
 	return CoopEconomy.valid_command(action,args)
 func submit(action:String,args:Dictionary={})->Dictionary:
@@ -401,6 +408,10 @@ func _rpc_command(session:String,epoch:String,seq:int,action:String,args:Diction
 	if seq<1 or seq>1000000000 or seq!=_last_seq+1:return
 	_last_seq=seq
 	var game:Node=_g()
+	if action in SharedBattle.COMMANDS:
+		var answer:Dictionary=_dispatch_battle(_guest_actor_id,seq,action,args)
+		_last_ack={"ok":bool(answer.get("ok",false)),"error":str(answer.get("error","")),"request_seq":seq,"battle":answer.duplicate(true),"job_id":str(answer.get("job_id","")),"durable_reservation":bool(answer.get("booked",false)) and bool(answer.get("durable",false))}
+		_rpc_ack.rpc_id(sender,_session_id,_epoch,_last_ack);_send_snapshot();status_changed.emit();return
 	if not _valid_action(action,args):_ack(seq,false,"Недопустимая команда гостя.");return
 	if not _game_ready() or _pending_save() or _custody_blocked() or not game._activity_clock_error.is_empty():
 		_ack(seq,false,"Мир хоста временно недоступен.");return
@@ -450,8 +461,19 @@ func _rollback_job(game,id:String,action:String)->bool:
 func _rpc_ack(session:String,epoch:String,ack:Dictionary)->void:
 	if mode!="guest" or multiplayer.get_remote_sender_id()!=1 or session!=_session_id or epoch!=_epoch or ack.get("request_seq")!=_next_seq:return
 	_last_ack=ack.duplicate(true);_pending_command=false
-	_message=("Нет изменений." if ack.get("noop",false) else "Резерв сохранён на хосте.") if ack.get("ok",false) else str(ack.get("error","Команда отклонена."))
+	if ack.has("battle"):
+		_message=("Совместный резерв сохранён." if ack.get("durable_reservation",false) else "Предложение или решение принято.") if ack.get("ok",false) else str(ack.get("error","Совместный бой отклонён."))
+	else:_message=("Нет изменений." if ack.get("noop",false) else "Резерв сохранён на хосте.") if ack.get("ok",false) else str(ack.get("error","Команда отклонена."))
 	status_changed.emit()
+func _dispatch_battle(aid:String,seq:int,action:String,args:Dictionary)->Dictionary:
+	if not _authority() or not _game_ready() or not _g().save_enabled or _registering_peer or _guest_peer_id<=1 or _custody_blocked() or not aid in ["player",_guest_actor_id] or not SharedBattle.valid_command(action,args):return _fail("Совместный бой сейчас недоступен.")
+	if _shared_battle==null:_shared_battle=SharedBattle.new(_g(),self)
+	return _shared_battle.execute(aid,seq,action,args)
+func host_battle(action:String,args:Dictionary={})->Dictionary:
+	if mode!="host":return _fail("Совместное предложение доступно только хозяину мира.")
+	var answer:Dictionary=_dispatch_battle("player",0,action,args)
+	_send_snapshot();status_changed.emit();return answer
+
 func host_set_speed(mult:int)->Dictionary:
 	var game:Node=_g()
 	if mode!="host" or not _game_ready() or not mult in game.coop_speed_choices() or not game._activity_clock_error.is_empty():return _fail("Скорость меняет только действующий хост.")
@@ -465,19 +487,32 @@ func observe_guest_completion(completion:Dictionary)->bool:
 	var id:String=str(completion.get("job_id",""))
 	var game:Node=_g();var outcome:Dictionary=completion.get("outcome",{})
 	var account:Dictionary=game.coop_account(str(outcome.get("actor_id","")))
+	if account.is_empty():
+		# An actual guest can be a consenting participant rather than the
+		# initiator of the canonical shared job. Never credit another actor.
+		for aid in game.coop_accounts:
+			var candidate:Dictionary=game.coop_account(aid)
+			if candidate.get("jobs",{}).has(id):account=candidate;break
 	if account.is_empty():return false
 	if not account.get("jobs",{}).has(id):
 		game._activity_clock_error="Завершение героя не связано с сохранённым резервом."
 		return true
 	var held:Dictionary=account["jobs"][id]
+	var shared:bool=held.has("battle_seal")
+	var seal:Dictionary=outcome.get("action",{}).get(CoopBattle.KEY,{})
+	var actor_bound:bool=outcome.get("actor_id")==held["actor_id"]
+	var link:Dictionary={}
+	if shared:
+		link=CoopBattle.completed_link(seal,str(held["kind"]))
+		actor_bound=CoopBattle.valid_completed_link(link,str(held["kind"])) and seal.get("seal")==held["battle_seal"] and seal.get("actor")==outcome.get("actor_id") and held["actor_id"] in seal.get("humans",[]) and link["request_seqs"].get(held["actor_id"])==held["request_seq"] and held["actor_id"] in completion.get("restored_actor_ids",[])
 	var ring:Array=game.activity_data.get("receipts",[])
-	if ring.is_empty() or ring[-1].get("id")!=id or ring[-1].get("kind")!=held["kind"] or ring[-1].get("end_ms")!=completion.get("ended_ms") or outcome.get("actor_id")!=held["actor_id"]:
+	if ring.is_empty() or ring[-1].get("id")!=id or ring[-1].get("kind")!=held["kind"] or ring[-1].get("end_ms")!=completion.get("ended_ms") or not actor_bound or (shared and (ring[-1].size()!=6 or ring[-1].get(CoopBattle.KEY)!=link)):
 		_message="Не удалось подтвердить квитанцию гостя."
 		game._activity_clock_error="Нарушена каноническая квитанция гостя."
 		# Never expose a mutable guest state or permit another command after
 		# failed receipt custody. Keep the actual canonical world for recovery.
 		return true
-	var receipt:Dictionary=ring[-1].duplicate(true)
+	var receipt:Dictionary=Accounts.row(ring[-1]);receipt.erase(CoopBattle.KEY)
 	var actual:Dictionary=outcome.get("result",{})
 	var projected:Dictionary={}
 	for key in ["ok","won","winner","rounds","minutes","restored","canonical_job_id","canonical_duration_ms","ended_ms","title"]:
@@ -491,6 +526,12 @@ func observe_guest_completion(completion:Dictionary)->bool:
 		if actual.get("items") is Array:projected["item_count"]=actual["items"].size()
 		if str(held["kind"]) in ["auction_list","auction_buy","auction_bid","auction_cancel"] and actual.get("id") is String:projected["listing_id"]=actual["id"]
 	var reward:Variant={} if str(held["kind"]) in CoopSocial.ACTIONS else actual.get("reward",{})
+	if shared:
+		var contribution:Dictionary=actual.get("contributions",{}).get(held["actor_id"],{})
+		if contribution.get("id")!=held["actor_id"] or not contribution.get("side") in [0,1] or not actual.get("winner") in [0,1]:
+			game._activity_clock_error="Нет реального результата участника совместного боя.";return true
+		projected["viewer_side"]=int(contribution["side"]);projected["won"]=int(actual["winner"])==projected["viewer_side"]
+		reward=actual.get("individual_rewards",{}).get(held["actor_id"],{})
 	if reward is Dictionary and not reward.is_empty():
 		var safe:Dictionary={}
 		for key in ["gold","xp"]:
@@ -500,9 +541,10 @@ func observe_guest_completion(completion:Dictionary)->bool:
 	var events:Variant=[] if str(held["kind"]) in CoopSocial.ACTIONS else actual.get("events",[])
 	if events is Array:
 		projected["event_count"]=events.size()
-		if events.size()<=256 and Worker.plain(events):projected["events"]=events.duplicate(true);projected["events_digest"]=Worker.digest(events)
+		if not shared and events.size()<=256 and Worker.plain(events):projected["events"]=events.duplicate(true);projected["events_digest"]=Worker.digest(events)
 		else:projected["events_omitted"]=true
 	receipt["actor_id"]=held["actor_id"];receipt["request_seq"]=held["request_seq"];receipt["durable"]=true;receipt["result"]=projected
+	if shared:receipt["battle"]=link
 	# The stored account record is part of the actual next save. Do not
 	# project its durable flag from live state before verified commit.
 	account["receipt"]=receipt.duplicate(true);account["jobs"].erase(id)
@@ -529,8 +571,7 @@ func host_saved(generation:int,snapshot:Dictionary)->void:
 		var r:Dictionary=p["receipt"].duplicate(true)
 		# Generation alone is not proof: confirm the canonical row was
 		# retained in the EXACT frozen, verified, atomically committed state.
-		var expected:Dictionary={}
-		for key in ["id","seq","kind","end_ms","digest"]:expected[key]=r[key]
+		var expected:Dictionary=Accounts.row(r)
 		var rows:Variant=snapshot.get("receipts",[])
 		var found:Array=[]
 		if rows is Array and snapshot.get("world_nonce")==_host_world_nonce:
@@ -552,7 +593,10 @@ func observe_social_completion(completion:Dictionary,before:Dictionary)->bool:
 	var game:Node=_g();var ring:Array=game.activity_data.get("receipts",[])
 	if ring.is_empty() or ring[-1].get("id")!=completion.get("job_id") or ring[-1].get("end_ms")!=completion.get("ended_ms"):
 		game._activity_clock_error="Не подтверждено изменение состава.";return true
-	_pending_social=[{"generation":int(game._save_generation)+1,"receipt":Accounts.row(ring[-1])}]
+	if _pending_social.size()>=1024:
+		game._activity_clock_error="Слишком много неподтверждённых изменений состава.";return true
+	if not _pending_social.any(func(p):return p.get("receipt",{}).get("id")==ring[-1]["id"]):
+		_pending_social.append({"generation":int(game._save_generation)+1,"receipt":ring[-1].duplicate(true)})
 	_send_snapshot()
 	return true
 
@@ -694,11 +738,15 @@ func status()->Dictionary:
 	var info:Dictionary={"mode":mode,"connected":mode in ["guest","registering"] or (mode=="host" and _guest_peer_id>1),"listening":_authority(),"world_ready":_game_ready() if mode in ["host","solo"] else not _mirror.is_empty(),"needs_character":mode=="registering" or (mode=="host" and game!=null and game.player.is_empty()),"message":_message,"port":_port,"bind_address":_bind_address,"invite_code":_invite_code if mode=="host" else "","actor_id":_guest_actor_id if mode=="guest" else "player" if mode in ["host","solo"] else "","actor":{},"guest_actor":{},"world":{},"activity":{},"pending_save":false,"pending_command":_pending_command,"last_ack":_last_ack.duplicate(true),"last_receipt":_last_receipt.duplicate(true),"supported_actions":ACTIONS.duplicate() if mode=="guest" else [],"credential":_credential.duplicate(true) if mode!="host" and mode!="solo" else {},"views":_views.duplicate(true) if mode=="guest" else {},"view_revisions":_view_revisions.duplicate(true) if mode=="guest" else {}}
 	if mode in ["host","solo"] and _game_ready():
 		info["actor"]=_actor_view(game.player);info["world"]=_world_view();info["activity"]=game.activity_status();info["pending_save"]=_pending_save()
+		if mode=="host":
+			info["battle_actions"]=SharedBattle.COMMANDS.duplicate()
+			info["battle_offer"]=_shared_battle.view("player") if _shared_battle!=null and not _custody_blocked() else {}
+			info["battle_revision"]=int(_shared_battle.revision) if _shared_battle!=null else 0
 		if mode=="host" and not _guest_actor_id.is_empty():
 			if not _custody_blocked():_guest_cache=_confirmed_actor_view(game.get_actor(_guest_actor_id))
 			info["guest_actor"]=_guest_cache.duplicate(true)
 	elif mode=="guest":
-		for key in ["actor","world","activity","pending_save","economy_revision","market_revision","social_revision","social_blocked"]:
+		for key in ["actor","world","activity","pending_save","economy_revision","market_revision","social_revision","social_blocked","battle_offer","battle_revision","battle_actions"]:
 			if _mirror.has(key):info[key]=_mirror[key]
 		if not str(_mirror.get("message","")).is_empty():info["message"]=_mirror["message"]
 	return info

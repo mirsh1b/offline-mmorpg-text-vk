@@ -25,6 +25,8 @@ const WorldChatPolicy = preload("res://scripts/world_chat.gd")
 const CoopAccounts = preload("res://scripts/coop_accounts.gd")
 const CoopEconomy = preload("res://scripts/coop_economy.gd")
 const CoopSocial=preload("res://scripts/coop_social.gd")
+const PeerTrade=preload("res://scripts/peer_trade.gd")
+const CoopTrade=preload("res://scripts/coop_trade_adapter.gd")
 # Integration branch only: all mode adapters and global chronology must pass
 # before this constant becomes true in a user-facing build. Tests explicitly
 # enable the staged bridge; there is no production UI toggle for partial timing.
@@ -61,6 +63,9 @@ var npcs: Array[Dictionary] = []
 # Distinct created human peer heroes; never part of NPC_COUNT/autonomy.
 var peer_actors: Array[Dictionary] = []
 var coop_accounts:Dictionary={}
+# Co-op-only canonical direct trade ledger; offers and consent are transient.
+var coop_trade:Dictionary=PeerTrade.fresh_state()
+var _coop_trade_indeterminate:bool=false
 var _coop_v5:bool=false
 var _actor_index: Dictionary = {}
 var guilds: Array[Dictionary] = []
@@ -239,6 +244,7 @@ func coop_controls_actor(id:String)->bool:
 	return coop_real_human(id) and id==_coop_controlled_actor_id
 
 func coop_allows_reservation(ids:Array,passive:Array=[],kind:String="",context:Dictionary={})->bool:
+	if _coop_trade_indeterminate:return false
 	# One explicit exception to individual guest custody: the real party
 	# leader accepts the exact applicant\u0027s already-submitted request.
 	# No auto human consent, no shared combat or passive enrollment here.
@@ -264,6 +270,7 @@ func _qa_find_team_match(manual: bool) -> Dictionary:
 
 func _process(_delta: float) -> void:
 	_poll_autosave()
+	if _coop_trade_indeterminate:return
 	var now_ms := Time.get_ticks_msec()
 	var real_seconds := maxf(0.0, float(now_ms - _last_tick_ms) / 1000.0)
 	_last_tick_ms = now_ms
@@ -308,6 +315,7 @@ func _exit_tree() -> void:
 	_save_lease.release()
 
 func _advance_world(minutes: float, allow_farm: bool) -> void:
+	if _coop_trade_indeterminate:return
 	if activity_scheduler_enabled():
 		if not _activity_clock_error.is_empty():return
 		var advanced := ActivityGameClock.advance_world(self,minutes,allow_farm)
@@ -476,7 +484,7 @@ func create_character(nick: String, avatar: int, class_id: String, server: Strin
 		rng.seed = requested_seed
 	server_name = clean_server
 	player = make_actor(clean_nick, class_id, avatar, mode, "player")
-	peer_actors.clear();coop_accounts.clear()
+	peer_actors.clear();coop_accounts.clear();coop_trade=PeerTrade.fresh_state()
 	npcs.assign(World.make_npcs(self, NPC_COUNT))
 	_rebuild_actor_index()
 	guilds.clear()
@@ -1169,12 +1177,14 @@ func reserved_group_energy(actor: Dictionary) -> int:
 	return Guild.reserved_energy(self,actor)+TeamArena.reserved_energy(self,actor)
 
 func activity_busy(id: String) -> bool:
+	if _coop_trade_indeterminate:return true
 	if id.is_empty(): return false
 	if id=="player" and activity_scheduler_enabled() and not _activity_unsaved.is_empty():return true
 	if activity_scheduler_enabled() and ActivityScheduler.is_busy(self, id): return true
 	return actor_in_manual_battle(id)
 
 func activity_process_due_until(target_ms: int) -> Dictionary:
+	if _coop_trade_indeterminate:return _reject("Обмен ожидает проверки сохранения. Перезапустите хост.")
 	if not activity_scheduler_enabled(): return _reject("Единый планировщик ещё не активирован.")
 	var response:=ActivityGameClock.process_until(self,target_ms)
 	if not bool(response.get("ok",false)):_activity_clock_error=str(response.get("error","Некорректная очередь мира."))
@@ -2593,6 +2603,8 @@ func _save_problem(message: String) -> bool:
 	return false
 
 func _prepare_save_write() -> bool:
+	if _coop_trade_indeterminate:return _save_problem("Обмен ожидает проверки сохранения. Запись запрещена до перезапуска.")
+	if _coop_v5 and not PeerTrade.valid_state(coop_trade,CoopTrade.registered_ids(coop_accounts),ActivityScheduler.now_ms(self)):return _save_problem("Некорректный журнал прямого обмена. Запись запрещена.")
 	var destination := _save_absolute()
 	if _save_conflict_path==destination:return _save_problem("Сохранение изменено вне этого сеанса. Запись запрещена; перезапустите игру.")
 	# A live world may be exported to a new (unused) test slot, but may never
@@ -2646,6 +2658,7 @@ func _capture_save_state(timestamp_override: float = -1.0) -> Dictionary:
 		for a in stored_peers:a["online"]=false # presence is an actual session state, never a saved login
 		snapshot["peer_actors"]=stored_peers
 		snapshot["coop_accounts"]=coop_accounts
+		snapshot["coop_trade"]=coop_trade
 	return snapshot
 
 func _coop_save_proof(snapshot:Dictionary)->Dictionary:
@@ -2663,11 +2676,12 @@ func _coop_save_proof(snapshot:Dictionary)->Dictionary:
 	var social:Dictionary=CoopSocial.frozen(snapshot)
 	for aid in social:
 		if views.has(aid):views[aid].merge(social[aid],true)
-	return {"world_nonce":snapshot.get("world_nonce",""),"receipts":activity.get("receipts",[]).duplicate(true),"activity_seq":int(activity.get("seq",0)),"accounts":accounts,"peer_ids":peer_ids,"jobs":jobs,"views":views}
+	return {"world_nonce":snapshot.get("world_nonce",""),"receipts":activity.get("receipts",[]).duplicate(true),"activity_seq":int(activity.get("seq",0)),"accounts":accounts,"peer_ids":peer_ids,"jobs":jobs,"views":views,"trade":CoopTrade.frozen_proof(snapshot)}
 
 func _commit_save_blob(temp_absolute: String, destination_absolute: String, generation: int, clear_journal: bool = false, verified_hash: String = "", report_snapshot: Dictionary = {}, provenance_snapshot: Dictionary = {}, coop_snapshot:Dictionary={}) -> bool:
-	# Old background snapshots can never overwrite a newer synchronous save.
-	if generation <= _save_committed_generation or destination_absolute != _save_absolute():
+	# Neither an old background snapshot nor a new write may replace an
+	# indeterminate trade's exact on-disk recovery checkpoint.
+	if _coop_trade_indeterminate or generation <= _save_committed_generation or destination_absolute != _save_absolute():
 		if FileAccess.file_exists(temp_absolute):DirAccess.remove_absolute(temp_absolute)
 		return false
 	if not _save_identity_matches(destination_absolute):
@@ -2870,6 +2884,7 @@ func _read_save_data(path: String) -> Variant:
 	return file.get_var(false)
 
 func load_game(apply_offline: bool = true, async_catchup: bool = false) -> bool:
+	if _coop_trade_indeterminate:return _save_problem("Обмен ожидает проверки сохранения. Перезапустите хост.")
 	var coop:Node=get_node_or_null("/root/CoopSession")
 	if coop!=null and coop.has_method("world_replacement_allowed") and not coop.world_replacement_allowed():return _save_problem("Сначала завершите сетевую сессию и сохраните действия гостя.")
 	_drain_autosave(false)
@@ -2897,10 +2912,12 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 	var loaded_npcs: Array = data["npcs"]
 	var loaded_peers:Variant=data.get("peer_actors",[])
 	var loaded_accounts:Variant=data.get("coop_accounts",{})
+	var loaded_trade:Variant=data.get("coop_trade",PeerTrade.fresh_state())
 	if _coop_v5:
 		if not is_finite(float(data.get("time_min",0.0))) or float(data.get("time_min",0.0))<0.0:return false
 		if not data.has("peer_actors") or not data.has("coop_accounts") or not CoopAccounts.validate(loaded_peers,loaded_accounts,data.get("activity_data",{}),ActivityScheduler.to_ms(float(data.get("time_min",0.0)))):return _save_problem("Некорректные записи героев совместного мира.")
-	elif data.has("peer_actors") or data.has("coop_accounts"):return _save_problem("Совместный мир нельзя открывать как одиночный.")
+		if not data.has("coop_trade") or not PeerTrade.valid_state(loaded_trade,CoopTrade.registered_ids(loaded_accounts),ActivityScheduler.to_ms(float(data.get("time_min",0.0)))):return _save_problem("Некорректная запись прямого обмена.")
+	elif data.has("peer_actors") or data.has("coop_accounts") or data.has("coop_trade"):return _save_problem("Совместный мир нельзя открывать как одиночный.")
 	if loaded_player.is_empty() or loaded_npcs.size() != NPC_COUNT:
 		push_warning("Сохранение неполное: ожидалось %d постоянных виртуальных игроков." % NPC_COUNT)
 		return false
@@ -3035,7 +3052,7 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 	_activity_unsaved.clear();_sleep_fast_forward=false;_activity_clock_error=""
 	player = loaded_player
 	npcs.assign(loaded_npcs)
-	peer_actors.assign(loaded_peers);coop_accounts=loaded_accounts
+	peer_actors.assign(loaded_peers);coop_accounts=loaded_accounts;coop_trade=loaded_trade
 	# StageA v5 had no market event ledger; an empty additive field is not a backfilled transaction.
 	for account in coop_accounts.values():
 		if not account.has("market_events"):account["market_events"]=[]
@@ -3226,6 +3243,8 @@ func _finish_offline() -> void:
 		manual_updated.emit(manual_state())
 
 func reset_game(confirmation: String = "") -> void:
+	if _coop_trade_indeterminate:
+		notice.emit("Обмен ожидает проверки сохранения. Перезапустите хост.");return
 	var coop:Node=get_node_or_null("/root/CoopSession")
 	if coop!=null and coop.has_method("world_replacement_allowed") and not coop.world_replacement_allowed():
 		notice.emit("Сначала завершите сетевую сессию и сохраните действия гостя.");return
@@ -3262,7 +3281,7 @@ func reset_game(confirmation: String = "") -> void:
 	_activity_unsaved.clear();_sleep_fast_forward=false;_activity_clock_error=""
 	player = {}
 	npcs.clear()
-	peer_actors.clear();coop_accounts.clear();_coop_controlled_actor_id="";_coop_dispatch_actor_id=""
+	peer_actors.clear();coop_accounts.clear();coop_trade=PeerTrade.fresh_state();_coop_controlled_actor_id="";_coop_dispatch_actor_id=""
 	_actor_index.clear()
 	guilds.clear()
 	parties.clear()

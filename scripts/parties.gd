@@ -28,6 +28,13 @@ static func _has_human(game,ids:Array)->bool:
 	for id in ids:
 		if _human_actor(game,str(id)):return true
 	return false
+static func _set_membership(game,a:Dictionary,party_id:String)->void:
+	if str(a.get("party_id",""))==party_id:return
+	# Actual human authority generation changes only on genuine membership
+	# transitions, including leave and same-party rejoin at the same clock.
+	# Solo v4 and ordinary NPC actor schemas remain unchanged.
+	if game.has_method("coop_real_human") and game._coop_v5 and _human_actor(game,str(a.get("id",""))):a["party_tenure"]=int(a.get("party_tenure",0))+1
+	a["party_id"]=party_id
 static func _human_active(game,jid:String="")->bool:
 	if Locks.participant_authorized(game,"player",jid):return true
 	return not game.player.is_empty() and not game.offline_catchup_active and not game.player_resting and game.manual_pending.is_empty()
@@ -173,7 +180,7 @@ static func create(game,actor:Dictionary,name:String,open_party:bool=true,target
 	var p:Dictionary={"id":id,"name":clean,"leader_id":str(actor["id"]),"members":[str(actor["id"])],"open":open_party,"target_size":clampi(target_size,2,5),
 		"difficulty":goal["difficulty"],"dungeon_id":goal["dungeon_id"],"stage":goal["stage"],"applications":[],"invitations":[],"pending_battle":"",
 		"next_action":float(game.time_min)+game.rng.randf_range(1.5,4.0),"next_dungeon_at":float(game.time_min),"last_result":{},"log":[],"created_min":float(game.time_min),"last_active":float(game.time_min),"fights":0,"wins":0}
-	game.parties.append(p);actor["party_id"]=id;_clear_requests(game,str(actor["id"]))
+	game.parties.append(p);_set_membership(game,actor,id);_clear_requests(game,str(actor["id"]))
 	_log(game,p,"Состав","%s создал группу «%s»." % [_nick(actor),p["name"]])
 	return _ok({"party":p,"message":"Группа создана."})
 static func set_goal(game,actor:Dictionary,dungeon_id:int,stage:int,difficulty:String="normal",target_size:int=3,open_party:bool=true,jid:String="")->Dictionary:
@@ -192,7 +199,7 @@ static func _join(game,a:Dictionary,p:Dictionary,jid:String="")->Dictionary:
 	if not _free_member(game,a,jid) or p["members"].size()>=int(p["target_size"]) or not str(p["pending_battle"]).is_empty():return _bad("Группа недоступна.")
 	var reason:String=_gate(a,str(p["difficulty"]),int(p["dungeon_id"]),int(p["stage"]))
 	if not reason.is_empty():return _bad(reason)
-	p["members"].append(str(a["id"]));a["party_id"]=str(p["id"]);p["last_active"]=float(game.time_min)
+	p["members"].append(str(a["id"]));_set_membership(game,a,str(p["id"]));p["last_active"]=float(game.time_min)
 	_clear_requests(game,str(a["id"]))
 	_log(game,p,"Состав","%s вступил в группу." % _nick(a))
 	return _ok({"party":p,"joined":true,"message":"Участник вступил в группу."})
@@ -248,7 +255,7 @@ static func decide_application(game,actor:Dictionary,applicant_id:String,accept:
 	p["applications"].remove_at(i)
 	return _ok({"message":"Заявка отклонена."})
 static func _dissolve(game,p:Dictionary)->void:
-	for a in members(game,str(p["id"])):a["party_id"]=""
+	for a in members(game,str(p["id"])):_set_membership(game,a,"")
 	game.parties.erase(p)
 static func disband(game,actor:Dictionary,jid:String="")->Dictionary:
 	if jid.is_empty() and Locks.enabled(game):return Locks.request(game,actor,"party_disband",{})
@@ -266,7 +273,7 @@ static func leave(game,actor:Dictionary,jid:String="")->Dictionary:
 	if not p.is_empty() and Locks.occupied(game,Locks.party_key(str(p["id"])),jid):return _bad("Другая групповая операция ещё выполняется.")
 	if p.is_empty():return _bad("Вы не в группе.")
 	if not str(p["pending_battle"]).is_empty():return _bad("Групповой бой ещё идёт.")
-	p["members"].erase(str(actor["id"]));actor["party_id"]=""
+	p["members"].erase(str(actor["id"]));_set_membership(game,actor,"")
 	if p["members"].is_empty():game.parties.erase(p)
 	elif _leader(p,actor):p["leader_id"]=str(p["members"][0])
 	return _ok({"message":"Вы вышли из группы."})
@@ -279,7 +286,7 @@ static func kick(game,actor:Dictionary,target_id:String,jid:String="")->Dictiona
 	if not str(p["pending_battle"]).is_empty():return _bad("Групповой бой ещё идёт.")
 	var target:Dictionary=_actor(game,target_id)
 	p["members"].erase(target_id)
-	if not target.is_empty():target["party_id"]=""
+	if not target.is_empty():_set_membership(game,target,"")
 	return _ok({"message":"Участник исключён."})
 
 static func _plan(game,actor:Dictionary,dungeon_id:int,stage:int,difficulty:String,preferred:Array)->Dictionary:

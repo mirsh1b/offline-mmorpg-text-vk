@@ -24,9 +24,10 @@ static func ids(rows:Array)->Array:
 		out.append(row["id"])
 	return out
 static func _scope_valid(v:Variant)->bool:
-	return v is Dictionary and v.size()==3 and v.get("guild_id") is String and v.get("party_id") is String and v.get("guild_joined_ms") is int and int(v["guild_joined_ms"])>=0
+	return v is Dictionary and v.size()==4 and v.get("guild_id") is String and v.get("party_id") is String and v.get("guild_joined_ms") is int and int(v["guild_joined_ms"])>=0 and v.get("party_tenure") is int and int(v["party_tenure"])>=0 and (str(v["party_id"]).is_empty() or int(v["party_tenure"])>0)
 static func actor_scope(a:Dictionary)->Dictionary:
-	return {"guild_id":str(a.get("guild_id","")),"party_id":str(a.get("party_id","")),"guild_joined_ms":roundi(float(a.get("guild_joined_at",0.0))*60000.0)}
+	var guild:String=str(a.get("guild_id",""))
+	return {"guild_id":guild,"party_id":str(a.get("party_id","")),"guild_joined_ms":0 if guild.is_empty() else roundi(float(a.get("guild_joined_at",0.0))*60000.0),"party_tenure":int(a.get("party_tenure",0))}
 static func options(v:Dictionary)->Dictionary:
 	return {"controlled_ids":v.get("controlled_ids",[]),"detailed":v.get("detailed",true),"rule":v.get("rule","normal"),"starting_hp":v.get("starting_hp",[])}
 static func plan_digest(ctx:Dictionary,left:Array,right:Array,costs:Dictionary,opts:Dictionary)->String:

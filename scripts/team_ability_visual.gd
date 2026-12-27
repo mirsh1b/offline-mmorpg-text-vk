@@ -150,7 +150,7 @@ func impact(index:int,cue:Dictionary,anchors:Dictionary,scale_factor:float,targe
 	if index<0 or anchors.is_empty() or not is_instance_valid(target_sprite) or float(anchors.get("source_alpha",0.0))<.44:return
 	if not Geometry.impact_verified(get_parent() as Node2D,target_sprite,anchors):return
 	if str(cue.kind)!="miss" and not bool(cue.get("contact",false)):return
-	if not str(cue.style) in Brush.RANGED and str(cue.kind)!="miss" and not melee_reaches(anchors,scale_factor):return
+	if not str(cue.style) in Brush.RANGED and not melee_reaches(anchors,scale_factor):return
 	# Two small, short highlights at most in mass; no rich mass flight,
 	# no extra particles for every one of the six events in a batch.
 	_trim();Brush.prepare()

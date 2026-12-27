@@ -19,6 +19,7 @@ const AbilityFX=preload("res://scripts/ability_fx.gd")
 const Grounded=preload("res://scripts/grounded_actor_visual.gd")
 var _ability_layer:Node2D
 var _team_visual_layer:Node2D
+var _named_motion_actors:Dictionary={}
 # One current real named Archer event per actor, presentation-only; never saved.
 var _archer_shots:Dictionary={}
 var _standalone_manual_cursor=AbilityPresentation.new()
@@ -452,6 +453,7 @@ func camera_state()->Dictionary:
 func _clear()->void:
 	_generation+=1
 	_archer_shots.clear() # stage children and tweens are retired immediately below
+	_named_motion_actors.clear()
 	if is_instance_valid(_ability_layer):_ability_layer.clear()
 	_ability_layer=null
 	if is_instance_valid(_team_visual_layer):_team_visual_layer.clear()
@@ -898,6 +900,7 @@ func _schedule_direct(t:Tween,ev:Dictionary,cue:Dictionary,index:int,compact:boo
 	var back:Vector2=start-move*float(p.back)*(.64 if compact else 1.0)
 	if _ground_scene=="arena" and not ground_contains(back):back=start
 	var key:Dictionary={"from":back,"to":start,"anchors":{},"began":false}
+	_named_motion_actors[actor]=index
 	var g:int=_generation
 	t.tween_property(body,"position",back,float(p.anticipation)*factor).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	if not exact_pose:t.parallel().tween_method(func(v:float):_lean_actor(actor,v),0.0,lean_back,float(p.anticipation)*factor)
@@ -939,6 +942,7 @@ func _schedule_direct(t:Tween,ev:Dictionary,cue:Dictionary,index:int,compact:boo
 	t.tween_callback(func():
 		if g!=_generation or complete or not is_instance_valid(body):return
 		_direct_pose(actor,"idle");_lean_actor(actor,0.0)
+		if _named_motion_actors.get(actor)==index:_named_motion_actors.erase(actor)
 	)
 	if not compact:t.tween_interval(float(p.rest))
 	return true
@@ -1446,6 +1450,8 @@ func _projectile(from:Vector2,to:Vector2,fire:bool)->void:
 func _finish()->void:
 	if complete:return
 	for actor in _archer_shots.keys():_retire_archer(int(actor),true)
+	for actor in _named_motion_actors.keys():_direct_pose(int(actor),"idle")
+	_named_motion_actors.clear()
 	if is_instance_valid(_ability_layer):_ability_layer.clear()
 	if is_instance_valid(_team_visual_layer):_team_visual_layer.clear()
 	running=false

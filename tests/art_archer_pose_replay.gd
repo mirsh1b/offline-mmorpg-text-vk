@@ -5,6 +5,9 @@ const Art=preload("res://scripts/art.gd")
 const Economy=preload("res://scripts/economy.gd")
 const Combat=preload("res://scripts/combat.gd")
 const View=preload("res://scripts/battle_view.gd")
+const Presentation=preload("res://scripts/ability_event_presentation.gd")
+const TeamArcher=preload("res://scripts/team_archer_release.gd")
+const Grounded=preload("res://scripts/grounded_actor_visual.gd")
 var checks:=0
 var failures:=0
 func _initialize()->void:_run.call_deferred()
@@ -18,6 +21,41 @@ func _first_attack(result:Dictionary,index:int)->int:
 	return -1
 func _hash(t:Texture2D)->int:
 	return hash(t.get_image().get_data()) if t!=null and t.get_image()!=null else -1
+# This same existing art fixture now observes the actual replay draw/release.
+# No fabricated event, target selection, forced release, or extra suite.
+func _verify_team_release(tv:TeamBattleView,raw:Dictionary,first:int,label:String)->void:
+	var pre:Dictionary=Presentation.initial_rows(raw)
+	for i in range(first):Presentation.observe(pre,raw.events[i])
+	var ev:Dictionary=raw.events[first]
+	var cue:Dictionary=Presentation.describe(ev,pre[ev.actor],pre[ev.target])
+	check(TeamArcher.named(cue,pre[ev.actor]),label+" exact actual named Archer event")
+	if not TeamArcher.named(cue,pre[ev.actor]):return
+	var sp:Sprite2D=tv.bodies[0].get_node("BaseSprite");var size:int=roundi(float(tv.sizes[0])*2)
+	var drawn:Texture2D=Art.sprite_pose(tv.rows[0],"attack",size,0)
+	var idle:Texture2D=Art.base_sprite(tv.rows[0],size,0)
+	var seen_draw:bool=false;var draw_without_shaft:bool=true;var seen_release:bool=false
+	var deadline:int=Time.get_ticks_msec()+12000
+	while tv.running and Time.get_ticks_msec()<deadline:
+		await process_frame
+		var shot:Dictionary=tv._archer_shots.get(0,{})
+		# All other actors in this actual fixture are warriors: any live
+		# arrow is the Archer's shaft, including an erroneous duplicate.
+		var live:Array=tv._effects.filter(func(n):return is_instance_valid(n) and not n.is_queued_for_deletion() and str(n.name).begins_with("RealArcherProjectile"))
+		if not shot.is_empty() and int(shot.event)==first and sp.texture==drawn:
+			seen_draw=true
+			if not live.is_empty():draw_without_shaft=false
+		if not live.is_empty() and live[0].get_meta("team_archer_event",-1)==first:
+			seen_release=true
+			check(live.size()==1 and live[0].visible,label+" exactly one visible released shaft")
+			check(sp.texture==idle and bool(live[0].get_meta("team_archer_release_idle",false)) and Grounded.planted_error(sp)<=.05,label+" approved shaft-free idle replanted before real arrow")
+			check(int(live[0].get_meta("team_archer_actor",-1))==int(ev.actor) and int(live[0].get_meta("team_archer_target",-1))==int(ev.target) and float(live[0].get_meta("team_archer_origin_alpha",0))>=.44,label+" exact actual raw actor/target and opaque draw-mask source")
+			var is_miss:bool=str(ev.kind)=="miss";var alpha:float=float(live[0].get_meta("team_archer_target_alpha",-1))
+			check(bool(live[0].get_meta("team_archer_miss",false))==is_miss and (alpha>=0.0 and alpha<.01 if is_miss else alpha>=.44),label+" actual miss/contact endpoint classification")
+			break
+	check(seen_draw and draw_without_shaft,label+" actual drawn pose without an airborne duplicate")
+	check(seen_release,label+" actual recorded arrow release observed")
+	check(tv.bodies[0].position==tv.positions[0],label+" ranged actor remains on real formation floor")
+
 func _run()->void:
 	var game:Node=root.get_node("Game");game.set_process(false);game.save_enabled=false
 	var archer:Dictionary=game.make_actor("QA Archer","archer",0,"f2p","archer_q")
@@ -49,26 +87,22 @@ func _run()->void:
 	var team:=Combat.team_fight(left,right,rng,true);first=_first_attack(team,0)
 	check(first>=0,"actual 5v5 ranged action")
 	if first>=0:
-		view.play(team);var tv=view.team_view
-		if is_instance_valid(tv._t):tv._t.kill()
-		tv.event_ndx=first;tv._step()
+		view.play(team);var tv:TeamBattleView=view.team_view as TeamBattleView
+		await _verify_team_release(tv,team,first,"team")
 		var sp:Sprite2D=tv.bodies[0].get_node("BaseSprite");var size:int=roundi(float(tv.sizes[0])*2)
-		check(_hash(sp.texture)==_hash(Art.sprite_pose(tv.rows[0],"attack",size,0)),"team exact archer attack pose")
-		check(tv.bodies[0].position==tv.positions[0],"team ranged remains in formation")
-		check(tv._effects.any(func(n):return is_instance_valid(n) and str(n.name).begins_with("RealArcherProjectile")),"team real arrow VFX")
 		view.skip();check(_hash(sp.texture)==_hash(Art.base_sprite(tv.rows[0],size,0)),"team idle restore")
+		check(tv._archer_shots.is_empty(),"team skip clears exact release state")
 	for i in range(4,29):left.append(game.make_actor("L%d"%i,"warrior",0,"f2p","l%d"%i))
 	for i in range(5,30):right.append(game.make_actor("R%d"%i,"warrior",0,"f2p","r%d"%i))
 	var mass:=Combat.team_fight(left,right,rng,true);first=_first_attack(mass,0)
 	check(mass.get("mass_mode",false) and mass["initial_units"].size()==60 and first>=0,"real mass with actual Archer event")
 	if first>=0:
-		view.play(mass);var tv=view.team_view
-		if is_instance_valid(tv._t):tv._t.kill()
-		# Replay exactly one selected actual event through normal mass motion.
-		tv._mass_actor_motion(mass["events"][first]);var sp:Sprite2D=tv.bodies[0].get_node("BaseSprite");var size:int=roundi(float(tv.sizes[0])*2)
-		check(_hash(sp.texture)==_hash(Art.sprite_pose(tv.rows[0],"attack",size,0)),"mass exact Archer draw pose")
-		check(tv.bodies[0].position==tv.positions[0],"mass remains in actual formation")
-		check(tv._effects.any(func(n):return is_instance_valid(n) and str(n.name).begins_with("RealArcherProjectile")),"mass arrow is an actual recorded attack VFX")
+		view.play(mass);var tv:TeamBattleView=view.team_view as TeamBattleView
+		# Observe the real committed batch instead of manually calling motion
+		# with an unbound raw event (no already-unpublished suffix).
+		await _verify_team_release(tv,mass,first,"mass")
+		var sp:Sprite2D=tv.bodies[0].get_node("BaseSprite");var size:int=roundi(float(tv.sizes[0])*2)
 		view.skip();check(_hash(sp.texture)==_hash(Art.base_sprite(tv.rows[0],size,0)),"mass idle restore")
+		check(tv._archer_shots.is_empty(),"mass skip clears exact release state")
 	view.queue_free();print("ARCHER POSE REPLAY QA checks=",checks," failures=",failures)
 	quit(0 if failures==0 else 1)

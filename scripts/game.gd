@@ -24,6 +24,7 @@ const MarketCustody = preload("res://scripts/market_provenance.gd")
 const WorldChatPolicy = preload("res://scripts/world_chat.gd")
 const CoopAccounts = preload("res://scripts/coop_accounts.gd")
 const CoopEconomy = preload("res://scripts/coop_economy.gd")
+const CoopSocial=preload("res://scripts/coop_social.gd")
 # Integration branch only: all mode adapters and global chronology must pass
 # before this constant becomes true in a user-facing build. Tests explicitly
 # enable the staged bridge; there is no production UI toggle for partial timing.
@@ -38,7 +39,7 @@ signal manual_updated(snapshot: Dictionary)
 signal activity_completed(outcome: Dictionary)
 
 const SAVE_VERSION := 4
-const COOP_SAVE_VERSION := 5
+const COOP_SAVE_VERSION := 6
 const DEFAULT_SAVE := "user://rubezh_v4.save"
 const NPC_COUNT := 1000
 const OFFLINE_CAP_MINUTES := 720
@@ -174,7 +175,14 @@ func coop_begin_local(host_mode:bool)->Dictionary:
 	# Hosting is an explicit distinct local slot; never open/overwrite the
 	# ordinary solo save merely by switching to network mode.
 	_coop_v5=host_mode
-	save_path=("user://rubezh_coop_beta_v5.save" if OS.has_feature("rubezh_qa") else "user://rubezh_coop_v5.save") if host_mode else _coop_default_save_path
+	save_path=("user://rubezh_coop_beta_v6.save" if OS.has_feature("rubezh_qa") else "user://rubezh_coop_v6.save") if host_mode else _coop_default_save_path
+	if host_mode:
+		var legacy_coop:String="user://rubezh_coop_beta_v5.save" if OS.has_feature("rubezh_qa") else "user://rubezh_coop_v5.save"
+		# Isolated StageC checkpoint deliberately cannot overwrite or silently
+		# abandon existing beta.3 progress. Combined v6 migration follows.
+		if FileAccess.file_exists(legacy_coop) and not FileAccess.file_exists(save_path):
+			save_enabled=false;set_process(false);_coop_v5=false
+			return {"ok":false,"error":"Нужно подтверждённое обновление старого совместного мира. Исходное сохранение цело."}
 	save_enabled=true;set_process(true);_last_tick_ms=Time.get_ticks_msec()
 	if not _open_startup_world():
 		save_enabled=false;set_process(false);_coop_v5=false
@@ -230,12 +238,16 @@ func coop_set_dispatch_actor(id:String)->void:
 func coop_controls_actor(id:String)->bool:
 	return coop_real_human(id) and id==_coop_controlled_actor_id
 
-func coop_allows_reservation(ids:Array,passive:Array=[])->bool:
-	# StageA only actual explicit individual commands; no autonomous or
-	# passive/group allocation of a human peer, even while disconnected.
+func coop_allows_reservation(ids:Array,passive:Array=[],kind:String="",context:Dictionary={})->bool:
+	# One explicit exception to individual guest custody: the real party
+	# leader accepts the exact applicant\u0027s already-submitted request.
+	# No auto human consent, no shared combat or passive enrollment here.
 	for id in ids+passive:
-		if coop_real_human(str(id)):
-			if _coop_dispatch_actor_id!=id or _coop_controlled_actor_id!=id or ids!=[id] or id in passive:return false
+		if not coop_real_human(str(id)):continue
+		if id in passive:return false
+		if ids==[id] and _coop_dispatch_actor_id==id and _coop_controlled_actor_id==id:continue
+		if not CoopSocial.explicit_party_accept(self,kind,context,ids):return false
+		if ids[0]==id and (_coop_dispatch_actor_id!=id or _coop_controlled_actor_id!=id):return false
 	return true
 
 # Dynamically loaded only by the Visual QA feature. Production exports omit
@@ -323,11 +335,13 @@ func _advance_world(minutes: float, allow_farm: bool) -> void:
 func _activity_service_boundary(allow_farm: bool) -> void:
 	# A fixed one-game-minute epoch, independent of x1/x20/offline chunks.
 	# Auction expiry/credits already use their own exact due clock.
+	var social_before:Dictionary=CoopSocial.capture(self) if _coop_v5 else {}
 	TournamentAdapter.tick(self)
 	if not guilds.is_empty(): Guild.tick(self,1.0)
 	var party: Variant = _party_script()
 	if party != null: party.tick(self,1.0)
 	TeamArena.tick(self,1.0)
+	if not social_before.is_empty():_coop_after_social_service(social_before)
 	_boss_clock()
 	if allow_farm and farm_enabled and not activity_busy("player") and time_min >= _next_farm: _run_farm()
 
@@ -1273,8 +1287,11 @@ func _activity_settle(packet: Dictionary) -> Dictionary:
 				economy_result["_coop_market_changed"]=true
 		return economy_result
 	if kind in Guild.ACTION_KINDS:
+		var social_before:Dictionary=CoopSocial.capture(self) if _coop_v5 else {}
 		var guild_action_result := Guild.settle_scheduled_action(self,packet)
-		if bool(guild_action_result.get("ok",false)): guild_action_result["category"] = "action"
+		if bool(guild_action_result.get("ok",false)):
+			guild_action_result["category"]="action"
+			if not social_before.is_empty():guild_action_result["_coop_social_before"]=social_before
 		return guild_action_result
 	if kind in ["rest","sleep"]:
 		var duration := int(ctx.get("minutes",ctx.get("planned_minutes",0)))
@@ -1299,10 +1316,13 @@ func _activity_settle(packet: Dictionary) -> Dictionary:
 		actor["combat_formation"] = str(ctx["value"])
 		return {"ok":true,"category":"action","actor_id":str(actor["id"]),"action":ctx,"result":{"ok":true,"formation":ctx["value"],"message":"Личное предпочтение строя сохранено. На командной арене согласованная расстановка имеет приоритет; фактический ряд зависит от состава."}}
 	if GroupTiming.handles(kind):
+		var social_before:Dictionary=CoopSocial.capture(self) if _coop_v5 and kind.begins_with("party_") else {}
 		var group_outcome := GroupTiming.settle_scheduled(self,packet)
 		if not bool(group_outcome.get("ok",false)): return group_outcome
 		var inner: Dictionary = group_outcome.get("action",{})
-		return {"ok":true,"category":"action","actor_id":str(actor["id"]),"action":{"kind":kind,"args":ctx.get("args",{})},"result":inner}
+		var wrapped:Dictionary={"ok":true,"category":"action","actor_id":str(actor["id"]),"action":{"kind":kind,"args":ctx.get("args",{})},"result":inner}
+		if not social_before.is_empty():wrapped["_coop_social_before"]=social_before
+		return wrapped
 	if not bool(result.get("ok", false)) or not int(result.get("winner", -1)) in [0, 1]: return {"ok":false,"error":"Нет подтверждённого результата боя."}
 	var tournament_proof:Dictionary=TournamentAdapter.completion_evidence(self,packet)
 	if not bool(tournament_proof.get("ok",false)):return tournament_proof
@@ -1423,14 +1443,18 @@ func _activity_after_complete(completion: Dictionary) -> void:
 	if _coop_v5 and market_changed and coop!=null:
 		coop.note_market_change()
 		market_completion=bool(coop.observe_market_completion(completion,market_before))
+	var social_before:Dictionary=outcome.get("_coop_social_before",{})
+	outcome.erase("_coop_social_before")
+	var social_completion:bool=_coop_v5 and coop!=null and not social_before.is_empty() and bool(coop.observe_social_completion(completion,social_before))
 	var guest_completion:bool=coop!=null and coop.has_method("observe_guest_completion") and bool(coop.observe_guest_completion(completion))
 	var positive_npc:bool=not human and not affects_human and category=="combat" and _activity_positive_npc_tactic_award(completion,action,result)
-	var external_due:bool=positive_npc or guest_completion or market_completion
+	var deputy_change:bool=category=="action" and bool(result.get("deputy_changed",false))
+	var external_due:bool=positive_npc or guest_completion or market_completion or social_completion or deputy_change
 	if external_due and save_enabled and not offline_catchup_active and not _activity_unsaved.is_empty():
-		# Another real award, peer receipt or market event belongs in the
+		# Another real award, peer receipt, market/social event or deputy change belongs in the
 		# newest frozen generation. Never let an older async write clear it.
 		_activity_unsaved["generation"]=maxi(int(_activity_unsaved.get("generation",0)),_save_generation+1)
-		if _coop_v5 and (guest_completion or market_completion) and not affects_human and not action.has("tournament"):
+		if _coop_v5 and (guest_completion or market_completion or social_completion) and not affects_human and not action.has("tournament"):
 			changed.emit();return
 	if (affects_human or action.has("tournament") or (external_due and _activity_unsaved.is_empty())) and save_enabled and not offline_catchup_active:
 		if not save_game():
@@ -1444,6 +1468,20 @@ func _activity_after_complete(completion: Dictionary) -> void:
 		# save_enabled=false is only an explicit in-memory QA mode; production
 		# completion signals always follow the successful atomic write.
 		_activity_present_outcome(outcome,save_enabled)
+
+func _coop_after_social_service(before:Dictionary)->void:
+	var coop:Node=get_node_or_null("/root/CoopSession")
+	if coop==null or not coop.observe_social_service(before):return
+	# Actual expiry/removal at the existing service boundary has no job;
+	# persist its factual membership/consent delta, no synthetic receipt.
+	if not save_enabled or offline_catchup_active:return
+	if not _activity_unsaved.is_empty():
+		_activity_unsaved["generation"]=maxi(int(_activity_unsaved.get("generation",0)),_save_generation+1)
+		changed.emit();return
+	if not save_game():
+		_activity_unsaved={"generation":_save_generation+1,"presentations":[]}
+		notice.emit("Изменение состава ожидает сохранения совместного мира.")
+		changed.emit()
 
 func coop_market_passive_before(at_ms:int)->Dictionary:
 	return CoopEconomy.capture_passive(self,at_ms) if _coop_v5 else {}
@@ -2223,10 +2261,12 @@ func _guild_action(method: String, args: Array, success: String = "") -> Diction
 	# Founding/dissolution, treasury and physical loot have immediate
 	# economic consequences. Founding also removes pending requests across
 	# guilds; grants/allocation/leave may change other members and relations.
-	if not activity_scheduler_enabled() and method in ["create", "leave", "contribute", "invest", "grant_treasury", "allocate_loot"]:
+	var local_guild:Dictionary=Guild.guild_of(self,player)
+	var deputy_sensitive:bool=not str(local_guild.get("deputy_id","")).is_empty() and method in ["kick","set_rank","accept_invite"]
+	if not activity_scheduler_enabled() and (method in ["create", "leave", "contribute", "invest", "grant_treasury", "allocate_loot", "set_deputy"] or deputy_sensitive):
 		var own: Dictionary = Guild.guild_of(self, player)
-		var affected: Array = guilds if method == "create" else [own]
-		var actor_ids: Array = own.get("members", []) if method in ["leave", "grant_treasury", "allocate_loot"] else []
+		var affected: Array = guilds if method in ["create","accept_invite"] else [own]
+		var actor_ids: Array = own.get("members", []) if method in ["leave", "grant_treasury", "allocate_loot", "kick", "set_rank", "accept_invite"] else []
 		var before := _economy_checkpoint(actor_ids, affected, true)
 		return _finish_durable_economy(module.callv(method, full_args), before, success)
 	if method in ["tactics_offer","tactics_revoke"]:
@@ -2266,6 +2306,10 @@ func guild_kick(target_id: String) -> Dictionary:
 
 func guild_set_rank(target_id: String, rank: String) -> Dictionary:
 	return _guild_action("set_rank", [target_id, rank], "Ранг обновлён.")
+
+func guild_set_deputy(target_id:String,appoint:bool)->Dictionary:
+	if not _activity_clock_error.is_empty():return _reject("Игровые часы остановлены из-за ошибки.")
+	return _guild_action("set_deputy",[target_id,appoint],"Заместитель назначен." if appoint else "Полномочия заместителя отозваны.")
 
 func guild_contribute(gold: int) -> Dictionary:
 	return _guild_action("contribute", [gold], "Золото внесено в казну.")
@@ -2615,7 +2659,11 @@ func _coop_save_proof(snapshot:Dictionary)->Dictionary:
 	for acc in accounts.values():
 		for id in acc.get("jobs",{}):
 			jobs[id]=activity.get("jobs",{}).get(id,{}).duplicate(true)
-	return {"world_nonce":snapshot.get("world_nonce",""),"receipts":activity.get("receipts",[]).duplicate(true),"accounts":accounts,"peer_ids":peer_ids,"jobs":jobs,"views":CoopEconomy.frozen_views(snapshot)}
+	var views:Dictionary=CoopEconomy.frozen_views(snapshot)
+	var social:Dictionary=CoopSocial.frozen(snapshot)
+	for aid in social:
+		if views.has(aid):views[aid].merge(social[aid],true)
+	return {"world_nonce":snapshot.get("world_nonce",""),"receipts":activity.get("receipts",[]).duplicate(true),"activity_seq":int(activity.get("seq",0)),"accounts":accounts,"peer_ids":peer_ids,"jobs":jobs,"views":views}
 
 func _commit_save_blob(temp_absolute: String, destination_absolute: String, generation: int, clear_journal: bool = false, verified_hash: String = "", report_snapshot: Dictionary = {}, provenance_snapshot: Dictionary = {}, coop_snapshot:Dictionary={}) -> bool:
 	# Old background snapshots can never overwrite a newer synchronous save.
@@ -2965,7 +3013,7 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 		return false
 	if not GroupTiming.validate_loaded(data.get("activity_data",{}),data.get("parties",[]),data.get("team_arena_data",{}),seen_ids):
 		return false
-	if not Guild.validate_scheduled(data.get("guilds",[]),data.get("activity_data",{}),seen_ids,pending,loaded_actor_map):
+	if not Guild.validate_scheduled(data.get("guilds",[]),data.get("activity_data",{}),seen_ids,pending,loaded_actor_map,loaded_accounts):
 		return false
 	if not TimedEconomy.validate_loaded(data.get("activity_data",{}),loaded_actor_map,data.get("auction_state",{})):
 		return false

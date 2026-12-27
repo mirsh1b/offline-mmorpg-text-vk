@@ -88,7 +88,7 @@ static func _npc_rsvp(game,row:Dictionary,g:Dictionary,kind:String)->void:
 	var decisions:Dictionary=row["rsvp"].get(g["id"],{})
 	for a in Guild.members(game,str(g["id"])):
 		var aid:String=str(a["id"])
-		if aid=="player" or (decisions.has(aid) and decisions[aid].get("joined_ms")==_joined_ms(a)) or not _eligible(a,g,kind) or not bool(a.get("online",false)) or Scheduler.is_busy(game,aid):continue
+		if aid=="player" or (game.has_method("coop_real_human") and game.coop_real_human(aid)) or (decisions.has(aid) and decisions[aid].get("joined_ms")==_joined_ms(a)) or not _eligible(a,g,kind) or not bool(a.get("online",false)) or Scheduler.is_busy(game,aid):continue
 		# Independent deterministic response; not a captain's implicit opt-in.
 		var profile:Dictionary=a.get("profile",{})
 		var chance:float=clampf(0.55+0.20*float(profile.get("sociability",0.5))+0.18*float(a.get("identity",{}).get("ambition",0.5))+(0.08 if Guild._can_manage(g,a) else 0.0),0.05,0.98)
@@ -145,7 +145,7 @@ static func tick(game)->void:
 	if now<Bracket.registration_end(c):
 		if now%3600000!=0:return
 		for g in game.guilds:
-			if g.get("leader_id")=="player":continue
+			if g.get("leader_id")=="player" or (game.has_method("coop_real_human") and game.coop_real_human(str(g.get("leader_id","")))):continue
 			var manager:=Guild._npc_manager(game,g)
 			if manager.is_empty():continue
 			for kind in Bracket.MODES:

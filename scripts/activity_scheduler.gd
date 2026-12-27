@@ -14,7 +14,7 @@ const MIN_COMBAT_MS=1
 const RECEIPT_LIMIT=1024
 const MAX_INTERACTION_UNITS=10000
 const MODES=["dungeon","tower","boss","arena","party_dungeon","team_arena_2v2","team_arena_5v5","guild_raid","guild_war","guild_mass_war"]
-const NONCOMBAT=["rest","sleep","pack_open","pack_buy","equip","quick_equip","unequip","cosmetic_equip","title_equip","formation","upgrade","sell","sell_rarity","buy_gear","buy_crystals","daily","collection_claim","tower_claim","auction_list","auction_buy","auction_bid","auction_cancel","auction_claim","guild_create","guild_apply","guild_invite","guild_join","guild_leave","guild_rank","guild_contribute","guild_invest","guild_allocate_loot","guild_grant_treasury","guild_policy","guild_loot_policy","guild_decide_application","guild_kick","guild_attendance","party_create","party_set_goal","party_offer_help","party_friend_offer","party_invite","party_join","party_respond_invite","party_decide_application","party_leave","party_kick","party_disband","team_create","team_apply","team_recruit","team_decide_application","team_leave","team_disband","team_schedule","team_defense","team_attendance","chat_reply"]
+const NONCOMBAT=["rest","sleep","pack_open","pack_buy","equip","quick_equip","unequip","cosmetic_equip","title_equip","formation","upgrade","sell","sell_rarity","buy_gear","buy_crystals","daily","collection_claim","tower_claim","auction_list","auction_buy","auction_bid","auction_cancel","auction_claim","guild_create","guild_apply","guild_invite","guild_join","guild_leave","guild_rank","guild_deputy","guild_contribute","guild_invest","guild_allocate_loot","guild_grant_treasury","guild_policy","guild_loot_policy","guild_decide_application","guild_kick","guild_attendance","party_create","party_set_goal","party_offer_help","party_friend_offer","party_invite","party_join","party_respond_invite","party_decide_application","party_leave","party_kick","party_disband","team_create","team_apply","team_recruit","team_decide_application","team_leave","team_disband","team_schedule","team_defense","team_attendance","chat_reply"]
 const STATUSES=["reserved","computing","timed","manual_turn","manual_wait"]
 
 static func _bad(message:String)->Dictionary:return {"ok":false,"error":message}
@@ -261,7 +261,7 @@ static func reserve_activity(game,kind:String,context:Dictionary,participants:Ar
 	# Non-combat adapter validates/reserves gold/items/etc in the SAME start
 	# transaction. The scheduler owns only energy, occupation and completion.
 	if not kind in NONCOMBAT or not _plain_context(context) or not Tactics.valid_mode_context(kind,context,false,false):return _bad("Некорректное действие.")
-	if game.has_method("coop_allows_reservation") and not game.coop_allows_reservation(participants):return _bad("Этот герой находится под управлением гостя.")
+	if game.has_method("coop_allows_reservation") and not game.coop_allows_reservation(participants,[],kind,context):return _bad("Этот герой находится под управлением гостя.")
 	var data=ensure_data(game);var charge=_prepare_costs(game,data,participants,costs,kind)
 	if not charge["ok"]:return charge
 	var duration=noncombat_duration_ms(kind,units)

@@ -22,6 +22,12 @@ static func _nick(a:Dictionary)->String:
 	return str(a.get("nick",a.get("name","Герой")))
 static func _actor(game,id:String)->Dictionary:
 	return game.get_actor(id)
+static func _human_actor(game,id:String)->bool:
+	return id=="player" or (game.has_method("coop_real_human") and game.coop_real_human(id))
+static func _has_human(game,ids:Array)->bool:
+	for id in ids:
+		if _human_actor(game,str(id)):return true
+	return false
 static func _human_active(game,jid:String="")->bool:
 	if Locks.participant_authorized(game,"player",jid):return true
 	return not game.player.is_empty() and not game.offline_catchup_active and not game.player_resting and game.manual_pending.is_empty()
@@ -284,8 +290,9 @@ static func _plan(game,actor:Dictionary,dungeon_id:int,stage:int,difficulty:Stri
 	if float(game.time_min)<float(p["next_dungeon_at"]):return _bad("Группа отдыхает.")
 	if not _leader(p,actor) and (dungeon_id!=int(p["dungeon_id"]) or stage!=int(p["stage"]) or difficulty!=str(p["difficulty"])):
 		return _bad("Выберите назначенную лидером цель.")
-	var human:bool=str(actor["id"])=="player"
-	if not human and "player" in p["members"]:return _bad("Ожидаем решения игрока.")
+	var human:bool=_human_actor(game,str(actor["id"]))
+	if human and actor["id"]!="player":return _bad("Участие гостя в совместном бою требует отдельного согласия.")
+	if not human and _has_human(game,p["members"]):return _bad("Ожидаем решения игрока.")
 	var roster:Array=members(game,str(p["id"]))
 	var team:Array=[actor]
 	var ids:Dictionary={str(actor["id"]):true}
@@ -295,10 +302,11 @@ static func _plan(game,actor:Dictionary,dungeon_id:int,stage:int,difficulty:Stri
 			if ids.has(id):continue
 			var a:Dictionary=_actor(game,id)
 			if a.is_empty() or party_of(game,a)!=p:return _bad("В составе нет такого участника.")
+			if game.has_method("coop_real_human") and game.coop_real_human(id):return _bad("Гость ещё не подтвердил участие в совместном бою.")
 			ids[id]=true;team.append(a)
 	else:
 		for a in roster:
-			if ids.has(str(a["id"])) or not _available(game,a,difficulty,dungeon_id,stage).is_empty():continue
+			if ids.has(str(a["id"])) or (game.has_method("coop_real_human") and game.coop_real_human(str(a["id"]))) or not _available(game,a,difficulty,dungeon_id,stage).is_empty():continue
 			ids[str(a["id"])]=true;team.append(a)
 			if team.size()>=mini(5,int(p["target_size"])):break
 	if team.size()<2 or team.size()>5:return _bad("Нужны 2–5 реальных готовых героев.")
@@ -559,6 +567,9 @@ static func _candidate_sample(game,leader:Dictionary,p:Dictionary)->Array:
 	var ids:Array=[]
 	# Existing trusted contacts are considered before an unbiased sample.
 	for aid in leader.get("relations",{}):ids.append(str(aid))
+	if game.has_method("coop_real_human"):
+		for a in game.peer_actors:
+			if bool(a.get("online",false)):ids.append(str(a["id"]))
 	for i in range(24):
 		var index:int=game.rng.randi_range(-1 if _human_active(game) else 0,game.npcs.size()-1)
 		ids.append(str(game.player["id"]) if index<0 else str(game.npcs[index]["id"]))
@@ -572,7 +583,7 @@ static func _candidate_sample(game,leader:Dictionary,p:Dictionary)->Array:
 	rows.sort_custom(func(x,y):return float(x["score"])>float(y["score"]))
 	return rows
 static func actor_action(game,a:Dictionary)->bool:
-	if a.is_empty() or str(a["id"])=="player" or not _online(game,a):return false
+	if a.is_empty() or _human_actor(game,str(a["id"])) or not _online(game,a):return false
 	var p:Dictionary=party_of(game,a)
 	if p.is_empty():
 		for group in game.parties:
@@ -622,9 +633,9 @@ static func tick(game,minutes:float)->void:
 				if float(game.time_min)-float(p[key][i]["time"])>100.0:p[key].remove_at(i)
 		var leader:Dictionary=_actor(game,str(p["leader_id"]))
 		if leader.is_empty():_dissolve(game,p);continue
-		if str(leader["id"])=="player":continue
+		if _human_actor(game,str(leader["id"])):continue
 		if not _online(game,leader):
-			if not "player" in p["members"] and float(game.time_min)-float(p["last_active"])>240.0:_dissolve(game,p)
+			if not _has_human(game,p["members"]) and float(game.time_min)-float(p["last_active"])>240.0:_dissolve(game,p)
 			continue
 		p["last_active"]=float(game.time_min)
 		if not p["applications"].is_empty() and p["members"].size()<int(p["target_size"]):
@@ -637,7 +648,7 @@ static func tick(game,minutes:float)->void:
 		if p["members"].size()<int(p["target_size"]):
 			var options:Array=_candidate_sample(game,leader,p)
 			if not options.is_empty():invite(game,leader,str(options[0]["actor"]["id"]))
-		if "player" in p["members"] or p["members"].size()<2 or float(game.time_min)<float(p["next_dungeon_at"]):continue
+		if _has_human(game,p["members"]) or p["members"].size()<2 or float(game.time_min)<float(p["next_dungeon_at"]):continue
 		var ready:int=0
 		for a in members(game,str(p["id"])):
 			if _available(game,a,str(p["difficulty"]),int(p["dungeon_id"]),int(p["stage"])).is_empty():ready+=1

@@ -59,7 +59,7 @@ func _profile_overview(a:Dictionary)->void:
 		var module=load("res://scripts/guilds.gd");var guild=module.guild_of(ui.game,a)
 		if not guild.is_empty():
 			var guild_line=ui._h(info,6)
-			ui._text(guild_line,"Гильдия · "+module.rank_name(str(a.get("guild_rank","member"))),16,ui.TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			ui._text(guild_line,"Гильдия · "+module.rank_name(module.member_role(guild,a)),16,ui.TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			ui._button(guild_line,str(guild.get("name","Гильдия")),func():ui._go("guilds");ui.guild_ui._open_public(str(guild.get("id",""))),0,31,ui.GOLD)
 	ui._text(info,"Баланс: %s зол. · %s кр. · башня %d" % [ui._fmt(a.get("gold",0)),ui._fmt(a.get("crystals",0)),a.get("tower",0)],16,ui.IVORY,true)
 	ui._text(info,"Победы / поражения арены: %d / %d · Миф. экипировано %d/7" % [a.get("wins",0),a.get("losses",0),ui._mythic_equipped(a)],16,ui.IVORY,true)
@@ -135,7 +135,7 @@ func _profile_career(a:Dictionary)->void:
 		var guild=Guild.guild_of(ui.game,a)
 		if not guild.is_empty():
 			var line=ui._h(cv,6)
-			ui._text(line,"Братство · "+Guild.rank_name(str(a.get("guild_rank","member"))),16,ui.TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			ui._text(line,"Братство · "+Guild.rank_name(Guild.member_role(guild,a)),16,ui.TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			ui._button(line,str(guild.get("name","Гильдия")),func():ui._go("guilds");ui.guild_ui._open_public(str(guild.get("id",""))),0,31,ui.GOLD)
 	var season=a.get("season",{})
 	if not season.is_empty():

@@ -51,6 +51,8 @@ var rendered_page:int=-1
 var rendered_filter:String=""
 var seen_guest_response:String=""
 var last_view_request:int=-10000
+var last_confirmed_view:int=-10000
+const OFFER_RECHECK_MS:=4000
 var last_economy_request:int=-10000
 var pending_seq:int=0
 var pending_action:String=""
@@ -201,13 +203,14 @@ func _valid_offer(raw:Variant,s:Dictionary)->bool:
 	if not Trade._offer_id(raw.get("offer_id")) or not raw.get("revision") is int or raw.revision<1 or not Trade._hex(raw.get("digest"),64):return false
 	for field in ["accepted_a","accepted_b","assets_current","can_accept"]:
 		if not raw.get(field) is bool:return false
+	if not raw.get("give_a") is Dictionary or not raw.get("give_b") is Dictionary:return false
 	return _side_shape(_own_side(raw,s),true) and _side_shape(_other_side(raw,s),false)
 
 func _adopt_offer(raw:Variant,s:Dictionary,generation:int)->void:
 	if not _available(s) or generation!=_generation(s) or not _valid_offer(raw,s):
 		has_view=false;return
 	var old_id:String=str(offer.get("offer_id",""));var old_rev:int=int(offer.get("revision",0));var old_digest:String=str(offer.get("digest",""))
-	offer=raw.duplicate(true);has_view=true;offer_generation=generation
+	offer=raw.duplicate(true);has_view=true;offer_generation=generation;last_confirmed_view=Time.get_ticks_msec()
 	if offer.is_empty():
 		draft_ids.clear();draft_gold="0";gold_input.text="0"
 		if not old_id.is_empty() and last_receipt.get("offer_id")!=old_id:local_message="Предложение закрыто. Обмен не считаем выполненным без квитанции."
@@ -265,8 +268,12 @@ func _read_guest(s:Dictionary)->void:
 	if s.get("mode")!="guest":return
 	var r:Variant=s.get("trade_response",{})
 	var revision:int=int(s.get("trade_response_revision",-1))
-	if r is Dictionary and not r.is_empty() and (revision==_generation(s) or r.has("receipt")):
-		var key:String=Worker.digest([revision,r])
+	var last_ack:Variant=s.get("last_ack",{})
+	# Exact repeated view responses have identical terms/digest but a new
+	# authenticated request sequence. Never treat an ordinary command ACK
+	# or an older cache as a fresh trade response.
+	if last_ack is Dictionary and last_ack.get("trade_revision")==revision and last_ack.get("request_seq") is int and r is Dictionary and not r.is_empty() and (revision==_generation(s) or r.has("receipt")):
+		var key:String=Worker.digest([last_ack.request_seq,revision,r])
 		if key!=seen_guest_response:
 			seen_guest_response=key;_adopt_result(r,s,revision)
 	if pending_seq>0 and not bool(s.get("pending_command",false)):
@@ -298,8 +305,12 @@ func _send(action:String,args:Dictionary,quiet:bool=false)->void:
 	if not refreshing:refresh(menu._status())
 
 func _request_offer(s:Dictionary)->void:
-	if not _available(s) or _pending(s) or _fresh(s):return
+	if not _available(s) or _pending(s):return
 	var now:int=Time.get_ticks_msec()
+	# Actual assets can change without a proposal revision (e.g. gameplay or
+	# passive market settlement). Re-check an active proposal on a bounded
+	# 4-second cadence, never heartbeat-spam or auto-submit a consent.
+	if _fresh(s) and (offer.is_empty() or now-last_confirmed_view<OFFER_RECHECK_MS):return
 	if now-last_view_request<850:return
 	last_view_request=now;_send("trade_view",{},true)
 
@@ -334,7 +345,7 @@ func _allowed(action:String,s:Dictionary,owned:Dictionary)->bool:
 	if action=="trade_cancel":return true
 	if _busy(s) or not _draft_valid(owned):return false
 	if action=="trade_edit":return _dirty(s)
-	if action=="trade_consent":return not _dirty(s) and offer.assets_current and offer.can_accept and not _accepted(offer,s,true)
+	if action=="trade_consent":return Time.get_ticks_msec()-last_confirmed_view<OFFER_RECHECK_MS and not _dirty(s) and offer.assets_current and offer.can_accept and not _accepted(offer,s,true)
 	return false
 
 func _click(action:String)->void:
@@ -409,7 +420,7 @@ func _render_offer(s:Dictionary)->void:
 	var gift:bool=own.gold==0 and peer.gold==0 and (own.items.is_empty()!=peer.items.is_empty())
 	var label:String="Подарок · без золота" if gift else "Обмен предметами / золотом"
 	if own.items.is_empty() and peer.items.is_empty():label="Добавьте хотя бы один предмет"
-	offer_status.text="%s · редакция %d · %s"%[label,offer.revision,"Условия актуальны" if offer.assets_current else "Имущество изменилось — обновите условия"]
+	offer_status.text="%s · редакция %d · %s"%[label,offer.revision,"Проверены хозяином" if offer.assets_current else "Имущество изменилось — обновите условия"]
 	if _dirty(s):offer_status.text+=" · Черновик ещё не передан"
 
 func _rerender_bag()->void:
@@ -471,7 +482,7 @@ func refresh(s:Dictionary)->void:
 	if not _active() or refreshing or calling:return
 	refreshing=true
 	if not bool(s.get("connected",false)):
-		offer={};has_view=false;draft_ids.clear();draft_gold="0";gold_input.text="0";last_receipt={};last_consent_offer="";receipt_input.text="";pending_seq=0;pending_action="";local_message="Партнёр отключён. Незавершённое предложение больше не действует."
+		offer={};has_view=false;draft_ids.clear();draft_gold="0";gold_input.text="0";last_receipt={};last_consent_offer="";receipt_input.text="";seen_guest_response="";last_confirmed_view=-10000;pending_seq=0;pending_action="";local_message="Партнёр отключён. Незавершённое предложение больше не действует."
 	elif not _available(s):has_view=false
 	_read_guest(s)
 	var owned:Dictionary=_owned(s);_request_inventory(s,owned)

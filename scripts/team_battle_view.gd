@@ -30,6 +30,9 @@ const FOE=Color("#e79b91")
 const GOLD=Color("#e5c783")
 const TEXT=Color("#eaf3f1")
 var speed_multiplier:float=1.0
+# Viewer perspective only; canonical sides, indices and physical facing never
+# change. Ordinary/host manual views keep the existing side-0 perspective.
+var viewer_side:int=0
 var result:Dictionary={}
 var events:Array=[]
 var rows:Dictionary={}
@@ -109,8 +112,8 @@ class Field extends Node2D:
 			if int(row.get("hp",0))>0:alive[side]+=1
 		for side in [0,1]:
 			var x:float=18.0 if side==0 else 658.0
-			var c:Color=ALLY if side==0 else FOE
-			var label:String="ВАШ ОТРЯД" if side==0 else "ПРОТИВНИКИ"
+			var c:Color=ALLY if side==host.viewer_side else FOE
+			var label:String="ВАШ ОТРЯД" if side==host.viewer_side else "ПРОТИВНИКИ"
 			if host.mass_mode:
 				# A quiet transparent strip, not a second black banner.
 				draw_rect(Rect2(x,9,284,36),Color(.035,.05,.065,.63))
@@ -189,7 +192,7 @@ class Overlay extends Node2D:
 			var s:float=float(host.sizes[id])
 			var side:int=int(r.get("side",0))
 			var hp:int=int(r.get("hp",0))
-			var col:Color=ALLY if side==0 else FOE
+			var col:Color=ALLY if side==host.viewer_side else FOE
 			if host.mass_mode:
 				# Actual screen-physical font minimum at whole-field fit. Long
 				# NICKNAMES alone are elided instead of shrinking the font.
@@ -541,7 +544,7 @@ func _layout(initial:Array)->void:
 		var body:=Node2D.new()
 		body.position=positions[id]
 		body.z_index=int(y/60)+1
-		Grounded.attach_shadow(body,sp_size*.67,ALLY if side==0 else FOE,mass_mode)
+		Grounded.attach_shadow(body,sp_size*.67,ALLY if side==viewer_side else FOE,mass_mode)
 		var sprite:=Sprite2D.new()
 		sprite.name="BaseSprite"
 		sprite.texture=Art.base_sprite(row,roundi(sp_size*2),int(row.get("avatar",0)))
@@ -568,12 +571,36 @@ func _layout(initial:Array)->void:
 	overlay.z_index=20
 	stage.add_child(overlay)
 
+# Only the already authenticated/validated completed guest render adapter may
+# mark a result presentation_only. This check is an additional display
+# invariant, NOT network authorization or a legal live manual decision.
+# No fallback to left/side0 for a malformed guest view; never swap indices.
+func _bind_completed_viewer(battle_result:Dictionary,initial:Array)->bool:
+	viewer_side=0
+	if not battle_result.has("presentation_only"):return true
+	if not battle_result["presentation_only"] is bool:return false
+	if not battle_result["presentation_only"]:return true
+	var side:Variant=battle_result.get("viewer_side");var index_value:Variant=battle_result.get("recipient_index");var winner:Variant=battle_result.get("winner")
+	if not side is int or not side in [0,1] or not index_value is int or int(index_value)<0 or int(index_value)>=initial.size() or not winner is int or not winner in [0,1]:return false
+	var own:Variant=initial[int(index_value)]
+	if not own is Dictionary or not own.get("index") is int or own["index"]!=index_value or not own.get("side") is int or own["side"]!=side or own.get("is_enemy")!=false or not battle_result.get("viewer_won") is bool or battle_result["viewer_won"]!=(side==winner):return false
+	viewer_side=int(side)
+	# Receipt projection contains permitted frozen art, never a current Game
+	# actor lookup. Do not retain any annotations from an earlier local replay.
+	_actor_presentation.clear()
+	return true
+
 func play(battle_result:Dictionary)->void:
 	_standalone_manual_cursor.reset()
 	_ensure()
 	_clear()
 	result=battle_result
-	var initial:Array=result.get("initial_units",result.get("units",[]))
+	var initial_value:Variant=result.get("initial_units",result.get("units",[]))
+	if not initial_value is Array or not _bind_completed_viewer(result,initial_value):
+		viewer_side=0;running=false;complete=false;_manual=false;_valid_targets.clear();active_index=-1;target_index=-1
+		round_n=0;total_rounds=0;_actor_presentation.clear();title="Повтор недоступен";narration="Не подтверждена сторона зрителя."
+		return
+	var initial:Array=initial_value
 	if initial.is_empty():return
 	_layout(initial)
 	_set_ground_backdrop(initial)
@@ -601,6 +628,7 @@ func play(battle_result:Dictionary)->void:
 func show_snapshot(snapshot:Dictionary,presentation_start:int=-1)->void:
 	_ensure()
 	_clear()
+	viewer_side=0 # existing host manual; future shared live authority is separate
 	var units:Array=snapshot.get("units",[])
 	if units.is_empty():return
 	_layout(units)
@@ -1123,9 +1151,11 @@ func _finish()->void:
 	active_index=-1
 	target_index=-1
 	round_n=int(result.get("rounds",round_n))
-	var won:bool=int(result.get("winner",0))==0
+	var won:bool=int(result.get("winner",0))==viewer_side
 	title="ПОБЕДА ОТРЯДА" if won else "ОТРЯД ПОТЕРПЕЛ ПОРАЖЕНИЕ"
-	narration="Ходов: %d · нанесено %d · выживших: %d"%[round_n,int(result.get("a_damage",0)),int(result.get("left_remaining",0))]
+	var damage_key:String="a_damage" if viewer_side==0 else "b_damage"
+	var alive_key:String="left_remaining" if viewer_side==0 else "right_remaining"
+	narration="Ходов: %d · нанесено %d · выживших: %d"%[round_n,int(result.get(damage_key,0)),int(result.get(alive_key,0))]
 	var card:=PanelContainer.new()
 	card.position=Vector2(300,170)
 	card.size=Vector2(360,120)

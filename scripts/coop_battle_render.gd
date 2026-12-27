@@ -23,11 +23,13 @@ const SKILLS:=["Удар","Щитовой удар","Стальная стойк
 const EFFECTS:=["Щит","Стальная стойка","Тень","Кровотечение","Горение","Оглушение","Ослабление","Ярость","Каменная кожа","Ярость 1/3","Ярость 2/3","Ярость 3/3","Уязвимость"]
 # A copy of the public, rendered catalogue style/color pairs in beta.3 Art.
 # Intentionally no item IDs, entitlement rules, prices, achievement details,
-# VIP tier, inventory, frame (not used by combat rigs), or raw equipment.
+# VIP tier, inventory, or raw equipment. Frame style/color is separately
+# permission-gated because the small-team nameplate really draws its edge.
 const PALETTE:={
 	"wing":{"crimson":"#f36964","sunfire":"#ffcb64","void":"#bd70f9","storm":"#76c5ff","frost":"#88eef5","celestial":"#e7e7ff","sovereign":"#f4b154","astral":"#e6a3ff"},
 	"aura":{"ember":"#f18a5d","sunfire":"#ffd261","arcane":"#b58dff","frost":"#6edcee","relic":"#ffad77","sovereign":"#e6c286","astral":"#dea3ff"},
 	"weapon_skin":{"flame":"#ff9461","abyss":"#c879ff","relic":"#f7b76f","frost":"#83efff","astral":"#ea94ff"},
+	"frame":{"bronze":"#d99d72","gold":"#ffd169","storm":"#75c2ff","frost":"#8ee9f0","sovereign":"#f9ce79","astral":"#f1a7ff"},
 }
 const ROSTER:=["index","side","nick","class_id","level","avatar","art_variant","is_enemy","boss","group_size","gear_visual_tier","cosmetic_visuals","weapon_glow"]
 const STATE:=["index","side","formation_row","formation_col","hp","max_hp","shield","alive","alive_count","effects"]
@@ -80,12 +82,12 @@ static func _effects(v:Variant,names:Dictionary)->bool:
 		return false
 	return true
 
-static func _cosmetics(raw:Variant)->Dictionary:
+static func _cosmetics(raw:Variant,public_frame:bool)->Dictionary:
 	if not raw is Dictionary:return _bad("Нет реального снимка видимых украшений.")
 	var visible:Dictionary={}
 	for slot in raw:
 		if not slot in ["wing","aura","weapon_skin","frame"] or not raw[slot] is Dictionary:return _bad("Неизвестный видимый слот.")
-		if slot=="frame":continue # combat art does not draw account/profile frame
+		if slot=="frame" and not public_frame:continue # omitted by disclosure policy, never inferred
 		var item:Dictionary=raw[slot]
 		if not item.get("style") is String or not item.get("color") is String:return _bad("Нет корректного видимого стиля.")
 		if item["style"]=="none":continue
@@ -93,7 +95,7 @@ static func _cosmetics(raw:Variant)->Dictionary:
 		visible[slot]={"style":item["style"],"color":item["color"]}
 	return {"ok":true,"value":visible}
 static func _visible_cosmetics(v:Variant)->bool:
-	if not v is Dictionary or v.size()>3:return false
+	if not v is Dictionary or v.size()>4:return false
 	for slot in v:
 		if not PALETTE.has(slot) or not _keys(v[slot],["style","color"]):return false
 		if not v[slot]["style"] is String or not v[slot]["color"] is String or PALETTE[slot].get(v[slot]["style"])!=v[slot]["color"]:return false
@@ -122,7 +124,7 @@ static func _state_valid(row:Dictionary,roster:Array,names:Dictionary)->bool:
 		if ident["class_id"]!="archer" or not row.get("aim_active") is bool or not _count(row.get("aim_actions_left"),2):return false
 		if row["aim_active"]:
 			if int(row["aim_actions_left"])<1 or not _count(row.get("aim_target_index"),roster.size()-1) or roster[int(row["aim_target_index"])]["side"]==row["side"]:return false
-		elif row.has("aim_target_index") or int(row["aim_actions_left"])!=0:return false
+		elif row.get("aim_target_index")!=-1 or int(row["aim_actions_left"])!=0:return false
 	return true
 static func _project_state(raw:Variant,roster:Array,ids:Dictionary,names:Dictionary)->Dictionary:
 	if not raw is Dictionary or not _count(raw.get("index"),roster.size()-1):return {}
@@ -141,6 +143,11 @@ static func _project_state(raw:Variant,roster:Array,ids:Dictionary,names:Diction
 		var target:int=ids[raw["aim_target_id"]]
 		if raw.get("aim_target_name")!=roster[target]["nick"]:return {}
 		out["aim_target_index"]=target
+	elif raw.has("aim_active") and raw["aim_active"]==false:
+		# Empty actual canonical target maps to the explicit local no-target
+		# sentinel. A partial-row merge must not retain an earlier real mark.
+		if raw.get("aim_target_id")!="" or raw.get("aim_target_name")!="" or raw.get("aim_actions_left")!=0:return {}
+		out["aim_target_index"]=-1
 	return out if _state_valid(out,roster,names) and out["side"]==ident["side"] else {}
 
 static func _account_binding(game,recipient:String,id:String,kind:String)->Dictionary:
@@ -156,33 +163,38 @@ static func _account_binding(game,recipient:String,id:String,kind:String)->Dicti
 # exact canonical admission/consent/tenure, actual roster/target and actor
 # control. Missing authority or any denied unit => no full replay.
 static func _public_scope(game,job:Dictionary,recipient:String,held:Dictionary,initial:Array)->Array:
-	var show_gear:Array=[]
+	var permissions:Array=[]
 	if job.get("kind") in ["dungeon","tower"] and job.get("real_ids")==[recipient] and job.get("passive_ids",[]).is_empty():
 		for row in initial:
 			if not row is Dictionary or not row.get("is_enemy") is bool:return []
 			if row.get("id")==recipient:
 				if row["is_enemy"]:return []
-				show_gear.append(true)
-			elif row["is_enemy"]:show_gear.append(false)
+				permissions.append({"gear_score":true,"frame":true})
+			elif row["is_enemy"]:permissions.append({"gear_score":false,"frame":true})
 			else:return [] # never accidentally disclose a host/other player
-		return show_gear
+		return permissions
 	if not game.has_method("coop_battle_render_authority"):return []
 	var proof:Variant=game.call("coop_battle_render_authority",job["id"],recipient)
 	if not _keys(proof,["ok","job_id","recipient_id","request_seq","source_digest","ordered_public_roster"]) or proof["ok"]!=true or proof["job_id"]!=job["id"] or proof["recipient_id"]!=recipient or proof["request_seq"]!=held["request_seq"] or proof["source_digest"]!=job["digest"]:return []
 	if not proof["ordered_public_roster"] is Array or proof["ordered_public_roster"].size()!=initial.size():return []
 	for i in initial.size():
 		var permitted:Variant=proof["ordered_public_roster"][i];var row:Dictionary=initial[i]
-		if not _keys(permitted,["id","index","side","public_identity_art_hp","public_gear_score"]) or permitted["id"]!=row.get("id") or permitted["index"]!=i or permitted["side"]!=row.get("side") or permitted["public_identity_art_hp"]!=true or not permitted["public_gear_score"] is bool:return []
-		show_gear.append(permitted["public_gear_score"])
-	return show_gear
+		if not _keys(permitted,["id","index","side","public_identity_art_hp","public_gear_score"],["public_frame"]) or permitted["id"]!=row.get("id") or permitted["index"]!=i or permitted["side"]!=row.get("side") or permitted["public_identity_art_hp"]!=true or not permitted["public_gear_score"] is bool:return []
+		# A later StageD admission must explicitly authorize the actual frame.
+		# Existing proof without this field reveals no personal frame style.
+		if permitted.has("public_frame") and not permitted["public_frame"] is bool:return []
+		permissions.append({"gear_score":permitted["public_gear_score"],"frame":permitted.get("public_frame",false)})
+	return permissions
 
-static func _project_roster(raw:Array,show_gear:Array)->Dictionary:
-	if raw.size()<2 or raw.size()>MAX_UNITS or show_gear.size()!=raw.size():return {}
+static func _project_roster(raw:Array,permissions:Array)->Dictionary:
+	if raw.size()<2 or raw.size()>MAX_UNITS or permissions.size()!=raw.size():return {}
 	var rows:Array=[];var ids:Dictionary={};var names:Dictionary={};var sides:Array=[0,0]
 	for i in raw.size():
 		var r:Variant=raw[i]
 		if not r is Dictionary or r.get("index")!=i or not r.get("id") is String or r["id"].is_empty() or ids.has(r["id"]) or not _count(r.get("weapon_upgrade"),10):return {}
-		var art:Dictionary=_cosmetics(r.get("cosmetic_visuals"))
+		var permit:Dictionary=permissions[i]
+		if not _keys(permit,["gear_score","frame"]) or not permit["gear_score"] is bool or not permit["frame"] is bool:return {}
+		var art:Dictionary=_cosmetics(r.get("cosmetic_visuals"),permit["frame"])
 		if not art.get("ok",false):return {}
 		var row:Dictionary={}
 		for key in ROSTER:
@@ -190,7 +202,7 @@ static func _project_roster(raw:Array,show_gear:Array)->Dictionary:
 			if not r.has(key):return {}
 			row[key]=r[key]
 		row["cosmetic_visuals"]=art["value"];row["weapon_glow"]=int(r["weapon_upgrade"]) if int(r["weapon_upgrade"])>=4 else 0
-		if show_gear[i] and r.has("gear_score"):row["gear_score"]=r["gear_score"]
+		if permit["gear_score"] and r.has("gear_score"):row["gear_score"]=r["gear_score"]
 		if not _identity_valid(row):return {}
 		ids[r["id"]]=i;names[row["nick"]]=true;sides[int(row["side"])]+=1;rows.append(row)
 	if sides[0]<1 or sides[1]<1 or sides[0]>30 or sides[1]>30:return {}
@@ -298,8 +310,8 @@ static func capture_pending(game,packet:Dictionary,recipient_id:String)->Diction
 	var raw:Variant=job.get("result")
 	if not raw is Dictionary or raw!=packet.get("result") or not _hex(job.get("digest"),64) or Worker.digest(raw)!=job["digest"] or Scheduler.duration_ms(raw)!=packet["duration_ms"]:return _bad("Не совпадает фактический результат боя.")
 	if not raw.get("ok",false) or not job.get("options",{}).get("detailed",false) or not raw.get("initial_units") is Array or not raw.get("units") is Array or not raw.get("events") is Array:return _bad("Нет точного исходного состава или хода боя.")
-	var show_gear:Array=_public_scope(game,job,recipient_id,held,raw["initial_units"])
-	var projection:Dictionary=_project_roster(raw["initial_units"],show_gear)
+	var permissions:Array=_public_scope(game,job,recipient_id,held,raw["initial_units"])
+	var projection:Dictionary=_project_roster(raw["initial_units"],permissions)
 	if projection.is_empty() or not projection["ids"].has(recipient_id):return _bad("Не разрешён полный видимый состав боя.")
 	var initial:Array=projection["rows"];var final:Array=[]
 	if raw["units"].size()!=initial.size():return _bad("Нет точного итогового состава.")
@@ -351,12 +363,15 @@ static func validate_attachment(attachment:Variant,confirmed_receipt:Dictionary,
 	if confirmed_receipt.get("durable")!=true or confirmed_receipt.get("actor_id")!=recipient_id or not _count(confirmed_receipt.get("request_seq"),1000000000) or int(confirmed_receipt["request_seq"])<1 or not confirmed_receipt.get("result") is Dictionary:return false
 	return _attachment_valid(attachment,confirmed_receipt,recipient_id) and confirmed_receipt["result"].get("render_ref")==_manifest(attachment)
 
-## Read-only TeamBattleView input even for 1x1. No fake `a`/`b` actors, local
+## Read-only TeamBattleView input even for 1x1 (the presentation-only wrapper
+## also delegates here). No fake `a`/`b` actors, local
 ## Game lookup, Combat simulation, gear inference, private art or future events.
 ## Retain exact observed HP/rows; text is a view-only format of allowed actual
 ## event fields, not the discarded original potentially private raw text.
-## Viewer-side must be honored by the future replay HUD; do not relabel or
-## reorder actual formation/actor indices when recipient is on the right.
+## The TeamBattleView adapter validates this actual viewer_side against the
+## recipient index before rendering; physical formation/actor indices fixed.
+## Future guest result/meter UI also reads viewer_won/side, never side0. Live
+## shared manual is a separate host-authority contract, not this replay.
 static func open_confirmed(attachment:Variant,confirmed_receipt:Dictionary,recipient_id:String)->Dictionary:
 	if not validate_attachment(attachment,confirmed_receipt,recipient_id):return _bad("Подтверждённая запись боя недоступна.")
 	var p:Dictionary=attachment["packet"];var initial:Array=p["initial_units"].duplicate(true);var events:Array=p["events"].duplicate(true)
@@ -368,4 +383,4 @@ static func open_confirmed(attachment:Variant,confirmed_receipt:Dictionary,recip
 	var viewer_side:int=int(initial[int(p["recipient_index"])]["side"])
 	var view:Dictionary={"ok":true,"viewer_side":viewer_side,"viewer_won":viewer_side==int(p["winner"]),"initial_units":initial,"units":p["units"].duplicate(true),"events":events,"team_mode":p["team_mode"],"mass_mode":p["mass_mode"],"formation_enabled":p["formation_enabled"],"winner":p["winner"],"forfeit":p["forfeit"],"rounds":p["rounds"],"presentation_only":true,"canonical_job_id":p["receipt_id"],"canonical_duration_ms":p["duration_ms"],"ended_ms":p["end_ms"],"recipient_index":p["recipient_index"]}
 	view.merge(p["totals"],true)
-	return {"ok":true,"view":view}
+	return {"ok":true,"renderer":"team_battle_view","view":view}

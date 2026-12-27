@@ -282,7 +282,8 @@ func set_target(index:int) -> void:
 func play(battle_result: Dictionary) -> void:
 	_manual_fx_cursor.reset()
 	_ensure_stage()
-	if bool(battle_result.get("team_mode",false)) or battle_result.get("initial_units",[]).size()>2:
+	# The verified guest receipt adapter has real roster rows, not rebuilt a/b summaries.
+	if battle_result.get("presentation_only",false)==true or bool(battle_result.get("team_mode",false)) or battle_result.get("initial_units",[]).size()>2:
 		_team_field().play(battle_result)
 		return
 	if is_instance_valid(team_view):

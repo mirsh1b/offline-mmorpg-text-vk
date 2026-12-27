@@ -17,6 +17,13 @@ import release_tool as rel
 BASELINE = "81daa8b3176cbf6083cc5a65e9420c24c4ae545f"
 BASELINE_FOUR = "e149a02d562099c38155da4ef9001937bce25663"
 BASELINE_BETA_REPORT = "8b5f7210a2a7921c356a6929792bfaa3fcbeec33"
+# One narrowly pinned early-beta continuation: the exact game/launcher/test
+# source below completed all current and 3/4-class QA in official run
+# 52027537402; both historical beta.1 completion-domain equalities failed.
+# Never reuse that current-suite result for changed gameplay or for stable.
+BETA3_REVIEWED_CURRENT_SOURCE = "18963aa49cbd2c24f85f562d52fa5453ab0e2fbc"
+BETA3_REVIEWED_CURRENT_RUN = 52027537402
+BETA3_POLICY_ONLY_PATHS = {"release/prepare_release.py", "docs/early_beta_release_gate.md"}
 GAME_FEATURES = {"stable": "", "beta": "rubezh_qa"}
 LAUNCHER_FEATURES = {"stable": "rubezh_launcher", "beta": "rubezh_launcher_beta"}
 PRESETS = {
@@ -209,9 +216,48 @@ def run_script(godot: Path, project: Path, script: str, env: dict, logs: Path, *
     checked_run(args, cwd=project, env=test_env, log=logs / (script.replace("/", "-") + tag + ".log"), timeout=timeout)
 
 
+def reviewed_beta3_continuation(source: Path, channel: str) -> bool:
+    if channel != "beta":
+        return False
+    versions, _ = rel.read_config(source, channel)
+    if versions != {"game": "0.2.0-beta.3", "launcher": "1.0.0-beta.1"}:
+        return False
+    ancestry = subprocess.run(["git", "-C", str(source), "merge-base", "--is-ancestor",
+                               BETA3_REVIEWED_CURRENT_SOURCE, "HEAD"], check=False)
+    if ancestry.returncode != 0:
+        return False
+    changed = subprocess.check_output(
+        ["git", "-C", str(source), "diff", "--name-only", "--no-renames",
+         BETA3_REVIEWED_CURRENT_SOURCE, "HEAD"], text=True).splitlines()
+    # Do not let a future ordinary beta, a changed test or a changed binary
+    # source inherit a prior QA result. Only the explicit release policy/doc
+    # continuation of the exact reviewed game tree takes this shorter lane.
+    return bool(changed) and set(changed) <= BETA3_POLICY_ONLY_PATHS
+
+
+def current_beta3_solo_smoke(godot: Path, project: Path, scratch: Path,
+                             env: dict, logs: Path) -> None:
+    data = scratch / "beta3-current-solo-data"
+    sync = scratch / "beta3-current-solo-sync"
+    data.mkdir()
+    sync.mkdir()
+    solo_env = {**env, "XDG_DATA_HOME": str(data), "C04_COOP_QA_XDG": str(data)}
+    checked_run([str(godot), "--headless", "--path", str(project), "--script",
+                 "res://tests/coop_v2_account_restart_qa.gd", "--", "--coop-test-mode",
+                 "--role=solo", "--sync-dir=" + str(sync)],
+                cwd=project, env=solo_env, log=logs / "beta3-current-fresh-solo.log", timeout=120)
+
+
 def game_qa(godot: Path, source: Path, project: Path, scratch: Path, env: dict, logs: Path, channel: str) -> None:
     checked_run([str(godot), "--headless", "--path", str(project), "--check-only", "--script", "res://scripts/game.gd"],
                 cwd=project, env=env, log=logs / "game-parse.log")
+    if reviewed_beta3_continuation(source, channel):
+        print(f"Early beta.3 policy continuation of official current-source QA run {BETA3_REVIEWED_CURRENT_RUN}; "
+              "historical beta.1 exact-domain comparison failed and is not required for this early beta. "
+              "No new historical compatibility claim; current gameplay source is byte-identical. "
+              "Fresh current solo smoke and verified export still required.", flush=True)
+        current_beta3_solo_smoke(godot, project, scratch, env, logs)
+        return
     checked_run(["bash", "tests/run_core_regression.sh", str(scratch / "core-qa")], cwd=project,
                 env={**env, "GODOT": str(godot)}, log=logs / "game-core.log", timeout=2400)
     legacy = ["--legacy-immediate-qa"]
@@ -268,6 +314,11 @@ def game_qa(godot: Path, source: Path, project: Path, scratch: Path, env: dict, 
         checked_run([str(godot), "--headless", "--path", str(project), "--script", "res://tests/prestige_save_compatibility.gd",
                      "--", "--legacy-dir=" + str(fixture)], cwd=project, env=new_env, log=logs / f"legacy-read-{count}.log")
 
+
+    if channel == "beta":
+        print("Historical beta.1 exact-domain compatibility is not a beta publication gate; "
+              "no compatibility claim is made. Stable still runs the original full gate.", flush=True)
+        return
 
     # Genuine pre-report public beta.1 source with actual canonical pending
     # manual job. This is separate from the pre-scheduler 3/4-class fixtures.

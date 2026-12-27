@@ -10,6 +10,7 @@ const CosmeticRigScript=preload("res://scripts/cosmetic_rig.gd")
 const WeaponGlow=preload("res://scripts/weapon_glow.gd")
 const BowVFX=preload("res://scripts/bow_projectile_fx.gd")
 const TeamArcher=preload("res://scripts/team_archer_release.gd")
+const TeamVisual=preload("res://scripts/team_ability_visual.gd")
 const HUD=preload("res://scripts/battle_hud_skin.gd")
 const MassPresentation=preload("res://scripts/mass_actor_presentation.gd")
 const ArenaFloor=preload("res://scripts/arena_floor_projection.gd")
@@ -17,6 +18,7 @@ const AbilityPresentation=preload("res://scripts/ability_event_presentation.gd")
 const AbilityFX=preload("res://scripts/ability_fx.gd")
 const Grounded=preload("res://scripts/grounded_actor_visual.gd")
 var _ability_layer:Node2D
+var _team_visual_layer:Node2D
 # One current real named Archer event per actor, presentation-only; never saved.
 var _archer_shots:Dictionary={}
 var _standalone_manual_cursor=AbilityPresentation.new()
@@ -452,6 +454,8 @@ func _clear()->void:
 	_archer_shots.clear() # stage children and tweens are retired immediately below
 	if is_instance_valid(_ability_layer):_ability_layer.clear()
 	_ability_layer=null
+	if is_instance_valid(_team_visual_layer):_team_visual_layer.clear()
+	_team_visual_layer=null
 	if is_instance_valid(_t) and _t.is_valid():_t.kill()
 	for t in _tweens:
 		if is_instance_valid(t) and t.is_valid():t.kill()
@@ -667,8 +671,8 @@ func show_snapshot(snapshot:Dictionary,presentation_start:int=-1)->void:
 			moved[actor]=true;var flew:bool=_mass_actor_motion(ev,cue,int(item.index),highlighted<3)
 			if not cue.is_empty():cue["external_arrow"]=flew
 		if highlighted<3:
-			_mass_effect(ev,cue);highlighted+=1
-		elif moved.has(actor) and not _named_archer(cue):_ability_emit(cue,"windup")
+			_mass_effect(ev,cue,int(item.index));highlighted+=1
+		elif moved.has(actor) and not _named_direct(cue):_ability_emit(cue,"windup")
 
 func set_target(index:int)->void:
 	if index in _valid_targets:
@@ -730,6 +734,7 @@ func _gui_input(event:InputEvent)->void:
 func set_speed(mult:float)->void:
 	speed_multiplier=clampf(mult,.25,16.0)
 	if is_instance_valid(_ability_layer):_ability_layer.set_speed(speed_multiplier)
+	if is_instance_valid(_team_visual_layer):_team_visual_layer.set_speed(speed_multiplier)
 	for id in bodies:
 		var rig=bodies[id].get_node_or_null("EquippedCosmetics")
 		if is_instance_valid(rig):rig.set_speed(speed_multiplier)
@@ -806,6 +811,138 @@ func _ability_emit(cue:Dictionary,phase:String,anchors:Dictionary={})->void:
 
 # Exact named class/skill only. Legacy unnamed/generic routes are deliberately
 # unchanged; no claim that an unverified generic arrow is a named release.
+# New named routes are render-only and exact raw class/skill. Legacy/status
+# routes still use their released generic layer. Never infer a named effect.
+func _named_direct(cue:Dictionary)->bool:
+	return not cue.is_empty() and rows.has(cue.get("actor")) and rows.has(cue.get("target")) and TeamVisual.named(cue,rows[cue.actor])
+
+func _entered_direct(ev:Dictionary,cue:Dictionary,index:int)->bool:
+	return _named_direct(cue) and TeamVisual.entered(events,event_ndx,index,ev,cue,rows[cue.actor],rows[cue.target])
+
+func _team_visual()->Node2D:
+	if not is_instance_valid(_team_visual_layer):
+		_team_visual_layer=TeamVisual.new();_team_visual_layer.mass=mass_mode;stage.add_child(_team_visual_layer)
+	_team_visual_layer.set_speed(speed_multiplier)
+	return _team_visual_layer
+
+func _direct_scale(cue:Dictionary)->float:
+	var p:Dictionary=TeamVisual.profile(str(cue.get("style","")))
+	var relative:float=clampf(float(sizes.get(cue.get("actor"),132.0))/132.0,.62,1.0)
+	return clampf(float(p.get("fx_scale",1.0))*relative*(.77 if mass_mode else 1.0),.40,.60 if mass_mode else 1.0)
+
+func _direct_geometry(cue:Dictionary,index:int,margin:float=0.0)->Dictionary:
+	if index<0 or index>=event_ndx or index>=events.size() or not _entered_direct(events[index],cue,index) or not bodies.has(cue.actor) or not bodies.has(cue.target):return {}
+	var actor_sprite:Sprite2D=bodies[cue.actor].get_node_or_null("BaseSprite")
+	var target_sprite:Sprite2D=bodies[cue.target].get_node_or_null("BaseSprite")
+	var source_info:Dictionary=TeamVisual.source(stage,actor_sprite,rows[cue.actor],roundi(float(sizes[cue.actor])*2),str(cue.style))
+	var anchors:Dictionary=TeamVisual.landing(stage,target_sprite,bodies[cue.target],float(sizes[cue.target]),source_info,cue,margin)
+	if not anchors.is_empty():anchors.merge({"event":index,"actor":cue.actor,"target":cue.target,"kind":cue.kind,"skill":cue.skill},true)
+	return anchors
+
+func _direct_visual_impact(cue:Dictionary,index:int,anchors:Dictionary)->void:
+	if is_instance_valid(_team_visual_layer):_team_visual_layer.retire(index)
+	if not _named_direct(cue) or anchors.is_empty() or not bodies.has(cue.target):return
+	var target_sprite:Sprite2D=bodies[cue.target].get_node_or_null("BaseSprite")
+	_team_visual().impact(index,cue,anchors,_direct_scale(cue),target_sprite)
+
+func _direct_pose(actor:int,pose:String)->bool:
+	if not rows.has(actor) or not bodies.has(actor):return false
+	if str(rows[actor].get("class_id","")) in ["berserker","archer"]:return _berserker_pose(actor,pose)
+	var sprite:Sprite2D=bodies[actor].get_node_or_null("BaseSprite")
+	if not is_instance_valid(sprite):return false
+	var row:Dictionary=rows[actor];var skin:int=int(row.get("avatar",0));var size:int=roundi(float(sizes[actor])*2)
+	if pose!="idle" and not Art.has_pose(row,pose,skin):return false
+	sprite.texture=Art.base_sprite(row,size,skin) if pose=="idle" else Art.sprite_pose(row,pose,size,skin)
+	Grounded.replant(sprite,row,size,pose);WeaponGlow.attach(sprite,row,size,skin,pose,not mass_mode);_sync_ground_shadow(actor)
+	return true
+
+# Advance along the actual painted-ground formation segment, never vertically
+# lift the cutout. If another actor blocks the path or true geometry does not
+# permit contact, keep the short weight transfer and truthful label instead.
+func _direct_advance(cue:Dictionary,anchors:Dictionary,move:Vector2,compact:bool)->Vector2:
+	var actor:int=int(cue.actor);var target:int=int(cue.target)
+	var start:Vector2=bodies[actor].position
+	if anchors.is_empty() or move.is_zero_approx():return start
+	var p:Dictionary=TeamVisual.profile(str(cue.style))
+	var cap:float=75.0 if compact else (230.0 if rows.size()<=2 else 132.0)
+	if _ground_scene!="arena":cap=minf(cap,62.0) # preserve existing PvE composition
+	var gap:float=maxf(3.0,float(p.gap)*_direct_scale(cue))
+	var travel:float=clampf((Vector2(anchors.to)-Vector2(anchors.from)).dot(move)-gap,0.0,cap)
+	var target_foot:Vector2=bodies[target].position
+	travel=minf(travel,maxf(0.0,(target_foot-start).dot(move)-.27*(float(sizes[actor])+float(sizes[target]))))
+	for id in bodies:
+		if id==actor or id==target or int(rows[id].get("hp",0))<=0:continue
+		var other:Vector2=bodies[id].position-start
+		var along:float=other.dot(move)
+		var radius:float=.32*(float(sizes[actor])+float(sizes[id]))
+		if along>0.0 and absf(other.cross(move))<radius:travel=minf(travel,maxf(0.0,along-radius))
+	var dest:Vector2=start+move*travel
+	if _ground_scene=="arena" and not ground_contains(dest):return start
+	return dest
+
+# A distinct anticipation/release/recovery for each named class ability;
+# fixed artwork/foot pivots, bounded team movement and exact impact callback.
+# Manual is only an already-committed suffix and stays on a short cosmetic
+# timeline. No live choice, host deadline or canonical time is delayed.
+func _schedule_direct(t:Tween,ev:Dictionary,cue:Dictionary,index:int,compact:bool,paint:bool,done:Callable)->bool:
+	if not _entered_direct(ev,cue,index) or _named_archer(cue):return false
+	var actor:int=int(cue.actor);var target:int=int(cue.target)
+	var body:Node2D=bodies[actor];var sprite:Sprite2D=body.get_node_or_null("BaseSprite")
+	var start:Vector2=positions[actor];var move:Vector2=(Vector2(positions[target])-start).normalized()
+	var p:Dictionary=TeamVisual.profile(str(cue.style));var ranged:bool=str(rows[actor].get("class_id",""))=="mage"
+	var exact_pose:bool=str(rows[actor].get("class_id",""))=="berserker" and Art.has_pose(rows[actor],"attack",int(rows[actor].get("avatar",0)))
+	var face:float=-1.0 if is_instance_valid(sprite) and sprite.flip_h else 1.0
+	var lean_back:float=0.0 if exact_pose else -face*float(p.lean_back)
+	var lean_forward:float=0.0 if exact_pose else face*float(p.lean_forward)
+	var factor:float=minf(1.0,.26/(float(p.anticipation)+float(p.strike)+float(p.hold)+float(p.recovery))) if compact else 1.0
+	var back:Vector2=start-move*float(p.back)*(.64 if compact else 1.0)
+	if _ground_scene=="arena" and not ground_contains(back):back=start
+	var key:Dictionary={"from":back,"to":start,"anchors":{},"began":false}
+	var g:int=_generation
+	t.tween_property(body,"position",back,float(p.anticipation)*factor).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	if not exact_pose:t.parallel().tween_method(func(v:float):_lean_actor(actor,v),0.0,lean_back,float(p.anticipation)*factor)
+	t.tween_callback(func():
+		if g!=_generation or complete or not (running or _manual):return
+		if exact_pose:_direct_pose(actor,"attack")
+		elif ranged:_direct_pose(actor,"cast")
+		if ranged:_lean_actor(actor,lean_forward*.42)
+		var anchors:Dictionary=_direct_geometry(cue,index,65.0 if compact else 7.0)
+		key.anchors=anchors;key.from=body.position
+		key.to=start+move*(3.0 if compact else 6.0) if ranged else _direct_advance(cue,anchors,move,compact)
+		if _ground_scene=="arena" and not ground_contains(key.to):key.to=start
+		if paint and not anchors.is_empty():
+			var target_sprite:Sprite2D=bodies[target].get_node_or_null("BaseSprite")
+			key.began=_team_visual().begin(index,cue,anchors,_direct_scale(cue),sprite,target_sprite)
+	)
+	t.tween_method(func(u:float):
+		if g!=_generation or complete or not is_instance_valid(body):return
+		var q:float=smoothstep(0.0,.62,u)*.72+smoothstep(.48,1.0,u)*.28
+		body.position=Vector2(key.from).lerp(Vector2(key.to),q)
+		if not exact_pose:_lean_actor(actor,lerpf(lean_forward*.42 if ranged else lean_back,lean_forward,q))
+		if bool(key.began) and is_instance_valid(_team_visual_layer):_team_visual_layer.progress(index,u)
+	,0.0,1.0,float(p.strike)*factor)
+	t.tween_callback(func():
+		if g!=_generation or complete or not (running or _manual):return
+		var impact_anchors:Dictionary={}
+		if paint:
+			if ranged:
+				if bool(key.began) and is_instance_valid(_team_visual_layer) and _team_visual_layer.flight_valid(index):impact_anchors=key.anchors
+			else:impact_anchors=_direct_geometry(cue,index)
+		done.call(impact_anchors)
+	)
+	t.tween_interval(float(p.hold)*factor)
+	t.tween_method(func(u:float):
+		if g!=_generation or complete or not is_instance_valid(body):return
+		body.position=Vector2(key.to).lerp(start,u)
+		if not exact_pose:_lean_actor(actor,lerpf(lean_forward,0.0,u))
+	,0.0,1.0,float(p.recovery)*factor).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	t.tween_callback(func():
+		if g!=_generation or complete or not is_instance_valid(body):return
+		_direct_pose(actor,"idle");_lean_actor(actor,0.0)
+	)
+	if not compact:t.tween_interval(float(p.rest))
+	return true
+
 func _named_archer(cue:Dictionary)->bool:
 	return not cue.is_empty() and rows.has(cue.get("actor")) and rows.has(cue.get("target")) and TeamArcher.named(cue,rows[cue["actor"]])
 
@@ -817,6 +954,7 @@ func _retire_archer(actor:int,restore_idle:bool)->void:
 		arrow.hide();_effects.erase(arrow)
 		if not arrow.is_queued_for_deletion():arrow.queue_free()
 	_archer_shots.erase(actor)
+	if is_instance_valid(_team_visual_layer):_team_visual_layer.retire(int(old.event))
 	if restore_idle and bodies.has(actor):_berserker_pose(actor,"idle")
 
 func _shot_current(shot:Dictionary)->bool:
@@ -824,7 +962,7 @@ func _shot_current(shot:Dictionary)->bool:
 	var current:Dictionary=_archer_shots.get(int(shot.actor),{})
 	return not current.is_empty() and current.event==shot.event and current.target==shot.target and current.generation==shot.generation
 
-func _prepare_archer(ev:Dictionary,cue:Dictionary,event_index:int)->Dictionary:
+func _prepare_archer(ev:Dictionary,cue:Dictionary,event_index:int,paint:bool=true)->Dictionary:
 	# Production paths pass the exact in-scope raw index. In manual/mass the
 	# prefix is already committed; in sequential replay _step entered this
 	# exact event and will publish it at its normal impact boundary.
@@ -832,7 +970,7 @@ func _prepare_archer(ev:Dictionary,cue:Dictionary,event_index:int)->Dictionary:
 	var actor:int=int(cue.actor);var target:int=int(cue.target)
 	if ev.get("actor")!=actor or ev.get("target")!=target or ev.get("kind")!=cue.kind or ev.get("skill")!=cue.skill or not bodies.has(actor) or not bodies.has(target) or int(rows[actor].get("hp",0))<=0:return {}
 	_retire_archer(actor,true)
-	var shot:Dictionary={"actor":actor,"target":target,"event":event_index,"generation":_generation,"drawn":_berserker_pose(actor,"attack"),"miss":str(ev.kind)=="miss","arrow":null,"anchors":{},"flight_valid":false,"cue":cue.duplicate(true)}
+	var shot:Dictionary={"actor":actor,"target":target,"event":event_index,"generation":_generation,"drawn":_berserker_pose(actor,"attack"),"miss":str(ev.kind)=="miss","arrow":null,"anchors":{},"flight_valid":false,"paint":paint,"cue":cue.duplicate(true)}
 	_archer_shots[actor]=shot
 	return shot
 
@@ -863,7 +1001,10 @@ func _launch_archer(shot:Dictionary)->void:
 	_effects=_effects.filter(func(n):return is_instance_valid(n) and not n.is_queued_for_deletion())
 	stage.add_child(arrow);_effects.append(arrow)
 	landing["from"]=a;landing["event"]=int(shot.event);landing["source_alpha"]=origin.alpha
+	landing.merge({"actor":actor,"target":target,"kind":shot.cue.kind,"skill":shot.cue.skill},true)
 	shot.arrow=arrow;shot.anchors=landing;shot.flight_valid=true
+	if bool(shot.paint) and not mass_mode:
+		_team_visual().begin(int(shot.event),shot.cue,landing,_direct_scale(shot.cue),null,target_sprite,true)
 
 func _move_archer(shot:Dictionary,u:float)->void:
 	if not _shot_current(shot) or not bool(shot.flight_valid):return
@@ -874,8 +1015,11 @@ func _move_archer(shot:Dictionary,u:float)->void:
 	if bool(shot.miss):
 		var target_sprite:Sprite2D=bodies[int(shot.target)].get_node_or_null("BaseSprite")
 		if not TeamArcher.flight_clear(stage,target_sprite,point,Vector2(anchors.direction)):
-			arrow.hide();shot.flight_valid=false;return
+			arrow.hide();shot.flight_valid=false
+			if is_instance_valid(_team_visual_layer):_team_visual_layer.retire(int(shot.event))
+			return
 	arrow.position=point
+	if is_instance_valid(_team_visual_layer):_team_visual_layer.progress(int(shot.event),u)
 
 func _arrive_archer(shot:Dictionary)->Dictionary:
 	if not _shot_current(shot):return {}
@@ -892,9 +1036,12 @@ func _arrive_archer(shot:Dictionary)->Dictionary:
 func _schedule_archer(t:Tween,shot:Dictionary)->void:
 	# Same cosmetic Tween owns draw, launch and flight. No independent shaft
 	# clock, no manual/scheduler wait, even when ×8/×16 compresses the frames.
-	t.tween_interval(TeamArcher.DRAW_SECONDS)
+	var p:Dictionary=TeamVisual.profile(str(shot.get("cue",{}).get("style","")))
+	var draw:float=TeamArcher.DRAW_SECONDS if mass_mode or _manual else float(p.get("anticipation",TeamArcher.DRAW_SECONDS))
+	var flight:float=TeamArcher.FLIGHT_SECONDS if mass_mode or _manual else float(p.get("strike",TeamArcher.FLIGHT_SECONDS))
+	t.tween_interval(draw)
 	t.tween_callback(func():_launch_archer(shot))
-	t.tween_method(func(u:float):_move_archer(shot,u),0.0,1.0,TeamArcher.FLIGHT_SECONDS)
+	t.tween_method(func(u:float):_move_archer(shot,u),0.0,1.0,flight)
 
 func _step()->void:
 	if mass_mode:
@@ -927,9 +1074,10 @@ func _step()->void:
 	var cue:Dictionary=_ability_cue(ev)
 	if not cue.is_empty():cue["external_arrow"]=archer
 	var named_archer:bool=_named_archer(cue)
-	if not named_archer:_ability_emit(cue,"windup") # the real named shaft owns its own flight
+	var named_direct:bool=_named_direct(cue)
+	if not named_direct:_ability_emit(cue,"windup") # legacy/status route only
 	var exact_pose:bool=str(rows[active_index].get("class_id","")) in ["berserker","archer"]
-	if kind in ["attack","miss"] and is_instance_valid(sprite) and not named_archer:
+	if kind in ["attack","miss"] and is_instance_valid(sprite) and not named_direct:
 		if exact_pose:_berserker_pose(active_index,"attack")
 		elif Art.has_pose(rows[active_index],pose,int(rows[active_index].get("avatar",0))):
 			sprite.texture=Art.sprite_pose(rows[active_index],pose,roundi(float(sizes[active_index])*2),int(rows[active_index].get("avatar",0)))
@@ -944,6 +1092,14 @@ func _step()->void:
 				_impact(ev,anchors)
 		)
 		_t.tween_interval(.08)
+	elif named_direct:
+		var raw_index:int=event_ndx-1
+		var scheduled:bool=_schedule_direct(_t,ev,cue,raw_index,false,true,func(anchors:Dictionary):
+			if g==_generation and running:_impact(ev,{},anchors)
+		)
+		if not scheduled:_t.tween_callback(func():
+			if g==_generation and running:_impact(ev)
+		)
 	elif kind in ["attack","miss"] and active_index!=target_index and not ranged:
 		var direction:float=signf(move.x)
 		var moving_id:int=active_index
@@ -1019,8 +1175,8 @@ func _mass_step()->void:
 			moved[actor]=true
 			var flew:bool=_mass_actor_motion(ev,cue,batch_start+i,i in effects)
 			if not cue.is_empty():cue["external_arrow"]=flew
-		if not i in effects and not _named_archer(cue):_ability_emit(cue,"windup")
-	for i in effects:_mass_effect(batch[i],cues[i])
+		if not i in effects and not _named_direct(cue):_ability_emit(cue,"windup")
+	for i in effects:_mass_effect(batch[i],cues[i],batch_start+i)
 	var g:int=_generation
 	_t=create_tween().set_speed_scale(speed_multiplier)
 	_t.tween_interval(.28)
@@ -1028,14 +1184,18 @@ func _mass_step()->void:
 		if g==_generation and running:_mass_step()
 	)
 
-func _mass_effect(ev:Dictionary,confirmed:Variant=null)->void:
+func _mass_effect(ev:Dictionary,confirmed:Variant=null,event_index:int=-1)->void:
 	var cue:Dictionary=_ability_cue(ev) if confirmed==null else confirmed
 	if cue.is_empty():return
 	var at:Vector2=positions[cue.target]-Vector2(0,float(sizes[cue.target])*.47)
 	# Named Archer has exactly one selected real flight. An unselected or
 	# unverified named event still shows only its truthful committed label.
-	if not _named_archer(cue):_ability_emit(cue,"full")
-	if not bool(cue.get("team_archer_defer_label",false)) and not str(cue.label).is_empty():_damage(cue.label,at,cue.label_color,cue.crit)
+	if not _named_direct(cue):_ability_emit(cue,"full")
+	elif mass_mode and not _named_archer(cue) and _entered_direct(ev,cue,event_index):
+		# Raw selected mass events only, already applied. Compact local
+		# contact paint, no extra mass flight or phantom skill/proc.
+		_direct_visual_impact(cue,event_index,_direct_geometry(cue,event_index,26.0))
+	if not bool(cue.get("team_archer_defer_label",false)) and not bool(cue.get("team_direct_defer_label",false)) and not str(cue.label).is_empty():_damage(cue.label,at,cue.label_color,cue.crit)
 
 func _mass_actor_motion(ev:Dictionary,cue:Dictionary={},event_index:int=-1,show_impact:bool=false)->bool:
 	if cue.is_empty():cue=_ability_cue(ev)
@@ -1046,7 +1206,7 @@ func _mass_actor_motion(ev:Dictionary,cue:Dictionary={},event_index:int=-1,show_
 	var start:Vector2=positions[actor]
 	var dest:Vector2=positions[target]
 	if _named_archer(cue):
-		var shot:Dictionary=_prepare_archer(ev,cue,event_index)
+		var shot:Dictionary=_prepare_archer(ev,cue,event_index,show_impact)
 		if shot.is_empty():return false
 		if show_impact:cue["team_archer_defer_label"]=true
 		var flight_t:Tween=_track(create_tween().set_speed_scale(speed_multiplier))
@@ -1056,10 +1216,24 @@ func _mass_actor_motion(ev:Dictionary,cue:Dictionary={},event_index:int=-1,show_
 			var anchors:Dictionary=_arrive_archer(shot)
 			if show_impact:
 				var actual:Dictionary=shot.cue
-				if not anchors.is_empty():_ability_emit(actual,"impact",anchors)
+				if not anchors.is_empty():_direct_visual_impact(actual,int(shot.event),anchors)
 				if not str(actual.label).is_empty():_damage(actual.label,positions[target]-Vector2(0,float(sizes[target])*.47),actual.label_color,actual.crit)
 		)
 		return true
+	if _named_direct(cue) and not mass_mode and _entered_direct(ev,cue,event_index):
+		var motion_t:Tween=_track(create_tween().set_speed_scale(speed_multiplier))
+		var actual_cue:Dictionary=cue.duplicate(true)
+		var g:int=_generation
+		var scheduled:bool=_schedule_direct(motion_t,ev,actual_cue,event_index,true,show_impact,func(anchors:Dictionary):
+			if g!=_generation or complete:return
+			if show_impact:
+				_direct_visual_impact(actual_cue,event_index,anchors)
+				if not str(actual_cue.label).is_empty():_damage(actual_cue.label,positions[target]-Vector2(0,float(sizes[target])*.47),actual_cue.label_color,actual_cue.crit)
+		)
+		if scheduled:
+			if show_impact:cue["team_direct_defer_label"]=true
+			return false
+		motion_t.kill()
 	if str(rows[actor].get("class_id",""))=="archer":
 		var posed:bool=_berserker_pose(actor,"attack")
 		_bow_projectile(actor,target,bool(ev.get("crit",false)))
@@ -1072,7 +1246,7 @@ func _mass_actor_motion(ev:Dictionary,cue:Dictionary={},event_index:int=-1,show_
 			)
 		return true
 	elif str(rows[actor].get("class_id",""))=="mage":
-		if str(cue.get("style","hit"))=="hit":_projectile(start-Vector2(0,float(sizes[actor])*.52),dest-Vector2(0,float(sizes[target])*.47),false)
+		if not _named_direct(cue) and str(cue.get("style","hit"))=="hit":_projectile(start-Vector2(0,float(sizes[actor])*.52),dest-Vector2(0,float(sizes[target])*.47),false)
 		var face:float=signf(dest.x-start.x)
 		var cast_t:Tween=_track(create_tween().set_speed_scale(speed_multiplier))
 		cast_t.tween_method(func(v:float):_lean_actor(actor,v),0.0,-face*.045,.07)
@@ -1127,7 +1301,7 @@ func _color(kind:String,crit:bool)->Color:
 		"dot":return Color("#f27f79")
 	return Color("#ffb18b")
 
-func _impact(ev:Dictionary,archer_visual:Dictionary={})->void:
+func _impact(ev:Dictionary,archer_visual:Dictionary={},direct_visual:Dictionary={})->void:
 	var cue:Dictionary=_ability_cue(ev)
 	var target:int=int(ev.get("target",-1))
 	narration=str(ev.get("text",""))
@@ -1135,8 +1309,8 @@ func _impact(ev:Dictionary,archer_visual:Dictionary={})->void:
 	visible_events_changed.emit(event_ndx,false)
 	if cue.is_empty():return
 	var at:Vector2=positions[target]-Vector2(0,float(sizes[target])*.48)
-	if _named_archer(cue):
-		if not archer_visual.is_empty():_ability_emit(cue,"impact",archer_visual)
+	if _named_direct(cue):
+		_direct_visual_impact(cue,event_ndx-1,archer_visual if _named_archer(cue) else direct_visual)
 	else:_ability_emit(cue,"impact")
 	if not str(cue.label).is_empty():_damage(cue.label,at,cue.label_color,cue.crit)
 	if int(cue.damage)>0 and int(rows[target].get("hp",0))>0:
@@ -1273,6 +1447,7 @@ func _finish()->void:
 	if complete:return
 	for actor in _archer_shots.keys():_retire_archer(int(actor),true)
 	if is_instance_valid(_ability_layer):_ability_layer.clear()
+	if is_instance_valid(_team_visual_layer):_team_visual_layer.clear()
 	running=false
 	complete=true
 	_update_rows(result.get("units",[]),true)

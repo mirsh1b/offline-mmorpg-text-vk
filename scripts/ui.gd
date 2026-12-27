@@ -257,8 +257,29 @@ func _coop_initial_menu()->void:
 
 func _coop_open_menu()->void:
 	if not _coop_available():return
-	if coop_ui==null:coop_ui=load("res://scripts/ui_coop_menu.gd").new(self,get_node("/root/CoopSession"))
+	if coop_ui==null:
+		var coop:Node=get_node("/root/CoopSession")
+		coop_ui=load("res://scripts/ui_coop_menu.gd").new(self,coop)
+		# Private social projection revocation occurs when the authenticated
+		# snapshot arrives, not at the next ordinary .65s refresh.
+		if coop.has_signal("status_changed") and not coop.is_connected("status_changed",_coop_social_status_changed):
+			coop.connect("status_changed",_coop_social_status_changed)
 	coop_ui.open()
+
+func _coop_social_status_changed()->void:
+	if coop_ui!=null and coop_ui.has_method("redact_social_now"):coop_ui.redact_social_now()
+
+func _coop_peer_actors()->Array[Dictionary]:
+	# Actual persistent human peers are separate from the NPC pool. Local
+	# host presentation may discover these actors without turning them into
+	# autonomous NPCs. Guest/solo have no such host world presentation.
+	var result:Array[Dictionary]=[]
+	if not _coop_host_v2() or not game.has_method("coop_real_human"):return result
+	var peers:Variant=game.get("peer_actors")
+	if peers is Array:
+		for peer in peers:
+			if peer is Dictionary and game.coop_real_human(str(peer.get("id",""))):result.append(peer)
+	return result
 
 func _session_created() -> void:
 	current_tab = "city"
@@ -2410,6 +2431,8 @@ func _back_from_profile()->void:
 
 func _find_actor(id: String) -> Dictionary:
 	if str(_actor().get("id",""))==id: return _actor()
+	for peer in _coop_peer_actors():
+		if str(peer.get("id",""))==id:return peer
 	for a in game.npcs:
 		if str(a.get("id",""))==id: return a
 	return {}

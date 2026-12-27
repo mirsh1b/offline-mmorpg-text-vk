@@ -3,11 +3,12 @@ extends RefCounted
 ## manufactures consent or substitutes Game.player; actual Guild/GroupTiming
 ## own quote, reservation, domain execution, locks and one-second receipts.
 const Guild=preload("res://scripts/guilds.gd")
+const Authority=preload("res://scripts/guild_authority.gd")
 const Party=preload("res://scripts/parties.gd")
 const Group=preload("res://scripts/group_timing.gd")
 const Combat=preload("res://scripts/combat.gd")
 const Worker=preload("res://scripts/activity_combat_worker.gd")
-const GUILD=["guild_create","guild_apply","guild_join","guild_leave","guild_invite","guild_decide_application","guild_kick","guild_contribute"]
+const GUILD=["guild_create","guild_apply","guild_join","guild_leave","guild_invite","guild_decide_application","guild_kick","guild_contribute","guild_rank","guild_deputy","guild_invest","guild_grant_treasury","guild_allocate_loot","guild_policy","guild_loot_policy"]
 const PARTY=["party_create","party_set_goal","party_join","party_invite","party_respond_invite","party_decide_application","party_leave","party_kick","party_disband"]
 const ACTIONS=GUILD+PARTY
 const SECTIONS=["guild","party"]
@@ -37,24 +38,53 @@ static func _requests(rows:Array,actors:Dictionary)->Array:
 		if a.is_empty():continue
 		out.append({"actor_id":id,"nick":str(a.get("nick","")),"time":float(row.get("time",0.0)),"by":str(row.get("by",""))})
 	return out
-static func _own_view(a:Dictionary,actors:Dictionary,groups:Array,which:String)->Dictionary:
+static func _bank_rows(g:Dictionary)->Array:
+	# Only the actual own guild bank; item IDs are existing command keys.
+	# Do not project raw item ownership, original owner or private histories.
+	var rows:Array=[]
+	for item in g.get("bank",[]):
+		if not item is Dictionary or not item.get("id") is String:continue
+		rows.append({"id":item["id"],"name":str(item.get("name","")),"slot":str(item.get("slot","")),"level":int(item.get("level",1)),"rarity":int(item.get("rarity",0)),"upgrade":int(item.get("upgrade",0))})
+	return rows
+static func _member_stamp(row:Dictionary)->Array:
+	return [row.get("id",""),row.get("rank",""),row.get("role",""),row.get("joined_ms",-1)]
+static func _own_view(a:Dictionary,actors:Dictionary,groups:Array,which:String,clock:float)->Dictionary:
 	var aid:String=str(a.get("id",""));var is_guild:bool=which=="guild";var group:Dictionary=_find(groups,str(a.get("guild_id" if is_guild else "party_id","")))
 	var own:Dictionary={};var incoming:Array=[];var outgoing:Array=[];var requests:Array=[];var invited:Array=[]
-	var permissions:Dictionary={"create":group.is_empty() and (not is_guild or int(a.get("gold",0))>=Guild.CREATE_COST),"apply":group.is_empty(),"leave":not group.is_empty(),"invite":false,"decide":false,"kick":false,"contribute":false,"set_goal":false,"disband":false}
+	var permissions:Dictionary={"create":group.is_empty() and (not is_guild or int(a.get("gold",0))>=Guild.CREATE_COST),"apply":group.is_empty(),"leave":not group.is_empty(),"invite":false,"decide":false,"kick":false,"contribute":false,"set_goal":false,"disband":false,"set_rank":false,"set_deputy":false,"treasury":false,"allocate_loot":false,"policy":false}
 	if not group.is_empty() and aid in group.get("members",[]):
-		var leader:bool=group.get("leader_id")==aid;var manager:bool=Guild._can_manage(group,a) if is_guild else leader
+		var leader:bool=Authority.is_leader(group,a) if is_guild else group.get("leader_id")==aid
+		var manager:bool=Guild._can_manage(group,a) if is_guild else leader
+		var rights:Dictionary=Guild.member_rights(group,a) if is_guild else {}
 		var roster:Array=[]
 		for mid in group.get("members",[]):
 			var member:Dictionary=actors.get(mid,{})
 			if member.is_empty():continue
 			var row:Dictionary=_actor_row(member)
-			if is_guild:row["rank"]=str(member.get("guild_rank",""))
-			row["can_kick"]=manager and mid!=aid and mid!=group.get("leader_id") and (not is_guild or leader or member.get("guild_rank") in ["recruit","member"])
+			if is_guild:
+				row["rank"]=str(member.get("guild_rank",""))
+				row["role"]=Guild.member_role(group,member)
+				row["joined_ms"]=roundi(float(member.get("guild_joined_at",0.0))*60000.0)
+				row["can_kick"]=Guild._can_kick(group,a,member)
+				var ranks:Array=[]
+				for rank in Guild.RANKS:
+					if rank!=member.get("guild_rank") and Guild._can_rank(group,a,member,rank):ranks.append(rank)
+				row["allowed_ranks"]=ranks
+				row["can_appoint_deputy"]=leader and Authority.eligible(group,member,clock) and not Authority.is_deputy(group,member) and Authority.can_appoint(group)
+				row["can_revoke_deputy"]=leader and Authority.is_deputy(group,member)
+			else:row["can_kick"]=manager and mid!=aid and mid!=group.get("leader_id")
 			roster.append(row)
-		own={"id":group["id"],"name":group.get("name",""),"leader_id":group.get("leader_id",""),"role":str(a.get("guild_rank","")) if is_guild else ("leader" if leader else "member"),"member_ids":group.get("members",[]).duplicate(),"members":roster,"open":bool(group.get("open",false))}
+		own={"id":group["id"],"name":group.get("name",""),"leader_id":group.get("leader_id",""),"role":Guild.member_role(group,a) if is_guild else ("leader" if leader else "member"),"member_ids":group.get("members",[]).duplicate(),"members":roster,"open":bool(group.get("open",false))}
 		if is_guild:
 			own["joined_ms"]=roundi(float(a.get("guild_joined_at",0.0))*60000.0)
 			own["treasury"]=int(group.get("treasury",0));own["capacity"]=Guild._recruit_limit(group);own["min_level"]=int(group.get("min_level",1));own["level"]=int(group.get("level",1))
+			own["rank"]=str(a.get("guild_rank",""))
+			own["deputy_id"]=str(group.get("deputy_id",""));own["deputy_revision"]=int(group.get("deputy_revision",0))
+			own["role_rights"]=rights
+			own["recruit_target"]=int(group.get("recruit_target",3));own["max_capacity"]=Guild.capacity(group);own["strategy"]=str(group.get("strategy","balanced"));own["loot_policy"]=str(group.get("loot_policy","need_contribution"))
+			own["bank"]=_bank_rows(group) if rights.get("can_allocate_loot",false) else []
+			permissions["set_rank"]=rights.get("can_set_rank",false);permissions["set_deputy"]=leader
+			permissions["treasury"]=rights.get("can_treasury",false);permissions["allocate_loot"]=rights.get("can_allocate_loot",false);permissions["policy"]=rights.get("can_change_policy",false)
 		else:
 			own["target_size"]=int(group.get("target_size",3));own["difficulty"]=str(group.get("difficulty","normal"));own["dungeon_id"]=int(group.get("dungeon_id",0));own["stage"]=int(group.get("stage",1))
 		permissions["invite"]=manager;permissions["decide"]=manager;permissions["kick"]=manager;permissions["contribute"]=is_guild
@@ -79,7 +109,7 @@ static func frozen(snapshot:Dictionary)->Dictionary:
 	for a in [snapshot.get("player",{})]+snapshot.get("npcs",[])+snapshot.get("peer_actors",[]):
 		if a is Dictionary and not a.is_empty():actors[str(a.get("id",""))]=a
 	for a in snapshot.get("peer_actors",[]):
-		out[a["id"]]={"guild":_own_view(a,actors,snapshot.get("guilds",[]),"guild"),"party":_own_view(a,actors,snapshot.get("parties",[]),"party")}
+		out[a["id"]]={"guild":_own_view(a,actors,snapshot.get("guilds",[]),"guild",float(snapshot.get("time_min",0.0))),"party":_own_view(a,actors,snapshot.get("parties",[]),"party",float(snapshot.get("time_min",0.0)))}
 	return out
 static func current(game,aid:String,which:String)->Dictionary:
 	var a:Dictionary=game.get_actor(aid)
@@ -87,23 +117,42 @@ static func current(game,aid:String,which:String)->Dictionary:
 	var actors:Dictionary={}
 	for x in [game.player]+game.npcs+game.peer_actors:
 		if not x.is_empty():actors[str(x["id"])]=x
-	return _own_view(a,actors,game.guilds if which=="guild" else game.parties,which)
+	return _own_view(a,actors,game.guilds if which=="guild" else game.parties,which,float(game.time_min))
 static func _authority(view:Dictionary)->Dictionary:
 	var own:Dictionary=view.get("own",{})
-	return {"id":own.get("id",""),"role":own.get("role",""),"leader_id":own.get("leader_id",""),"joined_ms":own.get("joined_ms",0)}
+	return {"id":own.get("id",""),"role":own.get("role",""),"leader_id":own.get("leader_id",""),"joined_ms":own.get("joined_ms",0),"deputy_id":own.get("deputy_id",""),"deputy_revision":own.get("deputy_revision",0)}
 static func live_access(game,aid:String,which:String,confirmed:Dictionary)->bool:
 	if confirmed.get("actor_id")!=aid:return false
 	var a:Dictionary=game.get_actor(aid)
 	if a.is_empty() or not game.coop_real_human(aid):return false
 	var is_guild:bool=which=="guild";var g:Dictionary=Guild.guild_of(game,a) if is_guild else Party.party_of(game,a)
-	var scope:Dictionary={"id":"","role":"","leader_id":"","joined_ms":0}
+	var scope:Dictionary={"id":"","role":"","leader_id":"","joined_ms":0,"deputy_id":"","deputy_revision":0}
 	if not g.is_empty() and aid in g.get("members",[]):
-		scope={"id":g["id"],"role":str(a.get("guild_rank","")) if is_guild else ("leader" if g.get("leader_id")==aid else "member"),"leader_id":g["leader_id"],"joined_ms":roundi(float(a.get("guild_joined_at",0.0))*60000.0) if is_guild else 0}
+		scope={"id":g["id"],"role":Guild.member_role(g,a) if is_guild else ("leader" if g.get("leader_id")==aid else "member"),"leader_id":g["leader_id"],"joined_ms":roundi(float(a.get("guild_joined_at",0.0))*60000.0) if is_guild else 0,"deputy_id":str(g.get("deputy_id","")) if is_guild else "","deputy_revision":int(g.get("deputy_revision",0)) if is_guild else 0}
 	return scope==_authority(confirmed)
 static func guard(game,aid:String,kind:String,args:Dictionary,confirmed:Dictionary)->bool:
 	var which:String=section(kind)
 	if not valid_command(kind,args) or not live_access(game,aid,which,confirmed):return false
 	var live:Dictionary=current(game,aid,which)
+	if kind in ["guild_rank","guild_deputy","guild_kick","guild_grant_treasury","guild_allocate_loot"]:
+		var id:String=str(args["target_id"]);var before_member:Dictionary=_find(confirmed.get("own",{}).get("members",[]),id);var current_member:Dictionary=_find(live.get("own",{}).get("members",[]),id)
+		if before_member.is_empty() or current_member.is_empty() or _member_stamp(before_member)!=_member_stamp(current_member):return false
+		if kind=="guild_rank":return args["rank"] in before_member.get("allowed_ranks",[]) and args["rank"] in current_member.get("allowed_ranks",[])
+		if kind=="guild_deputy":
+			var flag:String="can_appoint_deputy" if args["appoint"] else "can_revoke_deputy"
+			return before_member.get(flag,false) and current_member.get(flag,false)
+		if kind=="guild_kick":return before_member.get("can_kick",false) and current_member.get("can_kick",false)
+	if kind in ["guild_invest","guild_grant_treasury","guild_allocate_loot","guild_policy","guild_loot_policy"]:
+		var old_own:Dictionary=confirmed.get("own",{});var current_own:Dictionary=live.get("own",{})
+		var permission:String="treasury" if kind in ["guild_invest","guild_grant_treasury"] else ("allocate_loot" if kind=="guild_allocate_loot" else "policy")
+		if not confirmed.get("permissions",{}).get(permission,false) or not live.get("permissions",{}).get(permission,false):return false
+		if kind in ["guild_invest","guild_grant_treasury"]:return old_own.get("treasury")==current_own.get("treasury")
+		if kind=="guild_allocate_loot":
+			var old_item:Dictionary=_find(old_own.get("bank",[]),str(args["item_id"]))
+			return not old_item.is_empty() and old_item==_find(current_own.get("bank",[]),str(args["item_id"]))
+		for key in ["recruit_target","strategy","open","min_level","loot_policy"]:
+			if old_own.get(key)!=current_own.get(key):return false
+		return true
 	# Exact already-authorized invitation/application, not another request
 	# that happens to reuse a group or account identifier.
 	if kind in ["guild_join","party_respond_invite"]:
@@ -159,7 +208,7 @@ static func _scope_delta(game,a:Dictionary,which:String)->Dictionary:
 	var aid:String=str(a["id"]);var is_guild:bool=which=="guild"
 	var group:Dictionary=Guild.guild_of(game,a) if is_guild else Party.party_of(game,a)
 	var all:Array=game.guilds if is_guild else game.parties
-	var authority:Dictionary={"id":group.get("id",""),"role":str(a.get("guild_rank","")) if is_guild else ("leader" if group.get("leader_id")==aid else "member" if not group.is_empty() else ""),"leader_id":group.get("leader_id",""),"joined_ms":roundi(float(a.get("guild_joined_at",0.0))*60000.0) if is_guild else 0}
+	var authority:Dictionary={"id":group.get("id",""),"role":Guild.member_role(group,a) if is_guild and not group.is_empty() else ("leader" if group.get("leader_id")==aid else "member" if not group.is_empty() else ""),"leader_id":group.get("leader_id",""),"joined_ms":roundi(float(a.get("guild_joined_at",0.0))*60000.0) if is_guild else 0,"deputy_id":str(group.get("deputy_id","")) if is_guild else "","deputy_revision":int(group.get("deputy_revision",0)) if is_guild else 0}
 	var manager:bool=Guild._can_manage(group,a) if is_guild else group.get("leader_id")==aid
 	var incoming:Array=[];var outgoing:Array=[]
 	for g in all:
@@ -169,7 +218,20 @@ static func _scope_delta(game,a:Dictionary,which:String)->Dictionary:
 					var item:Dictionary={"id":g["id"],"record":entry.duplicate(true)}
 					if key=="invitations":incoming.append(item)
 					else:outgoing.append(item)
-	return {"authority":authority,"members":group.get("members",[]).duplicate(),"invitations":incoming,"applications":outgoing,"requests":group.get("applications",[]).duplicate(true) if manager else [],"invited":group.get("invitations",[]).duplicate(true) if manager else []}
+	var delta:Dictionary={"authority":authority,"members":group.get("members",[]).duplicate(),"invitations":incoming,"applications":outgoing,"requests":group.get("applications",[]).duplicate(true) if manager else [],"invited":group.get("invitations",[]).duplicate(true) if manager else []}
+	if is_guild and not group.is_empty():
+		# Actual current own roster role/tenure changes and operating assets
+		# join the existing social durable barrier, including other-actor grants.
+		var roles:Array=[]
+		for id in group.get("members",[]):
+			var member:Dictionary=game.get_actor(str(id))
+			if not member.is_empty():roles.append([id,member.get("guild_rank",""),member.get("guild_joined_at",0.0),Guild.member_role(group,member)])
+		delta["member_roles"]=roles
+		delta["treasury"]=int(group.get("treasury",0));delta["level"]=int(group.get("level",1))
+		delta["policy"]=[group.get("recruit_target",3),group.get("strategy","balanced"),group.get("open",false),group.get("min_level",1),group.get("loot_policy","need_contribution")]
+		# Only managers see bank rows; no raw inventory or market history.
+		if Guild.leader_operations(group,a):delta["bank"]=_bank_rows(group)
+	return delta
 static func capture(game)->Dictionary:
 	# No world or inventory dump and no scanning 1000 actor projections per
 	# NPC action. Only real peer critical scope/custody and actual requests.

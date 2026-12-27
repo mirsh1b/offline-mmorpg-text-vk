@@ -236,7 +236,7 @@ func _coop_migration_failure(old_lease,message:String)->bool:
 	old_lease.release();_save_lease.release()
 	_save_expected_path="";_save_expected_hash="";_journal_expected_hash="";_save_expected_stamp=[]
 	# Never remove or roll back a possibly already committed new file.
-	return _save_problem(message+" Исходное сохранение v5 не изменялось. Перезапустите хост.")
+	return _save_problem(message+" Мы не перезаписывали исходный файл v5. Перезапустите хост.")
 
 func _migrate_coop_v5(legacy_path:String)->bool:
 	if not _coop_v5 or not save_enabled or not player.is_empty():return _save_problem("Обновление мира сейчас недоступно.")

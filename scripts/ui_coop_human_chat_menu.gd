@@ -167,7 +167,12 @@ func _receipt(s:Dictionary)->Dictionary:
 func _ack(s:Dictionary)->void:
 	if request_seq<=0:return
 	var a:Variant=s.get("last_ack",{})
-	if not a is Dictionary or a.get("request_seq")!=request_seq:return
+	if not a is Dictionary or a.get("request_seq")!=request_seq:
+		# Network timeout is not a rejection or success. Preserve the own
+		# draft and require an explicit new send after checking history.
+		if not bool(s.get("pending_command",false)):
+			local_ack="Ответ не подтверждён. Проверьте историю перед повторной отправкой.";request_seq=0;pending_text="";pending_scope="";pending_channel=""
+		return
 	if not a.get("ok",false):
 		local_ack="Сообщение не отправлено: "+str(a.get("error","Хозяин отклонил запрос."));request_seq=0;pending_text="";pending_scope="";pending_channel="";return
 	var r:Dictionary=_receipt(s)
@@ -204,7 +209,7 @@ func _sync_contacts(v:Dictionary)->void:
 	recipient_choice.disabled=list.is_empty()
 
 func _can_send(s:Dictionary,v:Dictionary)->bool:
-	if v.is_empty() or bool(s.get("pending_command",false)) or request_seq>0 or not v["channels"][channel]["can_send"] or not _scope(v)==displayed_scope or draft_scope!=displayed_scope or displayed_scope.is_empty():return false
+	if v.is_empty() or bool(s.get("pending_command",false)) or request_seq>0 or not v["channels"][channel]["can_send"] or _scope(v)!=displayed_scope or draft_scope!=displayed_scope or displayed_scope.is_empty():return false
 	return not Chat.clean_text(draft).is_empty()
 
 func _update_composer(s:Dictionary,v:Dictionary)->void:

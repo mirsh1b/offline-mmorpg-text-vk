@@ -28,6 +28,25 @@ static func rsvp_actor(game,row:Dictionary,kind:String,gid:String,actor:Dictiona
 	if g.is_empty() or not Guild._real_actor(game,actor) or not _eligible(actor,g,kind):return false
 	return Bracket.rsvp(row,gid,str(actor["id"]),yes,Scheduler.now_ms(game),_joined_ms(actor))
 
+static func _human(game,a:Dictionary)->bool:
+	return Guild._real_actor(game,a) and (a.get("id")=="player" or (game.has_method("coop_real_human") and game.coop_real_human(str(a.get("id","")))))
+
+static func _human_ready(game,a:Dictionary,explicit:bool)->bool:
+	if not _human(game,a) or not game.activity_scheduler_enabled() or game.offline_catchup_active or not game._activity_clock_error.is_empty() or not game._activity_unsaved.is_empty():return false
+	var id:String=str(a["id"])
+	if game.activity_busy(id):return false
+	if id=="player":return true
+	if not game.save_enabled or not game.coop_controls_actor(id) or not bool(a.get("online",false)):return false
+	return not explicit or game.get("_coop_dispatch_actor_id")==id
+
+static func _registration_available(game,a:Dictionary,level:int)->bool:
+	if not _human(game,a) or a.get("id")=="player":return Guild._available(game,a,level,0,true)
+	# Registration itself is not a combat reservation or automatic attendance.
+	# Current StageD ordinary shared scope is never fabricated for this read.
+	if not _human_ready(game,a,false) or int(a.get("level",0))<level:return false
+	if game.activity_physiology_enabled() and not Scheduler.physiology_view(game,str(a["id"])).get("can_active",true):return false
+	return not game.actor_in_manual_battle(str(a["id"]))
+
 static func _registration_problem(game,c:Dictionary,a:Dictionary,kind:String)->String:
 	if c.is_empty() or not Bracket.MODES.has(kind):return "Турнир недоступен."
 	var now:int=Scheduler.now_ms(game)
@@ -39,7 +58,7 @@ static func _registration_problem(game,c:Dictionary,a:Dictionary,kind:String)->S
 	if board["entries"].size()>=Bracket.MAX_ENTRIES:return "Все места регистрации заняты."
 	if not Guild._can_manage(g,a):return "Регистрирует глава или офицер."
 	if kind=="guild_mass_war" and int(g.get("level",0))<9:return "Нужна гильдия уровня 9."
-	if not Guild._available(game,a,20 if kind=="guild_mass_war" else 1,0,true):return "Герой недоступен или не достиг нужного уровня."
+	if not _registration_available(game,a,20 if kind=="guild_mass_war" else 1):return "Герой недоступен или не достиг нужного уровня."
 	var count:=0
 	for m in Guild.members(game,str(g["id"])):
 		if _eligible(m,g,kind):count+=1
@@ -52,37 +71,64 @@ static func _register(game,c:Dictionary,a:Dictionary,kind:String)->bool:
 	var rating_key:String="mass_rating" if kind=="guild_mass_war" else "rating"
 	return Bracket.register(c,kind,{"guild_id":g["id"],"name":g["name"],"manager_id":a["id"],"rating":int(g.get(rating_key,1000)),"registered_ms":Scheduler.now_ms(game)},Scheduler.now_ms(game))
 
-static func register_player(game,kind:String)->Dictionary:
-	if not game.activity_scheduler_enabled() or game.offline_catchup_active or game.activity_busy("player") or not game._activity_clock_error.is_empty() or not game._activity_unsaved.is_empty():return _bad("Дождитесь окончания текущего действия или подтверждения сохранения.")
-	var before:Dictionary=game.season_tournaments.duplicate(true)
-	var c:=_cycle(game)
-	var problem:=_registration_problem(game,c,game.player,kind)
-	if not problem.is_empty() or not _register(game,c,game.player,kind):
+# The existing direct atomic tournament decision, not a fictional combat
+# job. Guest transport must call in its authenticated dispatch scope and
+# publish only the verified saved bracket. Actual booking remains disjoint
+# from shared combat until a deliberate StageD tournament contract is wired.
+static func _finish_human_write(game,a:Dictionary,before:Dictionary,message:String)->Dictionary:
+	if not game.save_enabled:
+		game.changed.emit();return {"ok":true}
+	var guest:bool=a.get("id")!="player"
+	var prior:int=int(game._save_committed_generation);var prior_hash:String=str(game._save_expected_hash);var expected:int=int(game._save_generation)+1
+	if not game.save_game():
+		# Retain the old host rollback contract. A real guest must never be
+		# told a write was undone if the exact durable identity changed.
+		if guest and (int(game._save_committed_generation)!=prior or str(game._save_expected_hash)!=prior_hash or game._file_identity(game._save_absolute())!=prior_hash):
+			game._activity_clock_error="Не подтверждено атомарное решение турнира."
+			return _bad(game._activity_clock_error)
 		game.season_tournaments=before
-		return _bad(problem if not problem.is_empty() else "Регистрация недоступна.")
-	if game.save_enabled and not game.save_game():
-		game.season_tournaments=before
-		return _bad("Регистрация не сохранена. Изменения отменены.")
+		return _bad(message)
+	if guest and (int(game._save_committed_generation)!=expected or str(game._save_expected_hash).is_empty() or game._file_identity(game._save_absolute())!=str(game._save_expected_hash)):
+		game._activity_clock_error="Не подтверждено сохранённое решение турнира."
+		return _bad(game._activity_clock_error)
 	game.changed.emit()
 	return {"ok":true}
 
-static func rsvp_player(game,kind:String,match_id:String,yes:bool)->Dictionary:
-	if not game.activity_scheduler_enabled() or game.offline_catchup_active or game.activity_busy("player") or not game._activity_clock_error.is_empty() or not game._activity_unsaved.is_empty():return _bad("Дождитесь окончания текущего действия или подтверждения сохранения.")
+static func register_human(game,a:Dictionary,kind:String,expected_epoch:String)->Dictionary:
+	if not _human_ready(game,a,true):return _bad("Дождитесь окончания текущего действия или подтверждения сохранения.")
+	if a.get("id")!="player" and expected_epoch.is_empty():return _bad("Уточните текущий сезон.")
 	var before:Dictionary=game.season_tournaments.duplicate(true)
 	var c:=_cycle(game)
-	var g:=Guild.guild_of(game,game.player)
-	if c.is_empty() or g.is_empty() or not Bracket.MODES.has(kind) or not _eligible(game.player,g,kind):
+	if not expected_epoch.is_empty() and c.get("id")!=expected_epoch:
+		game.season_tournaments=before;return _bad("Сезон изменился.")
+	var problem:=_registration_problem(game,c,a,kind)
+	if not problem.is_empty() or not _register(game,c,a,kind):
+		game.season_tournaments=before
+		return _bad(problem if not problem.is_empty() else "Регистрация недоступна.")
+	return _finish_human_write(game,a,before,"Регистрация не сохранена. Изменения отменены.")
+
+static func register_player(game,kind:String)->Dictionary:
+	return register_human(game,game.player,kind,"")
+
+static func rsvp_human(game,a:Dictionary,kind:String,match_id:String,yes:bool,expected_epoch:String)->Dictionary:
+	if not _human_ready(game,a,true):return _bad("Дождитесь окончания текущего действия или подтверждения сохранения.")
+	if a.get("id")!="player" and expected_epoch.is_empty():return _bad("Уточните текущий сезон.")
+	var before:Dictionary=game.season_tournaments.duplicate(true)
+	var c:=_cycle(game)
+	if not expected_epoch.is_empty() and c.get("id")!=expected_epoch:
+		game.season_tournaments=before;return _bad("Сезон изменился.")
+	var g:=Guild.guild_of(game,a)
+	if c.is_empty() or g.is_empty() or not Bracket.MODES.has(kind) or not _eligible(a,g,kind):
 		game.season_tournaments=before
 		return _bad("Нет подходящей гильдии.")
 	var row:=Bracket.match_by_id(c,kind,match_id)
-	if not rsvp_actor(game,row,kind,str(g["id"]),game.player,yes):
+	if not rsvp_actor(game,row,kind,str(g["id"]),a,yes):
 		game.season_tournaments=before
 		return _bad("Запись на этот матч закрыта.")
-	if game.save_enabled and not game.save_game():
-		game.season_tournaments=before
-		return _bad("Ответ не сохранён. Изменения отменены.")
-	game.changed.emit()
-	return {"ok":true}
+	return _finish_human_write(game,a,before,"Ответ не сохранён. Изменения отменены.")
+
+static func rsvp_player(game,kind:String,match_id:String,yes:bool)->Dictionary:
+	return rsvp_human(game,game.player,kind,match_id,yes,"")
 
 static func _npc_rsvp(game,row:Dictionary,g:Dictionary,kind:String)->void:
 	var decisions:Dictionary=row["rsvp"].get(g["id"],{})
@@ -262,10 +308,10 @@ static func _ready_count(game,row:Dictionary,gid:String,kind:String)->Dictionary
 				if Guild._can_manage(g,a):manager=true
 	return {"count":count,"manager":manager}
 
-static func status(game,kind:String,epoch_id:String="")->Dictionary:
-	# Bounded read model. Never copies stored Combat event archives into UI
-	# or writes tournament state while rendering a fresh world.
-	if not Bracket.MODES.has(kind):return {"ok":false}
+static func status_for_actor(game,viewer:Dictionary,kind:String,epoch_id:String="")->Dictionary:
+	# Bounded read model. No other actor's raw RSVP or combat archive. The
+	# caller must use the authenticated viewer; authority is actual membership.
+	if not _human(game,viewer) or not Bracket.MODES.has(kind):return {"ok":false}
 	var now:int=Scheduler.now_ms(game)
 	var season:Dictionary=game.season_state
 	var base:Dictionary={"ok":true,"available":false,"now_ms":now,"season_end_ms":Scheduler.to_ms(float(season.get("end",0))),"season_epoch":str(season.get("calendar_epoch","")),"epochs":[],"kind":kind,"size":Bracket.MODES[kind]}
@@ -289,11 +335,11 @@ static func status(game,kind:String,epoch_id:String="")->Dictionary:
 		if choice["id"]==epoch_id:c=choice
 	var is_current:bool=not current.is_empty() and current["id"]==c["id"]
 	var b:Dictionary=c["modes"][kind]
-	var own:=Guild.guild_of(game,game.player)
+	var own:=Guild.guild_of(game,viewer)
 	var own_id:String=str(own.get("id",""))
-	var active_allowed:bool=is_current and game.activity_scheduler_enabled() and not game.offline_catchup_active and not game.activity_busy("player") and game._activity_clock_error.is_empty() and game._activity_unsaved.is_empty()
+	var active_allowed:bool=is_current and _human_ready(game,viewer,false)
 	var registration_open:bool=is_current and now<Bracket.registration_end(c) and not b["closed"]
-	var problem:String=_registration_problem(game,c,game.player,kind) if is_current else "Исторический сезон."
+	var problem:String=_registration_problem(game,c,viewer,kind) if is_current else "Исторический сезон."
 	if not active_allowed and problem.is_empty():problem="Дождитесь окончания текущего действия."
 	base.merge({"available":true,"epoch_id":c["id"],"index":c["index"],"start_ms":c["start_ms"],"end_ms":c["end_ms"],"current":is_current,
 		"registration_open":registration_open,"registration_end_ms":Bracket.registration_end(c),"registered":b["entries"].size(),"qualified":b["seeded"].size(),"closed":b["closed"],"champion":b["champion"],"champion_name":_name(b,b["champion"]) if not b["champion"].is_empty() else "",
@@ -317,9 +363,9 @@ static func status(game,kind:String,epoch_id:String="")->Dictionary:
 					var available:=_ready_count(game,row,gids[side],kind)
 					ui_row["ready"][side]=available["count"];ui_row["manager_ready"][side]=available["manager"]
 			if ui_row["own"]:
-				var reply:Dictionary=row["rsvp"].get(own_id,{}).get("player",{})
-				ui_row["rsvp"]=("yes" if reply.get("yes")==true else ("no" if reply.get("yes")==false else "")) if reply.get("joined_ms")==_joined_ms(game.player) else ""
-				ui_row["can_rsvp"]=active_allowed and row["status"]=="waiting" and now<int(row["close_ms"]) and _eligible(game.player,own,kind)
+				var reply:Dictionary=row["rsvp"].get(own_id,{}).get(str(viewer["id"]),{})
+				ui_row["rsvp"]=("yes" if reply.get("yes")==true else ("no" if reply.get("yes")==false else "")) if reply.get("joined_ms")==_joined_ms(viewer) else ""
+				ui_row["can_rsvp"]=active_allowed and row["status"]=="waiting" and now<int(row["close_ms"]) and _eligible(viewer,own,kind)
 			if row["status"]=="running":
 				var job:=Scheduler.job(game,str(row["job_id"]))
 				ui_row["started_ms"]=int(job.get("start_ms",-1));ui_row["ended_ms"]=int(job.get("end_ms",-1))
@@ -344,3 +390,16 @@ static func status(game,kind:String,epoch_id:String="")->Dictionary:
 		return str(a["id"])<str(b["id"]))
 	base["standings"]=standings
 	return base
+
+static func status(game,kind:String,epoch_id:String="")->Dictionary:
+	return status_for_actor(game,game.player,kind,epoch_id)
+
+static func peer_status(game,viewer:Dictionary,kind:String,epoch_id:String="")->Dictionary:
+	if not _human(game,viewer) or viewer.get("id")=="player" or not game.coop_controls_actor(str(viewer["id"])):return {"ok":false}
+	var result:Dictionary=status_for_actor(game,viewer,kind,epoch_id)
+	if result.get("ok",false):
+		result["actor_id"]=str(viewer["id"])
+		# Actor decisions exist; current StageD explicitly does not book
+		# tournament+shared hybrid. Do not promise a guest battle here.
+		result["shared_booking_available"]=false
+	return result

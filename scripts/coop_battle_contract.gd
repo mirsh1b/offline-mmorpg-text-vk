@@ -93,6 +93,13 @@ static func valid_completed_link(v:Variant,kind:String)->bool:
 			if int(v["request_seqs"][id])<1:return false
 	return has_peer
 static func validate_loaded(activity:Dictionary,actors:Dictionary,accounts:Dictionary,world:String)->bool:
+	for row in activity.get("receipts",[]):
+		if not row is Dictionary:return false
+		if not row.has(KEY):continue
+		var link:Dictionary=row[KEY] if row[KEY] is Dictionary else {}
+		if not valid_completed_link(link,str(row.get("kind",""))):return false
+		for aid in link["humans"]:
+			if not actors.has(aid) or (aid!="player" and not accounts.has(aid)):return false
 	for j in activity.get("jobs",{}).values():
 		if not j is Dictionary or not j.get("context") is Dictionary:return false
 		if not j["context"].has(KEY):continue

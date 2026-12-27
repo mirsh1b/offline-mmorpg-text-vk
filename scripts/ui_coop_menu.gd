@@ -10,12 +10,17 @@ const RED=Color("ea9b8a")
 const GREEN=Color("9cd09b")
 const PANEL=Color(.055,.078,.10,.97)
 const GuestEconomy=preload("res://scripts/ui_coop_economy_menu.gd")
+const GuestSocial=preload("res://scripts/ui_coop_social_menu.gd")
+const DirectTrade=preload("res://scripts/ui_coop_trade_menu.gd")
 var ui
 var session
 var overlay:Control
 var page:String="menu"
 var guest_section:String="hero"
 var guest_economy_ui
+var guest_social_ui
+var trade_ui
+var host_trade_button:Button
 var bind_address:String="127.0.0.1"
 var join_address:String="127.0.0.1"
 var port_text:String="7000"
@@ -91,7 +96,8 @@ func _layout(title:String,subtitle:String)->VBoxContainer:
 		overlay.mouse_filter=Control.MOUSE_FILTER_STOP
 		ui.add_child(overlay)
 	ui._clear(overlay)
-	guest_economy_ui=null
+	guest_economy_ui=null;trade_ui=null;host_trade_button=null
+	if guest_social_ui!=null:guest_social_ui.dispose();guest_social_ui=null
 	action_buttons.clear();guest_classes.clear();guest_preview=null;guest_avatar_label=null;guest_create=null;credential_label=null;guest_budget_label=null;guest_mode_option=null;actual_portrait=null;actual_portrait_key=""
 	message_label=null;host_label=null;code_label=null;actor_label=null;world_label=null;activity_label=null;ack_label=null;receipt_label=null;local_button=null;host_stop=null;host_resume=null
 	overlay.show()
@@ -137,7 +143,12 @@ func _message(body:Control)->void:
 	message_label.set_meta("coop_status_message",true)
 
 func _close_local(rebuild:bool=false)->void:
-	if not _mode(_status()) in ["solo","host"]:return
+	var s:Dictionary=_status()
+	if not _mode(s) in ["solo","host"]:return
+	# An indeterminate trade is not a new local hero or normal busy state.
+	# The host Session deliberately withholds its actor until verified restart.
+	if _mode(s)=="host" and bool(s.get("pending_save",false)) and s.get("actor",{}).is_empty() and not bool(s.get("needs_character",false)):
+		local_error="Исход сохранения не подтверждён. Перезапустите хост.";refresh();return
 	local_error=""
 	var pending:bool=ui._coop_redact_pending()
 	if is_instance_valid(overlay):overlay.hide()
@@ -169,7 +180,7 @@ func _show_menu()->void:
 		var row:HBoxContainer=ui._h(body,10)
 		_button(row,"Создать совместный мир","host_form",func():local_error="";_show_host_form(),0,53)
 		_button(row,"Подключиться к хозяину","join_form",func():local_error="";_show_join(),0,53)
-		ui._text(body,"Хозяин управляет часами и своим героем. Гость создаёт собственного героя с теми же правилами виртуального бюджета в совместном мире. Пока доступны только проверяемые действия; совместные группы, гильдии и другие разделы ещё не подключены." if _custom_guest() else "Хозяин управляет часами и своим героем. Гость получает отдельного назначенного героя этого мира. Своя новая сборка героя и совместный бой одной группы пока не входят в прототип.",17,MUTED,true)
+		ui._text(body,"Хозяин управляет часами и своим героем. Гость создаёт собственного героя с теми же правилами виртуального бюджета в совместном мире. Доступные разделы появятся после подключения; единое время и запись определяет хозяин." if _custom_guest() else "Хозяин управляет часами и своим героем. Гость получает отдельного назначенного героя этого мира. Своя новая сборка героя и совместный бой одной группы пока не входят в прототип.",17,MUTED,true)
 	else:
 		ui._text(body,"Для выбора нового сетевого мира запустите игру заново. Текущий одиночный мир не переносится в сетевой автоматически.",17,MUTED,true)
 	_message(body);refresh()
@@ -317,37 +328,67 @@ func _show_host()->void:
 		if _mode(s)=="host" and not str(s.get("invite_code","")).is_empty():DisplayServer.clipboard_set(str(s["invite_code"]))
 	,150,44,MUTED)
 	local_button=_button(body,"Войти в мир хозяина","host_world",func():_close_local(true),0,52,GOLD)
+	if _has_trade(_status()):
+		host_trade_button=_button(body,"Прямой обмен с гостем","host_trade",_show_host_trade,0,45,TEAL)
 	var row:HBoxContainer=ui._h(body,8)
 	host_stop=_button(row,"Остановить слушатель","stop_host",func():session.disconnect_session();local_error="";refresh(),0,42,MUTED)
 	host_resume=_button(row,"Настроить и включить","resume_host",func():local_error="";_show_host_form(),0,42,TEAL)
 	ui._text(body,"Остановка слушателя оставляет сетевой мир хозяина на этом компьютере. Одиночный мир не заменяется.",17,MUTED,true)
 	_message(body);refresh()
 
+func _has_trade(s:Dictionary)->bool:
+	return session.has_method("host_trade") and s.get("trade_actions") is Array and "trade_view" in s["trade_actions"]
+
+func _show_host_trade()->void:
+	if _mode(_status())!="host" or not _has_trade(_status()):return
+	page="host_trade"
+	var body:=_layout("Прямой обмен с гостем","Выберите предметы из своей сумки, при желании добавьте золото. Передача происходит только после двух согласий и подтверждённого сохранения.")
+	body.add_theme_constant_override("separation",5)
+	trade_ui=DirectTrade.new(ui,self);trade_ui.mount(body)
+	_button(body,"Назад к подключению","trade_back_host",_show_host,0,36,MUTED)
+	refresh()
+
 func _show_guest()->void:
 	page="guest"
-	var has_economy:bool=session.has_method("request_view")
-	if not has_economy:guest_section="hero"
-	var economy_open:bool=has_economy and guest_section!="hero"
-	var title:String="Совместный мир · имущество" if economy_open else "Совместный мир · ваш герой"
-	var subtitle:String="Подтверждённое имущество вашего героя. Цена и запись определяются хозяином." if economy_open else ("Ваш собственный сохранённый герой в мире хозяина. Единые часы и скорость мира выбирает только хозяин. Совместные группы и остальные разделы подключаются отдельными этапами." if _custom_guest() else "Ограниченный сетевой прототип. Скорость мира выбирает только хозяин. Новый настраиваемый герой и объединённый групповой бой пока не поддерживаются.")
+	var can_view:bool=session.has_method("request_view")
+	var supported:Array=_status().get("supported_actions",[])
+	var has_economy:bool=can_view and "buy_gear" in supported and "equip" in supported
+	var has_party:bool=can_view and "party_create" in supported and "party_respond_invite" in supported
+	var has_guild:bool=can_view and "guild_create" in supported and "guild_join" in supported
+	var has_trade:bool=_has_trade(_status())
+	var available_tabs:Array=[["hero","Герой"]]
+	if has_economy:available_tabs.append_array([["inventory","Инвентарь"],["shop","Магазин"]])
+	if has_party:available_tabs.append(["party","Группа"])
+	if has_guild:available_tabs.append(["guild","Гильдия"])
+	if has_trade:available_tabs.append(["trade","Обмен"])
+	if not available_tabs.any(func(p):return p[0]==guest_section):guest_section="hero"
+	var economy_open:bool=guest_section in ["inventory","shop"]
+	var social_open:bool=guest_section in ["party","guild"]
+	var trade_open:bool=guest_section=="trade"
+	var detail_open:bool=economy_open or social_open or trade_open
+	var title:String="Совместный мир · прямой обмен" if trade_open else ("Совместный мир · имущество" if economy_open else ("Совместный мир · "+("группа" if guest_section=="party" else "гильдия") if social_open else "Совместный мир · ваш герой"))
+	var hero_subtitle:String="Ваш собственный сохранённый герой в мире хозяина. Единые часы и скорость мира выбирает только хозяин."
+	if has_party or has_guild:hero_subtitle+=" Реальные составы и приглашения доступны в своих разделах."
+	else:hero_subtitle+=" Совместные группы и остальные разделы подключаются отдельными этапами."
+	var subtitle:String="Обмен с хозяином: только реальные предметы и золото вашего героя. Оба игрока подтверждают одни и те же условия." if trade_open else ("Подтверждённое имущество вашего героя. Цена и запись определяются хозяином." if economy_open else ("Подтверждённый состав и ваши действительные приглашения. Любое вступление и согласие — ваше явное решение." if social_open else (hero_subtitle if _custom_guest() else "Ограниченный сетевой прототип. Скорость мира выбирает только хозяин.")))
 	var body:=_layout(title,subtitle)
-	if economy_open:body.add_theme_constant_override("separation",6)
-	world_label=ui._text(body,"",16 if economy_open else 19,TEAL,true);world_label.set_meta("coop_world",true)
-	if has_economy:
+	if detail_open:body.add_theme_constant_override("separation",6)
+	world_label=ui._text(body,"",16 if detail_open else 19,TEAL,true);world_label.set_meta("coop_world",true)
+	if available_tabs.size()>1:
 		var tabs:HBoxContainer=ui._h(body,5)
-		for pair in [["hero","Герой"],["inventory","Инвентарь"],["shop","Магазин"]]:
+		for pair in available_tabs:
 			var key:String=pair[0]
 			var tab:Button=_button(tabs,str(pair[1]),"guest_tab_"+key,func():
 				if guest_section!=key:guest_section=key;local_error="";_show_guest()
 			,0,35,TEAL)
 			tab.toggle_mode=true;tab.set_pressed_no_signal(guest_section==key)
 	var actor_row:HBoxContainer=ui._h(body,12)
-	if _custom_guest() and not economy_open:
+	if _custom_guest() and not detail_open:
 		actual_portrait=ui._texture(actor_row,null,100,100)
 		actual_portrait.set_meta("coop_actual_hero_portrait",true)
 		actual_portrait.hide()
-	actor_label=ui._text(actor_row,"",17 if economy_open else 22,IVORY,true);actor_label.set_meta("coop_actor",true);actor_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	if _custom_guest() and not economy_open:
+	actor_label=ui._text(actor_row,"",17 if detail_open else 22,IVORY,true);actor_label.set_meta("coop_actor",true);actor_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	if _custom_guest() and not detail_open:
 		var credential_row:HBoxContainer=ui._h(body,8)
 		credential_label=ui._text(credential_row,"",16,MUTED,true);credential_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		_button(credential_row,"Копировать ID","copy_account_id",func():
@@ -358,10 +399,15 @@ func _show_guest()->void:
 			_pull_credential(_status())
 			if guest_credential_confirmed and not guest_token.is_empty():DisplayServer.clipboard_set(guest_token)
 		,208,36,MUTED)
-	activity_label=ui._text(body,"",15 if economy_open else 17,MUTED,true);activity_label.set_meta("coop_activity",true)
-	if economy_open:
+	activity_label=ui._text(body,"",15 if detail_open else 17,MUTED,true);activity_label.set_meta("coop_activity",true)
+	if trade_open:
+		trade_ui=DirectTrade.new(ui,self);trade_ui.mount(body)
+	elif economy_open:
 		guest_economy_ui=GuestEconomy.new(ui,self)
 		guest_economy_ui.mount(body,guest_section)
+	elif social_open:
+		guest_social_ui=GuestSocial.new(ui,self)
+		guest_social_ui.mount(body,guest_section)
 	else:
 		var actions:HBoxContainer=ui._h(body,8)
 		action_buttons["rest5"]=_button(actions,"Отдых · 5 мин","rest5",func():_submit("rest",{"minutes":5}),0,42)
@@ -375,9 +421,10 @@ func _show_guest()->void:
 		var battles:HBoxContainer=ui._h(body,8)
 		action_buttons["dungeon"]=_button(battles,"Подземелье I","dungeon",func():_submit("dungeon",{}),0,48,GOLD)
 		action_buttons["tower"]=_button(battles,"Башня · следующий этаж","tower",func():_submit("tower",{}),0,48,GOLD)
-	ack_label=ui._text(body,"",15 if economy_open else 17,MUTED,true);ack_label.set_meta("coop_ack",true)
-	receipt_label=ui._text(body,"",15 if economy_open else 18,GREEN,true);receipt_label.set_meta("coop_receipt",true)
-	_button(body,"Отключиться","disconnect",_disconnect_guest,0,36 if economy_open else 40,MUTED)
+	if not trade_open:
+		ack_label=ui._text(body,"",15 if detail_open else 17,MUTED,true);ack_label.set_meta("coop_ack",true)
+		receipt_label=ui._text(body,"",15 if detail_open else 18,GREEN,true);receipt_label.set_meta("coop_receipt",true)
+	_button(body,"Отключиться","disconnect",_disconnect_guest,0,36 if detail_open else 40,MUTED)
 	_message(body);refresh()
 
 func _submit(action:String,args:Dictionary)->void:
@@ -402,6 +449,8 @@ func _refresh_host(s:Dictionary)->void:
 	host_label.text="%s · %s:%s\n%s\n%s"%[state,bind_address,port_text,"Мир готов" if world_ready else ("Сначала создайте героя хозяина" if needs_character else "Мир ещё загружается"),guest_text]
 	code_label.text="Код приглашения: "+str(s.get("invite_code","")) if listening and not str(s.get("invite_code","")).is_empty() else "Код приглашения недоступен"
 	local_button.text="Создать героя хозяина" if needs_character else "Вернуться в мир хозяина"
+	local_button.disabled=bool(s.get("pending_save",false)) and s.get("actor",{}).is_empty() and not needs_character
+	if is_instance_valid(host_trade_button):host_trade_button.disabled=not bool(s.get("trade_available",false))
 	host_stop.disabled=not listening
 	host_resume.disabled=listening
 
@@ -435,12 +484,16 @@ func _refresh_guest(s:Dictionary)->void:
 		var action:String="rest" if str(key).begins_with("rest") else ("sleep" if str(key).begins_with("sleep") else str(key))
 		var b:Button=action_buttons[key]
 		b.disabled=not connected or actor.is_empty() or busy or not action in s.get("supported_actions",[])
+	if trade_ui!=null and guest_section=="trade":
+		trade_ui.refresh(s);return
 	var ack:Dictionary=s.get("last_ack",{})
 	ack_label.text=""
 	if not ack.is_empty():
 		if not ack.get("ok",false):ack_label.text="Запрос отклонён: "+str(ack.get("error","Нет разрешения."))
 		elif ack.get("noop",false):ack_label.text="Действие не требовалось; изменений нет."
 		elif ack.get("durable_reservation",false):ack_label.text="Резерв сохранён хозяином: "+str(ack.get("job_id",""))
+		elif ack.get("durable_trade",false):ack_label.text="Обмен сохранён. Квитанция в разделе «Обмен»."
+		elif ack.has("trade_revision"):ack_label.text="Ответ обмена получен. Актуальные условия и квитанции в разделе «Обмен»."
 		else:ack_label.text="Запрос принят; подтверждение записи ещё не получено."
 	var receipt:Dictionary=s.get("last_receipt",{})
 	receipt_label.text=""
@@ -450,6 +503,7 @@ func _refresh_guest(s:Dictionary)->void:
 		if result.has("title"):parts.append(str(result["title"]))
 		if receipt.get("kind")=="buy_gear" and result.get("ok",false) and result.has("cost"):parts.append("Покупка · %s зол."%ui._fmt(result["cost"]))
 		if receipt.get("kind") in ["equip","unequip"] and result.get("ok",false):parts.append("Экипировка сохранена хозяином.")
+		if (str(receipt.get("kind","")).begins_with("guild_") or str(receipt.get("kind","")).begins_with("party_")) and not str(result.get("message","")).is_empty():parts.append(str(result["message"]))
 		if result.has("won"):parts.append("Победа" if bool(result["won"]) else "Поражение")
 		if result.get("reward") is Dictionary:
 			var reward:Dictionary=result["reward"]
@@ -457,6 +511,12 @@ func _refresh_guest(s:Dictionary)->void:
 		parts.append("Протокол: %s"%str(receipt.get("digest","")).left(16))
 		receipt_label.text=" · ".join(parts) if guest_section!="hero" else "\n".join(parts)
 	if guest_economy_ui!=null:guest_economy_ui.refresh(s)
+	if guest_social_ui!=null:guest_social_ui.refresh(s)
+
+func redact_social_now()->void:
+	# Called by the owning Main Control on each authenticated status signal.
+	# Clear revoked private social rows immediately, not at the next timer.
+	if guest_social_ui!=null:guest_social_ui.revoke_if_needed(_status())
 
 func refresh()->void:
 	var s:=_status()
@@ -470,6 +530,7 @@ func refresh()->void:
 	if mode=="registering" and page!="registering":_show_register();return
 	if mode=="choose" and page in ["connecting","registering","guest"]:guest_section="hero";_show_join();return
 	if page=="host_status":_refresh_host(s)
+	if page=="host_trade" and trade_ui!=null:trade_ui.refresh(s)
 	if page=="registering":_refresh_register(s)
 	if page=="guest":_refresh_guest(s)
 	if is_instance_valid(message_label):

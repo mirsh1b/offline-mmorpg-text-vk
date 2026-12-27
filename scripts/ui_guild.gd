@@ -688,6 +688,7 @@ func _render_recruit(guild:Dictionary,actor:Dictionary)->void:
 			var no=ui._button(row,"Отклонить",func():ui._action("guild_decide_application",[id,false]),110,30,RED)
 			yes.disabled=not _available() or guild.get("members",[]).size()>=mini(Guild.capacity(guild),maxi(3,int(guild.get("recruit_target",Guild.capacity(guild)))))
 			no.disabled=not _available()
+	_render_real_peer_recruits(guild,actor)
 	var search=ui._h(ui.center,7)
 	ui._text(search,"Свободные игроки",21,GOLD)
 	var input=LineEdit.new();input.placeholder_text="Ник игрока";input.text=search_query;input.custom_minimum_size=Vector2(240,32);input.size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -721,6 +722,25 @@ func _render_recruit(guild:Dictionary,actor:Dictionary)->void:
 		invite.disabled=pending or not _available() or guild.get("members",[]).size()>=mini(Guild.capacity(guild),maxi(3,int(guild.get("recruit_target",Guild.capacity(guild)))))
 	if candidates.is_empty():_column(_table_row(table,0),"Свободных игроков по запросу нет.",0,17,MUTED,true)
 	_pager(ui.center,invite_page,pages,candidates.size(),page_size,func(page):invite_page=page;ui._render_center())
+
+func _render_real_peer_recruits(guild:Dictionary,actor:Dictionary)->void:
+	if not ui.has_method("_coop_peer_actors"):return
+	var peers:Array=ui._coop_peer_actors().filter(func(a):return a.get("id")!=actor.get("id") and a.get("guild_id","")!=guild.get("id"))
+	if peers.is_empty():return
+	ui._text(ui.center,"Игроки вашего совместного мира",21,GOLD)
+	var table=_table(ui.center)
+	for i in peers.size():
+		var a:Dictionary=peers[i];var id:String=str(a["id"]);var row=_table_row(table,i);ui._portrait(row,a,30)
+		_column(row,str(a.get("nick","Герой"))+" · игрок",260,17,ui._nick_color(a),true)
+		_column(row,ui._class(a),130,15,TEAL,false,true)
+		_column(row,"Ур. %d"%a.get("level",1),100,15,IVORY,false,true)
+		_column(row,"В сети" if a.get("online",false) else "Офлайн",108,15,GREEN if a.get("online",false) else MUTED,false,true)
+		var pending:bool=Guild._find_request(guild.get("invitations",[]),id)>=0
+		var can:bool=Guild._can_receive_offer(ui.game,a,guild)
+		ui._button(row,"Профиль",func():ui._profile(id),96,30)
+		var invite=ui._button(row,"Приглашён" if pending else "Пригласить",func():ui._action("guild_invite",[id]),135,30,GREEN)
+		invite.disabled=pending or not can or not _available()
+		invite.tooltip_text="Решение принимает настоящий игрок." if can else "Текущие условия приглашения не выполнены."
 
 func _render_raid(guild:Dictionary,actor:Dictionary)->void:
 	ui._heading(ui.center,"Боссы и совместные рейды","Совместный бой, настоящие участники и общая добыча в гильдейском банке.")

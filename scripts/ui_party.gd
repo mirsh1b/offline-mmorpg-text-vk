@@ -161,6 +161,7 @@ func _members(party:Dictionary,p:Dictionary)->void:
 			var row=ui._h(ui.center,8);ui._text(row,"%s · ур. %d" % [a.get("nick","?"),a.get("level",1)],17,IVORY,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			ui._button(row,"Принять",func():ui._action("party_decide_application",[id,true]),105,35,GREEN).disabled=not _available(party)
 			ui._button(row,"Отклонить",func():ui._action("party_decide_application",[id,false]),111,35,RED).disabled=not _available(party)
+		_render_real_peer_candidates(party,p)
 		var candidates=Party.lfg_candidates(ui.game,p,str(party.get("difficulty","normal")),int(party.get("dungeon_id",0)),int(party.get("stage",1)),10)
 		for c in candidates:
 			var a=c.get("actor",{});var id=str(a.get("id",""))
@@ -187,6 +188,22 @@ func _members(party:Dictionary,p:Dictionary)->void:
 		for idx in range(log.size()-1,maxi(-1,log.size()-7),-1):
 			var entry=log[idx]
 			if entry is Dictionary:ui._text(ui.center,ui._short_time(float(entry.get("time",0)))+" · "+str(entry.get("text","")),16,MUTED,true)
+
+func _render_real_peer_candidates(party:Dictionary,actor:Dictionary)->void:
+	if not ui.has_method("_coop_peer_actors"):return
+	var peers:Array=ui._coop_peer_actors().filter(func(a):return a.get("id")!=actor.get("id") and not a.get("id") in party.get("members",[]))
+	if peers.is_empty():return
+	ui._text(ui.center,"Игроки вашего совместного мира",19,GOLD)
+	for a in peers:
+		var id:String=str(a["id"]);var row=ui._h(ui.center,7);ui._portrait(row,a,32)
+		var v=ui._v(row,2);v.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		ui._text(v,"%s · игрок · %s · ур. %d"%[a.get("nick","Герой"),ui._class(a),a.get("level",1)],17,ui._nick_color(a),true)
+		var reason:String=Party._gate(a,str(party.get("difficulty","normal")),int(party.get("dungeon_id",0)),int(party.get("stage",1)))
+		if not Party._free_member(ui.game,a):reason="Не в сети, занят или уже в группе."
+		var pending:bool=Party._find(party.get("invitations",[]),id)>=0
+		ui._text(v,"Решение принимает настоящий игрок." if reason.is_empty() else reason,15,MUTED,true)
+		var invite=ui._button(row,"Приглашён" if pending else "Пригласить",func():ui._action("party_invite",[id]),128,38,GREEN)
+		invite.disabled=pending or not _available(party) or not reason.is_empty() or party.get("members",[]).size()>=int(party.get("target_size",3))
 
 func _goal_controls(party:Dictionary)->void:
 	var card=ui._panel(ui.center,PANEL,EDGE,6)

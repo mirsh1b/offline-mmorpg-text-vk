@@ -13,6 +13,11 @@ static func process_until(game,target_ms:int)->Dictionary:
 	if target_ms<Scheduler.now_ms(game):return {"ok":false,"error":"Некорректная граница времени."}
 	var processed:=0
 	while processed<MAX_EVENTS:
+		# A co-op custody/proof fault may be raised after a real settled event.
+		# Stop before the next event or any clock advance, even within this
+		# same due boundary. Solo v4 keeps its original chronology.
+		if game.has_method("coop_real_human") and bool(game.get("_coop_v5")) and not str(game.get("_activity_clock_error")).is_empty():
+			return {"ok":false,"time_ms":Scheduler.now_ms(game),"error":str(game.get("_activity_clock_error"))}
 		var nearest:int=Scheduler.next_due_ms(game)
 		var market_ms:int=TimedEconomy.next_passive_ms(game)
 		# Passive expiry/prune/claims are an exact independent event. Same-ms

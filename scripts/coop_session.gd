@@ -636,7 +636,19 @@ func observe_social_completion(completion:Dictionary,before:Dictionary)->bool:
 	var game:Node=_g();var ring:Array=game.activity_data.get("receipts",[])
 	if ring.is_empty() or ring[-1].get("id")!=completion.get("job_id") or ring[-1].get("end_ms")!=completion.get("ended_ms"):
 		game._activity_clock_error="Не подтверждено изменение состава.";return true
-	_pending_social=[{"generation":int(game._save_generation)+1,"receipt":Accounts.row(ring[-1])}]
+	# Preserve each actual raw canonical row; a later proof must not forget
+	# an earlier qualifying completion that is still awaiting durability.
+	var receipt:Dictionary=ring[-1].duplicate(true)
+	for pending in _pending_social:
+		if pending.get("receipt",{}).get("id")!=receipt.get("id"):continue
+		if pending["receipt"]!=receipt:
+			game._activity_clock_error="Конфликт квитанций изменения состава.";_send_snapshot();return true
+		return false # Exact same receipt cannot create a second pending proof.
+	if _pending_social.size()>=Scheduler.RECEIPT_LIMIT:
+		game._activity_clock_error="Превышена безопасная очередь изменений состава.";_send_snapshot();return true
+	_pending_social.append({"generation":int(game._save_generation)+1,"receipt":receipt})
+	# Freeze at the bound, after retaining this last actual receipt.
+	if _pending_social.size()==Scheduler.RECEIPT_LIMIT:game._activity_clock_error="Превышена безопасная очередь изменений состава."
 	_send_snapshot()
 	return true
 
@@ -656,7 +668,7 @@ func _confirm_social(generation:int,snapshot:Dictionary)->void:
 		# Other actor's canonical receipt is evidence, not a guest grant.
 		if found!=[event["receipt"]]:
 			var rows:Array=snapshot.get("receipts",[]);var r:Dictionary=event["receipt"]
-			var evicted:bool=found.is_empty() and rows.size()==1024 and int(r["seq"])<=int(snapshot.get("activity_seq",0)) and (int(r["end_ms"])<int(rows[0]["end_ms"]) or (int(r["end_ms"])==int(rows[0]["end_ms"]) and int(r["seq"])<int(rows[0]["seq"])))
+			var evicted:bool=found.is_empty() and rows.size()==Scheduler.RECEIPT_LIMIT and int(r["seq"])<=int(snapshot.get("activity_seq",0)) and (int(r["end_ms"])<int(rows[0]["end_ms"]) or (int(r["end_ms"])==int(rows[0]["end_ms"]) and int(r["seq"])<int(rows[0]["seq"])))
 			if not evicted:kept.append(event);invalid=true
 	_pending_social=kept
 	if generation>=_pending_social_generation:_pending_social_generation=0

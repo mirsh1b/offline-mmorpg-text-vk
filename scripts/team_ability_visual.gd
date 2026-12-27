@@ -98,6 +98,9 @@ static func melee_reaches(anchors:Dictionary,scale_factor:float)->bool:
 	if anchors.is_empty():return false
 	return Vector2(anchors.from).distance_to(Vector2(anchors.to))<=maxf(24.0,46.0*scale_factor)
 
+static func _matching(index:int,cue:Dictionary,anchors:Dictionary)->bool:
+	return index>=0 and not anchors.is_empty() and anchors.get("event")==index and anchors.get("actor")==cue.get("actor") and anchors.get("target")==cue.get("target") and anchors.get("kind")==cue.get("kind") and anchors.get("skill")==cue.get("skill")
+
 func _trim()->void:
 	var limit:int=2 if mass else 6
 	while clips.size()>=limit:clips.pop_front()
@@ -113,7 +116,7 @@ func retire(index:int)->void:
 # No future crit/damage color in windup. One arrow tail is tied to the
 # already launched true BowVFX and cannot instantiate another shaft.
 func begin(index:int,cue:Dictionary,anchors:Dictionary,scale_factor:float,source_sprite:Sprite2D=null,target_sprite:Sprite2D=null,arrow:bool=false)->bool:
-	if mass or index<0 or anchors.is_empty() or not is_instance_valid(target_sprite):return false
+	if mass or not _matching(index,cue,anchors) or not is_instance_valid(target_sprite):return false
 	if float(anchors.get("source_alpha",0.0))<.44 or not Geometry.impact_verified(get_parent() as Node2D,target_sprite,anchors):return false
 	if not arrow and not is_instance_valid(source_sprite):return false
 	if not arrow and str(cue.style) in Brush.ARCHER:return false
@@ -147,7 +150,9 @@ func progress(index:int,u:float)->void:
 # contact/clearance, and never modifies a row or synthesizes damage.
 func impact(index:int,cue:Dictionary,anchors:Dictionary,scale_factor:float,target_sprite:Sprite2D)->void:
 	retire(index)
-	if index<0 or anchors.is_empty() or not is_instance_valid(target_sprite) or float(anchors.get("source_alpha",0.0))<.44:return
+	if not _matching(index,cue,anchors) or not is_instance_valid(target_sprite) or float(anchors.get("source_alpha",0.0))<.44:return
+	for c in clips:
+		if int(c.index)==index and c.phase=="impact":return
 	if not Geometry.impact_verified(get_parent() as Node2D,target_sprite,anchors):return
 	if str(cue.kind)!="miss" and not bool(cue.get("contact",false)):return
 	if not str(cue.style) in Brush.RANGED and not melee_reaches(anchors,scale_factor):return

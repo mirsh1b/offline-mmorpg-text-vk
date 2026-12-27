@@ -180,6 +180,13 @@ func _form_state(s:Dictionary,v:Dictionary,m:Dictionary)->void:
 	form_note.text=("Выбран: "+_label(it) if not it.is_empty() and listing_item in q.get("item_ids",[]) else "Выберите доступный предмет из своей сумки.")
 	if q.get("fee_rounding")=="ceil" and q.get("fee_per_10000") is int and q.get("fee_min") is int:
 		form_note.text+=" · Комиссия хозяина: %s%% от старта, вверх, мин. %s зол. Точную комиссию списывает хозяин."%[str(float(q.fee_per_10000)/100.0),ui._fmt(q.fee_min)]
+func _form_changed(which:String,value:String)->void:
+	match which:
+		"start":start_text=value
+		"buy":buy_text=value
+		"duration":duration_text=value
+	var st:Dictionary=menu._status();_form_state(st,economy_menu._view(st),_market(st))
+
 func _listing(s:Dictionary,v:Dictionary,m:Dictionary)->void:
 	var q:Variant=m.get("listing_quote",{})
 	if not q is Dictionary or q.get("allowed")!=true or not q.get("item_ids") is Array:
@@ -191,9 +198,9 @@ func _listing(s:Dictionary,v:Dictionary,m:Dictionary)->void:
 	ui._text(rows,"Ваш лот · %s/%s активных · максимальная доступная начальная цена %s зол."%[q.get("seller_count","—"),q.get("seller_limit","—"),ui._fmt(q.get("max_start_price",0))],17,menu.GOLD,true)
 	form_note=ui._text(rows,"",15,menu.MUTED,true)
 	var line:HBoxContainer=ui._h(rows,6)
-	form_start=_field(line,"Стартовая цена · зол.",start_text,func(x):start_text=x;var st:Dictionary=menu._status();_form_state(st,economy_menu._view(st),_market(st)))
-	form_buy=_field(line,"Выкуп · 0 = нет",buy_text,func(x):buy_text=x;var st:Dictionary=menu._status();_form_state(st,economy_menu._view(st),_market(st)))
-	form_duration=_field(line,"Срок · %d–%d мин."%[q.get("min_duration",0),q.get("max_duration",0)],duration_text,func(x):duration_text=x;var st:Dictionary=menu._status();_form_state(st,economy_menu._view(st),_market(st)))
+	form_start=_field(line,"Стартовая цена · зол.",start_text,func(x):_form_changed("start",x))
+	form_buy=_field(line,"Выкуп · 0 = нет",buy_text,func(x):_form_changed("buy",x))
+	form_duration=_field(line,"Срок · %d–%d мин."%[q.get("min_duration",0),q.get("max_duration",0)],duration_text,func(x):_form_changed("duration",x))
 	form_button=menu._button(rows,"Выставить выбранный предмет","guest_auction_list",func():_submit(_listing_entry()),0,42,menu.GOLD)
 	var head:HBoxContainer=ui._h(rows,5);ui._text(head,"Доступные предметы из вашей сумки · %d"%selected.size(),17,menu.IVORY).size_flags_horizontal=Control.SIZE_EXPAND_FILL;_page(selected.size(),head)
 	if q.get("complete",true)==false:ui._text(rows,"Показана только подтверждённая часть большого списка.",15,menu.MUTED,true)
@@ -206,12 +213,22 @@ func _listing(s:Dictionary,v:Dictionary,m:Dictionary)->void:
 			listing_item=id;var st:Dictionary=menu._status();_refresh_buttons(st,economy_menu._view(st),_market(st))
 		,97,32,menu.TEAL);b.toggle_mode=true;b.set_pressed_no_signal(listing_item==id);list_button_ids[id]=b
 func _history(m:Dictionary)->void:
+	var events:Variant=m.get("events",[])
+	if events is Array and not events.is_empty():
+		ui._text(rows,"Последние подтверждённые изменения вашего кошелька",17,menu.GOLD)
+		for i in range(events.size()-1,maxi(-1,events.size()-6),-1):
+			var event:Variant=events[i]
+			if not event is Dictionary or event.get("actor_id")!=m.get("actor_id") or not event.get("before") is Dictionary or not event.get("after") is Dictionary:continue
+			var before:Dictionary=event["before"];var after:Dictionary=event["after"]
+			if not before.get("gold") is int or not after.get("gold") is int or not before.get("pending_gold") is int or not after.get("pending_gold") is int:continue
+			ui._text(rows,"%s · золото %s → %s · выплаты %s → %s"%["Рынок · пассивное" if event.get("source")=="passive" else "Рынок · действие",ui._fmt(before.gold),ui._fmt(after.gold),ui._fmt(before.pending_gold),ui._fmt(after.pending_gold)],15,menu.MUTED,true)
+		ui._line(rows)
 	var history:Array=m.history;var head:HBoxContainer=ui._h(rows,5);ui._text(head,"Сохранённая история ваших сделок · %d"%history.size(),18,menu.GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL;_page(history.size(),head)
 	if history.is_empty():ui._text(rows,"В сохранённой истории пока нет сделок.",16,menu.MUTED);return
 	for i in range(page*PAGE_SIZE,mini(history.size(),(page+1)*PAGE_SIZE)):
 		var row:Variant=history[i]
 		if not row is Dictionary:continue
-		ui._text(rows,"%s · %s · продавец %s · покупатель %s · %s зол. · комиссия %s"%[row.get("item_name","Предмет"),row.get("status","—"),row.get("seller_nick","—"),row.get("buyer_nick","—"),ui._fmt(row.get("price",0)),ui._fmt(row.get("fee",0))],16,menu.IVORY,true)
+		ui._text(rows,"%s · %s · продавец %s · покупатель %s · %s зол. · комиссия %s"%[row.get("item_name","Предмет"),str({"sold":"Продано","cancelled":"Отменено","expired":"Истёк срок"}.get(row.get("status"),row.get("status","—"))),row.get("seller_nick","—"),row.get("buyer_nick","—"),ui._fmt(row.get("price",0)),ui._fmt(row.get("fee",0))],16,menu.IVORY,true)
 		ui._line(rows)
 
 func refresh(s:Dictionary,v:Dictionary)->void:
@@ -231,7 +248,7 @@ func refresh(s:Dictionary,v:Dictionary)->void:
 	var key:Array=[]
 	match section:
 		"list":key=[section,page,m.get("listing_quote",{}),m.get("quote_ready"),v.get("inventory",[])]
-		"history":key=[section,page,m.history]
+		"history":key=[section,page,m.history,m.get("events",[])]
 		_:key=[section,page,m.lots]
 	if key!=rendered and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		rendered=key.duplicate(true);var y:int=scroll.scroll_vertical;ui._clear(rows);entries.clear();list_button_ids.clear();form_button=null;form_note=null

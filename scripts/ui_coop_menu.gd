@@ -345,25 +345,42 @@ func _show_host_trade()->void:
 	_button(body,"Назад к подключению","trade_back_host",_show_host,0,36,MUTED)
 	refresh()
 
+func _economy_sections(s:Dictionary)->Array:
+	# Advertise only sections for actual host-supported verbs. The separate
+	# GuestEconomy helper also requires fresh own/market quotes per action.
+	if not session.has_method("request_view") or not s.get("supported_actions") is Array:return []
+	var actions:Array=s["supported_actions"];var out:Array=[]
+	for spec in [["inventory","Инвентарь",["equip","quick_equip","unequip","upgrade","sell","sell_rarity"]],["shop","Магазин",["buy_gear","pack_open","pack_buy","buy_crystals"]],["market","Аукцион",["auction_list","auction_buy","auction_bid","auction_cancel","auction_claim"]],["rewards","Награды",["daily","collection_claim","tower_claim"]],["style","Звания / стиль",["cosmetic_equip","title_equip"]]]:
+		for action in spec[2]:
+			if action in actions:out.append([spec[0],spec[1]]);break
+	return out
+
 func _show_guest()->void:
 	page="guest"
-	var has_economy:bool=session.has_method("request_view")
-	var has_trade:bool=_has_trade(_status())
-	if (guest_section in ["inventory","shop"] and not has_economy) or (guest_section=="trade" and not has_trade):guest_section="hero"
+	var status:Dictionary=_status();var economy_sections:Array=_economy_sections(status)
+	var economy_keys:Array=[]
+	for pair in economy_sections:economy_keys.append(pair[0])
+	var has_trade:bool=_has_trade(status)
+	if guest_section!="hero" and not guest_section in economy_keys and not (guest_section=="trade" and has_trade):guest_section="hero"
 	var trade_open:bool=has_trade and guest_section=="trade"
-	var economy_open:bool=has_economy and guest_section in ["inventory","shop"]
+	var economy_open:bool=guest_section in economy_keys
 	var detail_open:bool=economy_open or trade_open
 	var title:String="Совместный мир · прямой обмен" if trade_open else ("Совместный мир · имущество" if economy_open else "Совместный мир · ваш герой")
-	var subtitle:String="Обмен с хозяином: только реальные предметы и золото вашего героя. Оба игрока подтверждают одни и те же условия." if trade_open else ("Подтверждённое имущество вашего героя. Цена и запись определяются хозяином." if economy_open else ("Ваш собственный сохранённый герой в мире хозяина. Единые часы и скорость мира выбирает только хозяин. Совместные группы и остальные разделы подключаются отдельными этапами." if _custom_guest() else "Ограниченный сетевой прототип. Скорость мира выбирает только хозяин. Новый настраиваемый герой и объединённый групповой бой пока не поддерживаются."))
+	for pair in economy_sections:
+		if pair[0]==guest_section:title="Совместный мир · "+str(pair[1]).to_lower()
+	var subtitle:String="Обмен с хозяином: только реальные предметы и золото вашего героя. Оба игрока подтверждают одни и те же условия." if trade_open else ("Подтверждённое имущество и условия хозяина. Настоящих платежей нет." if economy_open else ("Ваш собственный сохранённый герой в мире хозяина. Единые часы и скорость мира выбирает только хозяин. Совместные группы и остальные разделы подключаются отдельными этапами." if _custom_guest() else "Ограниченный сетевой прототип. Скорость мира выбирает только хозяин. Новый настраиваемый герой и объединённый групповой бой пока не поддерживаются."))
 	var body:=_layout(title,subtitle)
 	if detail_open:body.add_theme_constant_override("separation",6)
 	world_label=ui._text(body,"",16 if detail_open else 19,TEAL,true);world_label.set_meta("coop_world",true)
-	if has_economy or has_trade:
-		var tabs:HBoxContainer=ui._h(body,5);var sections:Array=[["hero","Герой"]]
-		if has_economy:sections.append_array([["inventory","Инвентарь"],["shop","Магазин"]])
+	if not economy_sections.is_empty() or has_trade:
+		var sections:Array=[["hero","Герой"]];sections.append_array(economy_sections)
 		if has_trade:sections.append(["trade","Обмен"])
-		for pair in sections:
-			var key:String=pair[0]
+		# Bounded width on the existing compact panel, also suitable for
+		# later actual guild/party capability tabs in the combined menu.
+		var tabs:HBoxContainer
+		for i in sections.size():
+			if i%5==0:tabs=ui._h(body,5)
+			var pair:Array=sections[i];var key:String=pair[0]
 			var tab:Button=_button(tabs,str(pair[1]),"guest_tab_"+key,func():
 				if guest_section!=key:guest_section=key;local_error="";_show_guest()
 			,0,35,TEAL)
@@ -484,8 +501,30 @@ func _refresh_guest(s:Dictionary)->void:
 		var result:Dictionary=receipt.get("result",{})
 		var parts:PackedStringArray=["Подтверждённое завершение: %s · %s"%[receipt.get("kind",""),receipt.get("id","")]]
 		if result.has("title"):parts.append(str(result["title"]))
-		if receipt.get("kind")=="buy_gear" and result.get("ok",false) and result.has("cost"):parts.append("Покупка · %s зол."%ui._fmt(result["cost"]))
-		if receipt.get("kind") in ["equip","unequip"] and result.get("ok",false):parts.append("Экипировка сохранена хозяином.")
+		# Only the actual durable result fields returned by the host. A paid
+		# unsuccessful upgrade is not a successful rank increase.
+		var kind:String=str(receipt.get("kind",""))
+		if result.get("ok",false):
+			match kind:
+				"equip","unequip","quick_equip":parts.append("Экипировка сохранена хозяином.")
+				"upgrade":
+					if result.has("upgraded"):parts.append("Улучшение успешно." if result["upgraded"] else "Попытка выполнена; ранг не увеличился.")
+					if result.has("rank_after"):parts.append("Ранг +%s"%result["rank_after"])
+				"pack_open":
+					if result.has("item_count"):parts.append("Получено предметов: %s"%result["item_count"])
+				"buy_crystals":parts.append("Виртуальная покупка, настоящие платежи отключены.")
+				"sell","sell_rarity":
+					if result.has("count"):parts.append("Продано предметов: %s"%result["count"])
+				"auction_list","auction_bid","auction_buy","auction_cancel","auction_claim":
+					if result.has("listing_id"):parts.append("Лот: "+str(result["listing_id"]))
+					if result.has("price"):parts.append("Цена: %s зол."%ui._fmt(result["price"]))
+					if result.has("fee"):parts.append("Комиссия: %s зол."%ui._fmt(result["fee"]))
+				"cosmetic_equip","title_equip":parts.append("Внешний вид сохранён хозяином.")
+			if kind in ["buy_gear","upgrade","pack_buy","buy_crystals"] and result.has("cost"):parts.append("Расход: %s"%ui._fmt(result["cost"]))
+			if kind in ["sell","sell_rarity","buy_gear","upgrade","pack_buy","daily","collection_claim","tower_claim","auction_claim"] and result.has("gold"):
+				var gold:int=int(result["gold"]);parts.append(("-" if gold<0 else "+")+ui._fmt(absi(gold))+" зол.")
+			if result.has("crystals"):parts.append("%s кр."%ui._fmt(result["crystals"]))
+			if result.has("budget"):parts.append("Виртуальный бюджет: %s ₽"%ui._fmt(result["budget"]))
 		if result.has("won"):parts.append("Победа" if bool(result["won"]) else "Поражение")
 		if result.get("reward") is Dictionary:
 			var reward:Dictionary=result["reward"]

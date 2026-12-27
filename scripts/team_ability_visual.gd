@@ -114,8 +114,9 @@ func retire(index:int)->void:
 # already launched true BowVFX and cannot instantiate another shaft.
 func begin(index:int,cue:Dictionary,anchors:Dictionary,scale_factor:float,source_sprite:Sprite2D=null,target_sprite:Sprite2D=null,arrow:bool=false)->bool:
 	if mass or index<0 or anchors.is_empty() or not is_instance_valid(target_sprite):return false
-	if float(anchors.get("source_alpha",0.0))<.44 or not Geometry.impact_verified(get_parent(),target_sprite,anchors):return false
+	if float(anchors.get("source_alpha",0.0))<.44 or not Geometry.impact_verified(get_parent() as Node2D,target_sprite,anchors):return false
 	if not arrow and not is_instance_valid(source_sprite):return false
+	if not arrow and str(cue.style) in Brush.ARCHER:return false
 	if arrow and not str(cue.style) in Brush.ARCHER:return false
 	retire(index);_trim();Brush.prepare()
 	var clean:Dictionary=cue.duplicate(true);clean["crit"]=false;clean["damage"]=0;clean["absorbed"]=0;clean["contact"]=false;clean["passives"]=[]
@@ -126,9 +127,19 @@ func begin(index:int,cue:Dictionary,anchors:Dictionary,scale_factor:float,source
 	clips.append(clip);queue_redraw()
 	return true
 
+func flight_valid(index:int)->bool:
+	for c in clips:
+		if int(c.index)==index and c.phase=="windup":return bool(c.valid)
+	return false
+
 func progress(index:int,u:float)->void:
 	for c in clips:
-		if int(c.index)==index and c.phase=="windup":c.progress=clampf(u,0.0,1.0)
+		if int(c.index)!=index or c.phase!="windup":continue
+		c.progress=clampf(u,0.0,1.0)
+		if str(c.cue.kind)=="miss" and str(c.cue.style) in Brush.RANGED:
+			var target:Sprite2D=c.target.get_ref() as Sprite2D
+			var center:Vector2=_ranged_center(str(c.cue.style),c.anchors.from,c.anchors.to,float(c.progress),float(c.size))
+			if not is_instance_valid(target) or not Geometry.flight_clear(get_parent() as Node2D,target,center,Vector2(c.anchors.direction)):c.valid=false
 	queue_redraw()
 
 # The caller has already consumed the actual raw prefix (or is at the
@@ -137,7 +148,7 @@ func progress(index:int,u:float)->void:
 func impact(index:int,cue:Dictionary,anchors:Dictionary,scale_factor:float,target_sprite:Sprite2D)->void:
 	retire(index)
 	if index<0 or anchors.is_empty() or not is_instance_valid(target_sprite) or float(anchors.get("source_alpha",0.0))<.44:return
-	if not Geometry.impact_verified(get_parent(),target_sprite,anchors):return
+	if not Geometry.impact_verified(get_parent() as Node2D,target_sprite,anchors):return
 	if str(cue.kind)!="miss" and not bool(cue.get("contact",false)):return
 	if not str(cue.style) in Brush.RANGED and str(cue.kind)!="miss" and not melee_reaches(anchors,scale_factor):return
 	# Two small, short highlights at most in mass; no rich mass flight,

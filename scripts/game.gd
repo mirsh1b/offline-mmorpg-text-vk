@@ -181,18 +181,104 @@ func coop_begin_local(host_mode:bool)->Dictionary:
 	# ordinary solo save merely by switching to network mode.
 	_coop_v5=host_mode
 	save_path=("user://rubezh_coop_beta_v6.save" if OS.has_feature("rubezh_qa") else "user://rubezh_coop_v6.save") if host_mode else _coop_default_save_path
+	var migrated:bool=false
+	save_enabled=true;set_process(false);_last_tick_ms=Time.get_ticks_msec()
 	if host_mode:
 		var legacy_coop:String="user://rubezh_coop_beta_v5.save" if OS.has_feature("rubezh_qa") else "user://rubezh_coop_v5.save"
-		# Isolated StageC checkpoint deliberately cannot overwrite or silently
-		# abandon existing beta.3 progress. Combined v6 migration follows.
+		# Existing v6 always has precedence, even if unreadable. Never silently
+		# substitute an older world. An absent v6 can only be created from the
+		# actual validated v5 seed, or as a fresh world when no v5 exists.
 		if FileAccess.file_exists(legacy_coop) and not FileAccess.file_exists(save_path):
-			save_enabled=false;set_process(false);_coop_v5=false
-			return {"ok":false,"error":"Нужно подтверждённое обновление старого совместного мира. Исходное сохранение цело."}
-	save_enabled=true;set_process(true);_last_tick_ms=Time.get_ticks_msec()
-	if not _open_startup_world():
+			if not _migrate_coop_v5(legacy_coop):
+				save_enabled=false;set_process(false);_coop_v5=false
+				return {"ok":false,"error":save_load_error}
+			migrated=true
+	set_process(true)
+	if not migrated and not _open_startup_world():
 		save_enabled=false;set_process(false);_coop_v5=false
 		return {"ok":false,"error":save_load_error}
 	return {"ok":true,"needs_character":player.is_empty()}
+
+const COOP_V5_ACTIONS=["rest","sleep","dungeon","tower","pack_open","pack_buy","equip","quick_equip","unequip","upgrade","sell","sell_rarity","buy_gear","buy_crystals","daily","collection_claim","tower_claim","auction_list","auction_buy","auction_bid","auction_cancel","auction_claim","cosmetic_equip","title_equip"]
+const COOP_V5_FIELDS=["version","server_name","player","npcs","guilds","parties","manual_pending","manual_sequence","world_nonce","season_state","season_days","season_tournaments","auction_state","team_arena_data","activity_data","battle_reports","provenance","time_min","time_scale","clock_origin_min","carry","saved_at_unix","events","chat","rare_drops","rng_state","rng_seed","last_action","last_boss_announced","last_boss_warning","peer_actors","coop_accounts"]
+func _valid_coop_v5_seed(v:Variant)->bool:
+	# The actual beta.3 writer's v5 shape only. Never reinterpret a new
+	# ledger, unsupported participant, forged downgraded schema or receipt.
+	if not v is Dictionary or v.get("version")!=5 or not v.get("player") is Dictionary or not v.get("npcs") is Array or not v.get("peer_actors") is Array or not v.get("coop_accounts") is Dictionary or not v.get("activity_data") is Dictionary:return false
+	for key in v:
+		if not key in COOP_V5_FIELDS:return false
+	if not v.get("world_nonce") is String or v["world_nonce"].is_empty() or not v.get("time_scale") in [0,1,3,5,20] or not (v.get("time_min") is int or v.get("time_min") is float) or not is_finite(float(v["time_min"])) or float(v["time_min"])<0.0:return false
+	if not (v.get("saved_at_unix") is int or v.get("saved_at_unix") is float) or not is_finite(float(v["saved_at_unix"])) or float(v["saved_at_unix"])<0.0:return false
+	if not v.get("rng_seed") is int or not v.get("rng_state") is int or not v.get("manual_pending") is Dictionary:return false
+	if not v["manual_pending"].is_empty() and not v["manual_pending"].has("activity_job_id"):return false
+	if not CoopAccounts.validate(v["peer_actors"],v["coop_accounts"],v["activity_data"],ActivityScheduler.to_ms(float(v["time_min"]))):return false
+	for a in [v["player"]]+v["peer_actors"]:
+		if a.has("party_tenure"):return false
+	for a in v["peer_actors"]:
+		if not str(a.get("guild_id","")).is_empty() or not str(a.get("party_id","")).is_empty():return false
+	for account in v["coop_accounts"].values():
+		var rec:Dictionary=account["receipt"]
+		if not rec.is_empty() and (rec.size()!=9 or not rec.get("kind") in COOP_V5_ACTIONS or rec.has("battle")):return false
+		for binding in account["jobs"].values():
+			if binding.size()!=3 or not binding.get("kind") in COOP_V5_ACTIONS:return false
+	for job in v["activity_data"].get("jobs",{}).values():
+		if not job is Dictionary or not job.get("context") is Dictionary or job.get("kind")=="guild_deputy" or job["context"].has("coop_battle") or job["context"].has("deputy_authority"):return false
+	for row in v["activity_data"].get("receipts",[]):
+		if not row is Dictionary or row.has("coop_battle") or row.get("kind")=="guild_deputy":return false
+	if not v.get("guilds") is Array:return false
+	for guild in v["guilds"]:
+		if not guild is Dictionary:return false
+		for field in ["deputy_id","deputy_joined_at","deputy_revision","deputy_updated_at"]:
+			if guild.has(field):return false
+	return true
+
+func _coop_migration_failure(old_lease,message:String)->bool:
+	old_lease.release();_save_lease.release()
+	_save_expected_path="";_save_expected_hash="";_journal_expected_hash="";_save_expected_stamp=[]
+	# Never remove or roll back a possibly already committed new file.
+	return _save_problem(message+" Исходное сохранение v5 не изменялось. Перезапустите хост.")
+
+func _migrate_coop_v5(legacy_path:String)->bool:
+	if not _coop_v5 or not save_enabled or not player.is_empty():return _save_problem("Обновление мира сейчас недоступно.")
+	var old_path:String=SaveLease.canonical(legacy_path);var destination:String=_save_absolute()
+	if old_path==destination or not FileAccess.file_exists(old_path) or FileAccess.file_exists(destination):return _save_problem("Неверный путь обновления мира.")
+	var old_lease=SaveLease.new()
+	if not old_lease.acquire(old_path):return _save_problem("Старый совместный мир ещё используется или не удалось подтвердить его блокировку. "+old_lease.last_error)
+	var original_hash:String=_file_identity(old_path);var original_journal:String=_file_identity(old_path+".manual")
+	if not CoopAccounts.hex(original_hash,64) or original_journal.is_empty():return _coop_migration_failure(old_lease,"Не удалось подтвердить старый файл.")
+	var raw:Variant=_read_save_data(old_path)
+	if not _valid_coop_v5_seed(raw) or _file_identity(old_path)!=original_hash or _file_identity(old_path+".manual")!=original_journal or not old_lease.held(old_path):
+		return _coop_migration_failure(old_lease,"Не удалось подтвердить настоящие данные v5.")
+	if not _save_lease.acquire(destination):return _coop_migration_failure(old_lease,"Не удалось получить отдельный новый слот.")
+	if _file_identity(destination)!="missing" or _file_identity(destination+".manual")!="missing":return _coop_migration_failure(old_lease,"Новый слот уже существует.")
+	var staged:Dictionary=raw.duplicate(true)
+	var stamp:float=float(raw["saved_at_unix"]);var old_ids:Array=raw["activity_data"]["jobs"].keys();old_ids.sort()
+	staged["version"]=COOP_SAVE_VERSION
+	# New authority generation for verified existing current membership only,
+	# not an invented historical join time. Old private party chat is not
+	# backfilled. New v6 state starts with the real empty trade ledger.
+	staged["player"]["party_tenure"]=0 if str(staged["player"].get("party_id","")).is_empty() else 1
+	for a in staged["peer_actors"]:a["party_tenure"]=0
+	staged["coop_trade"]=PeerTrade.fresh_state()
+	# Same full staged loader, but no offline progress until a real v6
+	# snapshot is atomically installed. Writable path is NEVER old_path.
+	if not _load_game_checked(false,false,destination,"missing","missing",staged):return _coop_migration_failure(old_lease,"Не удалось проверить сохранение для v6.")
+	var live_ids:Array=activity_data["jobs"].keys();live_ids.sort()
+	if live_ids!=old_ids or world_nonce!=raw["world_nonce"] or _file_identity(old_path)!=original_hash or _file_identity(old_path+".manual")!=original_journal:
+		return _coop_migration_failure(old_lease,"Изменились исходные данные или незавершённые действия.")
+	# Same actual atomic writer, retaining old wall timestamp. No rewards,
+	# progress, game clock or RNG are advanced by this copy itself.
+	if not save_game(stamp):return _coop_migration_failure(old_lease,"Не удалось атомарно записать новый совместный мир.")
+	var committed:Variant=_read_save_data(destination)
+	if not committed is Dictionary or committed.get("version")!=COOP_SAVE_VERSION or committed.get("world_nonce")!=raw["world_nonce"] or float(committed.get("saved_at_unix",-1.0))!=stamp or committed.get("time_min")!=raw["time_min"] or committed.get("rng_seed")!=raw["rng_seed"] or committed.get("rng_state")!=raw["rng_state"] or committed.get("coop_accounts")!=coop_accounts or committed.get("coop_trade")!=PeerTrade.fresh_state() or _file_identity(destination)!=_save_expected_hash or not _save_lease.held(destination) or not old_lease.held(old_path) or _file_identity(old_path)!=original_hash or _file_identity(old_path+".manual")!=original_journal:
+		return _coop_migration_failure(old_lease,"Не удалось подтвердить записанный новый мир.")
+	var actual_ids:Array=committed.get("activity_data",{}).get("jobs",{}).keys();actual_ids.sort()
+	if actual_ids!=old_ids:return _coop_migration_failure(old_lease,"Не подтверждены сохранённые незавершённые действия.")
+	old_lease.release()
+	# Only after verified copy, run the ordinary current offline catch-up
+	# exactly once from the original real saved timestamp.
+	_prepare_offline(maxf(0.0,Time.get_unix_time_from_system()-stamp),true)
+	return true
 
 func coop_real_human(id:String)->bool:
 	return not id.is_empty() and coop_accounts.has(id) and CoopAccounts.peer_id(id)
@@ -435,6 +521,7 @@ func make_actor(nick: String, class_id: String, avatar: int, mode: String, id: S
 		"party_id": "", "party_next_at": -1.0, "activity_receipt_seq": 0, "combat_formation": "auto"
 	}
 	Economy.init_player(actor, mode, rng)
+	if _coop_v5 and (id=="player" or CoopAccounts.peer_id(id)):actor["party_tenure"]=0
 	return actor
 
 func create_character(nick: String, avatar: int, class_id: String, server: String, mode: String = "f2p", requested_seed: int = 0) -> Dictionary:
@@ -2901,8 +2988,9 @@ func load_game(apply_offline: bool = true, async_catchup: bool = false) -> bool:
 		if save_load_error.is_empty():save_load_error="Не удалось открыть сохранение. Файл защищён от перезаписи."
 	return loaded
 
-func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:String, base_hash:String, journal_hash:String) -> bool:
-	var raw: Variant = _read_save_data(destination)
+func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:String, base_hash:String, journal_hash:String, migration_seed:Variant=null) -> bool:
+	if migration_seed!=null and (not _coop_v5 or base_hash!="missing" or journal_hash!="missing" or not _save_lease.held(destination)):return false
+	var raw: Variant = _read_save_data(destination) if migration_seed==null else migration_seed
 	if not raw is Dictionary:
 		return false
 	var data: Dictionary = raw
@@ -2917,6 +3005,8 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 		if not is_finite(float(data.get("time_min",0.0))) or float(data.get("time_min",0.0))<0.0:return false
 		if not data.has("peer_actors") or not data.has("coop_accounts") or not CoopAccounts.validate(loaded_peers,loaded_accounts,data.get("activity_data",{}),ActivityScheduler.to_ms(float(data.get("time_min",0.0)))):return _save_problem("Некорректные записи героев совместного мира.")
 		if not data.has("coop_trade") or not PeerTrade.valid_state(loaded_trade,CoopTrade.registered_ids(loaded_accounts),ActivityScheduler.to_ms(float(data.get("time_min",0.0)))):return _save_problem("Некорректная запись прямого обмена.")
+		for a in [loaded_player]+loaded_peers:
+			if not a.get("party_tenure") is int or int(a["party_tenure"])<0 or (not str(a.get("party_id","")).is_empty() and int(a["party_tenure"])<1):return _save_problem("Некорректное поколение участия реального героя в пати.")
 	elif data.has("peer_actors") or data.has("coop_accounts") or data.has("coop_trade"):return _save_problem("Совместный мир нельзя открывать как одиночный.")
 	if loaded_player.is_empty() or loaded_npcs.size() != NPC_COUNT:
 		push_warning("Сохранение неполное: ожидалось %d постоянных виртуальных игроков." % NPC_COUNT)

@@ -14,7 +14,7 @@ static func _leader(game,g:Dictionary,a:Dictionary)->bool:
 	return _member(game,g,a) and a.get("id")==g.get("leader_id") and a.get("guild_rank")=="leader"
 
 static func _eligible(game,g:Dictionary,a:Dictionary)->bool:
-	return _member(game,g,a) and a.get("id")!="player" and a.get("id")!=g.get("leader_id")
+	return _member(game,g,a) and a.get("id")!="player" and not (game.has_method("coop_real_human") and game.coop_real_human(str(a.get("id","")))) and a.get("id")!=g.get("leader_id")
 
 static func _state(g:Dictionary)->Dictionary:return g.get("tactics_appointment",{})
 static func _matching(game,g:Dictionary,record:Dictionary)->bool:
@@ -82,7 +82,7 @@ static func consider_offer(game,g:Dictionary,npc:Dictionary)->bool:
 
 # A canonical NPC leader considers the same role between genuine activities.
 static func consider_leader_offer(game,g:Dictionary,leader:Dictionary)->bool:
-	if not _leader(game,g,leader) or leader["id"]=="player" or not bool(leader.get("online",false)) or g["members"].size()<3:return false
+	if not _leader(game,g,leader) or leader["id"]=="player" or (game.has_method("coop_real_human") and game.coop_real_human(str(leader["id"]))) or not bool(leader.get("online",false)) or g["members"].size()<3:return false
 	if not active(game,g).is_empty() or not status(game,g)["offer"].is_empty():return false
 	var now:float=float(game.time_min)
 	if now<float(g.get("next_tactics_offer",float(g.get("created_min",0.0))+45.0)):return false
@@ -114,6 +114,7 @@ static func candidates(game,g:Dictionary)->Array:
 	return rows
 
 static func preview(game,g:Dictionary,leader:Dictionary,prepared:Dictionary,manual:bool)->Dictionary:
+	if game.has_method("coop_real_human") and game.coop_real_human(str(leader.get("id",""))):return _bad("Настоящий гость должен отдельно подтвердить командование в совместном бою.")
 	if not _leader(game,g,leader):return _bad("Командование передаёт только глава, не офицер.")
 	var appointment:Dictionary=active(game,g)
 	if appointment.is_empty():return _bad("Нет принятого назначения командира.")
@@ -127,6 +128,7 @@ static func preview(game,g:Dictionary,leader:Dictionary,prepared:Dictionary,manu
 	for id in context["left_ids"]:
 		var a:Dictionary=game.get_actor(str(id))
 		if not _member(game,g,a):return _bad("Изменился состав.")
+		if game.has_method("coop_real_human") and game.coop_real_human(str(id)):return _bad("Гость не дал отдельного согласия на этот план.")
 		if id=="player":
 			answers[id]=leader["id"]=="player" and not manual # player must separately confirm; NPC leader cannot grant consent
 		elif id==issuer:

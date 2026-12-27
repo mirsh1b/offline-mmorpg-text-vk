@@ -261,7 +261,7 @@ static func reserve_activity(game,kind:String,context:Dictionary,participants:Ar
 	# Non-combat adapter validates/reserves gold/items/etc in the SAME start
 	# transaction. The scheduler owns only energy, occupation and completion.
 	if not kind in NONCOMBAT or not _plain_context(context) or not Tactics.valid_mode_context(kind,context,false,false):return _bad("Некорректное действие.")
-	if game.has_method("coop_allows_reservation") and not game.coop_allows_reservation(participants):return _bad("Этот герой находится под управлением гостя.")
+	if game.has_method("coop_allows_reservation") and not game.coop_allows_reservation(participants,[],kind,context):return _bad("Этот герой находится под управлением гостя.")
 	var data=ensure_data(game);var charge=_prepare_costs(game,data,participants,costs,kind)
 	if not charge["ok"]:return charge
 	var duration=noncombat_duration_ms(kind,units)

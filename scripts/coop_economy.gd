@@ -8,6 +8,10 @@ const Scheduler=preload("res://scripts/activity_scheduler.gd")
 const Worker=preload("res://scripts/activity_combat_worker.gd")
 const COMMANDS=["pack_open","pack_buy","equip","quick_equip","unequip","upgrade","sell","sell_rarity","buy_gear","buy_crystals","daily","collection_claim","tower_claim","auction_list","auction_buy","auction_bid","auction_cancel","auction_claim","cosmetic_equip","title_equip"]
 const MARKET_EVENTS_LIMIT=80
+# Quote payload is bounded independently of a potentially very large bag.
+# A missing/truncated quote disables that specific UI action; the owned
+# inventory itself remains exactly the existing projection.
+const MAX_ITEM_QUOTES=10000
 # Emergency allowance only for retained, not-yet-durable actual custody.
 # Real per-actor lot caps (5 seller/10 bidder) bound offline changes.
 const MARKET_EVENTS_HARD_LIMIT=100
@@ -80,7 +84,68 @@ static func _owned(actor:Dictionary)->Dictionary:
 		if item.get("owner_id")!=id or not item.get("id") is String or seen.has(item["id"]) or not Worker.plain(item):return {}
 		seen[item["id"]]=true;gear[slot]=item.duplicate(true)
 	return {"inventory":bag,"equipment":gear}
-static func own_projection(actor:Dictionary,market:Dictionary)->Dictionary:
+static func _cap_reward(actor:Dictionary,reward:Dictionary)->bool:
+	for k in ["gold","crystals"]:
+		if int(actor.get(k,0))>Economy.MAX_BALANCE-int(reward.get(k,0)):return false
+	for k in reward.get("keys",{}):
+		if int(actor.get("keys",{}).get(k,0))>Economy.MAX_KEYS-int(reward["keys"][k]):return false
+	return true
+
+static func _catalog_quotes(actor:Dictionary,calendar:float)->Dictionary:
+	# The actual current actor is read only. The cosmetic catalogue refreshes
+	# cached entitlement fields, so call it on a detached copy of exactly the
+	# needed real evidence, never the canonical actor or gameplay RNG.
+	if not is_finite(calendar) or calendar<0.0:return {}
+	for k in ["gold","crystals","donated"]:
+		if not actor.get(k) is int or int(actor[k])<0 or int(actor[k])>Economy.MAX_BALANCE:return {}
+	if not actor.get("budget") is int or int(actor["budget"])< -1 or int(actor["budget"])>Economy.MAX_BALANCE or not actor.get("keys") is Dictionary:return {}
+	for key in actor["keys"]:
+		if not actor["keys"][key] is int or int(actor["keys"][key])<0 or int(actor["keys"][key])>Economy.MAX_KEYS:return {}
+	var upgrades:Dictionary={};var total:int=0
+	for item in actor.get("inventory",[])+actor.get("equipment",{}).values():
+		if item.is_empty():continue
+		total+=1
+		if upgrades.size()>=MAX_ITEM_QUOTES:continue
+		var cost:int=Economy.upgrade_cost(item);var chance:float=Economy.upgrade_chance(item)
+		upgrades[item["id"]]={"rank":int(item.get("upgrade",0)),"cost":cost,"chance":chance}
+	var packs:Array=[]
+	for row in Economy.pack_catalog():
+		var id:String=str(row["id"]);var currency:String=str(row["currency"])
+		var available:int=Economy.available_pack_count(actor,id,calendar)
+		var open_max:int=mini(available,mini(Timed.MAX_UNITS,maxi(0,Economy.MAX_BALANCE-int(actor.get("item_seq",0)))))
+		var buy_max:int=0
+		if id!="free" and currency in ["gold","crystals"]:
+			var price:int=int(row["price"]);var room:int=maxi(0,Economy.MAX_KEYS-int(actor.get("keys",{}).get(id,0)))
+			if price>0:buy_max=mini(room,mini(Economy.MAX_PURCHASE_COUNT,floori(float(int(actor.get(currency,0)))/float(price))))
+		var shown:Dictionary=_pick(row,["id","name","currency","price","description","pity_threshold","pity_rarity"])
+		shown["available"]=available;shown["open_max"]=open_max;shown["buy_max"]=maxi(0,buy_max);shown["weights"]=Economy.effective_pack_weights(actor,id);shown["pity"]=int(actor.get("pity",{}).get(id,0));packs.append(shown)
+	var crystals:Array=[]
+	for row in Economy.crystal_offers():
+		if row.get("virtual_only")!=true:continue
+		var price:int=int(row["price"]);var amount:int=int(row["crystals"]);var max_count:int=100
+		if price<=0 or amount<=0:continue
+		var budget:int=int(actor.get("budget",0))
+		if budget!=-1 or actor.get("budget_mode","")!="sandbox":max_count=mini(max_count,maxi(0,floori(float(budget)/float(price))))
+		max_count=mini(max_count,maxi(0,floori(float(Economy.MAX_BALANCE-int(actor.get("crystals",0)))/float(amount))))
+		max_count=mini(max_count,maxi(0,floori(float(Economy.MAX_BALANCE-int(actor.get("donated",0)))/float(price))))
+		var shown:Dictionary=_pick(row,["id","name","price","crystals","bonus_percent","virtual_only"]);shown["max_count"]=max_count;crystals.append(shown)
+	var benefits:Dictionary=Economy.vip_benefits(int(actor.get("vip",0)))
+	var daily_reward:Dictionary={"gold":mini(int(benefits["daily_gold"]),Economy.MAX_BALANCE-int(actor.get("gold",0))),"crystals":mini(int(benefits["daily_crystals"]),Economy.MAX_BALANCE-int(actor.get("crystals",0))),"keys":{}}
+	for key in ["normal","elite","legendary"]:
+		daily_reward["keys"][key]=mini(int(benefits["daily_"+key+"_keys"]),Economy.MAX_KEYS-int(actor.get("keys",{}).get(key,0)))
+	var collections:Array=Economy.collection_catalog(actor)
+	var tower:Array=Economy.tower_milestone_catalog(actor)
+	for rows in [collections,tower]:
+		for row in rows:row["can_claim_now"]=bool(row.get("can_claim",false)) and _cap_reward(actor,row["rewards"])
+	var cosmetic_evidence:Dictionary=_pick(actor,["cosmetic_equipped","cosmetic_unlocks","cosmetic_achievements","season_history","metrics","donated","level","progress","tower","collections","collection_claimed"])
+	var cosmetics:Array=[]
+	for row in Economy.cosmetics_catalog(cosmetic_evidence):
+		# Public catalogue + this hero's actual entitlement and selected
+		# state; no raw achievement receipts, other actor or account data.
+		cosmetics.append(_pick(row,["id","slot","name","style","color","requirement","description","unlocked","equipped"]))
+	return {"day":Economy.day_index(calendar),"upgrade_quotes":upgrades,"upgrade_quotes_complete":upgrades.size()==total,"packs":packs,"crystal_offers":crystals,"daily":{"available":Economy.daily_available(actor,calendar),"reward":daily_reward},"collections":collections,"tower_rewards":tower,"cosmetics":cosmetics}
+
+static func own_projection(actor:Dictionary,market:Dictionary,calendar:float=-1.0)->Dictionary:
 	var actor_id:String=str(actor.get("id",""));var items:Dictionary=_owned(actor)
 	if actor_id.is_empty() or items.is_empty():return {}
 	var view:Dictionary=_pick(actor,OWN_FIELDS)
@@ -89,10 +154,14 @@ static func own_projection(actor:Dictionary,market:Dictionary)->Dictionary:
 	view["shop_gear_price"]=Economy.shop_gear_price(actor)
 	view["shop_catalog"]=Economy.shop_catalog(actor)
 	view["pending_gold"]=int(market.get("pending_gold",{}).get(actor_id,0))
+	# The exact frozen calendar is supplied by the existing snapshot
+	# coordinator. Legacy/missing clock => no price/eligibility projection.
+	var quotes:Dictionary=_catalog_quotes(actor,calendar)
+	if not quotes.is_empty():view["action_quotes"]=quotes
 	return view if Worker.plain(view) else {}
 static func own_view(game,actor_id:String)->Dictionary:
 	if not game.coop_real_human(actor_id):return {}
-	return own_projection(game.get_actor(actor_id),game.auction_state)
+	return own_projection(game.get_actor(actor_id),game.auction_state,float(game.calendar_minutes()))
 static func own_history(state:Dictionary,actor_id:String)->Array:
 	var history:Array=[];var rows:Array=state.get("history",[])
 	for i in range(rows.size()-1,-1,-1):
@@ -105,8 +174,10 @@ static func frozen_views(snapshot:Dictionary)->Dictionary:
 	# Called with the exact captured save state BEFORE the actual writer.
 	# Only after its verified atomic commit can Session publish this copy.
 	var views:Dictionary={};var state:Dictionary=snapshot.get("auction_state",{})
+	var calendar:float=-1.0
+	if snapshot.has("time_min") and snapshot.has("clock_origin_min"):calendar=float(snapshot["time_min"])+float(snapshot["clock_origin_min"])
 	for actor in snapshot.get("peer_actors",[]):
-		var aid:String=str(actor.get("id",""));var value:Dictionary=own_projection(actor,state)
+		var aid:String=str(actor.get("id",""));var value:Dictionary=own_projection(actor,state,calendar)
 		if not value.is_empty():views[aid]={"economy":value,"history":own_history(state,aid)}
 	return views
 static func _lot_view(game,lot:Dictionary)->Dictionary:
@@ -119,16 +190,80 @@ static func _lot_view(game,lot:Dictionary)->Dictionary:
 	out["remaining"]=maxf(0.0,float(lot.get("expires_at",0))-float(game.time_min))
 	out["next_bid"]=Auction._next_bid(lot)
 	return out
+static func _market_quoter(game,actor_id:String,confirmed:Dictionary)->Dictionary:
+	# Quote inputs are two views of the SAME current peer custody: the
+	# confirmed exact own snapshot and live canonical actor. If a pending
+	# settlement or intervening change separates them, no actionable quote.
+	var actor:Dictionary=game.get_actor(actor_id);var own:Dictionary=confirmed.get("economy",{});var state:Dictionary=game.auction_state
+	if actor.is_empty() or own.get("actor_id")!=actor_id or not actor.get("gold") is int or actor.get("gold")!=own.get("gold") or actor.get("inventory")!=own.get("inventory") or actor.get("equipment")!=own.get("equipment"):return {}
+	if not state.get("listings") is Array or not state.get("pending_gold") is Dictionary or int(state["pending_gold"].get(actor_id,0))!=int(own.get("pending_gold",0)):return {}
+	var data:Dictionary=game.activity_data
+	if data.get("busy",{}).has(actor_id) or data.get("defense_busy",{}).has(actor_id) or game.actor_in_manual_battle(actor_id) or actor.has(Timed.MARKER):return {}
+	var reserved:Dictionary={};var pending_lists:int=0
+	# Read exact actual jobs; DO NOT call Scheduler.ensure_data or Auction.ensure_state.
+	for job in data.get("jobs",{}).values():
+		var context:Dictionary=job.get("context",{})
+		if context.get("adapter")!=Timed.ADAPTER:continue
+		if context.get("kind")=="auction_list":pending_lists+=1
+		var id:String=str(context.get("lot",{}).get("id",""))
+		if not id.is_empty():reserved[id]=true
+	var now_ms:int=Scheduler.now_ms(game)
+	var owed:int=int(state["pending_gold"].get(actor_id,0))
+	var seller_count:int=Auction._count_seller(state,actor_id);var bidder_count:int=Auction._count_bidder(state,actor_id)
+	var list_ok:bool=owed==0 and state["listings"].size()+pending_lists<Auction.MAX_LISTINGS and seller_count<Auction.MAX_PER_SELLER and int(state.get("next_id",0))>=1 and int(state.get("next_id",0))<Economy.MAX_BALANCE
+	# Find the exact highest affordable ask using the real host fee function,
+	# not a second client price formula. The guest chooses its own ask.
+	var low:int=1;var high:int=Auction.MAX_PRICE;var max_start:int=0
+	while low<=high:
+		var middle:int=(low+high)/2
+		if Auction.listing_fee(middle)<=int(actor["gold"]):max_start=middle;low=middle+1
+		else:high=middle-1
+	list_ok=list_ok and max_start>0
+	var list_ids:Array=[];var scanned:int=0
+	for item in actor.get("inventory",[]):
+		scanned+=1
+		if scanned>MAX_ITEM_QUOTES:break
+		if not list_ok or not item is Dictionary or item.get("owner_id")!=actor_id or not item.get("id") is String:continue
+		if item.has("auction_last_trade_at") and float(game.time_min)-float(item["auction_last_trade_at"])<Auction.RELIST_COOLDOWN:continue
+		list_ids.append(item["id"])
+	var listing:Dictionary={"allowed":list_ok,"item_ids":list_ids,"complete":actor.get("inventory",[]).size()<=MAX_ITEM_QUOTES,"seller_count":seller_count,"seller_limit":Auction.MAX_PER_SELLER,"min_duration":Auction.MIN_DURATION,"max_duration":Auction.MAX_DURATION,"max_price":Auction.MAX_PRICE,"max_start_price":max_start,"fee_min":Auction.listing_fee(1),"fee_per_10000":Auction.listing_fee(10000),"fee_rounding":"ceil"}
+	return {"wallet":int(actor["gold"]),"owed":owed,"actor":actor,"reserved":reserved,"now_ms":now_ms,"bidder_count":bidder_count,"listing":listing,"claim_gold":mini(owed,maxi(0,Economy.MAX_BALANCE-int(actor["gold"])))}
+
+static func _lot_quote(game,lot:Dictionary,actor_id:String,q:Dictionary)->Dictionary:
+	var expires_ms:int=Scheduler.to_ms(float(lot.get("expires_at",0)))
+	var out:Dictionary={"expires_ms":expires_ms,"can_bid":false,"can_buy":false,"can_cancel":false,"bid_min":0,"bid_max":0,"bid_credit":0,"buy_cost":0}
+	if q.is_empty() or q["reserved"].has(lot.get("id","")) or int(q["now_ms"])+1000>=expires_ms:return out
+	var seller_id:String=str(lot.get("seller_id",""));var old_id:String=str(lot.get("bidder_id",""));var high:int=int(lot.get("highest_bid",0));var buy:int=int(lot.get("buy_now",0))
+	var held:Dictionary=lot.get("item",{})
+	if not Auction._valid_wallet(game.get_actor(seller_id)) or held.is_empty() or held.get("owner_id")!=Auction._escrow_id(str(lot["id"])) or (high>0 and not Auction._valid_wallet(game.get_actor(old_id))):return out
+	if seller_id==actor_id:
+		out["can_cancel"]=high==0
+		return out
+	if int(q["owed"])>0:return out
+	var credit:int=high if old_id==actor_id else 0
+	var min_bid:int=Auction._next_bid(lot)
+	var max_bid:int=mini(Auction.MAX_PRICE,int(q["wallet"])+credit)
+	if buy>0:max_bid=mini(max_bid,buy-1)
+	out["bid_min"]=min_bid;out["bid_max"]=maxi(0,max_bid);out["bid_credit"]=credit
+	out["can_bid"]=(old_id==actor_id or int(q["bidder_count"])<Auction.MAX_PER_BIDDER) and min_bid<=max_bid
+	out["buy_cost"]=buy-credit if buy>0 else 0
+	out["can_buy"]=buy>0 and int(out["buy_cost"])>=0 and int(out["buy_cost"])<=int(q["wallet"]) and not Economy._has_owned_id(q["actor"],str(held.get("id","")))
+	return out
+
 static func market_view(game,actor_id:String,confirmed:Dictionary)->Dictionary:
 	if not game.coop_real_human(actor_id) or confirmed.get("economy",{}).get("actor_id")!=actor_id:return {}
 	# Public asking/bid state is live authoritative market data. Personal
 	# wallet/history are from the verified host committed generation only.
 	var state:Dictionary=game.auction_state
-	var lots:Array=[]
+	var lots:Array=[];var q:Dictionary=_market_quoter(game,actor_id,confirmed)
 	for lot in state.get("listings",[]):
-		if lot is Dictionary and Auction._active(lot) and not Auction._is_expired(game,lot):lots.append(_lot_view(game,lot))
+		if lot is Dictionary and Auction._active(lot) and not Auction._is_expired(game,lot):
+			var public_lot:Dictionary=_lot_view(game,lot)
+			public_lot["quote"]=_lot_quote(game,lot,actor_id,q)
+			lots.append(public_lot)
+			if lots.size()>=Auction.MAX_LISTINGS:break
 	lots.sort_custom(func(a,b):return float(a["created_at"])>float(b["created_at"]))
-	var view={"actor_id":actor_id,"lots":lots,"history":confirmed.get("history",[]).duplicate(true),"pending_gold":int(confirmed["economy"].get("pending_gold",0))}
+	var view={"actor_id":actor_id,"lots":lots,"history":confirmed.get("history",[]).duplicate(true),"pending_gold":int(confirmed["economy"].get("pending_gold",0)),"quote_world_ms":Scheduler.now_ms(game),"quote_ready":not q.is_empty(),"listing_quote":q.get("listing",{}),"claim_gold":int(q.get("claim_gold",0))}
 	return view if Worker.plain(view) else {}
 static func _actual_lot(state:Dictionary,lot_id:String)->Dictionary:
 	for lot in state.get("listings",[]):

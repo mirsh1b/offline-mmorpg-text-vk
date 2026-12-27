@@ -498,7 +498,7 @@ func _trade_dispatch(actor_id:String,action:String,args:Dictionary)->Dictionary:
 	# A view itself may invalidate stale accepted terms. Notify the other
 	# party that it must request current terms, not retry an old confirmation.
 	var view_changed:bool=_trade.take_view_change()
-	if view_changed or not action in ["trade_view","trade_receipt"]:_trade_revision+=1
+	if view_changed or not action in ["trade_view","trade_receipt","trade_latest_receipt"]:_trade_revision+=1
 	if result.get("committed",false) and not result.get("already_committed",false):
 		# The exact same generation was verified by the synchronous adapter;
 		# host_saved suppressed its own-view publication until that proof.

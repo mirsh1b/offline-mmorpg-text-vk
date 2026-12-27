@@ -7,7 +7,7 @@ const Worker=preload("res://scripts/activity_combat_worker.gd")
 const Scheduler=preload("res://scripts/activity_scheduler.gd")
 const Economy=preload("res://scripts/economy.gd")
 const MarketCustody=preload("res://scripts/market_provenance.gd")
-const Commands=["trade_open","trade_view","trade_edit","trade_consent","trade_cancel","trade_receipt"]
+const Commands=["trade_open","trade_view","trade_edit","trade_consent","trade_cancel","trade_receipt","trade_latest_receipt"]
 const DisplayFields=["name","slot","level","rarity","main_stats","bonus_stats","stats","upgrade","icon","affinity","special_affix","set_id","set_name","set_family","weapon_type","unique","special"]
 var _game:Node
 var _session:Node
@@ -29,7 +29,7 @@ static func _keys(args:Dictionary,keys:Array)->bool:
 
 static func valid_command(action:String,args:Dictionary)->bool:
 	match action:
-		"trade_open","trade_view":return args.is_empty()
+		"trade_open","trade_view","trade_latest_receipt":return args.is_empty()
 		"trade_receipt":return _keys(args,["receipt_id"]) and _text(args.receipt_id)
 		"trade_edit":
 			if not _keys(args,["offer_id","revision","item_ids","gold"]) or not args.item_ids is Array or args.item_ids.size()>Trade.MAX_ITEMS or not args.gold is int or args.gold<0 or args.gold>Economy.MAX_BALANCE:return false
@@ -235,5 +235,15 @@ func execute(actor_id:String,action:String,args:Dictionary)->Dictionary:
 			result=_service.cancel(actor_id,args.offer_id,args.revision)
 			if result.get("cancelled",false) and _offer_id==args.offer_id:_offer_id=""
 		"trade_receipt":result=_service.receipt_view(actor_id,args.receipt_id)
+		"trade_latest_receipt":
+			# The first consenter may not have received the second party's
+			# successful ACK. Read the actual retained durable pair receipt
+			# without re-submitting either person's consent or changing state.
+			result=_bad("no_receipt")
+			var rows:Array=_game.coop_trade.receipts
+			for i in range(rows.size()-1,-1,-1):
+				var row:Dictionary=rows[i]
+				if [row.actor_a,row.actor_b].has(actor_id) and [row.actor_a,row.actor_b].has(other):
+					result=_service.receipt_view(actor_id,row.id);break
 	_observe_offer(result)
 	return _project(result,actor_id)

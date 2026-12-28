@@ -358,6 +358,25 @@ def current_solo_journey_gate(godot: Path, project: Path, scratch: Path,
                     env={**env, "XDG_DATA_HOME": str(social_data),
                          "RUBEZH_SOLO_QA_XDG": str(social_data)},
                     log=logs / (version + "-social-c01.log"), timeout=240)
+    if version == "beta10":
+        # Exact reviewed current solo changes; no old broad grids or denied
+        # party scope. The native window-close lifecycle has a separately
+        # retained artifact-only acceptance against this exact candidate.
+        for script, timeout in (
+            ("solo_beta10_frozen_organizer_c01_qa.gd", 300),
+            ("beta10_combat_planner_c02_qa.gd", 300),
+            ("beta10_visual_truth_c04_qa.gd", 240),
+            ("solo_beta10_relic_future_c05_qa.gd", 300),
+            ("beta10_tournament_availability_c06_qa.gd", 300),
+            ("beta9_party_ui_c02_qa.gd", 240),
+            ("beta8_combat_status_qa.gd", 180),
+        ):
+            data = scratch / ("beta10-" + script.replace(".gd", "") + "-data")
+            data.mkdir()
+            checked_run([str(godot), "--headless", "--path", str(project), "--script",
+                         "res://tests/" + script], cwd=project, env={**env, "XDG_DATA_HOME": str(data),
+                         "RUBEZH_SOLO_QA_XDG": str(data), "RUBEZH_UI_QA_XDG": str(data)},
+                        log=logs / (script.replace(".gd", "") + ".log"), timeout=timeout)
     if version == "beta9":
         # Current user-entry regressions only: one real first-save retry, one
         # manual-choice presentation journey, and one frozen market quote.
@@ -421,6 +440,9 @@ def game_qa(godot: Path, source: Path, project: Path, scratch: Path, env: dict, 
     checked_run([str(godot), "--headless", "--path", str(project), "--check-only", "--script", "res://scripts/game.gd"],
                 cwd=project, env=env, log=logs / "game-parse.log")
     versions, _ = rel.read_config(source, channel)
+    if channel == "beta" and versions == {"game": "0.2.0-beta.10", "launcher": "1.0.0-beta.3"}:
+        current_solo_journey_gate(godot, project, scratch, env, logs, "beta10")
+        return
     if channel == "beta" and versions == {"game": "0.2.0-beta.9", "launcher": "1.0.0-beta.3"}:
         current_solo_journey_gate(godot, project, scratch, env, logs, "beta9")
         return

@@ -39,7 +39,7 @@ func _screen_hero() -> void:
 	var xp=ProgressBar.new();xp.max_value=maxi(1,int(ui.Economy.xp_needed(int(p.get("level",1)))) if ui.Economy!=null else 100);xp.value=p.get("xp",0);xp.show_percentage=false;xp.custom_minimum_size.y=13;hv.add_child(xp)
 	ui._text(hv,"Опыт: %s / %s" % [ui._fmt(p.get("xp",0)),ui._fmt(xp.max_value)],15,ui.MUTED)
 	if ui._has_gear_score():
-		var hint=ui._text(hv,"ГС — оценка вещей · Мощь — оценка боя ⓘ",15,ui.TEAL,true)
+		var hint=ui._text(hv,"ГС — оценка вещей · Мощь — оценка боя (детали)",15,ui.TEAL,true)
 		hint.tooltip_text=ui._rating_hint("gs")+"\n"+ui._rating_hint("power")
 		hint.mouse_filter=Control.MOUSE_FILTER_PASS
 	ui._text(hv,"Облик снаряжения %d/6: %s" % [ui._visual_tier(p),ui._visual_tier_name(ui._visual_tier(p))],16,ui.GOLD,true)
@@ -91,7 +91,7 @@ func _screen_hero() -> void:
 		title.tooltip_text=ui._item_details(it)
 		title.mouse_filter=Control.MOUSE_FILTER_PASS
 		if not it.is_empty():
-			title.text+=" ⓘ"
+			title.text+=" · инфо"
 			var gear_note="Ур. %d · +%d" % [it.get("level",1),it.get("upgrade",0)]
 			if ui.Economy.has_method("gear_item_score"):gear_note+=" · ГС "+ui._fmt(ui.Economy.gear_item_score(it))
 			ui._text(desc,gear_note,15,ui.TEAL)

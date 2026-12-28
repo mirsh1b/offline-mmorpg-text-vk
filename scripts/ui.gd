@@ -2314,7 +2314,7 @@ func _screen_dungeon() -> void:
 		_text(stage_head,"%02d · %s" % [stage_num,stage.get("name","Этап")],19,GOLD if unlocked else MUTED,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		_action_state(stage_head,"Пройден" if completed else ("Следующий бой" if unlocked else "Закрыт"),stage_color)
 		_text(col,"Требуется ур. %s · мощь врага %s" % [maxi(int(stage.get("min_level",1)),int(dungeon.get("min_level",1))),_fmt(_stat_power(enemy))],15,MUTED,true)
-		var loot_label=_text(col,"%s зол. · %s опыта · трофей %.0f%% · ур. вещи %d  ⓘ" % [_fmt(stage.get("gold",0)),_fmt(stage.get("xp",0)),float(stage.get("loot_chance",0))*100.0,int(stage.get("loot_tier",1))],15,IVORY,true)
+		var loot_label=_text(col,"%s зол. · %s опыта · трофей %.0f%% · ур. вещи %d · инфо" % [_fmt(stage.get("gold",0)),_fmt(stage.get("xp",0)),float(stage.get("loot_chance",0))*100.0,int(stage.get("loot_tier",1))],15,IVORY,true)
 		loot_label.tooltip_text=_dungeon_loot_hint(stage)
 		loot_label.mouse_filter=Control.MOUSE_FILTER_PASS
 		loot_label.set_meta("dungeon_loot_hint",stage_num)

@@ -128,7 +128,7 @@ func _profile_gear(a:Dictionary)->void:
 	var power_strip=ui._h(cv,5)
 	ui._metric_panel(power_strip,"ВАША МОЩЬ",ui._fmt(ui._stat_power(mine_actor)),ui.TEAL)
 	ui._metric_panel(power_strip,"МОЩЬ ГЕРОЯ",ui._fmt(ui._stat_power(a)),ui.GOLD)
-	var hint=ui._text(cv,"ГС — оценка вещей · Мощь — оценка боя ⓘ",15,ui.MUTED,true)
+	var hint=ui._text(cv,"ГС — оценка вещей · Мощь — оценка боя (детали)",15,ui.MUTED,true)
 	hint.tooltip_text=ui._rating_hint("gs")+"\n"+ui._rating_hint("power")
 	hint.mouse_filter=Control.MOUSE_FILTER_PASS
 	if ui.Combat!=null:

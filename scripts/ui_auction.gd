@@ -1,11 +1,11 @@
 extends RefCounted
 
-const GOLD=Color("e4c28a")
-const TEAL=Color("7dc5c8")
-const IVORY=Color("eee9df")
-const MUTED=Color("adb8bd")
+const GOLD=Color("d8ac69")
+const TEAL=Color("69bfc4")
+const IVORY=Color("e6e0d0")
+const MUTED=Color("9baab5")
 const GREEN=Color("9cd09b")
-const RED=Color("ea9b8a")
+const RED=Color("d77772")
 const EDGE=Color("485751")
 const PANEL=Color("1b2932")
 const PAGE_SIZE=10
@@ -31,9 +31,10 @@ func render(owner)->void:
 	ui=owner
 	Auction=load("res://scripts/auction.gd")
 	if Auction==null:return
-	ui._scene_banner("shop","Аукционный дом","Реальные лоты, ставки и сделки всех игроков. Только игровое золото, никаких настоящих платежей.",170)
+	ui._scene_banner("shop","Аукционный дом","Реальные лоты мира · только игровое золото",116)
 	var p=ui._actor()
-	var header=ui._h(ui.center,8)
+	var wallet=_auction_panel(ui.center,GOLD,8)
+	var header=ui._h(wallet,8)
 	ui._text(header,"Ваш кошелёк: %s зол." % ui._fmt(p.get("gold",0)),22,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var pending=ui.game.get("auction_state")
 	var owed=0
@@ -46,17 +47,32 @@ func render(owner)->void:
 		_set_market_button(claim,"auction_claim_pending",claimable>0 and _available(),"" if claimable>0 else "Освободите место в кошельке.")
 	ui._text(header,"Снимок "+ui._short_time(float(ui.game.time_min)),14,MUTED)
 	ui._button(header,"Обновить",ui._render_center,122,39)
-	var tabs=ui._h(ui.center,5)
+	var nav=_auction_panel(ui.center,EDGE,5)
+	var tabs=ui._h(nav,5)
 	for pair in [["buy","Торговые лоты"],["sell","Выставить предмет"],["mine","Мои лоты и ставки"],["history","История сделок"]]:
 		var b=ui._button(tabs,pair[1],func():section=pair[0];page=0;ui._render_center(),0,44)
 		b.toggle_mode=true
 		b.set_pressed_no_signal(section==pair[0])
+		b.add_theme_stylebox_override("pressed",ui._flat_box(Color("283940"),GOLD,8,4,true))
 		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	match section:
 		"buy":_buy(p)
 		"sell":_sell(p)
 		"mine":_mine(p)
 		"history":_history(p)
+
+func _auction_panel(parent:Control,accent:Color,pad:int)->PanelContainer:
+	var card=PanelContainer.new()
+	var style=ui._flat_box(Color("17222d").lerp(accent,.035),accent.darkened(.40),pad,pad)
+	style.border_width_left=3
+	card.add_theme_stylebox_override("panel",style);parent.add_child(card)
+	return card
+
+func _lot_header(parent:Control)->void:
+	var card=_auction_panel(parent,EDGE,5)
+	var row=ui._h(card,10)
+	ui._text(row,"ПРЕДМЕТ · ПРОДАВЕЦ · СРОК",15,MUTED).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var price=ui._text(row,"ЦЕНА И УСЛОВИЯ СДЕЛКИ",15,GOLD);price.custom_minimum_size.x=360
 
 func _catalog()->Array:
 	return Auction.catalog(ui.game)
@@ -77,7 +93,9 @@ func _pager(parent:Control,count:int)->void:
 	next.disabled=page>=pages-1
 
 func _buy(p:Dictionary)->void:
-	var filters=ui._h(ui.center,6)
+	var filter_panel=_auction_panel(ui.center,EDGE,7)
+	var filter_body=ui._v(filter_panel,5)
+	var filters=ui._h(filter_body,6)
 	var input=LineEdit.new()
 	input.placeholder_text="Название предмета или продавца"
 	input.text=query
@@ -102,7 +120,7 @@ func _buy(p:Dictionary)->void:
 	for label in ["Скоро истекают","Цена лота (полная)","Редкие","Уровень","Новые","Минимум к списанию"]:sort.add_item(label)
 	sort.select(sort_mode);sort.item_selected.connect(func(idx):sort_mode=idx;page=0;ui._render_center());filters.add_child(sort)
 	ui._button(filters,"Найти",func():query=input.text.strip_edges();page=0;ui._render_center(),90,41)
-	var more=ui._h(ui.center,8)
+	var more=ui._h(filter_body,8)
 	ui._text(more,"Уровень от",15,MUTED)
 	var low=SpinBox.new();low.min_value=1;low.max_value=100;low.value=min_level;low.custom_minimum_size.x=96;more.add_child(low)
 	ui._text(more,"до",15,MUTED)
@@ -122,7 +140,7 @@ func _buy(p:Dictionary)->void:
 	compatibility.button_pressed=equippable_only
 	compatibility.tooltip_text="Показывать только лоты, которые герой может надеть прямо сейчас: уровень и совместимость класса."
 	more.add_child(compatibility)
-	var money=ui._h(ui.center,8)
+	var money=ui._h(filter_body,8)
 	ui._text(money,"Доступность по кошельку",15,MUTED)
 	var afford=OptionButton.new()
 	for label in ["Все лоты","Доступная ставка или выкуп","Доступна ставка","Доступен выкуп"]:afford.add_item(label)
@@ -165,6 +183,7 @@ func _buy(p:Dictionary)->void:
 		return str(a.get("id",""))<str(b.get("id",""))
 	)
 	_pager(ui.center,listings.size())
+	_lot_header(ui.center)
 	if listings.is_empty():ui._text(ui.center,"По этому запросу нет активных лотов. NPC выставляют предметы самостоятельно; попробуйте обновить позже.",17,MUTED,true)
 	for l in listings.slice(page*PAGE_SIZE,mini(listings.size(),(page+1)*PAGE_SIZE)):_listing(ui.center,l,p)
 	_pager(ui.center,listings.size())
@@ -281,10 +300,10 @@ func _listing(parent:Control,l:Dictionary,p:Dictionary)->void:
 	var own=str(l.get("seller_id",""))==player_id
 	var high=str(l.get("bidder_id",""))==player_id
 	var r=ui._rarity(item)
-	var card=PanelContainer.new()
-	card.add_theme_stylebox_override("panel",ui._flat_box(PANEL,ui._rarity_color(r).darkened(.45),8,3,true));parent.add_child(card)
-	var row=ui._h(card,9)
-	ui._item_icon(row,item,48)
+	var card=_auction_panel(parent,ui._rarity_color(r),7)
+	card.set_meta("commerce_auction_lot",id)
+	var row=ui._h(card,10)
+	var icon=ui._item_icon(row,item,64);icon.size_flags_vertical=Control.SIZE_SHRINK_BEGIN
 	var desc=ui._v(row,1);desc.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var heading=ui._h(desc,6)
 	var title=ui._text(heading,str(item.get("name","Предмет")),18,ui._rarity_color(r),true)
@@ -313,10 +332,11 @@ func _listing(parent:Control,l:Dictionary,p:Dictionary)->void:
 			ask.set_meta("contextual_dialogue",request)
 			ui._timing_control_refresh(ask)
 		if detailed_item_id==item_id:ui._text(desc,_observations_text(item_id),14,MUTED,true)
-	var controls=ui._v(row,3);controls.custom_minimum_size.x=420
+	var divider=ColorRect.new();divider.color=Color("3a4b53");divider.custom_minimum_size.x=1;divider.mouse_filter=Control.MOUSE_FILTER_IGNORE;row.add_child(divider)
+	var controls=ui._v(row,3);controls.custom_minimum_size.x=360
 	var bid:int=int(l.get("highest_bid",0));var current:int=int(l.get("start_price",1)) if bid<=0 else bid;var buy_now:int=int(l.get("buy_now",0))
 	var shown:Dictionary=Auction.lot_terms(ui.game,p,id)
-	ui._text(controls,"%s: %s зол. · %s" % ["Старт" if bid==0 else "Ставка",ui._fmt(current),"Ваша ставка" if high else str(l.get("bidder_nick",""))],16,GOLD)
+	ui._text(controls,"%s: %s зол. · %s" % ["Старт" if bid==0 else "Ставка",ui._fmt(current),"Ваша ставка" if high else str(l.get("bidder_nick",""))],17,GOLD,true)
 	if own:
 		if bid==0:
 			var cancel:Button=ui._timed_button("auction_cancel",controls,"Снять лот",func():_commit_lot("auction_cancel",id,shown),0,32,RED)
@@ -430,7 +450,7 @@ func _history(p:Dictionary)->void:
 	for e in entries.slice(page*PAGE_SIZE,mini(entries.size(),(page+1)*PAGE_SIZE)):
 		var card=ui._panel(ui.center,PANEL,EDGE,3)
 		var row=ui._h(card,7)
-		ui._item_icon(row,{"slot":e.get("slot","weapon"),"rarity":e.get("rarity",0)},35)
+		ui._item_icon(row,{"slot":e.get("slot","weapon"),"rarity":e.get("rarity",0),"name":e.get("item_name","Предмет")},45)
 		var v=ui._v(row,3)
 		v.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		ui._text(v,str(e.get("item_name","Предмет")),18,ui._rarity_color(int(e.get("rarity",0))),true)

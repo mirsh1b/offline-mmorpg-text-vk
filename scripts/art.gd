@@ -2540,6 +2540,10 @@ static func _enemy_source_crop(prefix:String,tex:Texture2D)->Texture2D:
 			if source_size==Vector2i(1145,1374):crop=Rect2i(81,132,1036,1138)
 		"enemy_goblin_shaman":
 			if source_size==Vector2i(1307,1203):crop=Rect2i(65,72,1121,1080)
+		"enemy_dragon_guard":
+			if source_size==Vector2i(1281,1228):crop=Rect2i(198,0,928,1205)
+		"enemy_dragon_mage":
+			if source_size==Vector2i(1199,1312):crop=Rect2i(117,92,879,1145)
 	if not crop.has_area() or tex.resource_path!=ASSET_DIR+prefix+".png":return tex
 	var key:String="enemy_trimmed_"+prefix
 	if _cache.has(key):return _cache[key]

@@ -276,7 +276,7 @@ func _screen_inventory() -> void:
 		var status=ui._text(col,"+%d · %s" % [it.get("upgrade",0),ui._rarity_name(rarity)],13,color)
 		status.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;status.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;status.mouse_filter=Control.MOUSE_FILTER_IGNORE
 		var icon_row=ui._h(col,2);icon_row.alignment=BoxContainer.ALIGNMENT_CENTER;icon_row.mouse_filter=Control.MOUSE_FILTER_IGNORE
-		var icon_art=ui._item_icon(icon_row,it,66);icon_art.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		var icon_art=ui._item_icon(icon_row,it,60);icon_art.mouse_filter=Control.MOUSE_FILTER_IGNORE
 		var name=ui._text(col,str(it.get("name","Предмет")),15,color);name.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;name.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;name.mouse_filter=Control.MOUSE_FILTER_IGNORE
 		var meta=ui._text(col,"Ур. %s · %s" % [it.get("level",1),ui.SLOT_NAMES.get(str(it.get("slot","")),"")],14,ui.MUTED);meta.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;meta.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;meta.mouse_filter=Control.MOUSE_FILTER_IGNORE
 		if ui.Economy.has_method("gear_item_score"):

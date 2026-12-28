@@ -17,6 +17,7 @@ var release_path:String=""
 var duel_path:String=""
 var source_sha:String=""
 var offscreen_window:bool=false
+var focus_pve:bool=false
 var errors:Array[String]=[]
 
 func _initialize()->void:_run.call_deferred()
@@ -80,24 +81,62 @@ func _inspect_prefix(arena:TeamBattleView,actual:Array)->bool:
 		if meter.dps(side)!=expected:return false
 	return elapsed>0.0 and damage[0]+damage[1]>0
 
-# Reuse this same isolated, already-created real world. The UI receives an
-# actual settled dungeon result through Game, never an assembled test event
-# or an artificial animation step. Stage one is the genuine goblin pack.
+# Exact canonical completion receipt, not a GUI marker or synthetic event.
+func _pve_receipt(game:Node,id:String)->Dictionary:
+	for receipt in game.activity_data.get("receipts",[]):
+		if str(receipt.get("id",""))==id:return receipt.duplicate(true)
+	return {}
+
+func _isolated_slot(game:Node)->bool:
+	return not game.save_enabled and game.save_path=="user://solo_visual_acceptance_only.save" and not FileAccess.file_exists(game.save_path) and not FileAccess.file_exists(game.save_path+".manual")
+
+# A fresh level-one player fights the real first-stage pack. The level20
+# mass participation fixture kills the entire 79HP pack in one hit; it
+# cannot prove two meter boundaries or a surviving hit's recoil.
+func _fresh_pve(qa:Variant,ui:Control,game:Node)->void:
+	if not game.player.is_empty() or not _isolated_slot(game):
+		_check(false,"fresh PvE isolated no-save slot");return
+	var created:Dictionary=game.create_character("Странник",2,"warrior","Рубеж · визуальная проверка PvE","f2p",5193781)
+	game.set_speed(0)
+	if not created.get("ok",false) or int(game.player.get("level",0))!=1 or game.npcs.size()!=1000:
+		_check(false,"actual fresh level-one persistent QA world");return
+	await _frames(3)
+	await _capture_pve_motion(qa,ui,game)
+
+# UI receives exactly the real Game completion, not a fabricated attack or
+# simulated timestamp. The fresh fixture never sets attack/HP/gear.
 func _capture_pve_motion(qa:Variant,ui:Control,game:Node)->void:
-	var old_view:Variant=ui.get("active_battle")
-	if is_instance_valid(old_view):old_view.skip()
 	ui.call("_go","dungeon")
 	await _frames(2)
-	# The mass fixture had 100 energy before the accepted guild war. If
-	# more recovery is needed, use canonical clock (no custom HP/events).
-	if game.energy_of(game.player)<15:game.advance_minutes(60,false)
-	var settled:Dictionary=qa._qa_finish(game.player_dungeon(0,1,false))
+	var path_before:String=game.save_path
+	var start_level:int=int(game.player.get("level",0))
+	var ticket:Dictionary=game.player_dungeon(0,1,false)
+	var settled:Dictionary=qa._qa_finish(ticket)
 	var actual:Dictionary=ui.get("battle_result")
 	if not settled.get("ok",false) or not actual.get("ok",false) or str(actual.get("kind",""))!="dungeon" or actual.get("initial_units",[]).size()!=2:
 		_check(false,"canonical current PvE result available: "+str(settled.get("error","")));return
 	var initial:Array=actual["initial_units"]
 	var recorded:Array=actual["events"]
-	var raw_digest:String=Worker.digest(actual)
+	var raw_digest:String=Worker.digest(settled)
+	var job_id:String=str(ticket.get("job_id",""))
+	var receipt_before:Dictionary=_pve_receipt(game,job_id)
+	var receipt_hash:String=Worker.digest(receipt_before)
+	var save_generation:int=int(game.get("_save_generation"));var committed_generation:int=int(game.get("_save_committed_generation"))
+	var clock_before:int=int(game.activity_status().get("now_ms",-1))
+	var receipt_count:int=game.activity_data.get("receipts",[]).filter(func(r):return str(r.get("id",""))==job_id).size()
+	var receipt_valid:bool=receipt_count==1 and ticket.get("ok",false)==true and ticket.get("kind")=="dungeon" and not job_id.is_empty() and settled.get("canonical_job_id")==job_id and actual.get("canonical_job_id")==job_id and str(receipt_before.get("id",""))==job_id and str(receipt_before.get("kind",""))=="dungeon" and int(receipt_before.get("seq",-1))==int(ticket.get("seq",-2)) and not game.activity_data.get("jobs",{}).has(job_id) and int(receipt_before.get("end_ms",-1))==int(settled.get("ended_ms",-2)) and not str(receipt_before.get("digest","")).is_empty()
+	_check(receipt_valid and Worker.digest(actual)==raw_digest and Worker.digest(game.last_battle)==raw_digest,"exact committed Game result, UI clone and canonical receipt before replay")
+	var damaging:int=0;var live_hits:Dictionary={}
+	var actual_rows:Dictionary=Presentation.initial_rows(actual)
+	for i in recorded.size():
+		var ev:Dictionary=recorded[i]
+		Presentation.observe(actual_rows,ev)
+		if not ev.get("kind") in ["attack","dot","reflect"] or int(ev.get("damage",0))<=0:continue
+		damaging+=1
+		var target:int=int(ev.get("target",-1))
+		if actual_rows.has(target) and int(actual_rows[target].get("hp",0))>0:live_hits[i]=target
+	_check(damaging>=2 and not live_hits.is_empty(),"actual stage has two damaging boundaries and at least one surviving target")
+	print("BETA6_PVE_FIXTURE start_level=",start_level," events=",recorded.size()," damaging=",damaging," surviving_hits=",live_hits.size()," job_id=",job_id," receipt_digest=",receipt_before.get("digest",""))
 	var pack_count:int=int(initial[1].get("group_size",1))
 	_check(pack_count>1 and bool(initial[1].get("is_enemy",false)),"real first-stage enemy pack, not synthetic units")
 	var rows:Dictionary=Presentation.initial_rows(actual);var named_player:Dictionary={}
@@ -113,6 +152,7 @@ func _capture_pve_motion(qa:Variant,ui:Control,game:Node)->void:
 	var moved:float=0.0;var floor_error:float=0.0;var position_count:bool=false
 	var captured:bool=false;var recovered:bool=false;var seen_event:int=-1;var slowed:bool=false
 	var live_label:bool=false;var recoil:bool=false;var recoil_valid:bool=true
+	var terminal_seen:bool=false;var accelerated:bool=false
 	var meter=MeterObserver.new();var meter_attached:bool=false;var motion_phases:Dictionary={}
 	while Time.get_ticks_msec()<deadline:
 		await process_frame
@@ -143,8 +183,11 @@ func _capture_pve_motion(qa:Variant,ui:Control,game:Node)->void:
 			var body:Node2D=field.bodies[id]
 			var raw:int=int(body.get_meta("recoil_event",-1))
 			if raw<0:continue
-			if raw>=field._preview_meter.consumed or raw>=recorded.size() or int(recorded[raw].target)!=int(id) or int(recorded[raw].get("damage",0))<=0:recoil_valid=false
-			else:recoil=true
+			if raw>=field._preview_meter.consumed or raw>=recorded.size() or int(recorded[raw].target)!=int(id) or int(recorded[raw].get("damage",0))<=0 or int(live_hits.get(raw,-1))!=int(id):
+				recoil_valid=false
+			else:
+				var sp:Sprite2D=body.get_node("BaseSprite")
+				if Grounded.planted_error(sp)<=.05 and (absf(sp.rotation)>.004 or body.position.distance_to(field.positions[id])>.3):recoil=true
 		if captured and not field._named_motion_actors.has(0) and field.bodies[0].position.distance_to(field.positions[0])<.05:recovered=true
 		if is_instance_valid(field._team_visual_layer):
 			for clip in field._team_visual_layer.clips:
@@ -160,12 +203,28 @@ func _capture_pve_motion(qa:Variant,ui:Control,game:Node)->void:
 				if is_instance_valid(field) and not field.complete and field._preview_meter.consumed>index:
 					captured=_snapshot(duel_path);seen_event=index
 				break
-		if captured and recovered and live_label and recoil and (not meter_attached or meter._checked>=2):break
-		if field.complete:break
+		# Once exact slow motion and meter boundaries have been observed,
+		# finish the already-committed replay at local fast speed. This also
+		# verifies the explicit UI lifecycle marker after natural completion.
+		if not accelerated and captured and recovered and live_label and recoil and meter_attached and meter._checked>=2:
+			accelerated=true;view.set_speed(4.0)
+		if field.complete:terminal_seen=true;break
 	_check(position_count,"canonical pack figure count and only two real indexed bodies")
 	_check(captured and seen_event>=0,"actual PvE anticipation → strike → committed impact raw native frame")
 	_check(recovered and moved>4.0 and floor_error<=.05,"actual planar advance and grounded soles through recovery")
-	_check(Worker.digest(actual)==raw_digest and not game.save_enabled,"duel playback leaves canonical result and save isolation unchanged")
+	var current_result:Dictionary=ui.get("battle_result")
+	var ui_after:Dictionary=current_result.duplicate(true)
+	var held_ui:Dictionary=actual.duplicate(true)
+	var marker_ok:bool=terminal_seen and ui_after.get("ui_replay_complete",false)==true
+	# Ignore ONLY the observed render-complete boolean set by UI's own
+	# _render_battle_result(). All events, result, rewards and IDs remain.
+	ui_after.erase("ui_replay_complete")
+	held_ui.erase("ui_replay_complete")
+	var result_ok:bool=Worker.digest(held_ui)==raw_digest and Worker.digest(ui_after)==raw_digest and Worker.digest(settled)==raw_digest and Worker.digest(game.last_battle)==raw_digest
+	var receipt_ok:bool=receipt_valid and not game.activity_data.get("jobs",{}).has(job_id) and Worker.digest(_pve_receipt(game,job_id))==receipt_hash and game.activity_data.get("receipts",[]).filter(func(r):return str(r.get("id",""))==job_id).size()==1
+	var slot_ok:bool=game.save_path==path_before and _isolated_slot(game) and int(game.get("_save_generation"))==save_generation and int(game.get("_save_committed_generation"))==committed_generation and clock_before>=0 and int(game.activity_status().get("now_ms",-2))==clock_before and str(game.activity_status().get("clock_error","")).is_empty()
+	_check(marker_ok and result_ok and receipt_ok and slot_ok,"canonical Game result/events/reward/receipt, only UI terminal marker, isolated save+journal unchanged")
+	print("BETA6_PVE_CUSTODY terminal=",terminal_seen," ui_marker=",marker_ok," exact_result=",result_ok," exact_receipt=",receipt_ok," isolated_no_save_journal=",slot_ok)
 	_check(live_label and recoil and recoil_valid,"moving PvE plate/hit test and recoil only for actual positive committed damage")
 	_check(meter_attached and meter.finish("pve"),"same-boundary real PvE compact meter")
 	print("SOLO_VISUAL_PVE event=",seen_event," phases=",phase_by_event.get(seen_event,[])," pack=",pack_count," distance=",moved," floor_error=",floor_error," recovery=",recovered)
@@ -177,9 +236,10 @@ func _run()->void:
 		if arg.begins_with("--duel="):duel_path=arg.trim_prefix("--duel=")
 		if arg.begins_with("--source-sha="):source_sha=arg.trim_prefix("--source-sha=")
 		if arg=="--offscreen-window":offscreen_window=true
-	if DisplayServer.get_name()=="headless" or full_path.is_empty() or release_path.is_empty() or source_sha.length()!=40:
-		printerr("SOLO_VISUAL: live renderer, exact source SHA and two raw PNG paths required");quit(2);return
-	if duel_path.is_empty():duel_path=full_path.get_base_dir().path_join("beta5-solo-pve.png")
+		if arg=="--focus-pve":focus_pve=true
+	if DisplayServer.get_name()=="headless" or source_sha.length()!=40 or (duel_path.is_empty() if focus_pve else (full_path.is_empty() or release_path.is_empty())):
+		printerr("SOLO_VISUAL: live renderer, exact source SHA and requested raw PNG paths required");quit(2);return
+	if duel_path.is_empty():duel_path=full_path.get_base_dir().path_join("beta6-solo-pve.png")
 	# Native GPU viewport only; never screenshot the user's desktop. Optional
 	# non-focus offscreen position affects this QA window exclusively, not
 	# display resolution or foreground applications. Fail rather than forcing
@@ -203,6 +263,19 @@ func _run()->void:
 	await _frames(5)
 	var ui:Control=current_scene
 	var qa=load("res://scripts/game_visual_qa.gd").new(game)
+	await _fresh_pve(qa,ui,game)
+	if focus_pve:
+		print("BETA6_PVE_FOCUS passed=",errors.is_empty()," errors=",errors.size()," source=",source_sha)
+		quit(0 if errors.is_empty() else 1);return
+	if not errors.is_empty() or not _isolated_slot(game):
+		quit(1);return
+	# Full future gate only: reset the verified never-saved private fixture
+	# before creating the separate existing mass world. Focus mode never
+	# executes this reset or the mass/gear/UI work.
+	game.reset_game(game.server_name)
+	if not game.player.is_empty() or not _isolated_slot(game):
+		_check(false,"fresh separate mass world after isolated disposable PvE fixture");quit(1);return
+	await _frames(3)
 	await qa.run("mass") # existing actual canonical QA world / guild battle
 	var result:Dictionary=ui.get("battle_result")
 	if not result.get("ok",false) or not result.get("mass_mode",false) or result.get("initial_units",[]).size()!=60:
@@ -297,7 +370,6 @@ func _run()->void:
 	_check(mass_meter.check_transaction_and_tree(result),"same recorded mass meter transaction/tree identity")
 	print("BETA6_MASS_MOTION caster=",found_cast," tether=",found_tether," max_shafts=",max_shafts," floor_error=",motion_floor," painted_floor=",motion_ground)
 	_check(Worker.digest(actual)==hash_before and Worker.digest(result["initial_units"])==formation_before and not game.save_enabled,"visual playback never rewrites canonical actual events/roster or enables live saves")
-	await _capture_pve_motion(qa,ui,game)
 	var old_view:Variant=ui.get("active_battle")
 	if is_instance_valid(old_view):old_view.skip()
 	var sized_ok:bool=await SmallReplay.run(self,game,result["initial_units"],full_path.get_base_dir())

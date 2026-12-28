@@ -103,7 +103,7 @@ static func host(ui,parent:Control,busy:bool)->void:
 		ui._render_center()
 	var battle:=func(kind:String,params:Dictionary):
 		if session==null or session.mode!="host":return
-		var result:Dictionary=session.host_battle("battle_offer",{"kind":kind,"parameters":params})
+		var result:Dictionary=session.host_battle("battle_offer",{"kind":kind,"parameters":params,"manual":false})
 		ui._show_notice("Предложение ожидает отдельного подтверждения." if result.get("ok",false) else str(result.get("error","Матч недоступен.")))
 		ui._render_center()
 	render(ui,parent,view,busy,0,submit,battle)

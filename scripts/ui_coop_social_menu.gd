@@ -3,6 +3,7 @@ extends RefCounted
 ## permissions come from the exact confirmed CoopSocial section. Host owns
 ## domain validation, reservation, consent and settlement. No local Game.
 const GuildLabels=preload("res://scripts/guilds.gd")
+const CommandUI=preload("res://scripts/ui_coop_guild_command.gd")
 const DIFFICULTY={"normal":"Обычная","elite":"Элитная","heroic":"Героическая"}
 const PAGE_SIZE=12
 var ui
@@ -24,6 +25,8 @@ var search_text:String=""
 var create_name:String=""
 var page_key:String=""
 var redraw:bool=true
+var command_expanded:bool=false
+var command_busy:bool=false
 
 func _init(owner,coop_menu)->void:
 	ui=owner;menu=coop_menu
@@ -91,9 +94,9 @@ func refresh(s:Dictionary)->void:
 		return
 	status_label.text="Действие выполняется; следующая команда после подтверждения." if _busy(s) else "Подтверждённый состав · каждое вступление и согласие явное."
 	var key:String=str([pages,search_text])
-	if redraw or revision!=_received(s) or rendered!=v or page_key!=key:
+	if redraw or revision!=_received(s) or rendered!=v or page_key!=key or command_busy!=_busy(s):
 		if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-			rendered=v.duplicate(true);revision=_received(s);page_key=key;redraw=false
+			rendered=v.duplicate(true);revision=_received(s);page_key=key;redraw=false;command_busy=_busy(s)
 			_render(s,v)
 	for e in controls:
 		var b:Button=e.get("button")
@@ -226,12 +229,35 @@ func _render(s:Dictionary,v:Dictionary)->void:
 	ui._clear(rows);controls.clear()
 	var own:Dictionary=v["own"]
 	if own.is_empty():_create(v)
-	else:_own(s,v)
+	else:
+		_own(s,v)
+		if section=="guild":_command_panel(s,v)
 	_invites(v)
 	if own.is_empty():_catalog(v)
 	else:
 		_requests(v);_candidates(v)
 	scroll.set_deferred("scroll_vertical",old)
+func _command_panel(s:Dictionary,v:Dictionary)->void:
+	var current:Dictionary=v.get("guild_command",{})
+	if current.is_empty():return
+	var toggle:Button=menu._button(rows,"Командование и турниры "+("▾" if command_expanded else "▸"),"guild_command_toggle",func():
+		command_expanded=not command_expanded;redraw=true;refresh(menu._status()),0,34,menu.TEAL)
+	toggle.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	if not command_expanded:return
+	var view_revision:int=_received(s)
+	var submit:=func(action:String,args:Dictionary):
+		var state:Dictionary=menu._status();var fresh:Dictionary=_view(state)
+		if _busy(state) or fresh.is_empty() or _received(state)!=view_revision or fresh.get("guild_command",{})!=current or not action in state.get("supported_actions",[]):
+			menu._error({"error":"Командование или состав изменились. Обновите раздел."},"Действие недоступно.");refresh(state);return
+		menu._submit(action,args)
+	var battle:=func(kind:String,params:Dictionary):
+		var state:Dictionary=menu._status();var fresh:Dictionary=_view(state)
+		if _busy(state) or fresh.is_empty() or _received(state)!=view_revision or fresh.get("guild_command",{})!=current:return
+		var result:Dictionary=menu.session.submit("battle_offer",{"kind":kind,"parameters":params,"manual":false})
+		if result.get("ok",false):menu.open_battle_consent()
+		else:menu._error(result,"Совместный матч недоступен.")
+	CommandUI.render(ui,rows,current,_busy(s),view_revision,submit,battle)
+
 func _create(v:Dictionary)->void:
 	ui._text(rows,"Вы не состоите в гильдии" if section=="guild" else "Вы не состоите в группе",20,menu.GOLD)
 	if section=="guild":ui._text(rows,"Создание: %s зол. по правилам мира; хозяин проверяет средства."%ui._fmt(GuildLabels.CREATE_COST),15,menu.MUTED,true)

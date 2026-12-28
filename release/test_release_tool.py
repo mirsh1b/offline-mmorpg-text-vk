@@ -68,6 +68,20 @@ class ReleaseTests(unittest.TestCase):
         self.assertNotEqual(later["launcher"]["url"], latest["launcher"]["url"])
         self.assertEqual(rel.changed_components(next_versions, "beta", latest), {"launcher"})
 
+    def test_beta8_changes_both_artifacts(self):
+        previous_versions = {"game": "0.2.0-beta.7", "launcher": "1.0.0-beta.1"}
+        previous = rel.build_manifest("beta", previous_versions, CHANGES, self.files)
+        next_versions = {"game": "0.2.0-beta.8", "launcher": "1.0.0-beta.2"}
+        fixture(self.files / rel.FILES["game"], 81)
+        fixture(self.files / rel.FILES["launcher"], 82)
+        self.assertEqual(rel.changed_components(next_versions, "beta", previous), {"game", "launcher"})
+        latest = rel.build_manifest("beta", next_versions, CHANGES, self.files, previous)
+        expected_tag = "beta-v0.2.0-beta.8-launcher-v1.0.0-beta.2"
+        for kind, name in rel.FILES.items():
+            self.assertEqual(latest[kind]["url"], rel.versioned_url(expected_tag, name))
+            self.assertNotEqual(latest[kind]["sha256"], previous[kind]["sha256"])
+            rel.verify_spec(self.files / name, latest[kind])
+
     def test_no_same_version_or_downgrade(self):
         with self.assertRaises(rel.ReleaseError):
             rel.changed_components(GAME_BETA, "beta", self.manifest)

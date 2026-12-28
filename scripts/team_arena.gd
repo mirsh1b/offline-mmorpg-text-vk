@@ -1184,7 +1184,9 @@ static func _relationship_willingness(game,t:Dictionary)->void:
 			var other_id:String=str(recorded_key).get_slice("|",0);var category:String=str(recorded_key).get_slice("|",1)
 			var ab:Dictionary=game.get_actor(str(id)).get("relations",{}).get(other_id,{})
 			var actual:float=clampf(float(ab.get(category+"_grievance",0.0)),0.0,1.0)
-			if actual<float(seen[recorded_key]["severity"])-.15 and not ab.is_empty():
+			# An evicted and newly recreated acquaintance is not a recorded
+			# reconciliation. Require the same directional accumulated ledger.
+			if ab.has(category+"_grievance") and int(ab.get(category+"_unfair_count",0))>=int(seen[recorded_key]["count"]) and actual<float(seen[recorded_key]["severity"])-.15:
 				seen[recorded_key]["severity"]=actual;member["frustration"]=maxf(0,float(member["frustration"])-.15)
 				t["conflict"]=maxf(0,float(t["conflict"])-.08)
 				_log(game,t,"Тяжесть подтверждённого спора в составе уменьшилась.")

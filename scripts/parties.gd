@@ -224,9 +224,14 @@ static func _member_since(game,p:Dictionary)->Dictionary:
 static func _group_goal(game,p:Dictionary,leader:Dictionary)->Dictionary:
 	var roster:Array=members(game,str(p["id"]))
 	var best:Dictionary={};var high:float=-INF;var widest:int=0
+	# Keeping the current successful stage is also a legitimate choice while
+	# the weaker regular members catch up; don't compare only harder goals.
+	var candidates:Array=[{"difficulty":p["difficulty"],"dungeon_id":p["dungeon_id"],"stage":p["stage"]}]
 	for helper in roster:
 		if helper["id"]==leader["id"]:continue
-		var goal:Dictionary=_goal(game,leader,helper)
+		var candidate:Dictionary=_goal(game,leader,helper)
+		if not candidate in candidates:candidates.append(candidate)
+	for goal in candidates:
 		var coverage:int=0
 		for member in roster:
 			if _gate(member,str(goal["difficulty"]),int(goal["dungeon_id"]),int(goal["stage"])).is_empty():coverage+=1

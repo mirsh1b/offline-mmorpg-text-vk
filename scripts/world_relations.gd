@@ -67,7 +67,9 @@ static func friendship(a:Dictionary,b:Dictionary)->float:
 static func record_arena(game,a:Dictionary,b:Dictionary,won:bool)->void:
 	if not _is_real(game,a) or not _is_real(game,b) or a["id"]==b["id"]:return
 	var now:float=float(game.time_min)
+	var known:bool=a.get("relations",{}).has(str(b["id"]))
 	var e:Dictionary=_relation_slot(a,b,now)
+	if not known:e["kind"]="Арена"
 	e["matches"]=int(e.get("matches",0))+1
 	var key:String="wins" if won else "losses"
 	e[key]=int(e.get(key,0))+1

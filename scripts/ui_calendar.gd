@@ -97,6 +97,10 @@ func _event_row(table:Control,event:Dictionary,index:int)->void:
 	ui._text(description,str(event.get("title","Событие")),17,GOLD,true)
 	var note:String=str(event.get("detail",""))
 	ui._text(description,note if not note.is_empty() else str({"guild":"Гильдия","arena":"Командная арена","world":"Мир","personal":"Герой"}.get(kind,"")),15,MUTED,true)
+	if not event.get("sleep_conflicts",[]).is_empty():
+		var titles:Array=event["sleep_conflicts"].map(func(row):return str(row["title"]))
+		var warning=ui._text(description,"Сон: "+", ".join(titles.slice(0,2))+(" и ещё %d"%[titles.size()-2] if titles.size()>2 else ""),14,RED,true)
+		warning.tooltip_text=", ".join(titles)
 	var state:String=str(event.get("state",""))
 	var readiness=ui._v(r,2);readiness.custom_minimum_size.x=146
 	var state_text:String=str({"planned":"Запланировано","available":"Доступно не раньше","active":"Активно","world_cycle":"Цикл мира","season_end":"Конец сезона","due":"Выполняется","decision":"До решения","turn":"До хода","save":"Ожидает сохранения"}.get(state,"—"))
@@ -106,6 +110,7 @@ func _event_row(table:Control,event:Dictionary,index:int)->void:
 	elif event.has("required") and event.has("ready"):
 		ui._text(readiness,"Сейчас готовы %d / %d"%[event["ready"],event["required"]],15,IVORY,true)
 	var reason:String=str(event.get("reason",""))
+	if event.get("sleep_conflict",false):ui._text(readiness,"Пересекается со сном",14,RED,true)
 	if not reason.is_empty():ui._text(readiness,reason,14,RED,true)
 	elif event.get("conflict",false):ui._text(readiness,"Пересечение с отмеченным",14,RED,true)
 	elif event.get("overlap",false):ui._text(readiness,"Совпадает с другим окном",14,MUTED,true)
@@ -151,6 +156,51 @@ func _cell(parent:Control,text:String,width:int,size:int,color:Color,expand:bool
 	var label=ui._text(parent,text,size,color);label.custom_minimum_size.x=width;label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;label.tooltip_text=text;label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;label.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
 	if expand:label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	return label
+
+# Read-only committed intervals shared by the calendar and the sleep menu.
+# Exact current RSVP/manager identity only; a possible future event is not a
+# commitment. All bounds below use the same absolute game-calendar minutes.
+static func committed_windows(game,actor:Dictionary,through:float)->Array:
+	var now:float=float(game.calendar_minutes());var out:Array=[]
+	if actor.is_empty() or not is_finite(through) or through<=now:return out
+	var lookahead:float=clampf(through-now,0.0,1440.0)
+	var origin:float=now-float(game.time_min)
+	if not str(actor.get("guild_id","")).is_empty():
+		var Guild=load("res://scripts/guilds.gd")
+		var guild:Dictionary=Guild.guild_of(game,actor);var plan:Dictionary=guild.get("activity_plan",{})
+		if not plan.is_empty():
+			for row in Guild.upcoming_activities(game,actor,lookahead):
+				if row.get("state")!="planned" or not bool(row.get("reserved",false)) or row.get("id")!=plan.get("id"):continue
+				_add_commitment(out,str(row["id"]),str(row["title"]),float(row["calendar_min"]),origin+float(plan.get("expires",plan["at"])),now,through)
+		if game.has_method("tournament_status"):
+			for kind in ["guild_war","guild_mass_war"]:
+				var tournament:Dictionary=game.tournament_status(kind)
+				if not bool(tournament.get("current",false)):continue
+				for round_rows in tournament.get("rounds",[]):
+					for match_row in round_rows:
+						if not bool(match_row.get("own",false)) or match_row.get("status")!="waiting" or match_row.get("rsvp")!="yes":continue
+						var side:int=match_row.get("guild_ids",[]).find(tournament.get("own_id",""))
+						var names:Array=match_row.get("names",[])
+						var opponent:String=str(names[1-side]) if side in [0,1] and names.size()==2 else "Соперник"
+						_add_commitment(out,"tournament:"+kind+":"+str(match_row["id"]),"Турнир %d×%d · %s"%[int(tournament.get("size",0)),int(tournament.get("size",0)),opponent],origin+float(match_row["open_ms"])/60000.0,origin+float(match_row["close_ms"])/60000.0,now,through)
+	var Team=load("res://scripts/team_arena.gd")
+	if Team!=null and Team.has_method("attendance_windows"):
+		for row in Team.attendance_windows(game,str(actor.get("id","")),lookahead):
+			if not bool(row.get("reserved",false)):continue
+			_add_commitment(out,str(row["id"]),str(row["title"]),float(row["start_slot"])*30.0,float(row["end_slot"])*30.0,now,through)
+	out.sort_custom(func(a,b):return float(a["start"])<float(b["start"]))
+	return out
+
+static func _add_commitment(out:Array,id:String,title:String,start:float,end:float,now:float,through:float)->void:
+	if id.is_empty() or not is_finite(start) or not is_finite(end) or end<start:return
+	if _interval_overlaps(start,end,now,through):out.append({"id":id,"title":title,"start":start,"end":end})
+
+static func _interval_overlaps(start:float,end:float,lo:float,hi:float)->bool:
+	if hi<=lo:return false
+	return start>=lo and start<hi if start==end else maxf(start,lo)<minf(end,hi)
+
+static func sleep_overlaps(windows:Array,now:float,wake:float)->Array:
+	return windows.filter(func(row):return _interval_overlaps(float(row["start"]),float(row["end"]),now,wake))
 
 func _collect()->Array:
 	var out:Array=[];var actor=ui._actor();var game=ui.game;var now=float(ui._calendar())
@@ -213,17 +263,28 @@ func _collect()->Array:
 	var timing=Timing.status(game)
 	if timing.get("ok",false):
 		var seen={}
+		var sleep_conflicts:Array=[]
 		for lane in ["active","defense"]:
 			var job:Dictionary=timing.get(lane,{})
 			if job.is_empty():continue
 			var phase=str(job.get("status",""));var remaining=int(job.get("remaining_ms",0))
 			var known=phase not in ["reserved","computing"]
 			var end=now+float(remaining)/60000.0
-			if not known or end<=now+horizon:
+			var sleep:bool=lane=="active" and str(job.get("kind",""))=="sleep"
+			if not known or end<=now+horizon or sleep:
 				seen[str(job.get("job_id",""))]=true
 				var label=Timing.job_name(str(job.get("kind","")))+(" · защита" if lane=="defense" else "")
 				var note=Timing.job_caption(job,int(game.time_scale)==0)
-				out.append({"id":str(job.get("job_id",""))+":"+lane,"group":"personal","kind":str(job.get("kind","")),"title":label,"calendar_min":end if known else now,"state":"decision" if phase=="manual_wait" else ("turn" if phase=="manual_turn" else "due"),"detail":note,"deadline_known":known,"end_min":end,"optional":false})
+				if sleep and known:
+					label="Пробуждение"
+					sleep_conflicts=sleep_overlaps(committed_windows(game,actor,end),now,end)
+					if end>now+horizon:note+=" · за пределами выбранного периода"
+					if not sleep_conflicts.is_empty():note+=" · пересекает "+str(sleep_conflicts.size())+" отмеч. событий"
+				out.append({"id":str(job.get("job_id",""))+":"+lane,"group":"personal","kind":str(job.get("kind","")),"title":label,"calendar_min":end if known else now,"state":"decision" if phase=="manual_wait" else ("turn" if phase=="manual_turn" else "due"),"detail":note,"deadline_known":known,"end_min":end,"optional":false,"sleep_conflicts":sleep_conflicts.duplicate() if sleep else []})
+		if not sleep_conflicts.is_empty():
+			var overlap_ids:Array=sleep_conflicts.map(func(row):return row["id"])
+			for row in out:
+				if row.get("state")=="planned" and bool(row.get("reserved",false)) and row.get("id") in overlap_ids:row["sleep_conflict"]=true
 		var Party=load("res://scripts/parties.gd")
 		if Party!=null:
 			var own_party=Party.party_of(game,actor)

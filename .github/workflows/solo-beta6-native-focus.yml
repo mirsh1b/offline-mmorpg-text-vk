@@ -1,0 +1,190 @@
+name: Solo beta6 focused moving plates, PvE and inventory acceptance
+
+on:
+  push:
+    branches:
+      - qa/solo-beta6-focus-08eaabc1cd17
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rubezh-solo-beta6-focus-08eaabc1cd17
+  cancel-in-progress: false
+
+env:
+  CANDIDATE_SHA: 08eaabc1cd1715e60f875ff4cfdf395e65da82fd
+  CANDIDATE_TREE: 4f7b60073855b0bb0c327530eb86f31a2d6f93d0
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  visual_acceptance:
+    if: github.repository == 'mirsh1b/offline-mmorpg-text-vk' && github.ref == 'refs/heads/qa/solo-beta6-focus-08eaabc1cd17'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 08eaabc1cd1715e60f875ff4cfdf395e65da82fd
+          path: candidate
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Pin source and prepare disposable paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$CANDIDATE_TREE"
+          test -z "$(git status --porcelain --untracked-files=normal)"
+          out="$RUNNER_TEMP/rubezh-beta6-focus-output"
+          tool="$RUNNER_TEMP/rubezh-beta6-focus-tools"
+          mkdir -p "$out/logs" "$out/combat" "$out/ui" "$tool/bin"
+          printf 'OUT=%s\nTOOL=%s\nGODOT=%s\n' "$out" "$tool" "$tool/bin/godot" >> "$GITHUB_ENV"
+          printf 'source=%s\ntree=%s\n' "$CANDIDATE_SHA" "$CANDIDATE_TREE" | tee "$out/logs/exact-source.txt"
+          # The workflow lives only on a QA branch. It cannot publish a
+          # release, modify main/channel refs, or access the owner's saves.
+
+      - name: Verify the official Godot 4.8 CLI and Xvfb
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://github.com/godotengine/godot-builds/releases/download/4.8-stable"
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --retry 3 "$base/Godot_v4.8-stable_linux.x86_64.zip" -o "$TOOL/godot.zip"
+          printf '%s  %s\n' 'df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893' "$TOOL/godot.zip" | sha256sum --check --
+          unzip -p "$TOOL/godot.zip" Godot_v4.8-stable_linux.x86_64 > "$GODOT"
+          chmod 755 "$GODOT"
+          test "$("$GODOT" --version)" = 4.8.stable.official.6b1d9928d
+          "$GODOT" --version | tee "$OUT/logs/godot-version.txt"
+          if ! command -v xvfb-run >/dev/null || ! command -v xauth >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb xauth libgl1-mesa-dri
+          fi
+
+      - name: Import exactly once; detect source parse errors
+        shell: bash
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          export XDG_DATA_HOME="$TOOL/import-data"
+          export XDG_CONFIG_HOME="$TOOL/import-config"
+          export XDG_CACHE_HOME="$TOOL/import-cache"
+          export TMPDIR="$TOOL/import-tmp"
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR"
+          "$GODOT" --headless --path . --editor --import 2>&1 | tee "$OUT/logs/import.log"
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|Shader compilation failed|SHADER ERROR' "$OUT/logs/import.log"; then exit 1; fi
+
+      - name: Native Linux Xvfb fresh canonical PvE and actual 1v1 linked plate
+        id: combat
+        continue-on-error: true
+        timeout-minutes: 15
+        shell: bash
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          export XDG_DATA_HOME="$TOOL/combat-data"
+          export XDG_CONFIG_HOME="$TOOL/combat-config"
+          export XDG_CACHE_HOME="$TOOL/combat-cache"
+          export TMPDIR="$TOOL/combat-tmp"
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR"
+          echo "Actual isolated Linux Xvfb OpenGL viewport; level-one canonical PvE plus one real-actor 1v1 renderer; not owner desktop." | tee "$OUT/logs/combat.log"
+          xvfb-run -a -s '-screen 0 1920x1080x24 -nolisten tcp' "$GODOT" --path . --rendering-method gl_compatibility --resolution 1920x1080 --script res://tests/solo_visual_replay_acceptance.gd -- --source-sha="$CANDIDATE_SHA" --focus-pve --duel="$OUT/combat/pve-focus-1920-linux.png" 2>&1 | tee -a "$OUT/logs/combat.log"
+          grep -F "BETA6_PVE_FOCUS passed=true errors=0 source=$CANDIDATE_SHA" "$OUT/logs/combat.log"
+          grep -E 'BETA6_PVE_FIXTURE start_level=1 events=[1-9][0-9]* damaging=([2-9]|[1-9][0-9]+) surviving_hits=[1-9][0-9]* job_id=.+ receipt_digest=.' "$OUT/logs/combat.log"
+          grep -F 'BETA6_PVE_CUSTODY terminal=true ui_marker=true exact_result=true exact_receipt=true isolated_no_save_journal=true' "$OUT/logs/combat.log"
+          grep -E 'BETA6_PVE_MOTION .*live_name_and_hit=true damage_only_recoil=true' "$OUT/logs/combat.log"
+          grep -E 'BETA6_PVE_DRAWN_PLATE error=.+ rendered_motion=.+' "$OUT/logs/combat.log"
+          grep -E 'BETA6_SMALL_RENDERER mode=1x1 passed=true .*live_name_and_hit=true recovered=true drawn_link_error=.+ rendered_motion=.+ renderer_only=true' "$OUT/logs/combat.log"
+          grep -E 'BETA6_METER_NATIVE mode=pve checked_damaging_boundaries=[2-8] stable_control_ids=18 exact_same_boundary=true' "$OUT/logs/combat.log"
+          grep -F 'SOLO_VISUAL_PVE ' "$OUT/logs/combat.log"
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|SOLO_VISUAL_FAIL|Shader compilation failed|SHADER ERROR' "$OUT/logs/combat.log"; then exit 1; fi
+          test -s "$OUT/combat/pve-focus-1920-linux.png"
+          test -s "$OUT/combat/beta6-renderer-1x1.png"
+          test "$(find "$OUT/combat" -maxdepth 1 -name '*.png' | wc -l)" = 2
+          python3 - "$OUT/combat" <<'PY'
+          import pathlib, struct, sys
+          for p in pathlib.Path(sys.argv[1]).glob("*.png"):
+              with p.open("rb") as f: h=f.read(24)
+              assert h[:8] == b"\x89PNG\r\n\x1a\n" and struct.unpack(">II",h[16:24])==(1920,1080), str(p)
+          PY
+          sha256sum "$OUT"/combat/*.png | tee "$OUT/logs/combat-sha256.txt"
+
+      - name: Native Linux Xvfb inventory-only both resolutions
+        id: ui
+        continue-on-error: true
+        timeout-minutes: 15
+        shell: bash
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          export XDG_DATA_HOME="$TOOL/ui-data"
+          export XDG_CONFIG_HOME="$TOOL/ui-config"
+          export XDG_CACHE_HOME="$TOOL/ui-cache"
+          export TMPDIR="$TOOL/ui-tmp"
+          export RUBEZH_UI_QA_XDG="$XDG_DATA_HOME"
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR"
+          xvfb-run -a -s '-screen 0 1920x1080x24 -nolisten tcp' "$GODOT" --path . --rendering-method gl_compatibility --resolution 1920x1080 --script res://tests/beta6_premium_ui_c04_qa.gd -- --out="$OUT/ui" --source-sha="$CANDIDATE_SHA" --inventory-only 2>&1 | tee "$OUT/logs/ui.log"
+          grep -Eq "BETA6_UI_C04 checks=[1-9][0-9]* failures=0 pointer_clicks=[1-9][0-9]* native_pngs=2 source=$CANDIDATE_SHA" "$OUT/logs/ui.log"
+          if grep -Eq 'BETA6_UI_C04_FAIL|SCRIPT ERROR:|Parse Error:|Shader compilation failed|SHADER ERROR' "$OUT/logs/ui.log"; then exit 1; fi
+          for width in 1920 1600; do
+            test -s "$OUT/ui/${width}_inventory.png"
+          done
+          test "$(find "$OUT/ui" -maxdepth 1 -name '*.png' | wc -l)" = 2
+          python3 - "$OUT/ui" <<'PY'
+          import pathlib, struct, sys
+          for p in pathlib.Path(sys.argv[1]).glob("*.png"):
+              with p.open("rb") as f: h=f.read(24)
+              dims=(1920,1080) if p.name.startswith("1920_") else (1600,900)
+              assert h[:8] == b"\x89PNG\r\n\x1a\n" and struct.unpack(">II",h[16:24])==dims, str(p)
+          PY
+          sha256sum "$OUT"/ui/*.png | tee "$OUT/logs/ui-sha256.txt"
+
+      - name: Retain raw native focused PvE and 1v1 frames
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rubezh-beta6-08eaabc1cd17-native-pve-focus
+          path: |
+            ${{ runner.temp }}/rubezh-beta6-focus-output/combat/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Retain raw native 1920 UI frames
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rubezh-beta6-08eaabc1cd17-native-inventory-1920
+          path: |
+            ${{ runner.temp }}/rubezh-beta6-focus-output/ui/1920_*.png
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Retain raw native 1600 UI frames
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rubezh-beta6-08eaabc1cd17-native-inventory-1600
+          path: |
+            ${{ runner.temp }}/rubezh-beta6-focus-output/ui/1600_*.png
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Retain actual exact-source and visual logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rubezh-beta6-08eaabc1cd17-focus-logs
+          path: ${{ runner.temp }}/rubezh-beta6-focus-output/logs/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Require both independent native visual outcomes
+        if: always()
+        shell: bash
+        env:
+          COMBAT_OUTCOME: ${{ steps.combat.outcome }}
+          UI_OUTCOME: ${{ steps.ui.outcome }}
+        run: |
+          printf 'Linux PvE focus=%s Linux inventory focus=%s\n' "$COMBAT_OUTCOME" "$UI_OUTCOME"
+          test "$COMBAT_OUTCOME" = success && test "$UI_OUTCOME" = success

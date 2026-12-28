@@ -139,7 +139,7 @@ func _parity()->bool:
 	var legacy:Dictionary=Worker.solve(old)
 	var reference:Dictionary=Combat.begin_battle(left,right,_rng(120019),[],true,"normal",[],{},1)
 	if not _ck(bool(legacy.get("ok",false)) and not legacy["session"].has("combat_ruleset") and not legacy["result"].has("combat_ruleset") and Worker.digest(legacy["session"])==Worker.digest(reference) and Worker.digest(legacy["result"])==Worker.digest(Combat.battle_result(reference)),"old absent worker request resolves exact explicit legacy rule1 shape"):return false
-	var invalid:Dictionary=request.duplicate(true);invalid["combat_ruleset"]=3
+	var invalid:Dictionary=request.duplicate(true);invalid["combat_ruleset"]=4
 	return _ck(not Worker.valid_request(invalid) and Scheduler._rules_match({"combat_ruleset":2},automatic["result"]) and Scheduler._rules_match({},legacy["result"]) and not Scheduler._rules_match({},automatic["result"]) and not Scheduler._rules_match({"combat_ruleset":2},legacy["result"]),"unsupported/mismatched version rejected; no migration of result digest")
 
 func _run()->void:

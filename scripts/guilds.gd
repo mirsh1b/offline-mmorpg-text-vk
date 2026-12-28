@@ -946,17 +946,27 @@ static func _team(game, guild: Dictionary, initiator: Dictionary, preferred: Arr
 		if result.size()<minimum or result.size()>maximum:
 			return []
 		return result
-	var candidates: Array=[]
+	var eligible:Array=[]
 	for a in members(game,str(guild["id"])):
 		if ids.has(str(a["id"])) or str(a["id"]) in deny_ids or not _available(game,a,min_level,energy,allow_human):
 			continue
+		eligible.append(a)
+	result=_ranked_roster(game,eligible,result,maximum)
+	return result if result.size()>=minimum else []
+
+# Same read-only quality/role policy for ordinary guild and tournament
+# rosters. Caller supplies already validated eligible distinct real members;
+# deterministic ties retain the original guild roster order, not actor ID.
+static func _ranked_roster(game,eligible:Array,initial:Array,maximum:int)->Array:
+	var result:Array=initial.duplicate()
+	var candidates:Array=[]
+	for a in eligible:
 		var evidence_data:Dictionary=Career.evidence(a,float(game.time_min))
 		var proven:float=0.16*float(evidence_data["skill"])+0.20*float(evidence_data["team"])+0.14*float(evidence_data["reliability"])
 		var score:float=float(Combat.power(a))*(1.0+0.03*float(4-maxi(0,RANKS.find(_rank(a))))+proven)
 		candidates.append({"actor":a,"score":score})
 	# Prefer complementary real classes at comparable power. A heavy melee
 	# fighter fills an offensive role distinct from the tank; no forced quotas.
-	# Explicit manual rosters are untouched above. Stable ties retain roster order.
 	var counts:Dictionary=_role_counts(result)
 	while result.size()<maximum and not candidates.is_empty():
 		var best:int=-1
@@ -974,7 +984,7 @@ static func _team(game, guild: Dictionary, initiator: Dictionary, preferred: Arr
 		counts[selected_class]=int(counts.get(selected_class,0))+1
 		result.append(selected)
 		candidates.remove_at(best)
-	return result if result.size()>=minimum else []
+	return result
 
 static func _ids(team: Array) -> Array:
 	var result: Array=[]

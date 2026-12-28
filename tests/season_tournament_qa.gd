@@ -22,6 +22,15 @@ func ready(a:Dictionary)->void:
 	a["online"]=true;a["energy"]=100.0;a["energy_time"]=game.time_min
 	game.activity_data["physiology"].erase(a["id"])
 	Scheduler.transition_presence(game,str(a["id"]),true)
+	# Controlled real current leisure interval after the exact day-eight jump.
+	# Do not leave an online fixture with its impossible day-zero session end.
+	if str(a["id"])!="player":
+		var now:float=float(game.time_min)
+		a["break_until"]=0.0;a["session_start"]=now;a["session_end"]=now+180.0;a["last_online_update"]=now
+		a["time_profile"]={"version":1,"free_time":1.0,"flexibility":1.0,"work_kind":"none","work_start_min":0,"work_duration_min":0,"work_week_mask":0,"sleep_minutes":420}
+		a["schedule"]["windows"]=[{"start":fposmod(float(game.calendar_minutes()),1440.0),"duration":180.0}]
+		a["schedule"]["week_mask"]=127;a["schedule"]["active_days"]=7
+		a["base_schedule"]=a["schedule"].duplicate(true)
 func actor_ids()->Dictionary:
 	var out:Dictionary={"player":true}
 	for a in game.npcs:out[a["id"]]=true

@@ -2287,7 +2287,7 @@ func _screen_dungeon() -> void:
 						set_label="Комплект: "+str(family.get("name","Комплект"));break
 			_text(col,"%s · %s%% среди редких+" % [set_label,str(snappedf(float(stage.get("set_chance",0))*100.0,.01))],14,GOLD,true)
 		if not str(stage.get("unique_item","")).is_empty():
-			_text(col,"Именной трофей (1% среди редких+): "+str(stage.get("unique_item","")),14,Color("efc45d"),true)
+			_text(col,"Именная реликвия (1% среди редких+): "+str(stage.get("unique_item","")),14,Color("efc45d"),true)
 		if party_ui!=null and game.has_method("party_create"):_button(row,"Группа",func():party_ui.goal_id=selected_dungeon;party_ui.goal_stage=stage_num;party_ui.goal_mode=selected_difficulty;_go("party"),100,39,TEAL)
 		var b = _timed_button("player_dungeon",row,"Фармить · 12 эн." if stage_num<=cleared else "В бой · 12 эн.",func():_battle_action("player_dungeon",[selected_dungeon,stage_num]),150,43,GREEN if unlocked else MUTED)
 		b.disabled = not unlocked or _energy(p)<12 or _catching_up()

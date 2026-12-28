@@ -583,7 +583,9 @@ func _action_state(parent:Control,caption:String,accent:Color)->void:
 	parent.add_child(tag)
 	var label=_text(tag,caption,14,accent)
 	label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	# A status pill cannot ellipsize without its own reserved text width.
+	# Its parent's expanding sibling uses the remaining row space.
+	label.set_meta("action_state_caption",true)
 
 func _line(parent: Control) -> void:
 	var line=HSeparator.new()
@@ -2563,10 +2565,14 @@ func _screen_wardrobe()->void:
 		var unlocked=bool(item.get("unlocked",false))
 		var equipped=bool(item.get("equipped",false))
 		var color=Color.from_string(str(item.get("color","#5ce4ed")),TEAL)
+		# Neutral «Без …» catalog entries have a transparent/black accent; the
+		# native UI title must remain legible on its dark backing.
+		if color.a<.5 or color.get_luminance()<.16:color=TEAL
 		var card=_panel(grid,Color("193241"),color if unlocked else Color("3b5660"),8)
 		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		var v=_v(card,5)
-		_text(v,str(item.get("name","Облик")),20,color if unlocked else MUTED,true)
+		var cosmetic_title=_text(v,str(item.get("name","Облик")),20,color if unlocked else MUTED,true)
+		cosmetic_title.set_meta("wardrobe_title",str(item.get("id","")))
 		_text(v,str(item.get("description","")),15,IVORY,true)
 		_text(v,str(item.get("requirement","")),14,GREEN if unlocked else MUTED,true)
 		if int(item.get("prestige",0))>0:_text(v,"Престиж: %d" % item.get("prestige",0),15,GOLD)
@@ -2620,7 +2626,9 @@ func _screen_packs() -> void:
 		var counter = int(p.get("pity",{}).get(id,0))
 		var threshold=maxi(1,int(pack.get("pity_threshold",1)))
 		var progress_row=_h(col,6)
-		_text(progress_row,"Гарант %d/%d · %s+" % [counter,threshold,_rarity_name(pity_r)],15,MUTED,true)
+		var guarantee=_text(progress_row,"Гарант %d/%d · %s+" % [counter,threshold,_rarity_name(pity_r)],15,MUTED)
+		guarantee.set_meta("pack_pity_caption",true)
+		# Use the full one-line caption minimum; only the progress bar grows.
 		var pity=ProgressBar.new()
 		pity.max_value=threshold;pity.value=counter;pity.show_percentage=false;pity.custom_minimum_size=Vector2(80,10)
 		pity.size_flags_horizontal=Control.SIZE_EXPAND_FILL;pity.size_flags_vertical=Control.SIZE_SHRINK_CENTER

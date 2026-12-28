@@ -118,7 +118,7 @@ class Field extends Node2D:
 		for side in [0,1]:
 			var x:float=18.0 if side==0 else 658.0
 			var c:Color=ALLY if side==0 else FOE
-			var label:String="ВАШ ОТРЯД" if side==0 else "ПРОТИВНИКИ"
+			var label:String=("ГЕРОЙ" if side==0 else "ПРОТИВНИК") if host._is_duel() else ("ВАШ ОТРЯД" if side==0 else "ПРОТИВНИКИ")
 			if host.mass_mode:
 				# A quiet transparent strip, not a second black banner.
 				draw_rect(Rect2(x,9,284,50),Color(.035,.05,.065,.74))
@@ -139,7 +139,19 @@ class Field extends Node2D:
 				_center("Урон: %d · DPS %s"%[host._preview_meter.damage[side],host._preview_meter.dps(side)],x+142,55,268,11,TEXT)
 		HUD.plate(self,Rect2(389,10,182,38),HUD.INK,GOLD.darkened(.18),true)
 		_center("ХОД  %02d / %02d"%[host.round_n,host.total_rounds],480,25,176,13,GOLD)
-		_center("МАССОВАЯ · %d%%"%roundi(host.zoom_level*100) if host.mass_mode else "КОМАНДНЫЙ БОЙ",480,40,176,10,TEXT)
+		_center("МАССОВАЯ · %d%%"%roundi(host.zoom_level*100) if host.mass_mode else (("ПОДЗЕМЕЛЬЕ" if host._is_pve() else "ДУЭЛЬ") if host._is_duel() else "КОМАНДНЫЙ БОЙ"),480,40,176,10,TEXT)
+		# Native physical hover card is fixed under the header. It is
+		# visible only during intentional zoom inspection and uses current
+		# actual row and immutable metadata, never a tooltip's guessed stats.
+		if host.mass_mode and host.zoom_level>1.001 and host.rows.has(host.hover_index):
+			var row:Dictionary=host.rows[host.hover_index]
+			var detail:Dictionary=host.mass_nameplate_fields(host.hover_index)
+			var panel:=Rect2(305,53,350,34)
+			HUD.plate(self,panel,Color(.035,.055,.073,.96),ALLY if int(row.get("side",0))==0 else FOE,true)
+			var nick:String=_short(str(detail.nick),35)
+			while font.get_string_size(nick,HORIZONTAL_ALIGNMENT_LEFT,-1,12).x>334.0 and nick.length()>1:nick=nick.trim_suffix("…").substr(0,nick.trim_suffix("…").length()-1)+"…"
+			_center(nick,480,66,334,12,TEXT)
+			_center("%s · %s · БМ %s"%[detail.detail,detail.hp,str(row.get("power","—"))],480,80,334,10,GOLD)
 		var footer:float=summary_height-51.0 if host.mass_mode else 425.0
 		var r:=Rect2(18,footer,924,47 if host.mass_mode else 36)
 		HUD.plate(self,r,Color(.045,.065,.083,.94),GOLD.darkened(.25),true)
@@ -204,6 +216,7 @@ class Overlay extends Node2D:
 				# Actual screen-physical font minimum at whole-field fit. Long
 				# NICKNAMES alone are elided instead of shrinking the font.
 				var box:Rect2=host.mass_nameplate_rect(id)
+				if not host.mass_label_visible(box):continue
 				var values:Dictionary=host.mass_nameplate_fields(id)
 				var m:Dictionary=host.mass_text_metrics()
 				var stats:Dictionary=host.mass_stats_layout(id)
@@ -316,7 +329,7 @@ class Overlay extends Node2D:
 				for j in mini(4,ef.size()):
 					var rr:=Rect2(bar.position.x+j*13,y+20,12,12)
 					draw_texture_rect(Art.status_icon(str(ef[j]),24),rr,false)
-			if int(r.get("group_size",1))>1 and active:
+			if int(r.get("group_size",1))>1:
 				draw_string_outline(font,Vector2(bar.position.x,y+46),"%d/%d отряд"%[r.get("alive_count",1),r.get("group_size",1)],HORIZONTAL_ALIGNMENT_CENTER,w,10,2,Color("#081117"))
 				draw_string(font,Vector2(bar.position.x,y+46),"%d/%d отряд"%[r.get("alive_count",1),r.get("group_size",1)],HORIZONTAL_ALIGNMENT_CENTER,w,10,col)
 
@@ -381,6 +394,17 @@ func mass_nameplate_rect(index:int)->Rect2:
 	var at:Vector2=positions[index];var m:Dictionary=mass_text_metrics()
 	var ps:=Vector2(MASS_PLATE_WIDTH,float(m["height"]))
 	return Rect2(at-Vector2(ps.x*.5,float(sizes[index])+ps.y+3.0),ps)
+
+# At whole-field fit preserve the verified sixty-plate layout exactly.
+# During pan/zoom hide partially occluded plates behind fixed HUD strips
+# instead of offering broken text, with full actual hover readout below.
+func mass_label_visible(box:Rect2)->bool:
+	if not mass_mode or zoom_level<=1.001 or not is_instance_valid(stage) or not is_instance_valid(_mass_hud):return true
+	var local:=Rect2(stage.position+box.position*stage.scale,box.size*stage.scale)
+	var top:float=62.0*_mass_hud.scale.y
+	var bottom:float=size.y-55.0*_mass_hud.scale.y
+	var safe:=Rect2(3.0,top,maxf(0.0,size.x-6.0),maxf(0.0,bottom-top))
+	return safe.encloses(local)
 
 func mass_stats_layout(index:int)->Dictionary:
 	if not rows.has(index):return {}
@@ -522,6 +546,46 @@ func _set_ground_backdrop(initial:Array)->void:
 func ground_contains(at:Vector2)->bool:
 	return ArenaFloor.contains(at,arena_dimensions(),_ground_scene,mass_mode)
 
+# Only established row-based results may use the unified replay. Do not
+# reinterpret historical aggregate-only snapshots or invent unit indices.
+static func has_canonical_rows(battle_result:Dictionary)->bool:
+	var initial:Variant=battle_result.get("initial_units",[])
+	if not initial is Array or initial.size()<2:return false
+	var seen:Dictionary={}
+	for row in initial:
+		if not row is Dictionary or not row.get("index") is int or not row.get("side") in [0,1] or seen.has(row.index):return false
+		seen[row.index]=true
+	return true
+
+func _is_duel()->bool:
+	return rows.size()==2 and not mass_mode
+
+func _is_pve()->bool:
+	for row in rows.values():
+		if bool(row.get("is_enemy",false)):return true
+	return false
+
+# A multi-creature combat row has one canonical HP/event cursor. Its extra
+# figures depict only the recorded group count, never extra selectable units.
+# The primary sprite stays at the front for exact projectile/contact geometry.
+func _pack_sprites(id:int)->Array[Sprite2D]:
+	var out:Array[Sprite2D]=[]
+	if not bodies.has(id) or not is_instance_valid(bodies[id]):return out
+	var sprite:Sprite2D=bodies[id].get_node_or_null("BaseSprite")
+	if is_instance_valid(sprite):out.append(sprite)
+	for child in bodies[id].get_children():
+		if child is Sprite2D and child.has_meta("pack_member"):out.append(child)
+	return out
+
+func _sync_pack(id:int)->void:
+	var alive:int=clampi(int(rows[id].get("alive_count",1)),0,int(rows[id].get("group_size",1)))
+	var sprites:Array[Sprite2D]=_pack_sprites(id)
+	for i in sprites.size():
+		if i==0:continue
+		sprites[i].modulate.a=1.0 if i<alive else .12
+		var shadow:Node2D=sprites[i].get_meta("pack_shadow",null) as Node2D
+		if is_instance_valid(shadow):shadow.modulate.a=1.0 if i<alive else .16
+
 func _layout(initial:Array)->void:
 	var counts:Array[int]=[0,0]
 	var seen:Array[int]=[0,0]
@@ -542,7 +606,9 @@ func _layout(initial:Array)->void:
 		# a quarter of the scene height except bosses; the environment remains the main composition.
 		var x:float=325.0 if side==0 else 635.0
 		var y:float=365.0
-		var sp_size:float=188.0 if bool(row.get("boss",false)) else 132.0
+		var sp_size:float=188.0 if bool(row.get("boss",false)) else (145.0 if initial.size()==2 and int(row.get("group_size",1))==1 else 132.0)
+		var pack_size:int=clampi(int(row.get("group_size",1)),1,5) if not mass_mode else 1
+		if pack_size>1:sp_size=114.0
 		var mirror:float=1.0 if side==0 else -1.0
 		if mass_mode:
 			# Actual rank 0 faces the opponent. 3 ranks × 2 staggered files ×
@@ -583,6 +649,24 @@ func _layout(initial:Array)->void:
 		sprite.flip_h=side==1
 		Grounded.plant(sprite,row,roundi(sp_size*2),"idle",Vector2.ZERO)
 		sprite.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
+		# Back-file members share the exact same row, skin and current count;
+		# distinct grounded formations remain legible on a duel canvas.
+		for member in range(1,pack_size):
+			var companion:=Sprite2D.new()
+			companion.name="PackMember%d"%member
+			companion.texture=sprite.texture
+			companion.scale=Vector2(.44,.44)
+			companion.flip_h=sprite.flip_h
+			companion.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
+			companion.set_meta("pack_member",member)
+			var floor:=Vector2(-mirror*(28.0+float(member-1)*31.0),-12.0+float(member%2)*18.0)
+			Grounded.plant(companion,row,roundi(sp_size*2),"idle",floor)
+			var shadow_pivot:=Node2D.new()
+			shadow_pivot.position=floor
+			body.add_child(shadow_pivot)
+			Grounded.attach_shadow(shadow_pivot,sp_size*.52,ALLY if side==0 else FOE,false)
+			companion.set_meta("pack_shadow",shadow_pivot)
+			body.add_child(companion)
 		body.add_child(sprite)
 		WeaponGlow.attach(sprite,row,roundi(sp_size*2),int(row.get("avatar",0)),"idle",not mass_mode)
 		var rig=CosmeticRigScript.new()
@@ -593,6 +677,7 @@ func _layout(initial:Array)->void:
 		rig.set_speed(speed_multiplier)
 		stage.add_child(body)
 		bodies[id]=body
+		_sync_pack(id)
 		if int(row.get("hp",0))<=0:
 			body.modulate=Color(.42,.42,.49,.35)
 		_sync_ground_shadow(id)
@@ -615,7 +700,7 @@ func play(battle_result:Dictionary)->void:
 	event_ndx=0
 	round_n=0
 	total_rounds=int(result.get("rounds",0))
-	title="Отряды вступают в бой"
+	title="Бой начинается" if _is_duel() else "Отряды вступают в бой"
 	narration="Результат рассчитан единым боевым движком"
 	running=true
 	complete=false
@@ -685,8 +770,14 @@ func _unit_at(local:Vector2,legal_only:bool=false)->int:
 	var distance:float=10000.0
 	var candidates:Array=Array(_valid_targets) if legal_only else rows.keys()
 	if mass_mode:
+		if zoom_level>1.001:
+			var screen:Vector2=stage.position+local*stage.scale
+			var top:float=62.0*_mass_hud.scale.y
+			var bottom:float=size.y-55.0*_mass_hud.scale.y
+			if screen.y<top or screen.y>bottom:return -1
 		for id in candidates:
-			if mass_nameplate_rect(int(id)).has_point(local):return int(id)
+			var plate:Rect2=mass_nameplate_rect(int(id))
+			if mass_label_visible(plate) and plate.has_point(local):return int(id)
 	for id in candidates:
 		if not positions.has(id):continue
 		var p:Vector2=positions[id]-Vector2(0,float(sizes[id])*.42)
@@ -770,6 +861,8 @@ func _lean_actor(id:int,angle:float)->void:
 	var body:Node2D=bodies[id]
 	var sprite:Sprite2D=body.get_node_or_null("BaseSprite")
 	if is_instance_valid(sprite):Grounded.set_lean(sprite,angle)
+	for companion in _pack_sprites(id):
+		if companion!=sprite:Grounded.set_lean(companion,angle*.67)
 	var rig:Node2D=body.get_node_or_null("EquippedCosmetics")
 	if is_instance_valid(rig):rig.rotation=angle
 	_sync_ground_shadow(id)
@@ -871,7 +964,7 @@ func _direct_advance(cue:Dictionary,anchors:Dictionary,move:Vector2,compact:bool
 	# approach the opponent along the checked floor. All other actors keep
 	# their compact weight transfer and immutable formation slots.
 	if compact and mass_mode:cap=210.0
-	if _ground_scene!="arena":cap=minf(cap,62.0) # preserve existing PvE composition
+	if _ground_scene!="arena" and not _is_duel():cap=minf(cap,62.0) # preserve existing PvE team composition
 	var gap:float=maxf(3.0,float(p.gap)*_direct_scale(cue))
 	var travel:float=clampf((Vector2(anchors.to)-Vector2(anchors.from)).dot(move)-gap,0.0,cap)
 	var target_foot:Vector2=bodies[target].position
@@ -884,6 +977,7 @@ func _direct_advance(cue:Dictionary,anchors:Dictionary,move:Vector2,compact:bool
 		if along>0.0 and absf(other.cross(move))<radius:travel=minf(travel,maxf(0.0,along-radius))
 	var dest:Vector2=start+move*travel
 	if _ground_scene=="arena" and not ground_contains(dest):return start
+	if _ground_scene!="arena" and _is_duel() and not ArenaFloor.duel_corridor(dest,arena_dimensions(),_ground_scene):return start
 	return dest
 
 # A distinct anticipation/release/recovery for each named class ability;
@@ -903,15 +997,26 @@ func _schedule_direct(t:Tween,ev:Dictionary,cue:Dictionary,index:int,compact:boo
 	var factor:float=minf(1.0,.26/(float(p.anticipation)+float(p.strike)+float(p.hold)+float(p.recovery))) if compact else 1.0
 	var back:Vector2=start-move*float(p.back)*(.64 if compact else 1.0)
 	if _ground_scene=="arena" and not ground_contains(back):back=start
+	if _ground_scene!="arena" and _is_duel() and not ArenaFloor.duel_corridor(back,arena_dimensions(),_ground_scene):back=start
 	var key:Dictionary={"from":back,"to":start,"anchors":{},"began":false}
 	_named_motion_actors[actor]=index
 	var g:int=_generation
+	var charge:bool=false
+	if paint and not mass_mode:
+		var actor_row:Dictionary=rows[actor]
+		var charge_source:Dictionary=TeamVisual.source(stage,sprite,actor_row,roundi(float(sizes[actor])*2),str(cue.style))
+		charge=_team_visual().anticipate(index,cue,charge_source,sprite,_direct_scale(cue))
 	t.tween_property(body,"position",back,float(p.anticipation)*factor).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	if charge:t.parallel().tween_method(func(u:float):
+		if g==_generation and is_instance_valid(_team_visual_layer):_team_visual_layer.progress(index,u)
+	,0.0,1.0,float(p.anticipation)*factor)
 	if not exact_pose:t.parallel().tween_method(func(v:float):_lean_actor(actor,v),0.0,lean_back,float(p.anticipation)*factor)
 	t.tween_callback(func():
 		if g!=_generation or complete or not (running or _manual):return
+		if is_instance_valid(_team_visual_layer):_team_visual_layer.retire(index)
 		if exact_pose:_direct_pose(actor,"attack")
 		elif ranged:_direct_pose(actor,"cast")
+		elif Art.has_pose(rows[actor],"attack",int(rows[actor].get("avatar",0))):_direct_pose(actor,"attack")
 		if ranged:_lean_actor(actor,lean_forward*.42)
 		var anchors:Dictionary=_direct_geometry(cue,index,65.0 if compact else 7.0)
 		key.anchors=anchors;key.from=body.position
@@ -1045,10 +1150,26 @@ func _schedule_archer(t:Tween,shot:Dictionary)->void:
 	# Same cosmetic Tween owns draw, launch and flight. No independent shaft
 	# clock, no manual/scheduler wait, even when ×8/×16 compresses the frames.
 	var p:Dictionary=TeamVisual.profile(str(shot.get("cue",{}).get("style","")))
-	var draw:float=TeamArcher.DRAW_SECONDS if mass_mode or _manual else float(p.get("anticipation",TeamArcher.DRAW_SECONDS))
-	var flight:float=TeamArcher.FLIGHT_SECONDS if mass_mode or _manual else float(p.get("strike",TeamArcher.FLIGHT_SECONDS))
-	t.tween_interval(draw)
-	t.tween_callback(func():_launch_archer(shot))
+	var draw:float=float(p.get("anticipation",TeamArcher.DRAW_SECONDS))
+	var flight:float=float(p.get("strike",TeamArcher.FLIGHT_SECONDS))
+	if mass_mode or _manual:
+		var compact:float=minf(1.0,.238/maxf(.001,draw+flight))
+		draw*=compact;flight*=compact
+	var charge:bool=false
+	if _shot_current(shot) and bool(shot.drawn) and bool(shot.paint) and not mass_mode:
+		var actor:int=int(shot.actor)
+		var sprite:Sprite2D=bodies[actor].get_node_or_null("BaseSprite")
+		var source_info:Dictionary=TeamArcher.draw_origin(stage,sprite,rows[actor],roundi(float(sizes[actor])*2))
+		charge=_team_visual().anticipate(int(shot.event),shot.cue,source_info,sprite,_direct_scale(shot.cue))
+	if charge:
+		t.tween_method(func(u:float):
+			if _shot_current(shot) and is_instance_valid(_team_visual_layer):_team_visual_layer.progress(int(shot.event),u)
+		,0.0,1.0,draw)
+	else:t.tween_interval(draw)
+	t.tween_callback(func():
+		if _shot_current(shot) and is_instance_valid(_team_visual_layer):_team_visual_layer.retire(int(shot.event))
+		_launch_archer(shot)
+	)
 	t.tween_method(func(u:float):_move_archer(shot,u),0.0,1.0,flight)
 
 func _step()->void:
@@ -1299,16 +1420,19 @@ func _update_rows(snap:Array,instant:bool=false)->void:
 		var prior:int=int(rows[id].get("hp",0))
 		rows[id].merge(row.duplicate(true),true)
 		var hp:int=int(rows[id].get("hp",0))
+		_sync_pack(id)
 		if instant:shown_hp[id]=float(hp)
 		if hp<=0 and (prior>0 or instant):
 			var b:Node2D=bodies[id]
 			if instant:
 				b.modulate=Color(.48,.48,.56,.27)
-				b.rotation=-.25 if int(rows[id].get("side",0))==0 else .25
+				_lean_actor(id,-.25 if int(rows[id].get("side",0))==0 else .25)
 			else:
 				var fall:Tween=_track(create_tween().set_speed_scale(speed_multiplier))
 				fall.tween_property(b,"modulate",Color(.42,.42,.49,.29),.25)
-				fall.parallel().tween_property(b,"rotation",-.25 if int(rows[id].get("side",0))==0 else .25,.23)
+				var sprite:Sprite2D=b.get_node_or_null("BaseSprite")
+				var initial_lean:float=sprite.rotation if is_instance_valid(sprite) else 0.0
+				fall.parallel().tween_method(func(v:float):_lean_actor(id,v),initial_lean,-.25 if int(rows[id].get("side",0))==0 else .25,.23)
 		elif hp>0:
 			bodies[id].modulate=Color.WHITE
 			bodies[id].rotation=0.0
@@ -1340,10 +1464,15 @@ func _impact(ev:Dictionary,archer_visual:Dictionary={},direct_visual:Dictionary=
 		var target_body:Node2D=bodies[target]
 		var start:Vector2=positions[target]
 		var t:Tween=_track(create_tween().set_speed_scale(speed_multiplier))
-		t.tween_property(target_body,"position",start+Vector2(-7 if int(rows[target].get("side",0))==0 else 7,0),.055)
-		t.parallel().tween_property(target_body,"modulate",Color(1.0,.65,.6),.055)
-		t.tween_property(target_body,"position",start,.09)
-		t.parallel().tween_property(target_body,"modulate",Color.WHITE,.10)
+		var weight:float=11.0 if str(cue.style) in ["shield_bash","great_swing","cleave","blood_rush"] else (5.0 if str(cue.style) in ["arrow","quick_blade","arcane_bolt"] else 7.0)
+		var recoil:float=-weight if int(rows[target].get("side",0))==0 else weight
+		var dest:Vector2=start+Vector2(recoil,0)
+		if _ground_scene=="arena" and not ground_contains(dest):dest=start
+		var flash:Color=Color("f1ceb8") if weight>7.0 else Color("f5ddd1")
+		t.tween_property(target_body,"position",dest,.045).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		t.parallel().tween_property(target_body,"modulate",flash,.045)
+		t.tween_property(target_body,"position",start,.12).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		t.parallel().tween_property(target_body,"modulate",Color.WHITE,.12)
 
 func _damage(value:String,at:Vector2,col:Color,critical:bool)->void:
 	_effects=_effects.filter(func(n):return is_instance_valid(n) and not n.is_queued_for_deletion())
@@ -1487,7 +1616,7 @@ func _finish()->void:
 	target_index=-1
 	round_n=int(result.get("rounds",round_n))
 	var won:bool=int(result.get("winner",0))==0
-	title="ПОБЕДА ОТРЯДА" if won else "ОТРЯД ПОТЕРПЕЛ ПОРАЖЕНИЕ"
+	title=("ПОБЕДА" if won else "ПОРАЖЕНИЕ") if _is_duel() else ("ПОБЕДА ОТРЯДА" if won else "ОТРЯД ПОТЕРПЕЛ ПОРАЖЕНИЕ")
 	narration="Ходов: %d · нанесено %d · выживших: %d"%[round_n,int(result.get("a_damage",0)),int(result.get("left_remaining",0))]
 	var card:=PanelContainer.new()
 	card.position=Vector2(300,170)

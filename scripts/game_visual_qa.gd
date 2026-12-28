@@ -196,10 +196,12 @@ func run(mode: String) -> void:
 			while Time.get_ticks_msec()<deadline:
 				await game.get_tree().process_frame
 				var battle:Variant=ui.get("active_battle")
-				if not is_instance_valid(battle) or battle.group_sprites.is_empty() or battle.group_sprites[0].is_empty():continue
-				var sp:Sprite2D=battle.group_sprites[0][0]
-				var pose_size:int=int(sp.get_meta("pose_size",290))
-				var row:Dictionary=actual.get("a",{})
+				if not is_instance_valid(battle):continue
+				var field:TeamBattleView=battle.team_view as TeamBattleView
+				if not is_instance_valid(field) or not field.bodies.has(0):continue
+				var sp:Sprite2D=field.bodies[0].get_node("BaseSprite")
+				var pose_size:int=roundi(float(field.sizes[0])*2)
+				var row:Dictionary=field.rows[0]
 				if Art.has_pose(row,"attack",int(row.get("avatar",0))) and sp.texture==Art.sprite_pose(row,"attack",pose_size,int(row.get("avatar",0))):found=true;break
 			if not found:
 				push_warning("QA: no actual same-tier attack pose was displayed")

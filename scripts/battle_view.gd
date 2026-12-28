@@ -282,7 +282,11 @@ func set_target(index:int) -> void:
 func play(battle_result: Dictionary) -> void:
 	_manual_fx_cursor.reset()
 	_ensure_stage()
-	if bool(battle_result.get("team_mode",false)) or battle_result.get("initial_units",[]).size()>2:
+	# Current Combat.fight and team_fight emit stable initial rows and exact
+	# committed event snapshots. Use the same grounded named choreography for
+	# ordinary dungeon/PvP replays, not the pre-row legacy two-cutout renderer.
+	# Keep historical result-only saves on their existing compatibility path.
+	if TeamView.has_canonical_rows(battle_result) or bool(battle_result.get("team_mode",false)) or battle_result.get("initial_units",[]).size()>2:
 		_team_field().play(battle_result)
 		return
 	if is_instance_valid(team_view):
@@ -440,7 +444,7 @@ func _step() -> void:
 	var posed:bool=false
 	if kind in ["attack","miss"] and actor!=target and not ranged:
 		posed=_berserker_pose(actor,"attack")
-		event_tween.tween_property(fighters[actor],"position",start+Vector2(64*direction,-10),.12).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+		event_tween.tween_property(fighters[actor],"position",start+Vector2(64*direction,0),.12).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
 		if posed:event_tween.parallel().tween_property(fighters[actor],"rotation",direction*.075,.12)
 		event_tween.tween_callback(func(): 
 			if g==_generation and running:
@@ -457,7 +461,7 @@ func _step() -> void:
 				else:_projectile(actor,target,crit)
 		)
 		if archer:event_tween.tween_interval(.14) # actual ranged stance, no melee dash
-		else:event_tween.tween_property(fighters[actor],"position",start+Vector2(10*direction,-15),.14).set_trans(Tween.TRANS_QUAD)
+		else:event_tween.tween_property(fighters[actor],"position",start+Vector2(10*direction,0),.14).set_trans(Tween.TRANS_QUAD)
 		event_tween.tween_interval(.10)
 		event_tween.tween_callback(func(): 
 			if g==_generation and running:
@@ -534,7 +538,7 @@ func _impact(ev: Dictionary) -> void:
 	if kind in ["attack","dot","reflect"] and stage.hp[target]>0:
 		var p: Vector2 = fighters[target].position
 		var t: Tween = _track(create_tween().set_speed_scale(speed_multiplier))
-		t.tween_property(fighters[target],"position",p+Vector2(-10 if target==0 else 10,-4),.065)
+		t.tween_property(fighters[target],"position",p+Vector2(-10 if target==0 else 10,0),.065)
 		t.parallel().tween_property(fighters[target],"modulate",Color(1.0,.55,.44,1),.065)
 		t.tween_property(fighters[target],"position",p,.13)
 		t.parallel().tween_property(fighters[target],"modulate",Color.WHITE,.14)

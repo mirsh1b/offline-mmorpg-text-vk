@@ -74,9 +74,9 @@ func _run()->void:
 	var duel:=Combat.fight(p,npc,rng,true)
 	check(int(duel["a"].get("weapon_upgrade",0))==10 and int(duel["b"].get("weapon_upgrade",0))==7,"real frozen duel includes equipped ranks")
 	var view:=View.new();root.add_child(view);await process_frame;view.play(duel)
-	var sprite:Sprite2D=view.group_sprites[0][0];var overlay:=sprite.get_node_or_null("RealWeaponGlow") as Sprite2D
+	var sprite:Sprite2D=view.team_view.bodies[0].get_node("BaseSprite");var overlay:=sprite.get_node_or_null("RealWeaponGlow") as Sprite2D
 	check(overlay!=null and overlay.visible and overlay.get_meta("weapon_upgrade")==10,"actual duel weapon-only shader attached")
-	view.skip();check(overlay!=null and overlay.visible,"idle restored after skip")
+	view.skip();overlay=sprite.get_node_or_null("RealWeaponGlow") as Sprite2D;check(overlay!=null and overlay.visible,"idle restored after skip")
 	var left:Array=[];var right:Array=[]
 	for i in 30:
 		left.append(game.npcs[i+10]);right.append(game.npcs[i+40])

@@ -64,13 +64,20 @@ func _run()->void:
 	check(strike>=0 and not duel.get("team_mode",false),"real 1v1 berserker strike available")
 	if strike>=0:
 		view.play(duel)
-		if is_instance_valid(view.event_tween):view.event_tween.kill()
-		view.index=strike;view._step()
-		var sp:Sprite2D=view.group_sprites[0][0]
-		var pose_size:int=int(sp.get_meta("pose_size",290))
-		check(_same_as_pose(sp,duel["a"],pose_size,"attack"),"duel dispatches exact attack or honest fallback")
+		var tv:TeamBattleView=view.team_view as TeamBattleView
+		if is_instance_valid(tv._t):tv._t.kill()
+		tv.event_ndx=strike;tv._step()
+		var sp:Sprite2D=tv.bodies[0].get_node("BaseSprite")
+		var pose_size:int=roundi(float(tv.sizes[0])*2)
+		# Delayed attack appearance now follows the actual anticipation;
+		# sample its true release state, not the moment of dispatch.
+		var deadline:int=Time.get_ticks_msec()+500
+		while Time.get_ticks_msec()<deadline and not _same_as_pose(sp,tv.rows[0],pose_size,"attack"):
+			await process_frame
+		check(_same_as_pose(sp,tv.rows[0],pose_size,"attack"),"duel dispatches exact attack or honest fallback")
 		view.skip()
-		check(_same_as_pose(sp,duel["a"],pose_size,"idle") and is_zero_approx(view.fighters[0].rotation),"duel skip restores idle and body rotation")
+		check(_same_as_pose(sp,tv.rows[0],pose_size,"idle") and is_zero_approx(tv.bodies[0].rotation),"duel skip restores idle and body rotation")
+
 	# Ordinary party replay (same actual target semantics as before).
 	var left:Array=[_actor("b0","berserker",true),_actor("w0","warrior"),_actor("a0","assassin")]
 	var right:Array=[_actor("w1","warrior"),_actor("m1","mage"),_actor("a1","assassin")]
@@ -84,6 +91,8 @@ func _run()->void:
 		team.event_ndx=strike;team._step()
 		var sp:Sprite2D=team.bodies[0].get_node("BaseSprite")
 		var size:int=roundi(float(team.sizes[0])*2)
+		var deadline:int=Time.get_ticks_msec()+500
+		while Time.get_ticks_msec()<deadline and not _same_as_pose(sp,team.rows[0],size,"attack"):await process_frame
 		check(_same_as_pose(sp,team.rows[0],size,"attack"),"party dispatches same-tier attack or fallback")
 		view.skip()
 		check(_same_as_pose(sp,team.rows[0],size,"idle"),"party skip restores idle")

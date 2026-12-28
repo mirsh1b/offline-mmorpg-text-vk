@@ -94,24 +94,25 @@ static func weapon_anchor(stage:Node2D,sprite:Sprite2D,actor:Dictionary,size:int
 		if not used.has_area():return {"point":fallback,"alpha":0.0,"source":"unverified"}
 		var top:int=used.position.y
 		var bottom:int=mini(used.end.y,used.position.y+maxi(2,roundi(used.size.y*.18))) if mode=="staff" else used.end.y
-		var left:int=used.position.x if mode=="staff" else maxi(used.position.x,used.end.x-maxi(2,roundi(used.size.x*.17)))
+		var left:int=used.position.x if mode in ["staff","rear_blade"] else maxi(used.position.x,used.end.x-maxi(2,roundi(used.size.x*.17)))
+		var right:int=mini(used.end.x,used.position.x+maxi(2,roundi(used.size.x*.22))) if mode=="rear_blade" else used.end.x
 		# Choose a reference inside the forward strip, then snap to a real
 		# opaque fitted-mask pixel. A centroid itself can be transparent
 		# between disjoint daggers/bow segments, so never return it as proof.
 		var total:float=0.0;var accum:=Vector2.ZERO
 		for y in range(top,bottom):
-			for x in range(left,used.end.x):
+			for x in range(left,right):
 				var alpha:float=im.get_pixel(x,y).a
 				if alpha>=.44:accum+=Vector2(x+.5,y+.5)*alpha;total+=alpha
 		var desired:Vector2=accum/total if total>0.0 else Vector2(used.end.x-1,used.get_center().y)
 		if mode=="bow":desired=Vector2(used.end.x-1,used.get_center().y)
 		var best:Vector2=desired;var best_alpha:float=0.0;var score:float=INF
-		for pass_index in 2:
+		for pass_index in (1 if mode=="rear_blade" else 2):
 			var scan_top:int=top if pass_index==0 else used.position.y
 			var scan_bottom:int=bottom if pass_index==0 else used.end.y
 			var scan_left:int=left if pass_index==0 else used.position.x
 			for y in range(scan_top,scan_bottom):
-				for x in range(scan_left,used.end.x):
+				for x in range(scan_left,right):
 					var alpha:float=im.get_pixel(x,y).a
 					if alpha<.44:continue
 					var point:=Vector2(x+.5,y+.5);var distance:float=point.distance_squared_to(desired)

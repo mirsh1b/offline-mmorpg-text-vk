@@ -26,8 +26,30 @@ static func origin(stage:Node2D,sprite:Sprite2D,actor:Dictionary,size:int,fallba
 
 static func make(from:Vector2,to:Vector2,crit:bool,mass:bool=false)->Node2D:
 	var arrow:=Node2D.new();arrow.name="RealArcherProjectile";arrow.position=from;arrow.rotation=(to-from).angle();arrow.z_index=22 if mass else 8
+	# One physically legible feathered arrow; the node origin stays at
+	# the same measured flight endpoint. A taper behind it is light only.
 	var length:=18.0 if mass else 32.0
-	var trail:=Line2D.new();trail.points=PackedVector2Array([Vector2(-length*1.7,0),Vector2(-length*.1,0)]);trail.width=1.5 if mass else 2.5;trail.default_color=Color("#d9b66f") if crit else Color("#d0e7e7a0");trail.antialiased=true;arrow.add_child(trail)
-	var shaft:=Line2D.new();shaft.points=PackedVector2Array([Vector2(-length,0),Vector2(-4,0)]);shaft.width=2.0 if mass else 2.8;shaft.default_color=Color("#fff0a3") if crit else Color("#f4e3bf");shaft.antialiased=true;arrow.add_child(shaft)
-	var head:=Polygon2D.new();head.polygon=PackedVector2Array([Vector2(5,0),Vector2(-5,-3.0 if mass else -4.5),Vector2(-3,0),Vector2(-5,3.0 if mass else 4.5)]);head.color=Color("#fff3b5") if crit else Color("#dce7ea");arrow.add_child(head)
+	var width:float=1.6 if mass else 2.4
+	var trail:=Line2D.new()
+	trail.points=PackedVector2Array([Vector2(-length*1.72,0),Vector2(-length*.55,0)])
+	trail.width=width*.75
+	trail.antialiased=true
+	var gradient:=Gradient.new()
+	gradient.colors=PackedColorArray([Color(1.0,.90,.63,0.0),Color(.88,.96,1.0,.44)])
+	trail.gradient=gradient
+	arrow.add_child(trail)
+	var feather:=Polygon2D.new()
+	feather.polygon=PackedVector2Array([Vector2(-length-1,0),Vector2(-length-3,-width*1.4),Vector2(-length+6,-width*.88),Vector2(-length+9,0),Vector2(-length+6,width*.88),Vector2(-length-3,width*1.4)])
+	feather.color=Color("dfd3a4") if crit else Color("c9d6d5")
+	arrow.add_child(feather)
+	var shaft:=Line2D.new()
+	shaft.points=PackedVector2Array([Vector2(-length,0),Vector2(-4,0)])
+	shaft.width=width
+	shaft.default_color=Color("fff0a3") if crit else Color("f4e3bf")
+	shaft.antialiased=true
+	arrow.add_child(shaft)
+	var head:=Polygon2D.new()
+	head.polygon=PackedVector2Array([Vector2(5,0),Vector2(-5,-width*1.8),Vector2(-3,0),Vector2(-5,width*1.8)])
+	head.vertex_colors=PackedColorArray([Color("fff6d8"),Color("c2d7e5"),Color("899cae"),Color("f0eee3")])
+	arrow.add_child(head)
 	return arrow

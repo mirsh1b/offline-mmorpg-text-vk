@@ -96,7 +96,9 @@ func render(owner) -> void:
 	var chief_row=ui._h(info,5)
 	ui._text(chief_row,"Глава:",15,MUTED)
 	var chief=ui._button(chief_row,str(leader.get("nick","—")),func():ui._profile(str(guild.get("leader_id",""))),0,29,GOLD);chief.flat=true;chief.disabled=leader.is_empty()
-	if not leader.is_empty():ui._text(chief_row,"· ур. %d · ГС %s"%[leader.get("level",1),ui._fmt(ui._gear_score(leader))],15,TEAL,true)
+	if not leader.is_empty():
+		var leader_stats=ui._text(chief_row,"· ур. %d · ГС %s"%[leader.get("level",1),ui._fmt(ui._gear_score(leader))],15,TEAL)
+		leader_stats.set_meta("guild_own_leader_summary",true)
 	ui._text(info,"Гильдия · ур. %d · %s" % [guild.get("level",1),strategy],15,MUTED,true)
 	ui._button(row,"Реестр",func():browse_mode=true;ui._render_center(),84,34,TEAL)
 	ui._button(row,"Обновить",ui._render_center,100,34,TEAL)
@@ -333,10 +335,10 @@ func _render_catalog(actor:Dictionary)->void:
 		ui._texture(who,Heraldry.crest(id),36,36)
 		var identity=ui._v(who,1);identity.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		var profile=ui._button(identity,str(g.get("name","Гильдия")),func():_open_public(id),0,29,GOLD)
-		profile.flat=true;profile.size_flags_horizontal=Control.SIZE_EXPAND_FILL;profile.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+		profile.flat=true;profile.size_flags_horizontal=Control.SIZE_EXPAND_FILL;profile.alignment=HORIZONTAL_ALIGNMENT_LEFT;profile.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 		profile.tooltip_text="Открыть публичный профиль «%s»"%g.get("name","");profile.set_meta("guild_profile_id",id)
 		var chief=ui._button(identity,"Глава: "+str(leader.get("nick","—")),func():ui._profile(str(g.get("leader_id",""))),0,26,TEAL)
-		chief.flat=true;chief.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;chief.tooltip_text="Глава: %s"%leader.get("nick","—");chief.disabled=leader.is_empty()
+		chief.flat=true;chief.alignment=HORIZONTAL_ALIGNMENT_LEFT;chief.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;chief.tooltip_text="Глава: %s"%leader.get("nick","—");chief.disabled=leader.is_empty()
 		var base=ui._v(row,2);base.custom_minimum_size.x=124
 		ui._text(base,"%d/%d · %d онлайн"%[metrics.count,Guild.capacity(g),metrics.online],16,IVORY,true)
 		ui._text(base,"Гильдия ур. %d"%g.get("level",1),15,MUTED,true)
@@ -385,7 +387,9 @@ func _render_catalog_join(action_row:Control,actor:Dictionary,all_guilds:Array)-
 			if str(invitation.get("actor_id",""))==str(actor.get("id","")):invited.append(g)
 	var invite_row=ui._h(action_row.get_parent(),8)
 	if invited.is_empty():
-		ui._text(invite_row,"Приглашений нет",16,MUTED,true)
+		var empty_invites=ui._text(invite_row,"Приглашений нет",16,MUTED)
+		empty_invites.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		empty_invites.set_meta("guild_invites_empty",true)
 	else:
 		var list=OptionButton.new();list.custom_minimum_size.x=190;list.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		for g in invited:list.add_item(str(g.get("name","Гильдия")))
@@ -527,7 +531,7 @@ func _roster_identity(row:Control,a:Dictionary,id:String,viewer:Dictionary,publi
 		if public_view:_open_member_equipment(id)
 		else:ui._profile(id)
 	,0,29,ui._nick_color(a))
-	name.flat=true;name.size_flags_horizontal=Control.SIZE_EXPAND_FILL;name.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	name.flat=true;name.size_flags_horizontal=Control.SIZE_EXPAND_FILL;name.alignment=HORIZONTAL_ALIGNMENT_LEFT;name.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 	name.tooltip_text=str(a.get("nick","?"));name.set_meta("guild_public_actor_id" if public_view else "guild_actor_id",id)
 	ui._text(identity,ui._class(a)+" · ур. %s"%a.get("level",1),15,ui._class_color(str(a.get("class_id","warrior"))),true)
 
@@ -1515,7 +1519,8 @@ func _render_public(guild:Dictionary,actor:Dictionary)->void:
 	var sub=ui._h(identity,4)
 	ui._text(sub,"Глава:",15,MUTED)
 	var chief=ui._button(sub,str(m.leader.get("nick","—")),func():ui._profile(str(guild.get("leader_id",""))),0,29,GOLD);chief.flat=true;chief.disabled=m.leader.is_empty()
-	ui._text(sub,"· ур. %d · ГС %s"%[m.leader_level,ui._fmt(m.leader_gs)],15,TEAL,true)
+	var leader_stats=ui._text(sub,"· ур. %d · ГС %s"%[m.leader_level,ui._fmt(m.leader_gs)],15,TEAL)
+	leader_stats.set_meta("guild_public_leader_summary",true)
 	ui._text(identity,"Публичный профиль · гильдия ур. %d"%guild.get("level",1),15,MUTED,true)
 	var deputy:Dictionary=ui._find_actor(str(guild.get("deputy_id","")))
 	if not deputy.is_empty() and _role(guild,deputy)=="deputy":ui._text(identity,"Заместитель: "+str(deputy.get("nick","")),15,Color("d4b8ff"),true)

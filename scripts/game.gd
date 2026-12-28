@@ -320,10 +320,14 @@ func _activity_service_boundary(allow_farm: bool) -> void:
 	# A fixed one-game-minute epoch, independent of x1/x20/offline chunks.
 	# Auction expiry/credits already use their own exact due clock.
 	TournamentAdapter.tick(self)
+	if not _activity_clock_error.is_empty():return
 	if not guilds.is_empty(): Guild.tick(self,1.0)
+	if not _activity_clock_error.is_empty():return
 	var party: Variant = _party_script()
 	if party != null: party.tick(self,1.0)
+	if not _activity_clock_error.is_empty():return
 	TeamArena.tick(self,1.0)
+	if not _activity_clock_error.is_empty():return
 	_boss_clock()
 	if allow_farm and farm_enabled and not activity_busy("player") and time_min >= _next_farm: _run_farm()
 
@@ -1223,9 +1227,14 @@ func _activity_sync_manual(job_id: String, waiting: bool) -> void:
 
 func activity_manual_action(job_id: String, action: String, target_index: int = -1, skill_id: String = "") -> Dictionary:
 	if not activity_scheduler_enabled(): return _reject("Единый планировщик ещё не активирован.")
-	var old_jobs: Dictionary = activity_data.duplicate(true)
+	if offline_catchup_active or not _activity_clock_error.is_empty() or not _activity_unsaved.is_empty():return _reject("Сначала завершите сохранение или загрузку мира.")
+	if not action in ["step","auto","forfeit"]:return _reject("Неизвестное решение.")
+	var checkpoint:Dictionary=ActivityScheduler.manual_checkpoint(self,job_id)
+	if checkpoint.is_empty() or checkpoint["job"].get("options",{}).get("controlled_ids")!=["player"]:return _reject("Нет вашего ожидающего ручного хода.")
 	var old_manual: Dictionary = manual_pending.duplicate(true)
 	var old_sequence := manual_sequence
+	var old_generation:int=_save_committed_generation
+	var old_hash:String=_save_expected_hash
 	var result: Dictionary = {}
 	match action:
 		"step": result = ActivityScheduler.manual_step(self, job_id, target_index, skill_id)
@@ -1236,8 +1245,13 @@ func activity_manual_action(job_id: String, action: String, target_index: int = 
 	_activity_sync_manual(job_id, false)
 	# Full atomic snapshot is the correctness-first path for new timed manual
 	# decisions; an old session-only journal cannot encode elapsed world time.
-	if save_enabled and not offline_catchup_active and not save_game():
-		activity_data = old_jobs;manual_pending = old_manual;manual_sequence = old_sequence
+	if save_enabled and not save_game():
+		# Never roll the in-memory combat behind an already-renamed file.
+		if _save_committed_generation!=old_generation or _save_expected_hash!=old_hash or _file_identity(_save_absolute())!=old_hash or not ActivityScheduler.restore_manual_checkpoint(self,job_id,checkpoint):
+			_activity_clock_error="Не подтверждено атомарное сохранение ручного решения."
+			time_scale=0;changed.emit()
+			return _reject(_activity_clock_error)
+		manual_pending = old_manual;manual_sequence = old_sequence
 		manual_updated.emit(manual_state());changed.emit()
 		return _reject("Не удалось записать ручное решение. Ход не изменён.")
 	return result
@@ -1421,7 +1435,8 @@ func _activity_after_complete(completion: Dictionary) -> void:
 		market_completion=bool(coop.observe_market_completion(completion,market_before))
 	var guest_completion:bool=coop!=null and coop.has_method("observe_guest_completion") and bool(coop.observe_guest_completion(completion))
 	var positive_npc:bool=not human and not affects_human and category=="combat" and _activity_positive_npc_tactic_award(completion,action,result)
-	var external_due:bool=positive_npc or guest_completion or market_completion
+	var deputy_change:bool=bool(result.get("deputy_changed",false))
+	var external_due:bool=positive_npc or deputy_change or guest_completion or market_completion
 	if external_due and save_enabled and not offline_catchup_active and not _activity_unsaved.is_empty():
 		# Another real award, peer receipt or market event belongs in the
 		# newest frozen generation. Never let an older async write clear it.
@@ -2225,7 +2240,7 @@ func _guild_action(method: String, args: Array, success: String = "") -> Diction
 		var actor_ids: Array = own.get("members", []) if method in ["leave", "grant_treasury", "allocate_loot"] else []
 		var before := _economy_checkpoint(actor_ids, affected, true)
 		return _finish_durable_economy(module.callv(method, full_args), before, success)
-	if method in ["tactics_offer","tactics_revoke"]:
+	if method in ["tactics_offer","tactics_revoke","tactics_respond","tactics_resign","respond_deputy"]:
 		if not _activity_clock_error.is_empty():return _reject("Игровые часы остановлены из-за ошибки.")
 		var own:Dictionary=Guild.guild_of(self,player)
 		var before:=_economy_checkpoint([],[own],true)
@@ -2263,6 +2278,12 @@ func guild_kick(target_id: String) -> Dictionary:
 func guild_set_rank(target_id: String, rank: String) -> Dictionary:
 	return _guild_action("set_rank", [target_id, rank], "Ранг обновлён.")
 
+func guild_set_deputy(target_id:String,appoint:bool)->Dictionary:
+	return _guild_action("set_deputy",[target_id,appoint],"Заместитель назначен." if appoint else "Полномочия заместителя отозваны.")
+
+func guild_respond_deputy(offer_id:String,accept:bool)->Dictionary:
+	return _guild_action("respond_deputy",[offer_id,accept],"Вы стали заместителем." if accept else "Предложение отклонено.")
+
 func guild_contribute(gold: int) -> Dictionary:
 	return _guild_action("contribute", [gold], "Золото внесено в казну.")
 
@@ -2288,6 +2309,11 @@ func guild_tactics_offer(target_id:String)->Dictionary:
 	return _guild_action("tactics_offer",[target_id],"Предложение командования отправлено NPC.")
 func guild_tactics_revoke()->Dictionary:
 	return _guild_action("tactics_revoke",[],"Назначение отозвано для будущих боёв.")
+
+func guild_tactics_respond(accept:bool,revision:int)->Dictionary:
+	return _guild_action("tactics_respond",[accept,revision],"Должность командира принята." if accept else "Предложение отклонено.")
+func guild_tactics_resign(revision:int)->Dictionary:
+	return _guild_action("tactics_resign",[revision],"Вы сложили полномочия командира.")
 func guild_tactics_preview(kind:String,target:Variant,member_ids:Array=[],manual:bool=false)->Dictionary:
 	if not _activity_clock_error.is_empty():return _reject("Игровые часы остановлены из-за ошибки.")
 	var guard:=_guard_battle()

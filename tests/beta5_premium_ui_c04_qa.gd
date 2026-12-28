@@ -10,6 +10,7 @@ var game
 var output_path:String=""
 var source_sha:String=""
 var baseline=false
+var focus_layout=false
 var failures:int=0
 var checks:int=0
 var pointer_clicks:int=0
@@ -28,7 +29,7 @@ func frames(n:int=3)->void:
 	for _i in range(n):await process_frame
 
 func finish()->void:
-	print("BETA5_UI_C04 checks=",checks," failures=",failures," pointer_clicks=",pointer_clicks," native_pngs=",png_count," baseline=",baseline," source=",source_sha)
+	print("BETA5_UI_C04 checks=",checks," failures=",failures," pointer_clicks=",pointer_clicks," native_pngs=",png_count," baseline=",baseline," source=",source_sha," focus_layout=",focus_layout)
 	quit(0 if failures==0 else 1)
 
 func meta_nodes(node:Node,key:String,result:Array)->void:
@@ -86,6 +87,47 @@ func capture(name:String,expected:Vector2i)->void:
 	if check(image.save_png(path)==OK,"save original PNG "+name):
 		png_count+=1
 		print("BETA5_UI_C04_FRAME ",name," native=",image.get_size()," path=",path," renderer=",RenderingServer.get_video_adapter_name())
+
+# Real geometry assertions for the four defects caught by visual inspection
+# on f69db26. Check the rendered text itself, not just its parent's width.
+func label_fits(label:Label)->bool:
+	var font:Font=label.get_theme_font("font")
+	var font_size:int=label.get_theme_font_size("font_size")
+	if font==null:return false
+	var required:Vector2=font.get_string_size(label.text,HORIZONTAL_ALIGNMENT_LEFT,-1,font_size)
+	return label.size.x+1.0>=required.x and label.size.y+1.0>=required.y
+
+func layout_visual_checks(tab:String)->void:
+	var rows:Array=[]
+	match tab:
+		"inventory":
+			meta_nodes(ui.center,"inventory_card_status",rows)
+			check(rows.size()==ui.INVENTORY_PAGE_SIZE,"all 24 cards have their GS/eligibility status")
+			for status in rows:
+				var enclosing:Control=status.get_parent().get_parent().get_parent() as Control
+				if not check(enclosing!=null and enclosing.has_meta("inventory_item_id"),"status belongs to clipped item card"):continue
+				var bounds:Rect2=enclosing.get_global_rect()
+				var text_bounds:Rect2=status.get_global_rect()
+				check(label_fits(status) and text_bounds.position.y>=bounds.position.y+2.0 and text_bounds.end.y<=bounds.end.y-2.0,"inventory GS/eligibility text visible within its card")
+		"dungeon":
+			meta_nodes(ui.center,"action_state_caption",rows)
+			check(not rows.is_empty(),"mounted campaign statuses")
+			for label in rows:
+				check(label_fits(label) and label.get_line_count()==1,"campaign status text has native full width")
+		"packs":
+			meta_nodes(ui.center,"pack_pity_caption",rows)
+			check(rows.size()==E.pack_catalog().size(),"every crate has an actual guarantee caption")
+			for label in rows:
+				check(label_fits(label) and label.get_line_count()==1,"crate guarantee stays on one readable line")
+		"wardrobe":
+			meta_nodes(ui.center,"wardrobe_title",rows)
+			var neutral_count:int=0
+			for label in rows:
+				if not str(label.get_meta("wardrobe_title","")).ends_with("_none"):continue
+				neutral_count+=1
+				var tint:Color=label.get_theme_color("font_color")
+				check(tint.a>=.5 and tint.get_luminance()>=.16,"neutral wardrobe title has visible contrast")
+			check(neutral_count>0,"mounted neutral wardrobe caption")
 
 func create_fixture()->bool:
 	var created:Dictionary=game.create_character("QA Многогранный герой",0,"warrior","QA Frontier","sandbox",62051)
@@ -151,6 +193,7 @@ func _run()->void:
 		if arg.begins_with("--out="):output_path=arg.trim_prefix("--out=")
 		if arg.begins_with("--source-sha="):source_sha=arg.trim_prefix("--source-sha=")
 		if arg=="--baseline":baseline=true
+		if arg=="--focus-layout":focus_layout=true
 	var xdg:String=OS.get_environment("XDG_DATA_HOME").simplify_path()
 	var expected:String=OS.get_environment("RUBEZH_UI_QA_XDG").simplify_path()
 	var user_root:String=ProjectSettings.globalize_path("user://").simplify_path()
@@ -173,7 +216,7 @@ func _run()->void:
 	for size in [Vector2i(1920,1080),Vector2i(1600,900)]:
 		root.size=size
 		await frames(5)
-		for tab in TAB_LIST:
+		for tab in (["inventory","dungeon","packs","wardrobe"] if focus_layout else TAB_LIST):
 			if tab=="inventory":
 				ui.inventory_page=0;ui.inventory_query="";ui.inventory_filter=-1;ui.selected_item=""
 			if tab=="ranking":
@@ -188,6 +231,7 @@ func _run()->void:
 				await frames(3)
 			check(ui.current_tab==tab and ui.center.get_child_count()>0,tab+" actual mounted destination")
 			fits(tab)
+			if not baseline and tab in ["inventory","dungeon","packs","wardrobe"]:layout_visual_checks(tab)
 			if tab in ["city","hero","inventory","dungeon","tower","arena","boss","packs","shop","vip","ranking","collection","wardrobe"]:
 				await capture("%d_%s" % [size.x,tab],size)
 			if not baseline and tab=="inventory":await inventory_checks()

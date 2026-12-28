@@ -21,9 +21,6 @@ static func process_until(game,target_ms:int)->Dictionary:
 		if not fault.is_empty():return {"ok":false,"error":fault,"time_ms":Scheduler.now_ms(game)}
 		var nearest:int=Scheduler.next_due_ms(game)
 		var market_ms:int=TimedEconomy.next_passive_ms(game)
-		var at:int=Scheduler.now_ms(game)
-		# Overdue work in a malformed/stale state cannot rewind the world.
-		if (nearest>=0 and nearest<at) or (market_ms>=0 and market_ms<at):return {"ok":false,"error":"Просроченная граница канонической очереди.","time_ms":at}
 		# Passive expiry/prune/claims are an exact independent event. Same-ms
 		# market expiry precedes active results: quotes may not cross expiry.
 		if market_ms>=0 and market_ms<=target_ms and (nearest<0 or market_ms<=nearest):

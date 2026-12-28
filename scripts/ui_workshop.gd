@@ -75,11 +75,20 @@ func _init(owner)->void:
 func _screen_hero() -> void:
 	var p=ui._actor()
 	ui._heading(ui.center,"Герой","%s · %s · уровень %d" % [p.get("nick",""),ui._class(p),p.get("level",1)])
-	var main=ui._h(ui.center,16)
-	var hero_card=ui._panel(main,Color("1c2931"),Color("806747"),10)
-	hero_card.custom_minimum_size.x=430
-	var hv=ui._v(hero_card,4)
-	ui._hero_stage(hv,p,410,402)
+	var main=ui._h(ui.center,12)
+	var hero_card=ui._panel(main,Color("17222d"),Color("766044"),10)
+	hero_card.custom_minimum_size.x=490
+	var hv=ui._v(hero_card,6)
+	var hero_heading=ui._h(hv,6)
+	ui._text(hero_heading,"Облик героя",23,ui.GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	ui._text(hero_heading,"УР. %d"%int(p.get("level",1)),15,ui.TEAL)
+	var controls=GridContainer.new();controls.columns=2;controls.add_theme_constant_override("h_separation",5);controls.add_theme_constant_override("v_separation",4);hv.add_child(controls)
+	ui._button(controls,"Инвентарь",func():ui._go("inventory"),0,34).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	ui._timed_button("quick_equip",controls,"Лучшая экипировка",func():ui._action("quick_equip"),0,34).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	if ui.Economy!=null and ui.Economy.has_method("collection_catalog"):ui._button(controls,"Коллекции",func():ui._go("collection"),0,34,ui.TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	if ui._has_cosmetics():ui._button(controls,"Облик и ауры",func():ui._go("wardrobe"),0,34,ui.TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	ui._button(hv,"Статистика боёв",func():ui._show_actor_stats(str(p.get("id","player"))),0,34,ui.TEAL)
+	ui._hero_stage(hv,p,468,483)
 	VisualInspector.add_current_button(ui,hv,str(p.get("id","")))
 	var xp=ProgressBar.new();xp.max_value=maxi(1,int(ui.Economy.xp_needed(int(p.get("level",1)))) if ui.Economy!=null else 100);xp.value=p.get("xp",0);xp.show_percentage=false;xp.custom_minimum_size.y=13;hv.add_child(xp)
 	ui._text(hv,"Опыт: %s / %s" % [ui._fmt(p.get("xp",0)),ui._fmt(xp.max_value)],15,ui.MUTED)
@@ -104,13 +113,8 @@ func _screen_hero() -> void:
 	_metric(identity,"БОИ АРЕНЫ","%d / %d" % [p.get("wins",0),p.get("losses",0)],ui.TEAL,"Победы / поражения")
 	_metric(identity,"VIP",str(p.get("vip",0)),ui.GOLD,"Уровень привилегий")
 	if not str(p.get("active_title","")).is_empty():ui._text(hv,"Титул: "+str(p.get("active_title","")),17,ui.GOLD,true)
-	var controls=GridContainer.new();controls.columns=2;controls.add_theme_constant_override("h_separation",5);controls.add_theme_constant_override("v_separation",4);hv.add_child(controls)
-	ui._button(controls,"Инвентарь",func():ui._go("inventory"),0,34).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	ui._timed_button("quick_equip",controls,"Лучшая экипировка",func():ui._action("quick_equip"),0,34).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	if ui.Economy!=null and ui.Economy.has_method("collection_catalog"):ui._button(controls,"Коллекции",func():ui._go("collection"),0,34,ui.TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	if ui._has_cosmetics():ui._button(controls,"Облик и ауры",func():ui._go("wardrobe"),0,34,ui.TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	ui._button(hv,"Статистика боёв",func():ui._show_actor_stats(str(p.get("id","player"))),0,34,ui.TEAL)
-	var loadout=ui._v(main,10)
+
+	var loadout=ui._v(main,7)
 	loadout.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var loadout_head=ui._h(loadout,8)
 	ui._text(loadout_head,"Экипировка и улучшения",27,ui.GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -125,15 +129,19 @@ func _screen_hero() -> void:
 	loadout.add_child(grid)
 	for slot in ui.SLOT_KEYS:
 		var it=p.get("equipment",{}).get(slot,{})
-		var card=ui._panel(grid,Color("202b34").lerp(ui._rarity_color(ui._rarity(it)),.045),ui._rarity_color(ui._rarity(it)),7)
+		var rarity_color:Color=ui._rarity_color(ui._rarity(it)) if not it.is_empty() else Color("46535e")
+		var card=ui._panel(grid,Color("1d2a36"),Color("36434c"),6)
+		var inset:StyleBoxFlat=ui._style(Color("1d2a36"),rarity_color,0,8)
+		inset.border_width_left=3
+		card.add_theme_stylebox_override("panel",inset)
 		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		var row=ui._h(card,6)
-		ui._item_icon(row,it if not it.is_empty() else {"slot":slot},64)
+		ui._item_icon(row,it if not it.is_empty() else {"slot":slot},57)
 		var desc=ui._v(row,2)
 		desc.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		card.set_meta("hero_loadout_slot",slot)
 		ui._text(desc,ui.SLOT_NAMES[slot].to_upper(),13,ui.MUTED)
-		var title=ui._text(desc,str(it.get("name","Не экипировано")),17,ui._rarity_color(ui._rarity(it)) if not it.is_empty() else ui.MUTED,true)
+		var title=ui._text(desc,str(it.get("name","Не экипировано")),16,ui._rarity_color(ui._rarity(it)) if not it.is_empty() else ui.MUTED,true)
 		title.tooltip_text=ui._item_details(it)
 		title.mouse_filter=Control.MOUSE_FILTER_PASS
 		if not it.is_empty():
@@ -155,10 +163,10 @@ func _screen_hero() -> void:
 	var stat_grid=GridContainer.new();stat_grid.columns=3;stat_grid.add_theme_constant_override("h_separation",6);stat_grid.add_theme_constant_override("v_separation",5);loadout.add_child(stat_grid)
 	var stats=ui.Combat.stats(p) if ui.Combat!=null else {}
 	for key in ["hp","atk","matk","def","speed","crit","crit_dmg","dodge","lifesteal"]:
-		var card=ui._panel(stat_grid,Color("1b2931"),Color("495f65"),4);card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		var card=ui._panel(stat_grid,Color("17222d"),Color("36434c"),5);card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		var row=ui._h(card,7)
 		ui._text(row,ui._stat_name(key),15,ui.MUTED).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		ui._text(row,ui._stat_value(key,stats.get(key,0)),18,ui.TEAL if key in ["hp","def","speed"] else ui.GOLD)
+		ui._text(row,ui._stat_value(key,stats.get(key,0)),19,ui.TEAL if key in ["hp","def","speed"] else ui.IVORY)
 	ui._line(loadout)
 	ui._text(loadout,"Способности класса",27,ui.GOLD)
 	var skills=GridContainer.new();skills.columns=2;skills.add_theme_constant_override("h_separation",7);skills.add_theme_constant_override("v_separation",5);loadout.add_child(skills)
@@ -175,7 +183,7 @@ func _screen_hero() -> void:
 				if skill_id.is_empty() and active_index<2:skill_id=["primary","utility"][active_index]
 				active_index+=1
 			elif kind=="basic" and skill_id.is_empty():skill_id="basic"
-			var sc=ui._panel(skills,Color("1d2b34"),Color("64716b"),7);sc.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			var sc=ui._panel(skills,Color("1d2a36"),Color("41505a"),7);sc.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			var skill_row=ui._h(sc,8)
 			if ui.Art!=null and ui.Art.has_method("skill_icon"):
 				var tex:Texture2D=null
@@ -187,9 +195,9 @@ func _screen_hero() -> void:
 				if tex!=null:
 					var icon=ui._texture(skill_row,tex,48,48);icon.set_meta("class_skill_icon_id",skill_id);icon.tooltip_text=str(sk.get("name","Способность"))
 			var sv=ui._v(skill_row,3);sv.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-			ui._text(sv,str(sk.get("name","Способность")),19,ui.GOLD)
+			ui._text(sv,str(sk.get("name","Способность")),18,ui.IVORY)
 			ui._text(sv,{"basic":"Базовая атака","active":"Активная","passive":"Пассивная"}.get(kind,kind),13,ui.TEAL)
-			ui._text(sv,str(sk.get("description","")),16,ui.IVORY,true)
+			ui._text(sv,str(sk.get("description","")),15,ui.MUTED,true)
 
 	ui._formation_selector(ui.center)
 	ui.tier_gallery_view=_visual_tier_gallery(ui.center,p)
@@ -209,7 +217,7 @@ func _screen_hero() -> void:
 
 func _visual_tier_gallery(parent:Control,a:Dictionary)->Control:
 	var current=ui._visual_tier(a)
-	var box=ui._panel(parent,Color("132b3a"),Color("438ca3"),10)
+	var box=ui._panel(parent,Color("17222d"),Color("766044"),10)
 	var body=ui._v(box,7)
 	ui._text(body,"Семь обликов снаряжения · "+ui._class(a),24,ui.GOLD,true)
 	ui._text(body,"Текущий облик: %d/6 · %s. Меняется только от фактически надетых вещей и подтверждённых достижений; ниже — образцы, не экипировка." % [current,ui._visual_tier_name(current)],15,ui.MUTED,true)
@@ -231,7 +239,7 @@ func _visual_tier_gallery(parent:Control,a:Dictionary)->Control:
 	body.add_child(grid)
 	for tier in range(7):
 		var is_current=tier==current
-		var card=ui._panel(grid,Color("193344"),ui.GOLD if is_current else Color("3b7284"),5)
+		var card=ui._panel(grid,Color("26343d") if is_current else Color("1d2a36"),ui.GOLD if is_current else Color("40505a"),6)
 		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		card.set_meta("visual_tier",tier)
 		card.set_meta("active_visual_tier",is_current)

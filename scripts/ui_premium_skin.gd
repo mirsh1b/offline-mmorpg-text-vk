@@ -11,28 +11,32 @@ static var _crystals:Image
 static func plate(bg:Color,edge:Color,pad_x:int,pad_y:int,kind:String="action")->StyleBox:
 	var key="%s:%s:%d:%d:%s"%[bg.to_html(),edge.to_html(),pad_x,pad_y,kind]
 	if _plates.has(key):return _plates[key]
-	var panel=kind=="panel"
-	var dark=kind=="disabled"
-	var selected=kind=="selected"
-	var upper=bg.lightened(.025 if panel else (.025 if dark else .105))
-	var lower=bg.darkened(.13 if panel else (.08 if dark else .25))
-	var glint=edge.lightened(.12 if panel else (.05 if dark else .24))
-	var bottom=edge.lightened(.22) if selected else edge.darkened(.22)
-	var lip_opacity=.20 if panel or dark else .52
-	var svg='<svg xmlns="http://www.w3.org/2000/svg" width="64" height="48" viewBox="0 0 64 48"><defs><linearGradient id="face" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#%s"/><stop offset=".48" stop-color="#%s"/><stop offset="1" stop-color="#%s"/></linearGradient></defs><path d="M4 1H60L63 4V44L60 47H4L1 44V4Z" fill="url(#face)" stroke="#%s" stroke-width="1"/><path d="M6 2.5H58 M2.5 6V41 M61.5 6V41" fill="none" stroke="#%s" stroke-width="1" opacity="%s"/><path d="M5 45.5H59" stroke="#%s" stroke-width="%d" stroke-linecap="round"/></svg>'%[upper.to_html(false),bg.to_html(false),lower.to_html(false),edge.to_html(false),glint.to_html(false),str(lip_opacity),bottom.to_html(false),2 if selected else 1]
-	var img=Image.new()
-	var box:StyleBox
-	if img.load_svg_from_string(svg)==OK:
-		var textured=StyleBoxTexture.new()
-		textured.texture=ImageTexture.create_from_image(img)
-		for side in [SIDE_LEFT,SIDE_RIGHT,SIDE_TOP,SIDE_BOTTOM]:textured.set_texture_margin(side,6.0)
-		box=textured
-	else:
-		var flat=StyleBoxFlat.new();flat.bg_color=bg;flat.border_color=edge
-		flat.set_border_width_all(1);flat.set_corner_radius_all(3);box=flat
-	for side in [SIDE_LEFT,SIDE_RIGHT,SIDE_TOP,SIDE_BOTTOM]:box.set_content_margin(side,pad_x if side in [SIDE_LEFT,SIDE_RIGHT] else pad_y)
+	var box=StyleBoxFlat.new()
+	box.bg_color=bg
+	box.border_color=edge
+	box.set_border_width_all(1)
+	box.set_corner_radius_all(2)
+	if kind=="selected":box.border_width_bottom=3
+	if kind=="disabled":box.border_color=edge.darkened(.17)
+	for side in [SIDE_LEFT,SIDE_RIGHT,SIDE_TOP,SIDE_BOTTOM]:
+		box.set_content_margin(side,pad_x if side in [SIDE_LEFT,SIDE_RIGHT] else pad_y)
 	_plates[key]=box
 	return box
+
+const ENVIRONMENTS={
+	"city":"res://assets/art/generated/b11_frontier_capital.png",
+	"oath_hall":"res://assets/art/generated/b11_oath_hall.png"
+}
+static var _environments:Dictionary={}
+
+static func environment(scene:String)->Texture2D:
+	if not ENVIRONMENTS.has(scene):return null
+	if _environments.has(scene):return _environments[scene]
+	var path:String=ENVIRONMENTS[scene]
+	if not ResourceLoader.exists(path):return null
+	var tx:Texture2D=load(path)
+	if tx!=null:_environments[scene]=tx
+	return tx
 
 static func _original(path:String)->Image:
 	if not ResourceLoader.exists(path):return null

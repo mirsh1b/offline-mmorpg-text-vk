@@ -48,7 +48,7 @@ static func project_actor(actor:Dictionary)->Dictionary:
 
 static func valid_request(request:Variant)->bool:
 	if not request is Dictionary:return false
-	if request.has("combat_ruleset") and (not request["combat_ruleset"] is int or request["combat_ruleset"]!=2):return false
+	if request.has("combat_ruleset") and (not request["combat_ruleset"] is int or not request["combat_ruleset"] in [2,3]):return false
 	if not request.get("id") is String or str(request["id"]).is_empty() or not request.get("seed") is int:return false
 	if not request.get("left") is Array or not request.get("right") is Array:return false
 	if request["left"].is_empty() or request["right"].is_empty() or request["left"].size()>30 or request["right"].size()>30:return false

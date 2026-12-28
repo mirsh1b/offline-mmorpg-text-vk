@@ -528,49 +528,113 @@ func _qa_find_team_match(manual: bool) -> Dictionary:
 		game.advance_minutes(5, false)
 	return {"ok": false, "error": "Не удалось собрать две реальные готовые команды по 5."}
 
+# Isolated visual fixture readiness only. Never change a real game's
+# presence or bypass the authoritative guild reservation/membership APIs.
+func _qa_mass_presence(actor:Dictionary,allow_stage:bool)->bool:
+	if game.save_enabled or actor.is_empty():return false
+	var id:String=str(actor.get("id",""))
+	if id.is_empty() or game.activity_busy(id):return false
+	if id=="player":return true
+	var was_online:bool=bool(actor.get("online",false))
+	if not was_online:
+		if not allow_stage:return false
+		actor["online"]=true
+		var presence:Dictionary=Scheduler.transition_presence(game,id,true)
+		if not bool(presence.get("ok",false)):
+			actor["online"]=false
+			return false
+	# These actors still use ordinary real job reservation and settlement;
+	# defer autonomous fixture decisions/logouts during the minute of roster
+	# assembly so a chief or applicant cannot be reoccupied between actions.
+	actor["session_end"]=maxf(float(actor.get("session_end",0)),game.time_min+60.0)
+	actor["next_action"]=maxf(float(actor.get("next_action",0)),game.time_min+60.0)
+	return true
+
+func _qa_mass_roster(guild:Dictionary,leader_id:String)->Array:
+	var roster:Array=[]
+	var ordered:Array=[leader_id]
+	for id in guild.get("members",[]):
+		if not id in ordered:ordered.append(id)
+	for id in ordered:
+		if not id in guild.get("members",[]):continue
+		var actor:Dictionary=game.get_actor(str(id))
+		if actor.is_empty() or Guild.guild_of(game,actor).get("id","")!=guild.get("id",""):continue
+		if _qa_mass_presence(actor,true):roster.append(str(id))
+		if roster.size()==30:break
+	return roster
+
 func _qa_mass_match(manual: bool) -> Dictionary:
 	# Endgame-only QA fixture, not a naturally elapsed server outcome. The 60
 	# units are distinct persistent real actors; level/energy prerequisites
 	# are prepared for testing. The normal shared battle, damage, results,
 	# guild roster and reward transaction run unchanged.
+	if game.save_enabled or not game.activity_scheduler_enabled():
+		return {"ok":false,"error":"QA: нужен изолированный канонический мир без сохранения."}
 	if not bool(_qa_finish(game.guild_create("Стражи Рассвета", true)).get("ok", false)):
 		return {"ok": false, "error": "Не создана тестовая гильдия."}
 	var own: Dictionary = Guild.guild_of(game, game.player)
 	var chief: Dictionary = {}
 	for a in game.npcs:
-		if str(a.get("guild_id", "")).is_empty() and int(a.get("gold", 0)) >= 200 and not game.activity_busy(str(a["id"])):
+		if str(a.get("guild_id", "")).is_empty() and int(a.get("gold", 0)) >= 200 and _qa_mass_presence(a,false):
 			if bool(_qa_finish(Guild.create(game, a, "Легион Сумерек", true)).get("ok", false)) and not Guild.guild_of(game,a).is_empty():
 				chief = a
 				break
 	if chief.is_empty(): return {"ok": false, "error": "Не создана вторая тестовая гильдия."}
 	var enemy: Dictionary = Guild.guild_of(game, chief)
 	for g in [own, enemy]: g["level"] = 9
-	_qa_finish(game.guild_set_recruit_policy(32, "mass", true, 1))
-	_qa_finish(Guild.set_recruit_policy(game, chief, 32, "mass", true, 1))
-	var left: Array = ["player"]
-	var right: Array = [str(chief["id"])]
-	for candidate in _qa_gear_candidates(false, 0):
-		var npc: Dictionary = candidate["actor"]
-		if left.size() < 30 and left.size() <= right.size():
-			if bool(_qa_finish(Guild.apply(game,npc,str(own["id"]))).get("ok",false)) and str(npc.get("guild_id",""))==str(own["id"]):
-				left.append(str(npc["id"]))
-		elif right.size() < 30:
-			if bool(_qa_finish(Guild.apply(game,npc,str(enemy["id"]))).get("ok",false)) and str(npc.get("guild_id",""))==str(enemy["id"]):
-				right.append(str(npc["id"]))
-		else: break
-	if left.size() != 30 or right.size() != 30:
-		return {"ok": false, "error": "Не удалось собрать 60 постоянных акторов."}
+	# A successful canonical schedule is not in itself proof of a policy:
+	# require the settled actual guild state before attempting applications.
+	var enemy_policy:Dictionary=_qa_finish(Guild.set_recruit_policy(game, chief, 32, "mass", true, 1))
+	var own_policy:Dictionary=_qa_finish(game.guild_set_recruit_policy(32, "mass", true, 1))
+	for pair in [[own,own_policy],[enemy,enemy_policy]]:
+		var actual_guild:Dictionary=pair[0]
+		var policy:Dictionary=pair[1]
+		var valid:bool=bool(policy.get("ok",false)) and Guild.capacity(actual_guild)>=32 and int(actual_guild.get("recruit_target",0))==32 and bool(actual_guild.get("open",false)) and str(actual_guild.get("strategy",""))=="mass"
+		print("QA_MASS_POLICY guild=",actual_guild.get("id","")," valid=",valid," target=",actual_guild.get("recruit_target",-1)," open=",actual_guild.get("open",false)," reason=",policy.get("error",""))
+		if not valid:return {"ok":false,"error":"QA: каноническая политика набора не подтверждена: "+str(policy.get("error",""))}
+	var left:Array=_qa_mass_roster(own,"player")
+	var right:Array=_qa_mass_roster(enemy,str(chief["id"]))
+	var accepted:int=0
+	var failures:Dictionary={}
+	var attempted:Dictionary={}
+	# Prefer genuinely online, unoccupied candidates. If those are
+	# insufficient, the existing explicit fixture presence preparation
+	# occurs BEFORE—not after—the real membership reservation.
+	for online_only in [true,false]:
+		for candidate in _qa_gear_candidates(online_only,0):
+			if left.size()==30 and right.size()==30:break
+			var npc:Dictionary=candidate["actor"]
+			var id:String=str(npc.get("id",""))
+			if attempted.has(id) or not Guild.guild_of(game,npc).is_empty():continue
+			if not _qa_mass_presence(npc,not online_only):continue
+			attempted[id]=true
+			var destination:Dictionary=own if left.size()<30 and (left.size()<=right.size() or right.size()==30) else enemy
+			if destination.get("members",[]).size()>=Guild.capacity(destination):continue
+			var joined:Dictionary=_qa_finish(Guild.apply(game,npc,str(destination["id"])))
+			if bool(joined.get("ok",false)) and str(npc.get("guild_id",""))==str(destination["id"]) and id in destination.get("members",[]):
+				accepted+=1
+			else:
+				var reason:String=str(joined.get("error","no committed membership"))
+				failures[reason]=int(failures.get(reason,0))+1
+			left=_qa_mass_roster(own,"player")
+			right=_qa_mass_roster(enemy,str(chief["id"]))
+		if left.size()==30 and right.size()==30:break
+		if not str(game.activity_status().get("clock_error","")).is_empty():break
+	var unique:Dictionary={}
+	for id in left+right:unique[id]=true
+	print("QA_MASS_RECRUIT actual_left=",left.size()," actual_right=",right.size()," unique=",unique.size()," committed_applications=",accepted," failures=",failures," clock=",game.activity_status().get("clock_error",""))
+	if left.size()!=30 or right.size()!=30 or unique.size()!=60 or not "player" in left or not str(chief["id"]) in right:
+		return {"ok":false,"error":"Не удалось собрать 60 постоянных акторов: %d+%d; %s"%[left.size(),right.size(),str(failures)]}
 	# Explicit isolated endgame readiness fixture. Do not jump the live
 	# canonical clock past other real pending jobs; only QA cooldown setup.
 	for g in [own,enemy]:g["next_mass_war_at"]=game.time_min
 	for id in left + right:
-		var a = game.get_actor(str(id))
-		a["level"] = 20
-		a["online"] = true
-		a["energy"] = 100.0
-		a["energy_time"] = game.time_min
-		if game.activity_scheduler_enabled():Scheduler.transition_presence(game,str(id),true)
+		var actor:Dictionary=game.get_actor(str(id))
+		actor["level"]=20
+		actor["energy"]=100.0
+		actor["energy_time"]=game.time_min
+		if not _qa_mass_presence(actor,true):return {"ok":false,"error":"QA: участник занят до начала боевого резерва: "+str(id)}
 	# A durable manual test hero can survive multiple actual turns.
-	if manual: game.player["level"] = 40
-	return _qa_finish(game.guild_mass_war(str(enemy["id"]), left, manual),manual)
+	if manual:game.player["level"]=40
+	return _qa_finish(game.guild_mass_war(str(enemy["id"]),left,manual),manual)
 

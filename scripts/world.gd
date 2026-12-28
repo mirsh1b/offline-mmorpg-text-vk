@@ -1440,8 +1440,8 @@ static func _ordinary_sale_ids(a:Dictionary,rarity:int,keep:Dictionary)->Array:
 		if not keep.has(id):ids.append(id)
 	return ids
 
-static func _sell_ordinary_npc_rarity(a:Dictionary,rarity:int,keep:Dictionary)->void:
-	var ids:Array=_ordinary_sale_ids(a,rarity,keep)
+static func _sell_ordinary_npc_rarity(a:Dictionary,rarity:int,keep:Variant=null)->void:
+	var ids:Array=_ordinary_sale_ids(a,rarity,keep if keep is Dictionary else _future_gear_keep(a))
 	if not ids.is_empty():Economy.sell_ids(a,ids)
 
 static func _try_maintenance(game, a: Dictionary) -> bool:

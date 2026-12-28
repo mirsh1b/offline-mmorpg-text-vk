@@ -41,7 +41,7 @@ func render(owner)->void:
 	var header=_row(table,0,true)
 	_cell(header,"КОГДА",132,14,MUTED)
 	_cell(header,"СОБЫТИЕ",160,14,MUTED,true)
-	_cell(header,"ГОТОВНОСТЬ",146,14,MUTED)
+	_cell(header,"СОСТОЯНИЕ",146,14,MUTED)
 	_cell(header,"УЧАСТИЕ",130,14,MUTED)
 	if rows.is_empty():_cell(_row(table,0),"В этом периоде нет доступных или подтверждённых событий.",0,17,MUTED,true)
 	for i in range(page*limit,mini(count,(page+1)*limit)):_event_row(table,rows[i],i)
@@ -75,7 +75,7 @@ func _summary(all:Array)->void:
 	ui._text(lead,"БЛИЖАЙШЕЕ ПОДТВЕРЖДЁННОЕ ОКНО",14,MUTED,true)
 	ui._text(lead,"Нет запланированного окна" if next.is_empty() else str(next.get("title","Событие")),18,IVORY,true)
 	if not next.is_empty():ui._text(lead,ui._time_string(float(next["calendar_min"]))+" · "+_relative(next),16,TEAL,true)
-	for pair in [["ПЛАНЫ",str(choices),IVORY],["ОТМЕЧЕНО",str(marked),GREEN],["ПЕРЕСЕЧЕНИЯ",str(conflicts),RED if conflicts>0 else MUTED]]:
+	for pair in [["ПЛАНЫ",str(choices),IVORY],["ОТМЕЧЕНО",str(marked),GREEN],["С ОТМЕЧЕННЫМ",str(conflicts),RED if conflicts>0 else MUTED]]:
 		var stat=ui._v(line,1)
 		ui._text(stat,pair[0],14,MUTED);ui._text(stat,pair[1],22,pair[2])
 
@@ -101,18 +101,28 @@ func _event_row(table:Control,event:Dictionary,index:int)->void:
 	var readiness=ui._v(r,2);readiness.custom_minimum_size.x=146
 	var state_text:String=str({"planned":"Запланировано","available":"Доступно не раньше","active":"Активно","world_cycle":"Цикл мира","season_end":"Конец сезона","due":"Выполняется","decision":"До решения","turn":"До хода","save":"Ожидает сохранения"}.get(state,"—"))
 	ui._text(readiness,state_text,15,GREEN if state in ["planned","active"] else TEAL,true)
-	if event.has("required"):ui._text(readiness,"Готовы %d из %d"%[event.get("ready",0),event.get("required",0)],15,IVORY,true)
-	if event.get("conflict",false):ui._text(readiness,"Пересечение окон",14,RED,true)
+	if event.has("rsvp_count"):
+		ui._text(readiness,"Записаны %d / %d"%[event["rsvp_count"],event.get("required",0)],15,IVORY,true)
+	elif event.has("required") and event.has("ready"):
+		ui._text(readiness,"Сейчас готовы %d / %d"%[event["ready"],event["required"]],15,IVORY,true)
+	var reason:String=str(event.get("reason",""))
+	if not reason.is_empty():ui._text(readiness,reason,14,RED,true)
+	elif event.get("conflict",false):ui._text(readiness,"Пересечение с отмеченным",14,RED,true)
+	elif event.get("overlap",false):ui._text(readiness,"Совпадает с другим окном",14,MUTED,true)
 	var actions=ui._v(r,3);actions.custom_minimum_size.x=130
 	var reserve:bool=bool(event.get("reserved",false))
 	var attendance_method:String="team_arena_set_attendance" if kind=="arena" and event.has("window_key") else ("guild_set_attendance" if kind=="guild" else "")
-	if not attendance_method.is_empty() and event.get("can_reserve",false) and ui.game.has_method(attendance_method):
+	if not attendance_method.is_empty() and ui.game.has_method(attendance_method) and (event.get("can_reserve",false) or event.has("window_key") or (event.get("state")=="planned" and event.has("can_reserve"))):
 		var button=ui._button(actions,"Снять участие" if reserve else "Участвовать",func():_attendance(event,not reserve),130,32,TEAL if reserve else GREEN)
-		button.disabled=ui._catching_up() or ui._manual_active() or Timing.busy(ui.game)
-		button.tooltip_text="Добровольная отметка, вступает в силу после завершения операции"
+		button.disabled=not _can_attend(event,not reserve) or ui._catching_up() or ui._manual_active() or Timing.busy(ui.game)
+		button.tooltip_text=reason if not reason.is_empty() else "Добровольная отметка, вступает в силу после завершения операции"
+		if reserve:ui._text(actions,"Вы записаны",14,GREEN,true)
 	elif reserve:ui._text(actions,"Участие отмечено",14,GREEN,true)
 	elif event.get("optional",false):ui._text(actions,"Добровольно",14,MUTED,true)
 	ui._button(actions,"Открыть",func():_open(event),130,31,TEAL)
+
+func _can_attend(event:Dictionary,desired:bool)->bool:
+	return bool(event.get("can_reserve",false)) if desired else bool(event.get("can_cancel",event.get("can_reserve",false)))
 
 func _attendance(previous:Dictionary,desired:bool)->void:
 	if ui._catching_up() or ui._manual_active() or Timing.busy(ui.game):return
@@ -121,8 +131,12 @@ func _attendance(previous:Dictionary,desired:bool)->void:
 	for event in _collect():
 		if str(event.get("window_key",event.get("id","")))!=id or event.get("group")!=kind:continue
 		# Don't toggle an outdated checkbox after a schedule/attendance change.
-		if not event.get("can_reserve",false) or bool(event.get("reserved",false))==desired:break
-		if event.get("calendar_min")!=previous.get("calendar_min"):break
+		if not _can_attend(event,desired) or bool(event.get("reserved",false))==desired:break
+		if event.has("window_key"):
+			# An active window's displayed start advances with now. The exact
+			# absolute slot key, not this presentation timestamp, identifies it.
+			if event.get("start_slot")!=previous.get("start_slot") or event.get("end_slot")!=previous.get("end_slot"):break
+		elif event.get("calendar_min")!=previous.get("calendar_min"):break
 		var method:String="team_arena_set_attendance" if kind=="arena" and event.has("window_key") else ("guild_set_attendance" if kind=="guild" else "")
 		if not method.is_empty() and ui.game.has_method(method):ui._action(method,[id,desired]);return
 	ui._show_notice("Окно или ваша отметка изменились. Проверьте текущий календарь.")
@@ -158,8 +172,13 @@ func _collect()->Array:
 				if not actual is Dictionary or float(actual.get("calendar_min",now))>now+horizon:continue
 				var row=actual.duplicate(true)
 				if not row.has("id"):row["id"]="arena_%d_%s_%d"%[size,row.get("team_id",""),int(row.get("calendar_min",now))]
-				row["group"]="arena";row["size"]=size;row["ready"]=state.get("members",[]).filter(func(m):return bool(m.get("ready",false))).size();row["required"]=size
-				row["detail"]="Согласованное игровое окно · %d×%d"%[size,size]
+				row["group"]="arena";row["size"]=size;row["required"]=size
+				if row.has("window_key"):
+					var count:int=0
+					for id in own_team.get("members",[]):
+						if str(own_team.get("rsvp",{}).get(str(id),{}).get("window_key",""))==str(row.get("window_key","")):count+=1
+					row["rsvp_count"]=count
+				row["detail"]="Согласованное игровое окно · %d×%d · не обещание матча"%[size,size]
 				var start=float(row.get("calendar_min",now))
 				if row.has("end_calendar_min"):
 					row["end_min"]=float(row["end_calendar_min"])
@@ -171,6 +190,25 @@ func _collect()->Array:
 					while slots is Array and posmod(end_slot,336) in slots and end_slot<slot+12:end_slot+=1
 					row["end_min"]=maxf(start,float(end_slot*30))
 				out.append(row)
+	# Tournament rows are the player's guild's actual waiting bracket matches.
+	# No other guild's match is treated as the player's obligation. RSVP is
+	# changed on the tournament screen, not via a generic guild activity ID.
+	if game.has_method("tournament_status"):
+		for kind in ["guild_war","guild_mass_war"]:
+			var tournament:Dictionary=game.tournament_status(kind)
+			if not bool(tournament.get("current",false)):continue
+			for round_rows in tournament.get("rounds",[]):
+				for match_row in round_rows:
+					if not bool(match_row.get("own",false)) or str(match_row.get("status",""))!="waiting":continue
+					var opens:float=now+float(match_row.get("open_ms",0))/60000.0-float(game.time_min)
+					var closes:float=now+float(match_row.get("close_ms",0))/60000.0-float(game.time_min)
+					if closes<=now or opens>now+horizon:continue
+					var side:int=match_row.get("guild_ids",[]).find(tournament.get("own_id",""))
+					var consents:Array=match_row.get("consent",[])
+					if side<0 or side>=consents.size():continue
+					var names:Array=match_row.get("names",[])
+					var opponent:String=str(names[1-side]) if names.size()==2 else "Соперник"
+					out.append({"id":"tournament:"+kind+":"+str(match_row.get("id","")),"group":"guild","kind":"tournament","tournament_kind":kind,"title":"Турнир %d×%d · %s"%[int(tournament.get("size",0)),int(tournament.get("size",0)),opponent],"calendar_min":maxf(now,opens),"end_min":closes,"state":"planned","optional":true,"reserved":match_row.get("rsvp")=="yes","rsvp_count":int(consents[side]),"required":int(tournament.get("size",0)),"detail":"Подтверждённое окно сетки до "+ui._time_string(closes)+" · участие в сетке турнира"})
 	# Exact personal reservation deadlines, not forecasts of wins/loot.
 	var timing=Timing.status(game)
 	if timing.get("ok",false):
@@ -207,14 +245,26 @@ func _collect()->Array:
 	var boss=game.boss_status();var constants=game.get_script().get_script_constant_map()
 	var interval=int(constants.get("BOSS_INTERVAL",0));var open=int(constants.get("BOSS_OPEN",0))
 	var remaining=float(boss.get("remaining",0));var active=bool(boss.get("active",false))
-	var eligible=int(actor.get("level",1))>=3 and ui._energy(actor)>=20 and int(actor.get("boss_cycle_attempted",-1))!=int(boss.get("cycle",-1))
+	var min_level:int=int(boss.get("min_level",0))
+	var eligible:bool=min_level>0 and int(actor.get("level",1))>=min_level and ui._energy(actor)>=20 and int(actor.get("boss_cycle_attempted",-1))!=int(boss.get("cycle",-1))
 	if active:
-		out.append({"id":"world_boss_active","group":"world","kind":"boss","title":"Древний дракон · охота","calendar_min":now,"state":"active","optional":true,"detail":"До конца %d мин. · %s"%[int(remaining),"доступен вам" if eligible else "проверьте уровень, энергию и попытку"],"end_min":now+remaining})
-	var next=now+remaining+(interval-open if active and interval>open else 0)
+		var tier:String=str(boss.get("tier_name","Мировой босс"))
+		var threshold:String=" · герой ур. %d+"%min_level if min_level>0 else ""
+		out.append({"id":"world_boss_active","group":"world","kind":"boss","title":"%s · ур. %d"%[tier,int(boss.get("level",0))],"calendar_min":now,"state":"active","optional":true,"detail":"До конца %d мин.%s · %s"%[int(remaining),threshold,"доступен вам сейчас" if eligible else "проверьте уровень, энергию и попытку"],"end_min":now+remaining})
+	var next:float=now+float(boss.get("next_at",float(game.time_min)+remaining+(interval-open if active and interval>open else 0)))-float(game.time_min)
 	if active and (interval<=0 or open<=0):next=now+horizon+1
 	var n=0
 	while next<=now+horizon and n<20:
-		out.append({"id":"world_boss_%d"%int(next),"group":"world","kind":"boss","title":"Пробуждение Древнего дракона","calendar_min":next,"state":"world_cycle","optional":true,"detail":"Окно охоты %d игровых мин."%open if open>0 else "Следующее пробуждение","end_min":next+open})
+		var title:String="Пробуждение мирового босса"
+		var detail:String="Окно охоты %d игровых мин."%open if open>0 else "Следующее пробуждение"
+		if n==0 and boss.has("next_level") and boss.has("next_min_level"):
+			title="%s · ур. %d"%[str(boss.get("next_tier_name","Следующий босс")),int(boss["next_level"])]
+			detail+=" · герой ур. %d+"%int(boss["next_min_level"])
+		elif boss.has("next_cycle") and ui.Combat!=null and ui.Combat.has_method("world_boss_tier"):
+			var upcoming:Dictionary=ui.Combat.world_boss_tier(int(boss["next_cycle"])+n)
+			title="%s · ур. %d"%[str(upcoming.get("tier_name","Мировой босс")),int(upcoming["level"])]
+			detail+=" · герой ур. %d+"%int(upcoming["min_level"])
+		out.append({"id":"world_boss_%d"%int(next),"group":"world","kind":"boss","title":title,"calendar_min":next,"state":"world_cycle","optional":true,"detail":detail,"end_min":next+open})
 		if interval<=0:break
 		next+=interval;n+=1
 	var season=game.get("season_state")
@@ -236,13 +286,21 @@ func _collect()->Array:
 			# intervals. An instant inside a half-open team interval conflicts.
 			if start_a==end_a:intersects=(start_a>=start_b and start_a<end_b) or start_a==start_b
 			elif start_b==end_b:intersects=start_b>=start_a and start_b<end_a
-			if intersects:a["conflict"]=true;b["conflict"]=true
+			if intersects:
+				# Optional windows can overlap without conflicting commitments.
+				# Each can_reserve and its reason is still authoritative domain data.
+				if bool(b.get("reserved",false)):a["conflict"]=true
+				else:a["overlap"]=true
+				if bool(a.get("reserved",false)):b["conflict"]=true
+				else:b["overlap"]=true
 	out.sort_custom(func(a,b):return float(a.get("calendar_min",0))<float(b.get("calendar_min",0)))
 	return out
 
 func _open(event:Dictionary)->void:
 	match str(event.get("group","")):
 		"guild":
+			if event.get("kind")=="tournament":
+				ui.rankings_ui.season_panel=str(event.get("tournament_kind","guild_war"));ui._go("seasons");return
 			if ui.guild_ui!=null:ui.guild_ui.public_guild_id="";ui.guild_ui.browse_mode=false;ui.guild_ui.section="calendar"
 			ui._go("guilds")
 		"arena":

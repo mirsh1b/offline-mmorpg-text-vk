@@ -2,7 +2,10 @@ extends RefCounted
 
 # Original static art for native menus only. The actual slot/weapon affinity/
 # rarity selects a representative item silhouette; these are not gameplay stats.
-const ATLAS_PATH = "res://assets/art/generated/b6_ui_equipment_atlas.png"
+const ATLAS_PATH = "res://assets/art/generated/b7_ui_equipment_rarity_atlas.webp"
+const ATLAS_CELL_SIZE = 192
+const ATLAS_COLUMNS = 16
+const ATLAS_RARITIES = 6
 const ACCENTS = ["9e9a92","6ebd67","62addc","be79df","f7c75d","f56667"]
 static var _atlas: Image
 static var _icons: Dictionary = {}
@@ -40,7 +43,11 @@ static func _svg(svg: String) -> Image:
 	return img
 
 static func equipment_icon(item: Dictionary, rarity: int) -> Texture2D:
-	var cell = equipment_cell(item,rarity)
+	var empty:bool=str(item.get("name","" )).is_empty()
+	# Gameplay rarity wins over a display hint whenever the item knows it.
+	# The placeholder stays neutral and the weapon affinity/cell is unchanged.
+	var rid:int=clampi(int(item.get("rarity",rarity)) if not empty else 0,0,ATLAS_RARITIES-1)
+	var cell:int=equipment_cell(item,rid)
 	if cell < 0: return null
 	if _atlas == null or _atlas.is_empty():
 		if not ResourceLoader.exists(ATLAS_PATH): return null
@@ -50,16 +57,13 @@ static func equipment_icon(item: Dictionary, rarity: int) -> Texture2D:
 		if _atlas==null or _atlas.is_empty():return null
 		if _atlas.is_compressed():_atlas.decompress()
 		_atlas.convert(Image.FORMAT_RGBA8)
-	var empty = str(item.get("name", "")).is_empty()
-	var rid = clampi(rarity,0,ACCENTS.size()-1)
+	if _atlas.get_size()!=Vector2i(ATLAS_CELL_SIZE*ATLAS_COLUMNS,ATLAS_CELL_SIZE*ATLAS_RARITIES):return null
 	var key = "%d:%d:%s" % [cell,rid,empty]
 	if _icons.has(key): return _icons[key]
-	var dimensions = _atlas.get_size()
-	var col = cell % 4
-	var row = floori(float(cell) / 4.0)
-	var pos = Vector2i(floori(dimensions.x*col/4.0),floori(dimensions.y*row/4.0))
-	var limit = Vector2i(floori(dimensions.x*(col+1)/4.0),floori(dimensions.y*(row+1)/4.0))
-	var art = _atlas.get_region(Rect2i(pos,limit-pos))
+	# Exact rarity row and canonical item cell. Every illustration is painted
+	# differently, including its material, plate/guard/setting and silhouette.
+	var pos=Vector2i(cell*ATLAS_CELL_SIZE,rid*ATLAS_CELL_SIZE)
+	var art=_atlas.get_region(Rect2i(pos,Vector2i(ATLAS_CELL_SIZE,ATLAS_CELL_SIZE)))
 	art.resize(182,182,Image.INTERPOLATE_LANCZOS)
 	var img = Image.create(192,192,false,Image.FORMAT_RGBA8)
 	img.fill(Color("10212b"))
@@ -70,8 +74,8 @@ static func equipment_icon(item: Dictionary, rarity: int) -> Texture2D:
 			for x in range(192):
 				var lum = img.get_pixel(x,y).get_luminance() * .52
 				img.set_pixel(x,y,Color(lum*.85,lum*.95,lum,1.0))
-	# Rarity is a metallic rim around the original painting; the native labels
-	# also explicitly identify rarity, class compatibility and actual item name.
+	# The quiet rim reinforces the *already different* interiors; native labels
+	# still identify actual rarity, class compatibility and real item name.
 	var frame = _svg('<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="0 0 192 192"><rect x="1" y="1" width="190" height="190" rx="8" fill="none" stroke="#0a121b" stroke-width="5"/><rect x="5" y="5" width="182" height="182" rx="7" fill="none" stroke="#%s" stroke-width="2" opacity=".8"/><path d="M4 35V9L9 4H35 M157 4H183L188 9V35 M4 157V183L9 188H35 M157 188H183L188 183V157" fill="none" stroke="#%s" stroke-width="4" stroke-linecap="square"/><path d="M77 187H115" stroke="#%s" stroke-width="5"/></svg>' % [accent.darkened(.22).to_html(false),accent.lightened(.20).to_html(false),accent.to_html(false)])
 	if frame != null: img.blend_rect(frame,Rect2i(Vector2i.ZERO,frame.get_size()),Vector2i.ZERO)
 	var tex = ImageTexture.create_from_image(img)

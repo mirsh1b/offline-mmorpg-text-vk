@@ -20,6 +20,7 @@ var min_level=1
 var max_level=100
 var set_filter=""
 var equippable_only=false
+var affordability_filter=0
 var page=0
 var mine_history=true
 var detailed_item_id=""
@@ -96,7 +97,7 @@ func _buy(p:Dictionary)->void:
 	slot.item_selected.connect(func(idx):slot_filter=slots[idx];page=0;ui._render_center())
 	filters.add_child(slot)
 	var sort=OptionButton.new()
-	for label in ["Скоро истекают","Дешёвые","Редкие","Уровень","Новые"]:sort.add_item(label)
+	for label in ["Скоро истекают","Цена лота (полная)","Редкие","Уровень","Новые","Минимум к списанию"]:sort.add_item(label)
 	sort.select(sort_mode);sort.item_selected.connect(func(idx):sort_mode=idx;page=0;ui._render_center());filters.add_child(sort)
 	ui._button(filters,"Найти",func():query=input.text.strip_edges();page=0;ui._render_center(),90,41)
 	var more=ui._h(ui.center,8)
@@ -119,11 +120,19 @@ func _buy(p:Dictionary)->void:
 	compatibility.button_pressed=equippable_only
 	compatibility.tooltip_text="Показывать только лоты, которые герой может надеть прямо сейчас: уровень и совместимость класса."
 	more.add_child(compatibility)
-	ui._button(more,"Применить фильтры",func():
-		min_level=mini(int(low.value),int(high.value));max_level=maxi(int(low.value),int(high.value));set_filter=set_values[sets.selected];equippable_only=compatibility.button_pressed;query=input.text.strip_edges();page=0;ui._render_center()
+	var money=ui._h(ui.center,8)
+	ui._text(money,"Доступность по кошельку",15,MUTED)
+	var afford=OptionButton.new()
+	for label in ["Все лоты","Доступная ставка или выкуп","Доступна ставка","Доступен выкуп"]:afford.add_item(label)
+	afford.select(affordability_filter);money.add_child(afford)
+	var money_note=ui._text(money,"С учётом уже удержанной вашей ставки. Ставка не гарантирует покупку.",14,MUTED,true);money_note.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	ui._button(money,"Применить фильтры",func():
+		min_level=mini(int(low.value),int(high.value));max_level=maxi(int(low.value),int(high.value));set_filter=set_values[sets.selected];equippable_only=compatibility.button_pressed;affordability_filter=afford.selected;query=input.text.strip_edges();page=0;ui._render_center()
 	,180,37,TEAL)
-	var cap=ui._text(more,"Сделки и заявки показаны отдельно; оценка — лишь ориентир",14,MUTED,true);cap.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var listings:Array=[]
+	var terms:Dictionary={}
+	if (affordability_filter!=0 or sort_mode==5) and Auction.has_method("catalog_terms"):
+		terms=Auction.catalog_terms(ui.game,p)
 	for l in _catalog():
 		var item=l.get("item",{})
 		if rarity_filter>=0 and ui._rarity(item)!=rarity_filter:continue
@@ -136,6 +145,11 @@ func _buy(p:Dictionary)->void:
 		if set_filter not in ["","any","none"] and str(item.get("set_id",""))!=set_filter:continue
 		if equippable_only and not ui._equip_error(p,item).is_empty():continue
 		if not query.is_empty() and not (str(item.get("name",""))+" "+str(l.get("seller_nick",""))).to_lower().contains(query.to_lower()):continue
+		if affordability_filter!=0 or sort_mode==5:
+			var lot_id:String=str(l.get("id",""))
+			if not terms.has(lot_id):terms[lot_id]=Auction.lot_terms(ui.game,p,lot_id)
+			var quote:Dictionary=terms[lot_id]
+			if not _matches_affordability(quote,affordability_filter):continue
 		listings.append(l)
 	listings.sort_custom(func(a,b):
 		var av:float=float(a.get("remaining",0));var bv:float=float(b.get("remaining",0))
@@ -144,6 +158,7 @@ func _buy(p:Dictionary)->void:
 			2:av=-float(ui._rarity(a.get("item",{})));bv=-float(ui._rarity(b.get("item",{})))
 			3:av=-float(a.get("item",{}).get("level",1));bv=-float(b.get("item",{}).get("level",1))
 			4:av=-float(a.get("created_at",0));bv=-float(b.get("created_at",0))
+			5:av=_payable_sort_value(terms.get(str(a.get("id","")),{}),affordability_filter);bv=_payable_sort_value(terms.get(str(b.get("id","")),{}),affordability_filter)
 		if av!=bv:return av<bv
 		return str(a.get("id",""))<str(b.get("id",""))
 	)
@@ -152,11 +167,28 @@ func _buy(p:Dictionary)->void:
 	for l in listings.slice(page*PAGE_SIZE,mini(listings.size(),(page+1)*PAGE_SIZE)):_listing(ui.center,l,p)
 	_pager(ui.center,listings.size())
 
+func _matches_affordability(quote:Dictionary,mode:int)->bool:
+	match mode:
+		1:return bool(quote.get("can_bid",false)) or bool(quote.get("can_buy",false))
+		2:return bool(quote.get("can_bid",false))
+		3:return bool(quote.get("can_buy",false))
+	return true
+
+func _payable_sort_value(quote:Dictionary,mode:int=0)->float:
+	var value:float=INF
+	if mode!=3 and bool(quote.get("can_bid",false)):
+		value=float(maxi(0,int(quote["bid_min"])-int(quote.get("bid_credit",0))))
+	if mode!=2 and bool(quote.get("can_buy",false)):
+		value=minf(value,float(quote["buy_debit"]))
+	return value
+
 func _insight_text(item:Dictionary)->String:
 	if not Auction.has_method("market_insights"):return "Базовая оценка: %s зол." % ui._fmt(Auction.estimate_price(item,ui.game))
 	var data=Auction.market_insights(ui.game,item)
-	if int(data.get("count",0))<=0:return "Базовая оценка: %s зол. · нет сопоставимых продаж" % ui._fmt(data.get("estimate",Auction.estimate_price(item,ui.game)))
-	var factual: String = "Рынок: %d продаж за %d д. · медиана %s · диапазон %s–%s · последняя %s зол." % [data.get("count",0),data.get("sample_days",7),ui._fmt(data.get("median",0)),ui._fmt(data.get("low",0)),ui._fmt(data.get("high",0)),ui._fmt(data.get("last_price",0))]
+	var comparison:String=str(data.get("comparison_label",""))
+	var basis:String=" · "+comparison if not comparison.is_empty() else ""
+	if int(data.get("count",0))<=0:return "Базовая оценка: %s зол. · нет сопоставимых продаж%s" % [ui._fmt(data.get("estimate",0)),basis]
+	var factual: String = "Сопоставимая выборка: %d сделок за %d д.%s · медиана %s · диапазон %s–%s · последний учтённый образец %s зол." % [data.get("count",0),data.get("sample_days",7),basis,ui._fmt(data.get("median",0)),ui._fmt(data.get("low",0)),ui._fmt(data.get("high",0)),ui._fmt(data.get("last_price",0))]
 	return factual+"\n%s: %s зол. (не гарантированная цена)." % ["Ориентир с учётом продаж" if data.get("estimate_uses_sales",false) else "Базовый ориентир: одной продажи недостаточно",ui._fmt(data.get("estimate",0))]
 
 func _observations_text(item_id:String)->String:
@@ -169,8 +201,16 @@ func _observations_text(item_id:String)->String:
 	if int(prices["count"])>0:
 		var median:float=float(prices["median"])
 		var median_text:String=ui._fmt(int(median))+(",5" if median-float(int(median))>0.0 else "")
-		sold="%d сделок; сравнение %d, медиана %s, %s–%s зол.; последняя %s." % [data["sale_count"],prices["count"],median_text,ui._fmt(prices["low"]),ui._fmt(prices["high"]),ui._fmt(prices["last_price"])]
-		if int(data["sample_excluded"])>0:sold+=" Повторные продажи отдельно: %d." % data["sample_excluded"]
+		sold="%d фактических сделок; в сопоставимой выборке %d, медиана %s, %s–%s зол.; последний учтённый образец %s." % [data["sale_count"],prices["count"],median_text,ui._fmt(prices["low"]),ui._fmt(prices["high"]),ui._fmt(prices["last_price"])]
+		if int(data["sample_excluded"])>0:sold+=" Без повторного учёта в оценке: %d." % data["sample_excluded"]
+	var actual_sales:Array=data.get("sold",[])
+	if not actual_sales.is_empty():
+		var actual:Dictionary=actual_sales.back()
+		sold+=" Последняя фактическая продажа: %s зол. · %s."%[ui._fmt(actual.get("price",0)),ui._time_string(float(ui._calendar())+float(actual.get("time",0))-float(ui.game.time_min))]
+	var comparison:String=str(data.get("comparison_label",""))
+	if not comparison.is_empty():sold="%s.\n%s"%[comparison,sold]
+	if int(data.get("unknown_affinity_sales",0))>0:sold+=" Сделки с неизвестной специализацией оружия вне сравнения: %d."%int(data["unknown_affinity_sales"])
+	if str(data.get("price_status",""))=="unknown_weapon_affinity":sold+=" Специализация этого оружия неизвестна: сопоставимая оценка недоступна."
 	var open:String="%d активных лотов; выкуп указан у %d" % [data["active_asks"].size(),asks["buy_now"]["count"]]
 	if int(asks["buy_now"]["count"])>0:open+=" (%s–%s зол.)" % [ui._fmt(asks["buy_now"]["low"]),ui._fmt(asks["buy_now"]["high"])]
 	var coverage:String="Только доступная история (до 7 игровых суток; %d строк)." % data["observed"]["history_rows"]
@@ -249,6 +289,9 @@ func _listing(parent:Control,l:Dictionary,p:Dictionary)->void:
 		return
 	var actions=ui._h(controls,4)
 	var reason:String=str(shown.get("reason","Лот недоступен."))
+	var lowest:float=_payable_sort_value(shown)
+	if is_finite(lowest):
+		ui._text(controls,"Минимум к списанию сейчас: %s зол."%ui._fmt(int(lowest)),14,TEAL,true)
 	if shown.get("can_bid",false):
 		var amount=SpinBox.new();amount.min_value=shown["bid_min"];amount.max_value=shown["bid_max"];amount.step=1;amount.rounded=true;amount.value=amount.min_value;amount.custom_minimum_size=Vector2(112,31);actions.add_child(amount)
 		var credit:int=int(shown.get("bid_credit",0))
@@ -258,12 +301,15 @@ func _listing(parent:Control,l:Dictionary,p:Dictionary)->void:
 			b.text=("Повысить · " if credit>0 else "Ставка · ")+ui._fmt(int(amount.value)-credit)
 			_set_market_button(b,"auction_bid",_available() and int(amount.value)>=int(shown["bid_min"]) and int(amount.value)<=int(shown["bid_max"]),"Ставка всего %s, списание сейчас %s зол."%[ui._fmt(int(amount.value)),ui._fmt(int(amount.value)-credit)])
 		amount.value_changed.connect(func(_value):update.call());update.call()
-	else:ui._text(actions,"Ставка недоступна.",14,MUTED,true)
+	else:
+		var denied:String="Ставка недоступна."
+		if shown.has("bid_min"):denied+=" Следующая: %s зол.; с учётом залога нужно %s."%[ui._fmt(shown["bid_min"]),ui._fmt(maxi(0,int(shown["bid_min"])-int(shown.get("bid_credit",0))))]
+		ui._text(actions,denied,14,MUTED,true)
 	if buy_now>0:
 		var label:String="Выкупить: %s зол."%ui._fmt(buy_now)
 		if shown.get("bid_credit",0)>0:label+=" · доплата "+ui._fmt(shown.get("buy_debit",buy_now))
 		var buy:Button=ui._timed_button("auction_buy",controls,label,func():_commit_lot("auction_buy",id,shown),0,32,GOLD);buy.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		_set_market_button(buy,"auction_buy",_available() and shown.get("can_buy",false),reason if not shown.get("can_buy",false) else "Цена %s, списание сейчас %s зол."%[ui._fmt(buy_now),ui._fmt(shown.get("buy_debit",buy_now))])
+		_set_market_button(buy,"auction_buy",_available() and shown.get("can_buy",false),(reason if not reason.is_empty() else "Недоступен выкуп по текущим условиям.") if not shown.get("can_buy",false) else "Цена %s, списание сейчас %s зол."%[ui._fmt(buy_now),ui._fmt(shown.get("buy_debit",buy_now))])
 	if not shown.get("can_bid",false) and not shown.get("can_buy",false):ui._text(controls,reason,14,RED,true)
 
 func _sell(p:Dictionary)->void:

@@ -279,14 +279,17 @@ func _render_catalog(actor:Dictionary)->void:
 	admission.size_flags_horizontal=Control.SIZE_EXPAND_FILL;sort.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	ui._button(filters2,"Обновить",ui._render_center,104,32)
 	var guilds:Array=[]
+	var admissions:Dictionary={}
 	for g in all_guilds:
 		var leader=ui._find_actor(str(g.get("leader_id","")))
 		if not catalog_query.is_empty() and not (str(g.get("name",""))+" "+str(leader.get("nick",""))).to_lower().contains(catalog_query.to_lower()):continue
 		var pending=_pending_application(g,actor)
-		var eligible=_can_apply(g,actor)
+		if catalog_filter==3:
+			var check:Dictionary=_admission(g,actor)
+			admissions[str(g.get("id",""))]=check
+			if not bool(check.get("eligible",false)):continue
 		if catalog_filter==1 and not bool(g.get("open",false)):continue
 		if catalog_filter==2 and bool(g.get("open",false)):continue
-		if catalog_filter==3 and not eligible:continue
 		if catalog_filter==4 and not pending:continue
 		guilds.append(g)
 	guilds.sort_custom(func(a,b):
@@ -338,17 +341,23 @@ func _render_catalog(actor:Dictionary)->void:
 		ui._text(power,"Ср.: %.1f / %s ГС"%[metrics.avg_level,ui._fmt(metrics.avg_gs)],15,IVORY,true)
 		ui._text(power,"Elo %s · ср. %s"%[ui._fmt(g.get("rating",1000)),ui._fmt(metrics.avg_rating)],15,GOLD,true)
 		var pending=_pending_application(g,actor)
-		var room=g.get("members",[]).size()<mini(Guild.capacity(g),maxi(3,int(g.get("recruit_target",Guild.capacity(g)))))
-		var eligible=_can_apply(g,actor)
-		var status="Заявка" if pending else ("Мест нет" if not room else ("Ур. %d+"%g.get("min_level",1) if int(actor.get("level",1))<int(g.get("min_level",1)) else ("Открытый" if bool(g.get("open",false)) else "По заявке")))
+		var admission:Dictionary=admissions[id] if admissions.has(id) else _admission(g,actor)
+		var eligible:bool=bool(admission.get("eligible",false))
+		var selective:bool=bool(admission.get("requires_career",false)) or not bool(g.get("open",false))
+		var status="Заявка" if pending else ("По отбору" if eligible and selective else ("Открытый" if eligible else str(admission.get("reason","Недоступно"))))
 		if str(actor.get("guild_id",""))==id:status="Ваше братство"
-		var status_label=ui._text(row,status,15,GREEN if eligible and g.get("open",false) else MUTED,true)
-		status_label.custom_minimum_size.x=120;status_label.tooltip_text=status+" · цель набора %d" % g.get("recruit_target",Guild.capacity(g))
+		var status_label=ui._text(row,status,15,GREEN if eligible else MUTED,true)
+		status_label.custom_minimum_size.x=120;status_label.tooltip_text=_admission_detail(admission)+" · цель набора %d" % g.get("recruit_target",Guild.capacity(g))
 		var actions=ui._v(row,2);actions.custom_minimum_size.x=124
 		ui._button(actions,"Открыть состав",func():_open_public(id),124,31,TEAL)
 		if own.is_empty():
-			var btn=ui._button(actions,"Ожидание" if pending else ("Вступить" if g.get("open",false) else "Подать заявку"),func():section="members";member_page=0;ui._action("guild_apply",[id]),124,31,GREEN)
-			btn.disabled=not eligible or not _available();btn.tooltip_text=status
+			var btn=ui._button(actions,"Ожидание" if pending else ("Вступить" if g.get("open",false) else "Подать заявку"),func():
+				var current:Dictionary=_admission(Guild.get_guild(ui.game,id),ui._actor())
+				if not bool(current.get("eligible",false)):
+					ui._show_notice(_admission_detail(current));ui._render_center();return
+				section="members";member_page=0;ui._action("guild_apply",[id])
+			,124,31,GREEN)
+			btn.disabled=not eligible or not _available();btn.tooltip_text=_admission_detail(admission)
 	if guilds.is_empty():
 		var empty=_table_row(table,0)
 		_column(empty,"Нет гильдий, соответствующих выбранным условиям." if not all_guilds.is_empty() else "В этом мире ещё нет гильдий. Вы можете основать первую.",0,17,MUTED,true)
@@ -402,9 +411,24 @@ func _pending_application(g:Dictionary,actor:Dictionary)->bool:
 		if str(application.get("actor_id",""))==str(actor.get("id","")):return true
 	return false
 
+func _admission(g:Dictionary,actor:Dictionary)->Dictionary:
+	if g.is_empty() or not Guild.has_method("admission_status"):
+		return {"eligible":false,"reason":"Текущие условия набора недоступны."}
+	var result:Dictionary=Guild.admission_status(ui.game,actor,g)
+	if _pending_application(g,actor):
+		result=result.duplicate();result["eligible"]=false;result["reason"]="Заявка уже ожидает решения."
+	return result
+
 func _can_apply(g:Dictionary,actor:Dictionary)->bool:
-	var room=g.get("members",[]).size()<mini(Guild.capacity(g),maxi(3,int(g.get("recruit_target",Guild.capacity(g)))))
-	return Guild.guild_of(ui.game,actor).is_empty() and room and int(actor.get("level",1))>=int(g.get("min_level",1)) and not _pending_application(g,actor)
+	return bool(_admission(g,actor).get("eligible",false))
+
+func _admission_detail(data:Dictionary)->String:
+	var reason:String=str(data.get("reason",""))
+	var text:String=reason if not reason.is_empty() else ("Текущие условия набора выполнены." if data.get("eligible",false) else "Условия набора недоступны.")
+	var career:Dictionary=data.get("career",{})
+	if data.get("requires_career",false) and career.has("score") and career.has("threshold"):
+		text+=" · оценка %d / %d"%[int(career["score"]),int(career["threshold"])]
+	return text
 
 func _confirm_leave()->void:
 	var dialog=ConfirmationDialog.new()
@@ -1385,6 +1409,15 @@ func _render_public(guild:Dictionary,actor:Dictionary)->void:
 			var info=ui._h(v,6)
 			_text_transfer_eligibility(info,eligibility)
 			ui._text(info,"Личная оценка для отбора в это братство, не гарантия приглашения.",14,MUTED).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		if Guild.guild_of(ui.game,actor).is_empty():
+			var admission:Dictionary=_admission(guild,actor)
+			ui._text(v,_admission_detail(admission),15,GREEN if admission.get("eligible",false) else MUTED,true)
+			var career:Dictionary=admission.get("career",{})
+			var components:Dictionary=career.get("components",{})
+			if admission.get("requires_career",false) and not components.is_empty():
+				var facts=ui._h(v,6)
+				for pair in [["activity","Активность"],["skill","Мастерство"],["reliability","Надёжность"],["team","Командная игра"],["trust","Доверие"]]:
+					if components.has(pair[0]):_guild_stat(facts,pair[1],"%d/100"%int(components[pair[0]]),"Подтверждённая составляющая отбора, не бонус от доната.")
 	var tools=ui._h(ui.center,8)
 	for pair in [["roster","Состав"],["history","Войны, рейды и достижения"]]:
 		var button=ui._button(tools,pair[1],func():public_section=pair[0];ui._render_center(),0,36)

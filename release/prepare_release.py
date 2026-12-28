@@ -249,7 +249,7 @@ def current_beta3_solo_smoke(godot: Path, project: Path, scratch: Path,
 
 
 def current_solo_journey_gate(godot: Path, project: Path, scratch: Path,
-                              env: dict, logs: Path, version: str) -> None:
+                              env: dict, logs: Path, version: str, source_sha: str = "") -> None:
     # Newly reviewed solo-only release: current actual entry, save/restart,
     # canonical combat/manual and one actual economy/escrow journey.
     # This runs against the exact candidate. No inherited QA claim and no
@@ -283,7 +283,27 @@ def current_solo_journey_gate(godot: Path, project: Path, scratch: Path,
                     env={**env, "XDG_DATA_HOME": str(social_data),
                          "RUBEZH_SOLO_QA_XDG": str(social_data)},
                     log=logs / (version + "-social-c01.log"), timeout=240)
-    if version == "beta6":
+    if version == "beta7":
+        # One current combined canonical group schedule, guild entry,
+        # actual endgame farm receipt and fatal-clock custody journey.
+        social_data = scratch / "beta7-social-schedule-data"
+        social_data.mkdir()
+        checked_run([str(godot), "--headless", "--path", str(project), "--script",
+                     "res://tests/solo_beta7_social_schedule_c01_qa.gd"], cwd=project,
+                    env={**env, "XDG_DATA_HOME": str(social_data),
+                         "RUBEZH_SOLO_QA_XDG": str(social_data)},
+                    log=logs / "beta7-social-schedule-c01.log", timeout=300)
+        # Actual canonical boss cycles, real roster and guild war on a
+        # separate disposable profile, never a visual-only fake result.
+        rel.require(re.fullmatch(r"[0-9a-f]{40}", source_sha) is not None, "Required exact Beta.7 source SHA")
+        endgame_data = scratch / "beta7-endgame-data"
+        endgame_data.mkdir()
+        checked_run([str(godot), "--headless", "--path", str(project), "--script",
+                     "res://tests/beta7_endgame_activities_c02.gd", "--", "--source-sha=" + source_sha],
+                    cwd=project, env={**env, "XDG_DATA_HOME": str(endgame_data),
+                         "RUBEZH_SOLO_QA_XDG": str(endgame_data)},
+                    log=logs / "beta7-endgame-c02.log", timeout=420)
+    if version in ("beta6", "beta7"):
         # One existing real report/archived receipt and Control layout
         # fixture covers the changed combat reporting UI; no broad retest.
         run_script(godot, project, "tests/ui_battle_report_qa.gd",
@@ -294,10 +314,11 @@ def game_qa(godot: Path, source: Path, project: Path, scratch: Path, env: dict, 
     checked_run([str(godot), "--headless", "--path", str(project), "--check-only", "--script", "res://scripts/game.gd"],
                 cwd=project, env=env, log=logs / "game-parse.log")
     versions, _ = rel.read_config(source, channel)
-    if channel == "beta" and versions.get("launcher") == "1.0.0-beta.1" and versions.get("game") in {"0.2.0-beta.4", "0.2.0-beta.5", "0.2.0-beta.6"}:
+    if channel == "beta" and versions.get("launcher") == "1.0.0-beta.1" and versions.get("game") in {"0.2.0-beta.4", "0.2.0-beta.5", "0.2.0-beta.6", "0.2.0-beta.7"}:
         stage = {"0.2.0-beta.4": "beta4", "0.2.0-beta.5": "beta5",
-                 "0.2.0-beta.6": "beta6"}[versions["game"]]
-        current_solo_journey_gate(godot, project, scratch, env, logs, stage)
+                 "0.2.0-beta.6": "beta6", "0.2.0-beta.7": "beta7"}[versions["game"]]
+        source_sha = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip() if stage == "beta7" else ""
+        current_solo_journey_gate(godot, project, scratch, env, logs, stage, source_sha)
         return
     if reviewed_beta3_continuation(source, channel):
         print(f"Early beta.3 policy continuation of official current-source QA run {BETA3_REVIEWED_CURRENT_RUN}; "

@@ -210,42 +210,7 @@ func _profile_identity(a:Dictionary)->void:
 			ui._text(cv,"Выбор действий: "+str(tactic.get("skill_label","—")),16,ui.TEAL,true)
 			ui._text(cv,"Манера принятия решений: "+str(tactic.get("decision_label","—")),16,ui.IVORY,true)
 			ui._text(cv,"Поведенческие склонности при автоматическом выборе способностей и целей. Не боевой параметр, не бонус от доната и не навык человека.",14,ui.MUTED,true)
-	var relation=a.get("relations",{}).get(str(ui._actor().get("id","")),{})
-	if not relation.is_empty():
-		ui._line(cv)
-		ui._text(cv,"Отношения с вами: %s · доверие %s · соперничество %s · общих боёв %s" % [relation.get("kind","Знакомство"),str(snappedf(float(relation.get("trust",0)),.01)),str(snappedf(float(relation.get("rivalry",0)),.01)),relation.get("matches",0)],16,ui.TEAL,true)
-		ui._text(cv,"Разговоров %d · общие победы %d · помощь вам %d / от вас %d" % [relation.get("conversations",0),relation.get("shared_wins",0),relation.get("help_given",0),relation.get("help_received",0)],15,ui.MUTED,true)
-	var relations=load("res://scripts/world_relations.gd")
-	if relations!=null and relations.has_method("journey"):
-		var journey=relations.journey(ui._actor(),a)
-		if int(journey.get("shared_receipts",0))>0:
-			ui._line(cv)
-			ui._text(cv,"Общий путь",21,ui.GOLD)
-			var levels=journey.get("first_levels",[])
-			if levels is Array and levels.size()==2:ui._text(cv,"Первый совместный бой: вы ур. %d · %s ур. %d"%[levels[0],a.get("nick","Соратник"),levels[1]],16,ui.IVORY,true)
-			ui._text(cv,"Совместных завершённых боёв: %d"%journey.get("shared_receipts",0),16,ui.TEAL,true)
-			var milestones=journey.get("milestones",[])
-			if milestones is Array and not milestones.is_empty():
-				var tags=ui._h(cv,5)
-				ui._text(tags,"Общие вехи",15,ui.MUTED)
-				for level in milestones:
-					var tag=ui._panel(tags,Color("26343a"),Color("776448"),4)
-					ui._text(tag,"Ур. %d"%level,15,ui.GOLD)
-	if relations!=null and relations.has_method("loot_grievance"):
-		var grievance=float(relations.guild_grievance(a,ui._actor()) if relations.has_method("guild_grievance") else relations.loot_grievance(a,ui._actor()))
-		var yours=float(relations.guild_grievance(ui._actor(),a) if relations.has_method("guild_grievance") else relations.loot_grievance(ui._actor(),a))
-		if maxf(grievance,yours)>0.0:
-			ui._line(cv)
-			ui._text(cv,"Нерешённый спор в братстве",20,ui.GOLD)
-			if grievance>0:ui._text(cv,"Недовольство собеседника: %d%%"%roundi(grievance*100),16,ui.RED,true)
-			if yours>0:ui._text(cv,"Ваше недовольство: %d%%"%roundi(yours*100),16,ui.RED,true)
-			if ui.game.has_method("chat_replies"):
-				var chat_channel="Гильдия" if not str(ui._actor().get("guild_id","")).is_empty() and str(ui._actor().get("guild_id",""))==str(a.get("guild_id","")) else "Мир"
-				var replies=ui.game.chat_replies(chat_channel,str(a.get("id","")),{})
-				for option in replies:
-					if str(option.get("id","")) !="loot_reconcile":continue
-					var reply=ui._button(cv,str(option.get("label","Обсудить спор")),func():ui._action("chat_reply",[str(option.get("id","")),str(option.get("target_id","")),str(option.get("channel",chat_channel)),option.get("context",{})]),0,35,ui.TEAL)
-					reply.disabled=not bool(option.get("enabled",false)) or ui._catching_up()
+	_render_relationship(cv,a)
 	ui._heading(ui.center,"Последние события")
 	var memory:Array=a.get("memory",[])
 	if memory.is_empty():ui._text(ui.center,"В хронике этого игрока ещё нет событий.",16,ui.MUTED)
@@ -253,6 +218,80 @@ func _profile_identity(a:Dictionary)->void:
 		for idx in range(memory.size()-1,maxi(-1,memory.size()-10),-1):
 			var e=memory[idx]
 			if e is Dictionary:ui._text(ui.center,"%s · %s" % [ui._short_time(float(e.get("time",e.get("time_min",0)))),e.get("text","")],16,ui.IVORY,true)
+
+# Only facts about the inspected actor's relationship with the viewer are
+# shown here. Never expose a third person's relation book or private receipts.
+func _render_relationship(parent:Control,a:Dictionary)->void:
+	var viewer:Dictionary=ui._actor()
+	var peer_id:String=str(a.get("id",""));var viewer_id:String=str(viewer.get("id",""))
+	if peer_id.is_empty() or peer_id==viewer_id:return
+	var from_peer:Dictionary=a.get("relations",{}).get(viewer_id,{})
+	var from_viewer:Dictionary=viewer.get("relations",{}).get(peer_id,{})
+	var Relations=load("res://scripts/world_relations.gd")
+	if Relations==null:return
+	ui._line(parent)
+	ui._text(parent,"Ваши отношения",21,ui.GOLD)
+	if from_peer.is_empty() and from_viewer.is_empty():
+		ui._text(parent,"Нет сохранённых совместных событий или личных отношений.",15,ui.MUTED,true);return
+	var mutual:float=Relations.friendship(viewer,a)
+	var caption="Друг" if mutual>=0.58 else ("Соратник" if mutual>=0.45 else "Знакомство")
+	ui._text(parent,"Взаимная связь: %s · %d%%"%[caption,roundi(mutual*100.0)],17,ui.TEAL,true)
+	for pair in [["Вы → "+str(a.get("nick","Герой")),from_viewer],[str(a.get("nick","Герой"))+" → вы",from_peer]]:
+		var entry:Dictionary=pair[1]
+		if entry.is_empty():
+			ui._text(parent,pair[0]+": нет сохранённых данных",14,ui.MUTED,true);continue
+		ui._text(parent,"%s: доверие %d%% · соперничество %d%%"%[pair[0],roundi(float(entry.get("trust",0))*100.0),roundi(float(entry.get("rivalry",0))*100.0)],15,ui.IVORY,true)
+		ui._text(parent,"Разговоры %d · дней взаимодействия %d · помогал %d · получил помощь %d"%[entry.get("conversations",0),entry.get("interaction_days",[]).size(),entry.get("help_given",0),entry.get("help_received",0)],14,ui.MUTED,true)
+	var journey:Dictionary=Relations.journey(viewer,a)
+	var other_journey:Dictionary=Relations.journey(a,viewer)
+	# Legacy pair records can differ. The smaller total is supported in both
+	# directions, while retained individual counts are not added together.
+	var shared:int=mini(int(journey.get("shared_receipts",0)),int(other_journey.get("shared_receipts",0)))
+	if shared>0:
+		ui._text(parent,"Общий путь · совместных завершённых боёв %d"%shared,17,ui.GOLD,true)
+		ui._text(parent,"Побед %d · поражений %d"%[mini(int(from_viewer.get("shared_wins",0)),int(from_peer.get("shared_wins",0))),mini(int(from_viewer.get("shared_losses",0)),int(from_peer.get("shared_losses",0)))],15,ui.TEAL,true)
+		var levels:Array=journey.get("first_levels",[]);var other_levels:Array=other_journey.get("first_levels",[])
+		if levels.size()==2 and other_levels.size()==2 and int(levels[0])==int(other_levels[1]) and int(levels[1])==int(other_levels[0]):
+			ui._text(parent,"Первый совместный бой: вы ур. %d · %s ур. %d"%[levels[0],a.get("nick","Соратник"),levels[1]],15,ui.IVORY,true)
+		var milestones:Array=journey.get("milestones",[]).filter(func(level):return level in other_journey.get("milestones",[]))
+		if not milestones.is_empty():
+			var tags=ui._h(parent,4);ui._text(tags,"Общие вехи",14,ui.MUTED)
+			# Retain a compact textual value instead of a wide row of tags.
+			var values:PackedStringArray=[]
+			for level in milestones:values.append(str(level))
+			ui._text(tags,"Ур. "+", ".join(values),15,ui.GOLD,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var dispute:bool=false
+	for pair in [["Ваше недовольство",from_viewer],["Недовольство собеседника",from_peer]]:
+		var entry:Dictionary=pair[1]
+		for kind in ["loot","treasury"]:
+			var severity:float=clampf(float(entry.get(kind+"_grievance",0.0)),0.0,1.0)
+			var count:int=int(entry.get(kind+"_unfair_count",0))
+			if severity<=0.0:continue
+			if not dispute:
+				ui._line(parent);ui._text(parent,"Нерешённые споры",19,ui.GOLD)
+				dispute=true
+			var title:String="Трофеи" if kind=="loot" else "Казна"
+			var supported:String=" · отмечено решений: %d"%count if count>0 else " · число решений не сохранилось"
+			ui._text(parent,"%s · %s: %d%%%s"%[pair[0],title,roundi(severity*100.0),supported],15,ui.RED,true)
+	if not dispute:return
+	# Discussion belongs to the actual shared guild. Never offer to publish a
+	# directional guild grievance into the world chat or promise forgiveness.
+	if str(viewer.get("guild_id","" )).is_empty() or viewer.get("guild_id")!=a.get("guild_id") or not ui.game.has_method("chat_replies"):
+		ui._text(parent,"Совместное обсуждение здесь недоступно.",14,ui.MUTED,true);return
+	var wait:bool=float(ui.game.time_min)-maxf(float(from_viewer.get("last_loot_discussion",-10000.0)),float(from_peer.get("last_loot_discussion",-10000.0)))<60.0
+	for option in ui.game.chat_replies("Гильдия",peer_id,{}):
+		if str(option.get("id",""))!="loot_reconcile" or str(option.get("target_id",""))!=peer_id:continue
+		var reply=ui._timed_button("chat_reply",parent,str(option.get("label","Обсудить спор")),func():
+			for current in ui.game.chat_replies("Гильдия",peer_id,{}):
+				if current.get("id")=="loot_reconcile" and current.get("target_id")==peer_id and bool(current.get("enabled",false)):
+					ui._action("chat_reply",["loot_reconcile",peer_id,"Гильдия",current.get("context",{})]);return
+			ui._show_notice("Собеседник или условия обсуждения изменились.");ui._render_center()
+		,0,35,ui.TEAL)
+		reply.set_meta("timing_base_disabled",not bool(option.get("enabled",false)) or wait)
+		reply.tooltip_text="Обсуждение не гарантирует примирения." if not wait else "Спор уже обсуждали менее часа назад."
+		ui._timing_control_refresh(reply)
+		return
+	ui._text(parent,"Обсуждение доступно, когда собеседник в сети и готов говорить.",14,ui.MUTED,true)
 
 func _screen_history()->void:
 	var a=ui._find_actor(ui.history_actor_id)

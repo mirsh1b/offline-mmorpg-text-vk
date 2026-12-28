@@ -190,8 +190,8 @@ func _roster(state:Dictionary,team:Dictionary)->void:
 	var members:Array=state.get("members",[])
 	ui._text(ui.center,"Постоянный состав",22,GOLD)
 	var table=_table(ui.center);var header=_row(table,0,true)
-	for pair in [["ГЕРОЙ",245],["КЛАСС",120],["РОЛЬ",145],["УР.",60],["ГС",90],["МОЩЬ",115],["СВЯЗЬ",90],["ЭНЕРГИЯ",90],["НАДЁЖНОСТЬ",105],["ГОТОВНОСТЬ",220],["ПРОФИЛЬ",105]]:
-		_cell(header,pair[0],pair[1],13,MUTED,pair[0] in ["ГЕРОЙ","ГОТОВНОСТЬ"],pair[0]!="ГЕРОЙ")
+	for pair in [["ГЕРОЙ",245],["КЛАСС",120],["РОЛЬ",145],["УР.",60],["ГС",90],["МОЩЬ",115],["В СЕТИ",90],["ЭНЕРГИЯ",90],["НАДЁЖНОСТЬ",105],["СЕЙЧАС",220],["ПРОФИЛЬ",105]]:
+		_cell(header,pair[0],pair[1],13,MUTED,pair[0] in ["ГЕРОЙ","СЕЙЧАС"],pair[0]!="ГЕРОЙ")
 	for i in range(members.size()):
 		var m=members[i];var id=str(m.get("id",""));var online=bool(m.get("online",false));var ready=bool(m.get("ready",false))
 		var actor=ui._find_actor(id);var row=_row(table,i);row.set_meta("arena_team_member",id)
@@ -247,7 +247,7 @@ func _recruit(state:Dictionary)->void:
 	var limit=5 if mode==5 else 7
 	var page=clampi(int(recruit_pages[mode]),0,maxi(0,ceili(float(candidates.size())/float(limit))-1));recruit_pages[mode]=page
 	var table=_table(ui.center);var h=_row(table,0,true)
-	for pair in [["КАНДИДАТ",240],["КЛАСС",110],["УР.",55],["ГС",85],["МОЩЬ",110],["СВЯЗЬ",90],["ОЦЕНКА / ПОРОГ",125],["УСЛОВИЯ",240],["ДЕЙСТВИЕ",130]]:
+	for pair in [["КАНДИДАТ",240],["КЛАСС",110],["УР.",55],["ГС",85],["МОЩЬ",110],["В СЕТИ",90],["ОЦЕНКА / ПОРОГ",125],["УСЛОВИЯ",240],["ДЕЙСТВИЕ",130]]:
 		_cell(h,pair[0],pair[1],13,MUTED,pair[0] in ["КАНДИДАТ","УСЛОВИЯ"],pair[0]!="КАНДИДАТ")
 	for i in range(page*limit,mini(candidates.size(),(page+1)*limit)):
 		var c=candidates[i];var id=str(c.get("id",""));var actor=ui._find_actor(id);var eligible=bool(c.get("eligible",false))
@@ -309,6 +309,21 @@ func _ladder(state:Dictionary,team:Dictionary)->void:
 	if teams.is_empty():_cell(_row(table,0),"Команд по выбранным условиям нет.",0,16,MUTED,true,false)
 	_pager(ui.center,page,teams.size(),limit,func(n):pages[mode]=n;ui._render_center())
 
+func _slot_ranges(slots:Array)->String:
+	# Absolute weekly half-hour masks come from TeamArena, with actual work
+	# already excluded. Display the real available ranges, not whole outer hours.
+	var days:PackedStringArray=["Д1","Д2","Д3","Д4","Д5","Д6","Д7"]
+	var lines:PackedStringArray=[]
+	for day in range(7):
+		var ranges:PackedStringArray=[];var n:int=0
+		while n<48:
+			if not day*48+n in slots:n+=1;continue
+			var start:int=n
+			while n<48 and day*48+n in slots:n+=1
+			ranges.append("%02d:%02d–%02d:%02d"%[start/2,30*(start%2),n/2,30*(n%2)])
+		if not ranges.is_empty():lines.append(days[day]+": "+", ".join(ranges))
+	return " · ".join(lines)
+
 func _calendar(state:Dictionary,team:Dictionary)->void:
 	if team.is_empty():
 		ui._heading(ui.center,"Расписание команды","Чтобы согласовывать совместное время и состав защиты, сначала вступите в постоянную команду.")
@@ -326,14 +341,13 @@ func _calendar(state:Dictionary,team:Dictionary)->void:
 	var row=ui._h(v,9)
 	var start_hour=clampi(int(schedule.get("start_hour",18)),0,23);var end_hour=clampi(int(schedule.get("end_hour",21)),0,23)
 	var approved=schedule.get("approved_by",[]);var approval_count=approved.size() if approved is Array else 0
-	_value(row,"ОКНО","%02d:00 – %02d:00"%[start_hour,end_hour] if not schedule.is_empty() else "Не согласовано")
+	_value(row,"ВНЕШНИЙ ИНТЕРВАЛ","%02d:00 – %02d:00"%[start_hour,end_hour] if not schedule.is_empty() else "Не согласовано","Фактическая доступность внутри интервала показана отдельно.")
 	_value(row,"СОГЛАСИЕ","%d/%d"%[approval_count,mode],_names(approved))
 	_value(row,"СТАТУС","Утверждено" if schedule.get("approved",false) else "Ожидает согласия")
 	if not schedule.is_empty():
-		var days:PackedStringArray=[]
-		for day in range(7):
-			if int(schedule.get("days_mask",0)) & (1<<day):days.append(str(day+1))
-		ui._text(v,"Игровые дни недели: "+(", ".join(days) if not days.is_empty() else "—"),15,TEAL,true)
+		var slot_text:String=_slot_ranges(schedule.get("slots",[]))
+		ui._text(v,"Действительные общие отрезки: "+(slot_text if not slot_text.is_empty() else "нет"),15,TEAL,true)
+		ui._text(v,"Подтверждение окна не означает будущую явку и не гарантирует матч.",14,MUTED,true)
 	var captain=str(team.get("captain_id",""))==str(ui._actor().get("id",""))
 	if bool(state.get("can_schedule",false)) and not captain:
 		var approval=ui._button(v,"Подтвердить предложенное окно",func():_action("team_arena_schedule",[mode,start_hour,end_hour]),0,34,GREEN)
@@ -348,18 +362,30 @@ func _calendar(state:Dictionary,team:Dictionary)->void:
 		var draft=draft_schedule.get(mode,[start_hour,end_hour]);start.select(int(draft[0]));finish.select(int(draft[1]))
 		var approve=ui._button(form,"Согласовать",func():_action("team_arena_schedule",[mode,start.selected,finish.selected]),165,34,GREEN)
 		var hint=ui._text(v,"",15,MUTED,true)
+		var TeamArena=load("res://scripts/team_arena.gd")
 		var update=func(_idx):
 			draft_schedule[mode]=[start.selected,finish.selected]
-			var duration=posmod(finish.selected-start.selected,24);approve.disabled=duration<1 or duration>6 or not _available()
-			hint.text="%d игровых ч. · изменение требует нового согласования"%duration if duration>=1 and duration<=6 else "Выберите окно от 1 до 6 часов."
+			var duration:int=posmod(finish.selected-start.selected,24)
+			var preview:Dictionary={}
+			if duration>=1 and duration<=6 and TeamArena!=null and TeamArena.has_method("schedule_preview"):
+				preview=TeamArena.schedule_preview(ui.game,ui._actor(),mode,start.selected,finish.selected)
+			approve.disabled=not bool(preview.get("ok",false)) or not _available()
+			if duration<1 or duration>6:hint.text="Выберите окно от 1 до 6 часов."
+			elif not bool(preview.get("ok",false)):hint.text=str(preview.get("reason","Общие отрезки недоступны."))
+			else:
+				var slots:Array=preview.get("proposal",{}).get("slots",[])
+				hint.text="Общие отрезки черновика: "+_slot_ranges(slots)+". Изменение требует согласования."
 		start.item_selected.connect(update);finish.item_selected.connect(update);update.call(0)
 		var suggestions=state.get("schedule_suggestions",[])
 		if suggestions is Array and not suggestions.is_empty():
-			var line=ui._h(v,6);ui._text(line,"Подходящие окна",16,MUTED)
+			ui._text(v,"Подходящие интервалы · фактические отрезки и пересечения",16,MUTED,true)
 			for choice in suggestions.slice(0,4):
+				var line=ui._h(v,6)
 				var a=int(choice.get("start_hour",0));var b=int(choice.get("end_hour",0))
 				var suggestion=ui._button(line,"%02d:00–%02d:00"%[a,b],func():start.select(a);finish.select(b);update.call(0),126,30,TEAL)
-				suggestion.tooltip_text="Доступных получасовых отрезков: %d · пересечений с отмеченными гильдейскими событиями: %d"%[choice.get("slots",[]).size(),choice.get("guild_conflicts",0)]
+				var summary:String="По 30 мин.: %d · пересечений с отмеченным: %d"%[choice.get("slots",[]).size(),choice.get("guild_conflicts",0)]
+				var label=ui._text(line,summary,14,RED if int(choice.get("guild_conflicts",0))>0 else MUTED,true);label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+				suggestion.tooltip_text=_slot_ranges(choice.get("slots",[]))
 	var upcoming:Array=state.get("attendance_windows",state.get("upcoming",[])).duplicate()
 	for event in upcoming:
 		if event.has("end_calendar_min"):event["end_min"]=event["end_calendar_min"]
@@ -377,15 +403,28 @@ func _calendar(state:Dictionary,team:Dictionary)->void:
 			var is_window=e.has("window_key")
 			var caption="Запланировано" if e.get("state","")=="planned" else "Доступно с этого времени"
 			if is_window:
-				caption="Участие отмечено" if reserved else "Согласованное окно"
+				caption="Ваше участие отмечено" if reserved else "Окно согласовано, вы не записаны"
 				caption+=" · до "+ui._time_string(float(e.get("end_calendar_min",ui._calendar())))
+				var count:int=0
+				for id in team.get("members",[]):
+					if str(team.get("rsvp",{}).get(str(id),{}).get("window_key",""))==str(e.get("window_key","")):count+=1
+				caption+=" · записаны %d/%d"%[count,team.get("members",[]).size()]
 			ui._text(col,caption,14,MUTED,true)
-			if bool(e.get("conflict",false)):_cell(line,"Пересечение",108,14,RED)
+			var reason:String=str(e.get("reason",""))
+			if not reason.is_empty():ui._text(col,reason,14,RED,true)
+			elif bool(e.get("conflict",false)):_cell(line,"Пересечение",108,14,RED)
 			if is_window and ui.game.has_method("team_arena_set_attendance"):
 				var window_key=str(e["window_key"])
-				var button=ui._button(line,"Снять" if reserved else "Участвовать",func():_action("team_arena_set_attendance",[window_key,not reserved]),115,32,TEAL if reserved else GREEN)
-				button.disabled=not bool(e.get("can_reserve",false)) or not _available()
-				button.tooltip_text="Добровольная отметка действует после завершения операции. Матч не гарантирован."
+				var button=ui._button(line,"Снять" if reserved else "Участвовать",func():
+					if not _available():return
+					var fresh:Dictionary=ui.game.team_arena_state(mode)
+					for current in fresh.get("attendance_windows",[]):
+						if str(current.get("window_key",""))==window_key and bool(current.get("reserved",false))==reserved and bool(current.get("can_cancel" if reserved else "can_reserve",false)):
+							_action("team_arena_set_attendance",[window_key,not reserved]);return
+					ui._show_notice("Окно или условия участия изменились.");ui._render_center()
+				,115,32,TEAL if reserved else GREEN)
+				button.disabled=not bool(e.get("can_cancel" if reserved else "can_reserve",false)) or not _available()
+				button.tooltip_text=reason if not reason.is_empty() else "Добровольная отметка действует после завершения операции. Матч не гарантирован."
 		ui._button(left,"Все события · общий календарь",func():ui._go("calendar"),0,33,TEAL)
 	_defense(state,team,defense,right)
 

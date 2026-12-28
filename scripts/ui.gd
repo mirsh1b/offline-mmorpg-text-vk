@@ -146,6 +146,7 @@ var city_crystals: Label
 var city_donor_key = ""
 var boss_timer: Label
 var boss_challenge: Button
+var boss_view_key:String=""
 var preview_title: Label
 var preview_missing: Label
 var preview_material: ShaderMaterial
@@ -2030,7 +2031,7 @@ func _refresh_city() -> void:
 	if is_instance_valid(city_chest):city_chest.text="Доступно: %d" % Economy.available_pack_count(p,"free",_calendar())
 	if is_instance_valid(city_boss):
 		var state=game.boss_status()
-		city_boss.text=("Активен · %d мин." if state.get("active",false) else "Через %d мин.") % int(state.get("remaining",0))
+		city_boss.text=("Активен · ур. %s · %d мин." if state.get("active",false) else "Следующий ур. %s · %d мин.") % [str(state.get("level" if state.get("active",false) else "next_level","—")),int(state.get("remaining",0))]
 	if is_instance_valid(city_crystals):
 		var state=Economy.activity_crystal_status(p,_calendar()) if Economy.has_method("activity_crystal_status") else {}
 		city_crystals.text="%s / %s сегодня" % [_fmt(state.get("earned",0)),_fmt(state.get("cap",20))]
@@ -2301,11 +2302,18 @@ func _screen_arena_solo()->void:
 	_history(center,p,true,8)
 	_button(center,"Все сражения арены",func():history_actor_id=str(p.get("id",""));history_filter="arena";history_page=0;_go("history"),0,40,TEAL)
 
+func _boss_display_key(status:Dictionary)->String:
+	return str([status.get("cycle",-1),status.get("active",false),status.get("level",0),status.get("next_cycle",-1),status.get("next_level",0)])
+
 func _screen_boss() -> void:
-	_scene_banner("boss","Мировой босс","Редкая охота на Древнего дракона. Одна попытка в каждом цикле мира.",102)
+	_scene_banner("boss","Мировой босс","Редкая общая охота. Одна попытка в каждом цикле мира.",102)
 	var p=_actor()
-	var status=game.boss_status()
-	var enemy=Combat.world_boss(int(status.get("level",5))) if Combat!=null else {}
+	var status:Dictionary=game.boss_status()
+	boss_view_key=_boss_display_key(status)
+	var active:bool=bool(status.get("active",false))
+	var display_level:int=int(status.get("level" if active else "next_level",status.get("level",5)))
+	var min_level:int=int(status.get("min_level" if active else "next_min_level",0))
+	var enemy=Combat.world_boss(display_level) if Combat!=null else {}
 	var split=_h(center,12)
 	var image_card=_panel(split,Color("1b242e"),Color("665746"),6);image_card.size_flags_horizontal=Control.SIZE_EXPAND_FILL;image_card.size_flags_stretch_ratio=1.35
 	var stage=Control.new();stage.custom_minimum_size=Vector2(470,486);stage.clip_contents=true;image_card.add_child(stage)
@@ -2315,7 +2323,7 @@ func _screen_boss() -> void:
 	_text(namebar,str(enemy.get("nick","Древний дракон")),23,GOLD).horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	var info_card=_panel(split,Color("1b2832"),Color("4e5755"),9);info_card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var v=_v(info_card,8)
-	_text(v,"Охота на древнего владыку",25,GOLD,true)
+	_text(v,str(status.get("tier_name" if active else "next_tier_name","Мировой босс"))+(" · активный цикл" if active else " · следующий цикл"),25,GOLD,true)
 	boss_timer=_text(v,"",20,GOLD,true)
 	var power=_h(v,7)
 	for item in [["МОЩЬ БОССА",_fmt(_stat_power(enemy))],["ВАША МОЩЬ",_fmt(_stat_power(p))],["УРОВЕНЬ БОССА",str(enemy.get("level",5))]]:
@@ -2331,22 +2339,31 @@ func _screen_boss() -> void:
 		_text(row,_stat_value(key,stats.get(key,0)),16,IVORY)
 	_line(v)
 	_text(v,"Условия охоты",20,GOLD)
-	_text(v,"Герой 3+ уровня · 20 энергии · одна попытка на цикл. Дракон доступен 25 минут каждые два игровых часа.",16,IVORY,true)
+	_text(v,"Герой ур. %d+ · 20 энергии · одна попытка на цикл."%min_level if min_level>0 else "Требование уровня недоступно · 20 энергии · одна попытка на цикл.",16,IVORY,true)
+	if active and status.has("next_level") and status.has("next_min_level") and status.has("next_at"):
+		_text(v,"Следующий: %s · ур. %d · вступление ур. %d+ · %s"%[str(status.get("next_tier_name","Мировой босс")),int(status["next_level"]),int(status["next_min_level"]),_time_string(float(game.calendar_minutes())+float(status["next_at"])-float(game.time_min))],15,MUTED,true)
 	_text(v,"За победу: 500 базового золота, 140 базового опыта и гарантированный трофей (с учётом обычных игровых бонусов).",16,TEAL,true)
 	boss_challenge=_button(v,"Бросить вызов мировому боссу",func():_battle_action("player_boss",[]),0,49,GREEN)
 	_refresh_boss()
 
 func _refresh_boss() -> void:
 	if not is_instance_valid(boss_timer) or not is_instance_valid(boss_challenge):return
-	var status = game.boss_status()
+	var status:Dictionary=game.boss_status()
+	if boss_view_key!=_boss_display_key(status):
+		_render_center();return
 	var p = _actor()
 	var active = bool(status.get("active",false))
 	var attempted = int(p.get("boss_cycle_attempted",-1))==int(status.get("cycle",0))
-	var level_ok = int(p.get("level",1))>=3
+	var min_level:int=int(status.get("min_level",0))
+	var level_ok:bool=min_level>0 and int(p.get("level",1))>=min_level
 	boss_timer.text = ("Босс активен · осталось %d мин." if active else "Следующее пробуждение через %d мин.") % int(status.get("remaining",0))
 	boss_timer.add_theme_color_override("font_color",GREEN if active else MUTED)
 	boss_challenge.disabled = not active or attempted or not level_ok or _energy(p)<20 or _catching_up() or _timing_blocked("player_boss")
-	boss_challenge.text = "Вызов ожидает завершения" if str(ActivityUI.active_state(_timing_status()).get("kind",""))=="boss" else ("Охота уже завершена в этом цикле" if attempted else ("Требуется 3 уровень" if not level_ok else (("Вызов · 20 энергии" if _energy(p)>=20 else "Недостаточно энергии") if active else "Мировой босс спит")))
+	if str(ActivityUI.active_state(_timing_status()).get("kind",""))=="boss":boss_challenge.text="Вызов ожидает завершения"
+	elif not active:boss_challenge.text="До следующего пробуждения"
+	elif attempted:boss_challenge.text="Охота уже завершена в этом цикле"
+	elif not level_ok:boss_challenge.text="Требуется ур. %d"%min_level if min_level>0 else "Условия недоступны"
+	else:boss_challenge.text="Вызов · 20 энергии" if _energy(p)>=20 else "Недостаточно энергии"
 
 func _profile_context(id:String)->Dictionary:
 	if current_tab!="profile" or selected_profile!=id:return {}

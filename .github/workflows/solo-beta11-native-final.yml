@@ -1,0 +1,452 @@
+name: Rubezh Beta11 exact source native visual acceptance (artifact only)
+'on':
+  push:
+    branches:
+    - qa/solo-beta11-native-final-43e1aeaf5fbb
+permissions:
+  contents: read
+concurrency:
+  group: qa-solo-beta11-native-final-43e1aeaf5fbb
+  cancel-in-progress: false
+env:
+  CANDIDATE_SHA: 43e1aeaf5fbbdb5bae54346f072ddd1fcfa2cbc8
+  CANDIDATE_TREE: ab232df79d9f93fb0c1910a0db969aa36674c837
+jobs:
+  native_acceptance:
+    if: github.repository == 'mirsh1b/offline-mmorpg-text-vk' && github.ref == 'refs/heads/qa/solo-beta11-native-final-43e1aeaf5fbb'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: 43e1aeaf5fbbdb5bae54346f072ddd1fcfa2cbc8
+        path: candidate
+        fetch-depth: 1
+        persist-credentials: false
+    - name: Pin exact reviewed source and disposable paths
+      shell: bash
+      run: |
+        set -euo pipefail
+        cd candidate
+        test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+        test "$(git rev-parse HEAD^{tree})" = "$CANDIDATE_TREE"
+        test -z "$(git status --porcelain --untracked-files=normal)"
+        out="$RUNNER_TEMP/rubezh-beta11-final-output"
+        tool="$RUNNER_TEMP/rubezh-beta11-final-tools"
+        mkdir -p "$out/logs" "$tool/bin"
+        printf 'OUT=%s\nTOOL=%s\nGODOT=%s\n' "$out" "$tool" "$tool/bin/godot" >> "$GITHUB_ENV"
+        printf 'source=%s\ntree=%s\n' "$CANDIDATE_SHA" "$CANDIDATE_TREE" | tee "$out/logs/exact-source.txt"
+    - name: Verify official Godot 4.8 CLI and Xvfb
+      shell: bash
+      run: |
+        set -euo pipefail
+        base="https://github.com/godotengine/godot-builds/releases/download/4.8-stable"
+        curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --retry 3 "$base/Godot_v4.8-stable_linux.x86_64.zip" -o "$TOOL/godot.zip"
+        printf '%s  %s\n' 'df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893' "$TOOL/godot.zip" | sha256sum --check --
+        unzip -p "$TOOL/godot.zip" Godot_v4.8-stable_linux.x86_64 > "$GODOT"
+        chmod 755 "$GODOT"
+        test "$("$GODOT" --version)" = 4.8.stable.official.6b1d9928d
+        "$GODOT" --version | tee "$OUT/logs/godot-version.txt"
+        if ! command -v xvfb-run >/dev/null || ! command -v xauth >/dev/null; then
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri
+        fi
+    - name: Import exactly once and compile every acceptance script
+      working-directory: candidate
+      shell: bash
+      run: |
+        set -euo pipefail
+        export XDG_DATA_HOME="$TOOL/import-data"
+        export XDG_CONFIG_HOME="$TOOL/import-config"
+        export XDG_CACHE_HOME="$TOOL/import-cache"
+        export TMPDIR="$TOOL/import-tmp"
+        mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR"
+        "$GODOT" --headless --path . --editor --import 2>&1 | tee "$OUT/logs/import.log"
+        if grep -Eq 'SCRIPT ERROR:|Parse Error:|Shader compilation failed|SHADER ERROR' "$OUT/logs/import.log"; then exit 1; fi
+        for s in scripts/game.gd tests/beta11_native_visual_qa.gd tests/beta11_combat_visual_qa.gd tests/beta11_manual_visual_qa.gd tests/beta11_wardrobe_native_c04_qa.gd tests/beta11_commerce_layout_c05_qa.gd tests/beta11_social_ui_c06_qa.gd; do
+          name="${s##*/}"
+          "$GODOT" --headless --path . --check-only --script "res://$s" 2>&1 | tee "$OUT/logs/$name-parse.log"
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:' "$OUT/logs/$name-parse.log"; then exit 1; fi
+        done
+    - name: Actual native Main creation and complete visual journey
+      id: ui
+      continue-on-error: true
+      timeout-minutes: 25
+      working-directory: candidate
+      shell: bash
+      run: |
+        set -euo pipefail
+        export XDG_DATA_HOME="$TOOL/ui-data"
+        export XDG_CONFIG_HOME="$TOOL/ui-config"
+        export XDG_CACHE_HOME="$TOOL/ui-cache"
+        export TMPDIR="$TOOL/ui-tmp"
+        export RUBEZH_SOLO_QA_XDG="$XDG_DATA_HOME"
+        export RUBEZH_UI_QA_XDG="$XDG_DATA_HOME"
+        export RUBEZH_B11_QA_XDG="$XDG_DATA_HOME"
+        mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR" "$OUT/ui-frames"
+        xvfb-run -a -s '-screen 0 1920x1080x24 -nolisten tcp' "$GODOT" --rendering-method gl_compatibility --audio-driver Dummy --resolution 1920x1080 --path . --script res://tests/beta11_native_visual_qa.gd -- --capture-dir="$OUT/ui-frames" --source-sha="$CANDIDATE_SHA" 2>&1 | tee "$OUT/logs/ui.log"
+        if grep -Eq 'SCRIPT ERROR:|Parse Error:|Shader compilation failed|SHADER ERROR|^FAIL |^CHECK FAIL ' "$OUT/logs/ui.log"; then exit 1; fi
+        python3 - "$OUT/logs/ui.log" "$OUT/ui-frames" <<'PY_VERIFY'
+        import pathlib,re,struct,sys,hashlib
+        log=pathlib.Path(sys.argv[1]).read_text(errors="replace")
+        pattern='^B11_NATIVE PASS checks=\\d+ clicks=\\d+ failures=0 originals=\\d+ source=43e1aeaf5fbbdb5bae54346f072ddd1fcfa2cbc8$'
+        m=re.findall(pattern,log,re.M)
+        assert len(m)==1, ("missing/duplicate actual acceptance summary", m)
+        print("Actual acceptance summary:",m[0])
+        for required_pattern in []:
+            assert re.search(required_pattern,log,re.M),("missing required actual proof",required_pattern)
+        paths=sorted(pathlib.Path(sys.argv[2]).glob("*.png"))
+        required=['1920x1080_creation.png', '1920x1080_city.png', '1920x1080_hero.png', '1920x1080_inventory.png', '1920x1080_dungeon.png', '1920x1080_tower.png', '1920x1080_arena.png', '1920x1080_boss.png', '1920x1080_packs.png', '1920x1080_shop.png', '1920x1080_vip.png', '1920x1080_ranking.png', '1920x1080_guilds.png', '1920x1080_auction.png', '1920x1080_seasons.png', '1920x1080_party.png', '1920x1080_chat.png', '1920x1080_inventory_detail.png', '1920x1080_calendar.png', '1920x1080_chronicle.png', '1920x1080_collection.png', '1920x1080_wardrobe.png', '1920x1080_visual_inspector.png', '1920x1080_rest.png', '1920x1080_stats.png', '1920x1080_battle_reports.png', '1920x1080_arena_2.png', '1920x1080_arena_5.png', '1920x1080_guild_public.png', '1920x1080_profile_overview.png', '1920x1080_profile_gear.png', '1920x1080_profile_career.png', '1920x1080_profile_identity.png', '1920x1080_profile_history.png', '1920x1080_history.png', '1600x900_creation.png', '1600x900_city.png', '1600x900_hero.png', '1600x900_inventory.png', '1600x900_dungeon.png', '1600x900_tower.png', '1600x900_arena.png', '1600x900_boss.png', '1600x900_packs.png', '1600x900_shop.png', '1600x900_vip.png', '1600x900_ranking.png', '1600x900_guilds.png', '1600x900_auction.png', '1600x900_seasons.png', '1600x900_party.png', '1600x900_chat.png', '1600x900_inventory_detail.png', '1600x900_calendar.png', '1600x900_chronicle.png', '1600x900_collection.png', '1600x900_wardrobe.png', '1600x900_visual_inspector.png', '1600x900_rest.png', '1600x900_stats.png', '1600x900_battle_reports.png', '1600x900_arena_2.png', '1600x900_arena_5.png', '1600x900_guild_public.png', '1600x900_profile_overview.png', '1600x900_profile_gear.png', '1600x900_profile_career.png', '1600x900_profile_identity.png', '1600x900_profile_history.png', '1600x900_history.png', '1024x768_creation.png', '1024x768_creation_selected.png', '1024x768_new_world_city.png', '1920x1080_party_members_actual.png']
+        assert set(required)<=set(p.name for p in paths),("missing required native originals",sorted(set(required)-set(p.name for p in paths)))
+        assert len(paths)>=74,("insufficient originals",len(paths))
+        allowed=[(1920, 1080), (1600, 900), (1024, 768)]
+        manifest=[]
+        for p in paths:
+            data=p.read_bytes(); head=data[:24]
+            assert len(head)==24 and head[:8]==b"\x89PNG\r\n\x1a\n",p
+            dims=struct.unpack(">II",head[16:24])
+            assert dims in map(tuple,allowed), (p,dims)
+            if re.match(r"^\d+x\d+_", p.name):
+                assert dims==tuple(map(int,p.name.split("_",1)[0].split("x"))),p
+            manifest.append(f"{hashlib.sha256(data).hexdigest()}  {p.name}")
+        if 'ui'=="ui":
+            match=re.search(r"^B11_NATIVE PASS checks=(\d+) clicks=(\d+) failures=0 originals=(\d+) source=[0-9a-f]{40}$",log,re.M)
+            assert match and int(match[1])>=60 and int(match[2])>=60 and int(match[3])==len(paths), (match.groups() if match else None,len(paths))
+            assert re.search(r"B11_POINTER 1024x768 actual create button at 1024x768 dispatch=1",log), "actual small-window create dispatch missing"
+        if manifest:
+            pathlib.Path(sys.argv[1]).with_name('ui'+"-frames-sha256.txt").write_text("\n".join(manifest)+"\n")
+        PY_VERIFY
+        git diff --exit-code -- .
+    - name: Actual native committed duel and 30x30 combat presentation
+      id: combat
+      continue-on-error: true
+      timeout-minutes: 20
+      working-directory: candidate
+      shell: bash
+      run: |
+        set -euo pipefail
+        export XDG_DATA_HOME="$TOOL/combat-data"
+        export XDG_CONFIG_HOME="$TOOL/combat-config"
+        export XDG_CACHE_HOME="$TOOL/combat-cache"
+        export TMPDIR="$TOOL/combat-tmp"
+        export RUBEZH_SOLO_QA_XDG="$XDG_DATA_HOME"
+        export RUBEZH_UI_QA_XDG="$XDG_DATA_HOME"
+        export RUBEZH_B11_QA_XDG="$XDG_DATA_HOME"
+        mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR" "$OUT/combat-frames"
+        xvfb-run -a -s '-screen 0 1920x1080x24 -nolisten tcp' "$GODOT" --rendering-method gl_compatibility --audio-driver Dummy --resolution 1920x1080 --path . --script res://tests/beta11_combat_visual_qa.gd -- --source-sha="$CANDIDATE_SHA" --full="$OUT/combat-frames/beta11-mass.png" --release="$OUT/combat-frames/beta11-arrow.png" --duel="$OUT/combat-frames/beta11-duel.png" 2>&1 | tee "$OUT/logs/combat.log"
+        if grep -Eq 'SCRIPT ERROR:|Parse Error:|Shader compilation failed|SHADER ERROR|^FAIL |^CHECK FAIL ' "$OUT/logs/combat.log"; then exit 1; fi
+        python3 - "$OUT/logs/combat.log" "$OUT/combat-frames" <<'PY_VERIFY'
+        import pathlib,re,struct,sys,hashlib
+        log=pathlib.Path(sys.argv[1]).read_text(errors="replace")
+        pattern='^SOLO_VISUAL_ACCEPTANCE passed=true errors=0 source=43e1aeaf5fbbdb5bae54346f072ddd1fcfa2cbc8 total_events=\\d+$'
+        m=re.findall(pattern,log,re.M)
+        assert len(m)==1, ("missing/duplicate actual acceptance summary", m)
+        print("Actual acceptance summary:",m[0])
+        for required_pattern in ['^BETA11_MASS_ART source=43e1aeaf5fbbdb5bae54346f072ddd1fcfa2cbc8 .*safe_soles=true count=60$', '^BETA11_ACTUAL_IMPACT format=duel .* source=43e1aeaf5fbbdb5bae54346f072ddd1fcfa2cbc8$', '^BETA11_ACTUAL_IMPACT format=mass .* source=43e1aeaf5fbbdb5bae54346f072ddd1fcfa2cbc8$']:
+            assert re.search(required_pattern,log,re.M),("missing required actual proof",required_pattern)
+        paths=sorted(pathlib.Path(sys.argv[2]).glob("*.png"))
+        required=['beta11-mass.png', 'beta11-arrow.png', 'beta11-duel.png', 'beta11-duel-impact.png', 'beta11-mass-impact.png']
+        assert set(required)<=set(p.name for p in paths),("missing required native originals",sorted(set(required)-set(p.name for p in paths)))
+        assert len(paths)>=5,("insufficient originals",len(paths))
+        allowed=[[1920, 1080]]
+        manifest=[]
+        for p in paths:
+            data=p.read_bytes(); head=data[:24]
+            assert len(head)==24 and head[:8]==b"\x89PNG\r\n\x1a\n",p
+            dims=struct.unpack(">II",head[16:24])
+            assert dims in map(tuple,allowed), (p,dims)
+            if re.match(r"^\d+x\d+_", p.name):
+                assert dims==tuple(map(int,p.name.split("_",1)[0].split("x"))),p
+            manifest.append(f"{hashlib.sha256(data).hexdigest()}  {p.name}")
+        if 'combat'=="ui":
+            match=re.search(r"^B11_NATIVE PASS checks=(\d+) clicks=(\d+) failures=0 originals=(\d+) source=[0-9a-f]{40}$",log,re.M)
+            assert match and int(match[1])>=60 and int(match[2])>=60 and int(match[3])==len(paths), (match.groups() if match else None,len(paths))
+            assert re.search(r"B11_POINTER 1024x768 actual create button at 1024x768 dispatch=1",log), "actual small-window create dispatch missing"
+        if manifest:
+            pathlib.Path(sys.argv[1]).with_name('combat'+"-frames-sha256.txt").write_text("\n".join(manifest)+"\n")
+        PY_VERIFY
+        git diff --exit-code -- .
+    - name: Actual native solo and team manual decision controls
+      id: manual
+      continue-on-error: true
+      timeout-minutes: 10
+      working-directory: candidate
+      shell: bash
+      run: |
+        set -euo pipefail
+        export XDG_DATA_HOME="$TOOL/manual-data"
+        export XDG_CONFIG_HOME="$TOOL/manual-config"
+        export XDG_CACHE_HOME="$TOOL/manual-cache"
+        export TMPDIR="$TOOL/manual-tmp"
+        export RUBEZH_SOLO_QA_XDG="$XDG_DATA_HOME"
+        export RUBEZH_UI_QA_XDG="$XDG_DATA_HOME"
+        export RUBEZH_B11_QA_XDG="$XDG_DATA_HOME"
+        mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR" "$OUT/manual-frames"
+        xvfb-run -a -s '-screen 0 1920x1080x24 -nolisten tcp' "$GODOT" --rendering-method gl_compatibility --audio-driver Dummy --resolution 1920x1080 --path . --script res://tests/beta11_manual_visual_qa.gd -- --source-sha="$CANDIDATE_SHA" --out="$OUT/manual-frames" 2>&1 | tee "$OUT/logs/manual.log"
+        if grep -Eq 'SCRIPT ERROR:|Parse Error:|Shader compilation failed|SHADER ERROR|^FAIL |^CHECK FAIL ' "$OUT/logs/manual.log"; then exit 1; fi
+        python3 - "$OUT/logs/manual.log" "$OUT/manual-frames" <<'PY_VERIFY'
+        import pathlib,re,struct,sys,hashlib
+        log=pathlib.Path(sys.argv[1]).read_text(errors="replace")
+        pattern='^BETA9_MANUAL_CHOICE_C02 checks=\\d+ failures=0 pointer_clicks=\\d+ .+$'
+        m=re.findall(pattern,log,re.M)
+        assert len(m)==1, ("missing/duplicate actual acceptance summary", m)
+        print("Actual acceptance summary:",m[0])
+        for required_pattern in ['^BETA11_MANUAL_NATIVE format=solo .* source=43e1aeaf5fbbdb5bae54346f072ddd1fcfa2cbc8$', '^BETA11_MANUAL_NATIVE format=team .* source=43e1aeaf5fbbdb5bae54346f072ddd1fcfa2cbc8$']:
+            assert re.search(required_pattern,log,re.M),("missing required actual proof",required_pattern)
+        paths=sorted(pathlib.Path(sys.argv[2]).glob("*.png"))
+        required=['beta11-manual-solo.png', 'beta11-manual-team.png']
+        assert set(required)<=set(p.name for p in paths),("missing required native originals",sorted(set(required)-set(p.name for p in paths)))
+        assert len(paths)>=2,("insufficient originals",len(paths))
+        allowed=[[1920, 1080]]
+        manifest=[]
+        for p in paths:
+            data=p.read_bytes(); head=data[:24]
+            assert len(head)==24 and head[:8]==b"\x89PNG\r\n\x1a\n",p
+            dims=struct.unpack(">II",head[16:24])
+            assert dims in map(tuple,allowed), (p,dims)
+            if re.match(r"^\d+x\d+_", p.name):
+                assert dims==tuple(map(int,p.name.split("_",1)[0].split("x"))),p
+            manifest.append(f"{hashlib.sha256(data).hexdigest()}  {p.name}")
+        if 'manual'=="ui":
+            match=re.search(r"^B11_NATIVE PASS checks=(\d+) clicks=(\d+) failures=0 originals=(\d+) source=[0-9a-f]{40}$",log,re.M)
+            assert match and int(match[1])>=60 and int(match[2])>=60 and int(match[3])==len(paths), (match.groups() if match else None,len(paths))
+            assert re.search(r"B11_POINTER 1024x768 actual create button at 1024x768 dispatch=1",log), "actual small-window create dispatch missing"
+        if manifest:
+            pathlib.Path(sys.argv[1]).with_name('manual'+"-frames-sha256.txt").write_text("\n".join(manifest)+"\n")
+        PY_VERIFY
+        git diff --exit-code -- .
+    - name: Actual wardrobe equipped originals and grounded animated replay
+      id: wardrobe
+      continue-on-error: true
+      timeout-minutes: 12
+      working-directory: candidate
+      shell: bash
+      run: |
+        set -euo pipefail
+        export XDG_DATA_HOME="$TOOL/wardrobe-data"
+        export XDG_CONFIG_HOME="$TOOL/wardrobe-config"
+        export XDG_CACHE_HOME="$TOOL/wardrobe-cache"
+        export TMPDIR="$TOOL/wardrobe-tmp"
+        export RUBEZH_SOLO_QA_XDG="$XDG_DATA_HOME"
+        export RUBEZH_UI_QA_XDG="$XDG_DATA_HOME"
+        export RUBEZH_B11_QA_XDG="$XDG_DATA_HOME"
+        mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR" "$OUT/wardrobe-frames"
+        xvfb-run -a -s '-screen 0 1920x1080x24 -nolisten tcp' "$GODOT" --rendering-method gl_compatibility --audio-driver Dummy --resolution 1920x1080 --path . --script res://tests/beta11_wardrobe_native_c04_qa.gd -- --out="$OUT/wardrobe-frames" --source-sha="$CANDIDATE_SHA" 2>&1 | tee "$OUT/logs/wardrobe.log"
+        if grep -Eq 'SCRIPT ERROR:|Parse Error:|Shader compilation failed|SHADER ERROR|^FAIL |^CHECK FAIL ' "$OUT/logs/wardrobe.log"; then exit 1; fi
+        python3 - "$OUT/logs/wardrobe.log" "$OUT/wardrobe-frames" <<'PY_VERIFY'
+        import pathlib,re,struct,sys,hashlib
+        log=pathlib.Path(sys.argv[1]).read_text(errors="replace")
+        pattern='^B11_WARDROBE_NATIVE checks=(?:12[7-9]|1[3-9]\\d|[2-9]\\d{2,}) failures=0 originals=10 source=43e1aeaf5fbbdb5bae54346f072ddd1fcfa2cbc8$'
+        m=re.findall(pattern,log,re.M)
+        assert len(m)==1, ("missing/duplicate actual acceptance summary", m)
+        print("Actual acceptance summary:",m[0])
+        for required_pattern in []:
+            assert re.search(required_pattern,log,re.M),("missing required actual proof",required_pattern)
+        paths=sorted(pathlib.Path(sys.argv[2]).glob("*.png"))
+        required=['wardrobe_frost.png', 'wardrobe_storm.png', 'wardrobe_sunfire.png', 'wardrobe_void.png', 'wardrobe_crimson.png', 'wardrobe_celestial.png', 'wardrobe_sovereign.png', 'wardrobe_astral.png', 'wardrobe_battle_idle.png', 'wardrobe_battle_attack.png']
+        assert set(required)<=set(p.name for p in paths),("missing required native originals",sorted(set(required)-set(p.name for p in paths)))
+        assert len(paths)>=10,("insufficient originals",len(paths))
+        allowed=[[1920, 1080]]
+        manifest=[]
+        for p in paths:
+            data=p.read_bytes(); head=data[:24]
+            assert len(head)==24 and head[:8]==b"\x89PNG\r\n\x1a\n",p
+            dims=struct.unpack(">II",head[16:24])
+            assert dims in map(tuple,allowed), (p,dims)
+            if re.match(r"^\d+x\d+_", p.name):
+                assert dims==tuple(map(int,p.name.split("_",1)[0].split("x"))),p
+            manifest.append(f"{hashlib.sha256(data).hexdigest()}  {p.name}")
+        if 'wardrobe'=="ui":
+            match=re.search(r"^B11_NATIVE PASS checks=(\d+) clicks=(\d+) failures=0 originals=(\d+) source=[0-9a-f]{40}$",log,re.M)
+            assert match and int(match[1])>=60 and int(match[2])>=60 and int(match[3])==len(paths), (match.groups() if match else None,len(paths))
+            assert re.search(r"B11_POINTER 1024x768 actual create button at 1024x768 dispatch=1",log), "actual small-window create dispatch missing"
+        if manifest:
+            pathlib.Path(sys.argv[1]).with_name('wardrobe'+"-frames-sha256.txt").write_text("\n".join(manifest)+"\n")
+        PY_VERIFY
+        git diff --exit-code -- .
+    - name: Actual native populated inventory, commerce and canonical market lot
+      id: commerce
+      continue-on-error: true
+      timeout-minutes: 12
+      working-directory: candidate
+      shell: bash
+      run: |
+        set -euo pipefail
+        export XDG_DATA_HOME="$TOOL/commerce-data"
+        export XDG_CONFIG_HOME="$TOOL/commerce-config"
+        export XDG_CACHE_HOME="$TOOL/commerce-cache"
+        export TMPDIR="$TOOL/commerce-tmp"
+        export RUBEZH_SOLO_QA_XDG="$XDG_DATA_HOME"
+        export RUBEZH_UI_QA_XDG="$XDG_DATA_HOME"
+        export RUBEZH_B11_QA_XDG="$XDG_DATA_HOME"
+        mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR" "$OUT/commerce-frames"
+        xvfb-run -a -s '-screen 0 1920x1080x24 -nolisten tcp' "$GODOT" --rendering-method gl_compatibility --audio-driver Dummy --resolution 1920x1080 --path . --script res://tests/beta11_commerce_layout_c05_qa.gd -- --capture-dir="$OUT/commerce-frames" 2>&1 | tee "$OUT/logs/commerce.log"
+        if grep -Eq 'SCRIPT ERROR:|Parse Error:|Shader compilation failed|SHADER ERROR|^FAIL |^CHECK FAIL ' "$OUT/logs/commerce.log"; then exit 1; fi
+        python3 - "$OUT/logs/commerce.log" "$OUT/commerce-frames" <<'PY_VERIFY'
+        import pathlib,re,struct,sys,hashlib
+        log=pathlib.Path(sys.argv[1]).read_text(errors="replace")
+        pattern='^BETA11_COMMERCE checks=(?:41[7-9]|4[2-9]\\d|[5-9]\\d{2,}) failures=0 clicks=(?:2[1-9]|[3-9]\\d|\\d{3,}) originals=12 renderer=(?!headless)\\S+$'
+        m=re.findall(pattern,log,re.M)
+        assert len(m)==1, ("missing/duplicate actual acceptance summary", m)
+        print("Actual acceptance summary:",m[0])
+        for required_pattern in []:
+            assert re.search(required_pattern,log,re.M),("missing required actual proof",required_pattern)
+        paths=sorted(pathlib.Path(sys.argv[2]).glob("*.png"))
+        required=['1920x1080_bag.png', '1920x1080_shop.png', '1920x1080_packs.png', '1920x1080_vip.png', '1920x1080_collections.png', '1920x1080_auction.png', '1600x900_bag.png', '1600x900_shop.png', '1600x900_packs.png', '1600x900_vip.png', '1600x900_collections.png', '1600x900_auction.png']
+        assert set(required)<=set(p.name for p in paths),("missing required native originals",sorted(set(required)-set(p.name for p in paths)))
+        assert len(paths)>=12,("insufficient originals",len(paths))
+        allowed=[[1920, 1080], [1600, 900]]
+        manifest=[]
+        for p in paths:
+            data=p.read_bytes(); head=data[:24]
+            assert len(head)==24 and head[:8]==b"\x89PNG\r\n\x1a\n",p
+            dims=struct.unpack(">II",head[16:24])
+            assert dims in map(tuple,allowed), (p,dims)
+            if re.match(r"^\d+x\d+_", p.name):
+                assert dims==tuple(map(int,p.name.split("_",1)[0].split("x"))),p
+            manifest.append(f"{hashlib.sha256(data).hexdigest()}  {p.name}")
+        if 'commerce'=="ui":
+            match=re.search(r"^B11_NATIVE PASS checks=(\d+) clicks=(\d+) failures=0 originals=(\d+) source=[0-9a-f]{40}$",log,re.M)
+            assert match and int(match[1])>=60 and int(match[2])>=60 and int(match[3])==len(paths), (match.groups() if match else None,len(paths))
+            assert re.search(r"B11_POINTER 1024x768 actual create button at 1024x768 dispatch=1",log), "actual small-window create dispatch missing"
+        if manifest:
+            pathlib.Path(sys.argv[1]).with_name('commerce'+"-frames-sha256.txt").write_text("\n".join(manifest)+"\n")
+        PY_VERIFY
+        git diff --exit-code -- .
+    - name: Actual own guild, private chat entitlement and rank-search actions
+      id: social
+      continue-on-error: true
+      timeout-minutes: 8
+      working-directory: candidate
+      shell: bash
+      run: |
+        set -euo pipefail
+        export XDG_DATA_HOME="$TOOL/social-data"
+        export XDG_CONFIG_HOME="$TOOL/social-config"
+        export XDG_CACHE_HOME="$TOOL/social-cache"
+        export TMPDIR="$TOOL/social-tmp"
+        export RUBEZH_SOLO_QA_XDG="$XDG_DATA_HOME"
+        export RUBEZH_UI_QA_XDG="$XDG_DATA_HOME"
+        export RUBEZH_B11_QA_XDG="$XDG_DATA_HOME"
+        mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR" "$OUT/social-frames"
+        "$GODOT" --headless --path . --script res://tests/beta11_social_ui_c06_qa.gd  2>&1 | tee "$OUT/logs/social.log"
+        if grep -Eq 'SCRIPT ERROR:|Parse Error:|Shader compilation failed|SHADER ERROR|^FAIL |^CHECK FAIL ' "$OUT/logs/social.log"; then exit 1; fi
+        python3 - "$OUT/logs/social.log" "$OUT/social-frames" <<'PY_VERIFY'
+        import pathlib,re,struct,sys,hashlib
+        log=pathlib.Path(sys.argv[1]).read_text(errors="replace")
+        pattern='^BETA11_SOCIAL_C06 PASS checks=70 clicks=13 failures=0$'
+        m=re.findall(pattern,log,re.M)
+        assert len(m)==1, ("missing/duplicate actual acceptance summary", m)
+        print("Actual acceptance summary:",m[0])
+        for required_pattern in []:
+            assert re.search(required_pattern,log,re.M),("missing required actual proof",required_pattern)
+        paths=sorted(pathlib.Path(sys.argv[2]).glob("*.png"))
+        required=[]
+        assert set(required)<=set(p.name for p in paths),("missing required native originals",sorted(set(required)-set(p.name for p in paths)))
+        assert len(paths)>=0,("insufficient originals",len(paths))
+        allowed=[(1920, 1080)]
+        manifest=[]
+        for p in paths:
+            data=p.read_bytes(); head=data[:24]
+            assert len(head)==24 and head[:8]==b"\x89PNG\r\n\x1a\n",p
+            dims=struct.unpack(">II",head[16:24])
+            assert dims in map(tuple,allowed), (p,dims)
+            if re.match(r"^\d+x\d+_", p.name):
+                assert dims==tuple(map(int,p.name.split("_",1)[0].split("x"))),p
+            manifest.append(f"{hashlib.sha256(data).hexdigest()}  {p.name}")
+        if 'social'=="ui":
+            match=re.search(r"^B11_NATIVE PASS checks=(\d+) clicks=(\d+) failures=0 originals=(\d+) source=[0-9a-f]{40}$",log,re.M)
+            assert match and int(match[1])>=60 and int(match[2])>=60 and int(match[3])==len(paths), (match.groups() if match else None,len(paths))
+            assert re.search(r"B11_POINTER 1024x768 actual create button at 1024x768 dispatch=1",log), "actual small-window create dispatch missing"
+        if manifest:
+            pathlib.Path(sys.argv[1]).with_name('social'+"-frames-sha256.txt").write_text("\n".join(manifest)+"\n")
+        PY_VERIFY
+        git diff --exit-code -- .
+    - name: Retain all actual ui original frames
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: rubezh-beta11-43e1aeaf5fbb-ui-originals
+        path: ${{ runner.temp }}/rubezh-beta11-final-output/ui-frames/
+        if-no-files-found: warn
+        retention-days: 7
+    - name: Retain all actual combat original frames
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: rubezh-beta11-43e1aeaf5fbb-combat-originals
+        path: ${{ runner.temp }}/rubezh-beta11-final-output/combat-frames/
+        if-no-files-found: warn
+        retention-days: 7
+    - name: Retain all actual manual original frames
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: rubezh-beta11-43e1aeaf5fbb-manual-originals
+        path: ${{ runner.temp }}/rubezh-beta11-final-output/manual-frames/
+        if-no-files-found: warn
+        retention-days: 7
+    - name: Retain all actual wardrobe original frames
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: rubezh-beta11-43e1aeaf5fbb-wardrobe-originals
+        path: ${{ runner.temp }}/rubezh-beta11-final-output/wardrobe-frames/
+        if-no-files-found: warn
+        retention-days: 7
+    - name: Retain all actual commerce original frames
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: rubezh-beta11-43e1aeaf5fbb-commerce-originals
+        path: ${{ runner.temp }}/rubezh-beta11-final-output/commerce-frames/
+        if-no-files-found: warn
+        retention-days: 7
+    - name: Retain exact key UI originals for review, no re-render or compositing
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: rubezh-beta11-43e1aeaf5fbb-ui-key-originals
+        path: |
+          ${{ runner.temp }}/rubezh-beta11-final-output/ui-frames/1920x1080_creation.png
+          ${{ runner.temp }}/rubezh-beta11-final-output/ui-frames/1024x768_creation_selected.png
+          ${{ runner.temp }}/rubezh-beta11-final-output/ui-frames/1024x768_new_world_city.png
+          ${{ runner.temp }}/rubezh-beta11-final-output/ui-frames/1920x1080_city.png
+          ${{ runner.temp }}/rubezh-beta11-final-output/ui-frames/1920x1080_hero.png
+          ${{ runner.temp }}/rubezh-beta11-final-output/ui-frames/1920x1080_guilds.png
+          ${{ runner.temp }}/rubezh-beta11-final-output/ui-frames/1600x900_guild_public.png
+          ${{ runner.temp }}/rubezh-beta11-final-output/ui-frames/1920x1080_inventory_detail.png
+          ${{ runner.temp }}/rubezh-beta11-final-output/ui-frames/1920x1080_collection.png
+          ${{ runner.temp }}/rubezh-beta11-final-output/ui-frames/1920x1080_shop.png
+          ${{ runner.temp }}/rubezh-beta11-final-output/ui-frames/1920x1080_packs.png
+          ${{ runner.temp }}/rubezh-beta11-final-output/ui-frames/1920x1080_chat.png
+          ${{ runner.temp }}/rubezh-beta11-final-output/ui-frames/1920x1080_ranking.png
+          ${{ runner.temp }}/rubezh-beta11-final-output/ui-frames/1920x1080_party_members_actual.png
+        if-no-files-found: warn
+        retention-days: 7
+    - name: Retain raw logs even if acceptance fails
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: rubezh-beta11-43e1aeaf5fbb-native-raw-logs
+        path: ${{ runner.temp }}/rubezh-beta11-final-output/logs/
+        if-no-files-found: warn
+        retention-days: 7
+    - name: Require every actual acceptance outcome
+      if: always()
+      env:
+        UI_OUTCOME: ${{ steps.ui.outcome }}
+        COMBAT_OUTCOME: ${{ steps.combat.outcome }}
+        MANUAL_OUTCOME: ${{ steps.manual.outcome }}
+        WARDROBE_OUTCOME: ${{ steps.wardrobe.outcome }}
+        COMMERCE_OUTCOME: ${{ steps.commerce.outcome }}
+        SOCIAL_OUTCOME: ${{ steps.social.outcome }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        printf 'ui=%s\n' "$UI_OUTCOME"; test "$UI_OUTCOME" = success
+        printf 'combat=%s\n' "$COMBAT_OUTCOME"; test "$COMBAT_OUTCOME" = success
+        printf 'manual=%s\n' "$MANUAL_OUTCOME"; test "$MANUAL_OUTCOME" = success
+        printf 'wardrobe=%s\n' "$WARDROBE_OUTCOME"; test "$WARDROBE_OUTCOME" = success
+        printf 'commerce=%s\n' "$COMMERCE_OUTCOME"; test "$COMMERCE_OUTCOME" = success
+        printf 'social=%s\n' "$SOCIAL_OUTCOME"; test "$SOCIAL_OUTCOME" = success

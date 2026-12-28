@@ -43,15 +43,23 @@ static func ensure_state(game) -> Dictionary:
 		state["market_samples"] = {}
 	if not state.get("market_seen_items") is Dictionary:
 		state["market_seen_items"] = {}
-	if int(state.get("market_version",0))!=2:
-		# Legacy numeric samples lack transaction identity/time; rebuild solely
+	var market_version:int=int(state.get("market_version",0))
+	if market_version==2:
+		# V2 mixed all weapon families in one cache. Its factual transaction
+		# history and nonweapon samples still stand, as does resale dedup.
+		# Never assign an affinity to an old sale without recorded evidence.
+		for key in state["market_samples"].keys():
+			if str(key).begins_with("weapon:"):state["market_samples"].erase(key)
+		state["market_version"]=3
+	elif market_version!=3:
+		# Older numeric samples lack transaction identity/time; rebuild solely
 		# from factual completed-sale history, not fabricated estimates.
 		state["market_samples"] = {}
 		state["market_seen_items"] = {}
 		for row in state["history"]:
 			if row.get("status","")=="sold":
 				_add_market_sample(state,row)
-		state["market_version"] = 2
+		state["market_version"] = 3
 	return state
 
 static func listing_fee(start_price: int) -> int:
@@ -169,6 +177,19 @@ static func lot_terms(game, actor: Dictionary, listing_id: String) -> Dictionary
 	if not state is Dictionary or not state.get("listings") is Array or not state.get("pending_gold") is Dictionary: return {}
 	return _lot_terms(game,actor,state,_find(state,listing_id),_reserved_lots(game),_count_bidder(state,str(actor.get("id",""))))
 
+static func catalog_terms(game,actor:Dictionary)->Dictionary:
+	# The catalogue's payable filter/sort uses one exact reservation and
+	# bidder-count snapshot. A click still validates the current single lot.
+	var state:Variant=game.get("auction_state")
+	if not state is Dictionary or not state.get("listings") is Array or not state.get("pending_gold") is Dictionary:return {}
+	var result:Dictionary={}
+	var reserved:Dictionary=_reserved_lots(game)
+	var bidder_count:int=_count_bidder(state,str(actor.get("id","")))
+	for lot in state["listings"]:
+		var terms:Dictionary=_lot_terms(game,actor,state,lot,reserved,bidder_count)
+		if not terms.is_empty():result[str(lot["id"])]=terms
+	return result
+
 static func listing_terms(game, actor: Dictionary, item_id: String, start: int, buy: int, duration: int) -> Dictionary:
 	# Quote exact fee and net seller proceeds only for this actual bag item.
 	# Revalidation at click cannot silently substitute a different bag index.
@@ -212,11 +233,25 @@ static func history(game, actor_id: String = "", limit: int = 100) -> Array:
 				break
 	return result
 
-static func _market_key(item: Dictionary) -> String:
+static func comparison_kind(item:Dictionary)->String:
+	if str(item.get("slot",""))!="weapon":return "armor"
+	var affinity:Variant=item.get("affinity",null)
+	return "weapon_"+str(affinity) if affinity in Economy.WEAPON_AFFINITIES else "weapon_unknown"
+
+static func comparison_label(item:Dictionary)->String:
+	return str({"armor":"Тот же слот снаряжения","weapon_warrior":"Меч воина","weapon_assassin":"Клинки ассасина","weapon_mage":"Посох мага","weapon_berserker":"Двуручный меч","weapon_archer":"Лук","weapon_unknown":"Тип старого оружия не подтверждён"}.get(comparison_kind(item),"Тип не подтверждён"))
+
+static func _market_base_key(item: Dictionary) -> String:
 	var level_band: int = floori(float(clampi(int(item.get("level",1)),1,Economy.MAX_LEVEL)-1)/5.0)
 	var rank_band: int = floori(float(clampi(int(item.get("upgrade",0)),0,Economy.MAX_UPGRADE))/2.0)
 	var special: bool = bool(item.get("special",false)) if item.has("special") else not item.get("special_affix",{}).is_empty()
 	return "%s:%d:%d:%d:%d:%d:%s" % [str(item.get("slot","")),int(item.get("rarity",0)),level_band,rank_band,int(bool(item.get("unique",false))),int(special),str(item.get("set_id",""))]
+
+static func _market_key(item:Dictionary)->String:
+	var kind:String=comparison_kind(item)
+	if kind=="weapon_unknown":return ""
+	var base:String=_market_base_key(item)
+	return base if kind=="armor" else base+":"+kind
 
 static func _same_pair(a: Dictionary,b: Dictionary) -> bool:
 	return (a.get("seller_id")==b.get("seller_id") and a.get("buyer_id")==b.get("buyer_id")) or (a.get("seller_id")==b.get("buyer_id") and a.get("buyer_id")==b.get("seller_id"))
@@ -235,6 +270,7 @@ static func _add_market_sample(state: Dictionary, row: Dictionary) -> void:
 	if at-prior<1440.0:
 		return
 	var key: String = _market_key(row)
+	if key.is_empty():return # a real sale, but not a proven comparable weapon
 	if not state["market_samples"].has(key):
 		state["market_samples"][key] = []
 	var sample: Array = state["market_samples"][key]
@@ -270,10 +306,11 @@ static func _base_estimate(item: Dictionary) -> float:
 static func market_insights(game,item: Dictionary) -> Dictionary:
 	var base: float = _base_estimate(item)
 	var recent: Array = []
+	var key:String=_market_key(item)
 	if game!=null:
 		var state: Dictionary=ensure_state(game)
 		var now: float=float(game.time_min)
-		for row in state["market_samples"].get(_market_key(item),[]):
+		for row in state["market_samples"].get(key,[]) if not key.is_empty() else []:
 			if not row is Dictionary or float(row["time"])>now or now-float(row["time"])>float(MARKET_DAYS)*1440.0: continue
 			# Old cache entries could count a reverse-direction repeat. Keep
 			# factual history intact, but do not use that repeat as a price fact.
@@ -294,7 +331,7 @@ static func market_insights(game,item: Dictionary) -> Dictionary:
 	return {"count":count,"median":median,"low":prices[0] if count>0 else 0,"high":prices[-1] if count>0 else 0,
 		"range":[prices[0],prices[-1]] if count>0 else [],"last_price":int(recent[-1]["price"]) if count>0 else 0,
 		"last_time":float(recent[-1]["time"]) if count>0 else 0.0,"estimate":clampi(roundi(estimate),1,MAX_PRICE),
-		"source":"actual" if count>0 else "base","estimate_uses_sales":count>=2,"sample_days":MARKET_DAYS,"samples":recent}
+		"source":"actual" if count>0 else "base","estimate_uses_sales":count>=2,"sample_days":MARKET_DAYS,"samples":recent,"comparison_kind":comparison_kind(item),"comparison_label":comparison_label(item)}
 
 static func estimate_price(item: Dictionary, game = null) -> int:
 	if item.is_empty():return 0
@@ -392,6 +429,7 @@ static func _record(game, state: Dictionary, listing: Dictionary, status: String
 		"slot":item.get("slot",""), "rarity":int(item.get("rarity",0)), "level":int(item.get("level",1)),
 		"upgrade":int(item.get("upgrade",0)), "unique":bool(item.get("unique",false)), "special":not item.get("special_affix",{}).is_empty(),
 		"set_id":str(item.get("set_id","")),
+		"affinity":str(item["affinity"]) if item.get("slot")=="weapon" and item.get("affinity") in Economy.WEAPON_AFFINITIES else "",
 		"seller_id":listing["seller_id"],"seller_nick":listing["seller_nick"],
 		"buyer_id":str(buyer.get("id","")), "buyer_nick":_nick(buyer) if not buyer.is_empty() else "",
 		"price":price,"fee":fee,"listing_fee":listing.get("listing_fee",0),"time":float(game.time_min)
@@ -654,6 +692,7 @@ static func actor_action(game, actor: Dictionary) -> bool:
 	var cls: String = str(actor.get("class_id","warrior"))
 	var inventory: Array = actor.get("inventory",[])
 	var equipment: Dictionary = actor.get("equipment",{})
+	var set_choices:Dictionary=Economy.npc_set_choices(actor)
 	# A cash-constrained or price-sensitive seller may withdraw an old
 	# unbid overpriced lot, paying the original sunk listing fee.
 	if rng.randf()<0.035:
@@ -676,7 +715,7 @@ static func actor_action(game, actor: Dictionary) -> bool:
 			if int(item.get("rarity",0)) < 1 and not Economy.npc_protected_loot(item):
 				continue
 			if Economy.npc_protected_loot(item):
-				if Economy.npc_loot_intent(actor,item) != "market":
+				if Economy.npc_loot_intent(actor,item,set_choices) != "market":
 					continue
 			else:
 				var current: Dictionary = equipment.get(str(item.get("slot","")),{})
@@ -708,7 +747,7 @@ static func actor_action(game, actor: Dictionary) -> bool:
 			var competing: int=0
 			for i in range(mini(24,market.size())):
 				var other: Dictionary=market[rng.randi_range(0,market.size()-1)]
-				if _active(other) and _market_key(other["item"])==comparable_key and int(other["buy_now"])>0 and str(other["seller_id"])!=actor_id:
+				if not comparable_key.is_empty() and _active(other) and _market_key(other["item"])==comparable_key and int(other["buy_now"])>0 and str(other["seller_id"])!=actor_id:
 					competing=int(other["buy_now"]) if competing==0 else mini(competing,int(other["buy_now"]))
 			# Actual current competing offers influence a more impatient seller,
 			# but are never treated as historical completed-sale prices.
@@ -747,7 +786,7 @@ static func actor_action(game, actor: Dictionary) -> bool:
 		if not str(item.get("set_id","")).is_empty() or not str(old.get("set_id","")).is_empty():
 			delta = float(Economy.compare_items(actor,item)["score_delta"])
 		var protected: bool = Economy.npc_protected_loot(item)
-		if protected and not collection and Economy.npc_loot_intent(actor,item) != "equip":
+		if protected and not collection and Economy.npc_loot_intent(actor,item,set_choices) != "equip":
 			continue
 		if not collection and delta <= maxf(0.5,Economy.item_score(old,cls)*0.06):
 			continue

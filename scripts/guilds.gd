@@ -70,7 +70,7 @@ static func rank_name(rank: String) -> String:
 
 static func rank_rights(rank:String)->Dictionary:
 	var leader:bool=rank in ["leader","deputy"];var officer:bool=rank=="officer"
-	return {"can_recruit":leader or officer,"can_schedule":leader or officer,"can_treasury":leader,"can_allocate_loot":leader,"can_change_policy":leader,"can_set_rank":leader,"can_kick":leader or officer,"kick_scope":"Все кроме главы и себя" if leader else ("Новички и участники, кроме заместителя" if officer else "Нет"),"veteran_priority":rank=="veteran","can_participate":rank in RANKS or rank=="deputy"}
+	return {"can_recruit":leader or officer,"can_schedule":leader or officer,"can_treasury":leader,"can_allocate_loot":leader,"can_change_policy":leader,"can_set_rank":leader,"can_transfer_leadership":rank=="leader","can_appoint_deputy":rank=="leader","can_kick":leader or officer,"kick_scope":"Все кроме главы и себя" if leader else ("Новички и участники, кроме заместителя" if officer else "Нет"),"veteran_priority":rank=="veteran","can_participate":rank in RANKS or rank=="deputy"}
 
 static func member_role(guild:Dictionary,actor:Dictionary)->String:
 	if Authority.is_leader(guild,actor):return "leader"
@@ -242,9 +242,16 @@ static func set_deputy(game,actor:Dictionary,target_id:String,appoint:bool,settl
 	var target:Dictionary=_actor(game,target_id)
 	if not Authority.eligible(guild,target,float(game.time_min)):return _bad("Нужен действующий участник, не глава.")
 	if appoint:
-		# An AI leader cannot appoint a real human without an explicit consent flow.
-		if not _human_actor(game,str(actor["id"])) and _human_actor(game,target_id):return _bad("Назначение реального игрока требует его согласия.")
+		# An NPC chief can propose the same office to a real established
+		# member, but the player alone accepts the exact current invitation.
+		if actor["id"]!="player" and target_id=="player":
+			var pending:Dictionary=Authority.offer_player(guild,target,float(game.time_min))
+			if pending.is_empty():return _bad("Предложение должности пока недоступно.")
+			_log(game,guild,"Ранги","%s предложил вам должность заместителя."%_nick(actor))
+			game.add_event("Гильдии","%s предлагает вам стать заместителем в «%s»."%[_nick(actor),guild["name"]])
+			return _ok({"deputy_changed":true,"deputy_offered":true,"message":"Отправлено предложение должности."})
 		if guild.get("deputy_id","")==target_id or not Authority.can_appoint(guild):return _bad("Назначение недоступно.")
+		Authority.clear_offer(guild)
 		_clear_deputy(game,guild)
 		Authority.appoint(guild,target,float(game.time_min))
 		_log(game,guild,"Ранги","%s назначил %s заместителем."%[_nick(actor),_nick(target)])
@@ -252,6 +259,23 @@ static func set_deputy(game,actor:Dictionary,target_id:String,appoint:bool,settl
 		if not Authority.is_deputy(guild,target):return _bad("Этот герой не действующий заместитель.")
 		_clear_deputy(game,guild)
 	return _ok({"deputy_changed":true,"deputy_id":str(guild.get("deputy_id","")),"message":"Заместитель назначен." if appoint else "Полномочия заместителя отозваны."})
+
+static func deputy_offer_status(game,actor:Dictionary)->Dictionary:
+	if not _real_actor(game,actor) or actor.get("id")!="player":return {}
+	var guild:Dictionary=guild_of(game,actor)
+	return Authority.current_offer(guild,actor,float(game.time_min))
+
+static func respond_deputy(game,actor:Dictionary,offer_id:String,accept:bool)->Dictionary:
+	if not _real_actor(game,actor) or actor.get("id")!="player" or game.offline_catchup_active or _actor_busy(game,actor) or not game.manual_pending.is_empty():return _bad("Ответ даёт сам свободный игрок.")
+	var guild:Dictionary=guild_of(game,actor)
+	var offer:Dictionary=deputy_offer_status(game,actor)
+	if offer.is_empty() or offer.get("id")!=offer_id or not Authority.is_leader(guild,_actor(game,str(offer.get("leader_id","")))) or not str(guild.get("pending_action","")).is_empty() or not str(guild.get("pending_raid","")).is_empty() or not str(guild.get("pending_war","")).is_empty():return _bad("Предложение истекло или состав изменился.")
+	if accept:
+		if not Authority.can_appoint(guild) or not str(guild.get("deputy_id","")).is_empty():return _bad("Должность уже недоступна.")
+		Authority.appoint(guild,actor,float(game.time_min))
+	Authority.clear_offer(guild)
+	_log(game,guild,"Ранги","%s %s предложение должности заместителя."%[_nick(actor),"принимает" if accept else "отклоняет"])
+	return _ok({"deputy_changed":true,"message":"Вы стали заместителем." if accept else "Предложение отклонено."})
 
 static func _log(game, guild: Dictionary, category: String, message: String, public_event: bool = false) -> void:
 	guild["log"].append({"time":float(game.time_min),"category":category,"text":message})
@@ -496,6 +520,7 @@ static func set_rank(game, actor: Dictionary, target_id: String, rank: String,se
 	var deputy_changed:bool=false
 	if rank=="leader":
 		deputy_changed=_clear_deputy(game,guild)
+		deputy_changed=Authority.clear_offer(guild) or deputy_changed
 		Tactics.member_departed(guild,str(actor["id"]),float(game.time_min))
 		actor["guild_rank"]="officer"
 		guild["leader_id"]=target_id
@@ -530,18 +555,20 @@ static func leave(game, actor: Dictionary,settling_job_id:String="") -> Dictiona
 		var candidates: Array=members(game,str(guild["id"]))
 		candidates.erase(actor)
 		candidates.sort_custom(func(a,b):
-			var ra: int=RANKS.find(_rank(a))
-			var rb: int=RANKS.find(_rank(b))
+			var ra: int=role_order(guild,a)
+			var rb: int=role_order(guild,b)
 			if ra!=rb:return ra<rb
 			return int(a.get("guild_contrib",0))>int(b.get("guild_contrib",0)))
 		if candidates.is_empty():
 			return _bad("Не найден преемник главы.")
 		var successor: Dictionary=candidates[0]
 		deputy_changed=_clear_deputy(game,guild)
+		deputy_changed=Authority.clear_offer(guild) or deputy_changed
 		guild["leader_id"]=str(successor["id"])
 		successor["guild_rank"]="leader"
 		_log(game,guild,"Ранги","%s становится главой после ухода %s." % [_nick(successor),_nick(actor)])
 	if Authority.is_deputy(guild,actor):deputy_changed=_clear_deputy(game,guild) or deputy_changed
+	deputy_changed=Authority.clear_offer(guild,id) or deputy_changed
 	Tactics.member_departed(guild,id,float(game.time_min))
 	guild["members"].erase(id)
 	_membership(actor,"","",0.0)
@@ -561,6 +588,7 @@ static func kick(game,actor: Dictionary,target_id: String,settling_job_id:String
 	if not str(guild.get("pending_war","")).is_empty() or not str(guild.get("pending_raid","")).is_empty():
 		return _bad("Групповой бой ещё не завершён.")
 	var deputy_changed:bool=_clear_deputy(game,guild) if Authority.is_deputy(guild,target) else false
+	deputy_changed=Authority.clear_offer(guild,target_id) or deputy_changed
 	Tactics.member_departed(guild,target_id,float(game.time_min))
 	guild["members"].erase(target_id)
 	_membership(target,"","",0.0)
@@ -1285,7 +1313,7 @@ static func _settle_combat(game,context:Dictionary,result:Dictionary,job_id:Stri
 	return _bad("Неизвестный вид боя.")
 
 static func _auto_allocate(game,guild:Dictionary,leader:Dictionary)->bool:
-	if guild["bank"].is_empty() or not _is_leader(guild,leader) or _human_actor(game,str(leader["id"])):return false
+	if guild["bank"].is_empty() or not leader_operations(guild,leader) or _human_actor(game,str(leader["id"])):return false
 	for item in guild["bank"].duplicate():
 		var candidates:Array=loot_candidates(game,str(guild["id"]),str(item["id"]))
 		# A selfish leader may actually hoard an eligible trophy; if this
@@ -1337,13 +1365,17 @@ static func deputy_candidate(game,guild:Dictionary,leader:Dictionary)->Dictionar
 	# Existing career rank, mutual relationship and actual service/merit
 	# inform this deterministic choice. No seed hunt or protagonist bonus.
 	if not _real_actor(game,leader) or not _is_leader(guild,leader) or _human_actor(game,str(leader["id"])) or not game.npcs.has(leader) or not bool(leader.get("online",false)) or not str(guild.get("deputy_id","")).is_empty():return {}
+	if not Authority.current_offer(guild,game.player,float(game.time_min)).is_empty():return {}
 	var roster:Array=members(game,str(guild["id"]))
 	if not roster.any(func(a):return _rank(a) in ["officer","veteran"]):return {}
 	var context:Dictionary=Career.context(game,guild,roster)
 	var sociability:float=clampf(float(leader.get("profile",{}).get("sociability",0.5)),0.0,1.0)
 	var candidates:Array=[]
 	for a in roster:
-		if not _real_actor(game,a) or _human_actor(game,str(a["id"])) or not game.npcs.has(a) or not Authority.eligible(guild,a,float(game.time_min)) or not _rank(a) in ["officer","veteran"] or _actor_busy(game,a):continue
+		if not _real_actor(game,a) or not Authority.eligible(guild,a,float(game.time_min)) or not _rank(a) in ["officer","veteran"] or _actor_busy(game,a):continue
+		if a["id"]=="player":
+			if game.offline_catchup_active or game.player_resting or not Authority.can_offer(guild,a,float(game.time_min)):continue
+		elif not game.npcs.has(a):continue
 		var trust:float=Relations.friendship(leader,a)
 		if trust<=0.0:continue
 		var evidence:Dictionary=Career.profile(game,a,guild,roster,context)
@@ -1363,7 +1395,7 @@ static func _auto_deputy(game,guild:Dictionary,leader:Dictionary)->bool:
 	return not chosen.is_empty() and bool(set_deputy(game,leader,str(chosen["id"]),true).get("ok",false))
 
 static func _auto_promote(game, guild: Dictionary, leader: Dictionary) -> bool:
-	if not _is_leader(guild,leader) or _human_actor(game,str(leader["id"])):return false
+	if not leader_operations(guild,leader) or _human_actor(game,str(leader["id"])):return false
 	var roster:Array=members(game,str(guild["id"]))
 	var officers:int=_officer_count(roster)
 	var ctx:Dictionary=Career.context(game,guild,roster)
@@ -1471,13 +1503,17 @@ static func tactics_candidates(game,actor:Dictionary)->Array:
 	var g:Dictionary=guild_of(game,actor)
 	return Tactics.candidates(game,g).filter(func(row):return row["id"]!=actor["id"]) if _real_actor(game,actor) and leader_operations(g,actor) else []
 static func tactics_offer(game,actor:Dictionary,id:String)->Dictionary:
-	return Tactics.offer(game,guild_of(game,actor),actor,id)
-static func tactics_respond(game,actor:Dictionary,accept:bool)->Dictionary:
-	return Tactics.respond(game,guild_of(game,actor),actor,accept)
+	var g:Dictionary=guild_of(game,actor)
+	if _actor_busy(game,actor) or not str(g.get("pending_action","")).is_empty():return _bad("Дождитесь свободного решения гильдии.")
+	return Tactics.offer(game,g,actor,id)
+static func tactics_respond(game,actor:Dictionary,accept:bool,revision:int=-1)->Dictionary:
+	return Tactics.respond_player(game,guild_of(game,actor),actor,accept,revision) if actor.get("id")=="player" else Tactics.respond(game,guild_of(game,actor),actor,accept)
 static func tactics_revoke(game,actor:Dictionary)->Dictionary:
-	return Tactics.revoke(game,guild_of(game,actor),actor)
-static func tactics_resign(game,actor:Dictionary)->Dictionary:
-	return Tactics.resign(game,guild_of(game,actor),actor)
+	var g:Dictionary=guild_of(game,actor)
+	if _actor_busy(game,actor) or not str(g.get("pending_action","")).is_empty():return _bad("Дождитесь свободного решения гильдии.")
+	return Tactics.revoke(game,g,actor)
+static func tactics_resign(game,actor:Dictionary,revision:int=-1)->Dictionary:
+	return Tactics.resign_player(game,guild_of(game,actor),actor,revision) if actor.get("id")=="player" else Tactics.resign(game,guild_of(game,actor),actor)
 
 static func actor_action(game, actor: Dictionary) -> bool:
 	if not _real_actor(game,actor) or game.guilds.is_empty() or _human_actor(game,str(actor["id"])) or not bool(actor.get("online",false)) or _actor_busy(game,actor):
@@ -1560,7 +1596,7 @@ static func actor_action(game, actor: Dictionary) -> bool:
 	return false
 
 static func _auto_develop(game,guild: Dictionary,chief: Dictionary)->void:
-	if not _is_leader(guild,chief) or _human_actor(game,str(chief["id"])):
+	if not leader_operations(guild,chief) or _human_actor(game,str(chief["id"])):
 		return
 	var now: float=float(game.time_min)
 	if now<float(guild.get("policy_update_at",0.0)):return
@@ -1574,7 +1610,7 @@ static func _auto_develop(game,guild: Dictionary,chief: Dictionary)->void:
 		if _timed(game):
 			set_recruit_policy(game,chief,mini(cap,target+1),strategy);return
 		guild["recruit_target"]=mini(cap,target+1)
-		_log(game,guild,"Набор","После неудачных рейдов глава расширил цель состава до %d." % guild["recruit_target"])
+		_log(game,guild,"Набор","%s после неудачных рейдов расширил цель состава до %d." % [_nick(chief),guild["recruit_target"]])
 	elif strategy=="mass" and int(guild["recruit_target"])!=cap:
 		if _timed(game):
 			set_recruit_policy(game,chief,cap,strategy);return
@@ -1872,11 +1908,17 @@ static func tick(game, minutes: float) -> void:
 		var manager: Dictionary=_npc_manager(game,guild)
 		if manager.is_empty():continue
 		var chief: Dictionary=_actor(game,str(guild["leader_id"]))
-		if not chief.is_empty() and not _human_actor(game,str(chief["id"])) and bool(chief.get("online",false)):
+		if not chief.is_empty() and not _human_actor(game,str(chief["id"])) and bool(chief.get("online",false)) and not _actor_busy(game,chief):
 			_auto_allocate(game,guild,chief)
 			if not _actor_busy(game,chief):_auto_deputy(game,guild,chief)
 			if not _actor_busy(game,chief):_auto_promote(game,guild,chief)
 			if not _actor_busy(game,chief):_auto_develop(game,guild,chief)
+		elif not chief.is_empty() and chief["id"]!="player" and Authority.is_deputy(guild,manager):
+			# The actual NPC deputy substitutes an absent NPC chief, and has
+			# the same operating permissions, never titular succession.
+			_auto_allocate(game,guild,manager)
+			if not _actor_busy(game,manager):_auto_promote(game,guild,manager)
+			if not _actor_busy(game,manager):_auto_develop(game,guild,manager)
 		if _actor_busy(game,manager):continue
 		if _timed(game) and _plan_valid(guild,float(game.time_min)) and float(guild["activity_plan"]["at"])<=float(game.time_min)+1.0:
 			_execute_plan(game,guild,manager);continue
@@ -2122,7 +2164,7 @@ static func _quote_action(game,actor:Dictionary,kind:String,args:Dictionary,sett
 		"guild_deputy":
 			if not _is_leader(guild,actor) or not Authority.eligible(guild,target,float(game.time_min)):return _bad("Только глава назначает и отзывает заместителя.")
 			if bool(args["appoint"]):
-				if not _human_actor(game,id) and _human_actor(game,str(args["target_id"])):return _bad("Назначение реального игрока требует его согласия.")
+				if id!="player" and args["target_id"]=="player" and not Authority.can_offer(guild,target,float(game.time_min)):return _bad("Предложение должности недоступно.")
 				if other_busy or guild.get("deputy_id","")==str(args["target_id"]) or not Authority.can_appoint(guild):return _bad("Назначение недоступно.")
 			elif not Authority.is_deputy(guild,target):return _bad("Нет действительного назначения.")
 		"guild_kick":
@@ -2332,12 +2374,12 @@ static func _valid_action_job(by_id:Dictionary,job:Dictionary,actor_ids:Dictiona
 		"guild_deputy":
 			if source.is_empty() or source.get("leader_id")!=actor_id or not args["target_id"] in source.get("members",[]) or args["target_id"]==actor_id:return false
 			if bool(args["appoint"])==(source.get("deputy_id","")==args["target_id"]):return false
-			if bool(args["appoint"]) and actor_id!="player" and args["target_id"]=="player":return false
 			if not actors_by_id.is_empty():
 				if not Authority.is_leader(source,actor):return false
 				var target:Dictionary=actors_by_id.get(args["target_id"],{})
 				if not Authority.eligible(source,target,Scheduler.to_minutes(int(job.get("start_ms",-1)))):return false
 				if bool(args["appoint"]) and not Authority.can_appoint(source):return false
+				if bool(args["appoint"]) and actor_id!="player" and args["target_id"]=="player" and not Authority.can_offer(source,target,Scheduler.to_minutes(int(job.get("start_ms",-1)))):return false
 				if not bool(args["appoint"]) and not Authority.is_deputy(source,target):return false
 		"guild_contribute":expected["actor_gold"]=args["gold"]
 		"guild_invest":expected["treasury_gold"]=args["amount"]

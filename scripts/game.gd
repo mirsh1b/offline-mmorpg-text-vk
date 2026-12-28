@@ -2230,7 +2230,7 @@ func _guild_action(method: String, args: Array, success: String = "") -> Diction
 		var actor_ids: Array = own.get("members", []) if method in ["leave", "grant_treasury", "allocate_loot"] else []
 		var before := _economy_checkpoint(actor_ids, affected, true)
 		return _finish_durable_economy(module.callv(method, full_args), before, success)
-	if method in ["tactics_offer","tactics_revoke"]:
+	if method in ["tactics_offer","tactics_revoke","tactics_respond","tactics_resign","respond_deputy"]:
 		if not _activity_clock_error.is_empty():return _reject("Игровые часы остановлены из-за ошибки.")
 		var own:Dictionary=Guild.guild_of(self,player)
 		var before:=_economy_checkpoint([],[own],true)
@@ -2271,6 +2271,9 @@ func guild_set_rank(target_id: String, rank: String) -> Dictionary:
 func guild_set_deputy(target_id:String,appoint:bool)->Dictionary:
 	return _guild_action("set_deputy",[target_id,appoint],"Заместитель назначен." if appoint else "Полномочия заместителя отозваны.")
 
+func guild_respond_deputy(offer_id:String,accept:bool)->Dictionary:
+	return _guild_action("respond_deputy",[offer_id,accept],"Вы стали заместителем." if accept else "Предложение отклонено.")
+
 func guild_contribute(gold: int) -> Dictionary:
 	return _guild_action("contribute", [gold], "Золото внесено в казну.")
 
@@ -2296,6 +2299,11 @@ func guild_tactics_offer(target_id:String)->Dictionary:
 	return _guild_action("tactics_offer",[target_id],"Предложение командования отправлено NPC.")
 func guild_tactics_revoke()->Dictionary:
 	return _guild_action("tactics_revoke",[],"Назначение отозвано для будущих боёв.")
+
+func guild_tactics_respond(accept:bool,revision:int)->Dictionary:
+	return _guild_action("tactics_respond",[accept,revision],"Должность командира принята." if accept else "Предложение отклонено.")
+func guild_tactics_resign(revision:int)->Dictionary:
+	return _guild_action("tactics_resign",[revision],"Вы сложили полномочия командира.")
 func guild_tactics_preview(kind:String,target:Variant,member_ids:Array=[],manual:bool=false)->Dictionary:
 	if not _activity_clock_error.is_empty():return _reject("Игровые часы остановлены из-за ошибки.")
 	var guard:=_guard_battle()

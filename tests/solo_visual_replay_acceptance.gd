@@ -153,6 +153,7 @@ func _capture_pve_motion(qa:Variant,ui:Control,game:Node)->void:
 	var captured:bool=false;var recovered:bool=false;var seen_event:int=-1;var slowed:bool=false
 	var live_label:bool=false;var recoil:bool=false;var recoil_valid:bool=true
 	var terminal_seen:bool=false;var accelerated:bool=false
+	var drawn_link_error:float=INF;var rendered_motion:float=0.0
 	var meter=MeterObserver.new();var meter_attached:bool=false;var motion_phases:Dictionary={}
 	while Time.get_ticks_msec()<deadline:
 		await process_frame
@@ -201,7 +202,11 @@ func _capture_pve_motion(qa:Variant,ui:Control,game:Node)->void:
 				# entered event. Its target/source/amount are not manufactured.
 				await RenderingServer.frame_post_draw
 				if is_instance_valid(field) and not field.complete and field._preview_meter.consumed>index:
-					captured=_snapshot(duel_path);seen_event=index
+					var actual_error:float=field.small_plate_render_error(0)
+					var actual_travel:float=field.bodies[0].position.distance_to(field.positions[0])
+					if actual_error<=.05 and actual_travel>8.0:
+						drawn_link_error=actual_error;rendered_motion=actual_travel
+						captured=_snapshot(duel_path);seen_event=index
 				break
 		# Once exact slow motion and meter boundaries have been observed,
 		# finish the already-committed replay at local fast speed. This also
@@ -225,10 +230,11 @@ func _capture_pve_motion(qa:Variant,ui:Control,game:Node)->void:
 	var slot_ok:bool=game.save_path==path_before and _isolated_slot(game) and int(game.get("_save_generation"))==save_generation and int(game.get("_save_committed_generation"))==committed_generation and clock_before>=0 and int(game.activity_status().get("now_ms",-2))==clock_before and str(game.activity_status().get("clock_error","")).is_empty()
 	_check(marker_ok and result_ok and receipt_ok and slot_ok,"canonical Game result/events/reward/receipt, only UI terminal marker, isolated save+journal unchanged")
 	print("BETA6_PVE_CUSTODY terminal=",terminal_seen," ui_marker=",marker_ok," exact_result=",result_ok," exact_receipt=",receipt_ok," isolated_no_save_journal=",slot_ok)
-	_check(live_label and recoil and recoil_valid,"moving PvE plate/hit test and recoil only for actual positive committed damage")
+	_check(live_label and drawn_link_error<=.05 and rendered_motion>8.0 and recoil and recoil_valid,"native rendered moving plate transform, live hit test and surviving committed damage recoil")
 	_check(meter_attached and meter.finish("pve"),"same-boundary real PvE compact meter")
 	print("SOLO_VISUAL_PVE event=",seen_event," phases=",phase_by_event.get(seen_event,[])," pack=",pack_count," distance=",moved," floor_error=",floor_error," recovery=",recovered)
 	print("BETA6_PVE_MOTION phases=",motion_phases.get(seen_event,[])," live_name_and_hit=",live_label," damage_only_recoil=",recoil and recoil_valid)
+	print("BETA6_PVE_DRAWN_PLATE error=",drawn_link_error," rendered_motion=",rendered_motion)
 func _run()->void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--full="):full_path=arg.trim_prefix("--full=")
@@ -265,6 +271,12 @@ func _run()->void:
 	var qa=load("res://scripts/game_visual_qa.gd").new(game)
 	await _fresh_pve(qa,ui,game)
 	if focus_pve:
+		# One additional actual small renderer frame on real actors of this
+		# same world verifies the exact detached-plate 1v1 regression.
+		var old_view:Variant=ui.get("active_battle")
+		if is_instance_valid(old_view):old_view.skip()
+		var duel_ok:bool=await SmallReplay.focused_duel(self,game,duel_path.get_base_dir())
+		_check(duel_ok,"actual native 1v1 moving plate transform and grounded motion")
 		print("BETA6_PVE_FOCUS passed=",errors.is_empty()," errors=",errors.size()," source=",source_sha)
 		quit(0 if errors.is_empty() else 1);return
 	if not errors.is_empty() or not _isolated_slot(game):

@@ -45,6 +45,7 @@ var events:Array=[]
 var rows:Dictionary={}
 var positions:Dictionary={}
 var bodies:Dictionary={}
+var _small_plates:Dictionary={}
 var sizes:Dictionary={}
 var shown_hp:Dictionary={}
 var active_index:int=-1
@@ -185,6 +186,7 @@ class Field extends Node2D:
 
 class Overlay extends Node2D:
 	var host:TeamBattleView
+	var actor_index:int=-1 # -1 is the unchanged fixed mass overlay.
 	var font:Font
 	var _name_scrim:StyleBoxFlat
 	func _ready()->void:
@@ -217,10 +219,14 @@ class Overlay extends Node2D:
 				var side:Color=ALLY if int(host.rows[id].get("side",0))==0 else FOE
 				draw_line(start,end,Color(side,.46),1.25,true)
 				draw_circle(end,2.1,Color(side,.78))
-		for id in host.rows:
+		var draw_ids:Array=[actor_index] if actor_index>=0 else host.rows.keys()
+		for id in draw_ids:
 			if not host.positions.has(id):continue
 			var r:Dictionary=host.rows[id]
-			var pos:Vector2=host.actor_render_position(int(id))
+			# Small plates are transform-linked stage children. Draw their
+			# coordinates in the actual body-local frame, not last frame's
+			# travelling world offset. Mass still draws home boxes.
+			var pos:Vector2=Vector2.ZERO if actor_index>=0 else host.actor_render_position(int(id))
 			var s:float=float(host.sizes[id])
 			var side:int=int(r.get("side",0))
 			var hp:int=int(r.get("hp",0))
@@ -314,7 +320,8 @@ class Overlay extends Node2D:
 			# Follow the live actor horizontally; lift only the moving
 			# attacker if two small-mode headers would otherwise collide.
 			var anchor:Vector2=host.small_nameplate_anchor(int(id))
-			var y:float=anchor.y
+			var y:float=anchor.y-host.actor_render_position(int(id)).y if actor_index>=0 else anchor.y
+			if actor_index>=0:set_meta("rendered_local_anchor",Vector2(pos.x,y))
 			var active:bool=id in [host.active_index,host.target_index,host.hover_index]
 			var edge:Color=GOLD if active else col.darkened(.24)
 			var visuals:Dictionary=r.get("cosmetic_visuals",{})
@@ -429,6 +436,16 @@ func small_nameplate_anchor(index:int)->Vector2:
 	var p:Vector2=actor_render_position(index)
 	var s:float=float(sizes[index])
 	return Vector2(p.x,p.y-s-9.0-small_plate_lift(index,clampf(s*.72,70.0,128.0)))
+
+## Actual drawn small-name layer transform, not just expected arithmetic.
+## A raw native acceptance samples this AFTER frame_post_draw while moving.
+func small_plate_render_error(index:int)->float:
+	var plate:Node2D=_small_plates.get(index) as Node2D
+	var body:Node2D=bodies.get(index) as Node2D
+	if not is_instance_valid(plate) or not is_instance_valid(body) or not plate.has_meta("rendered_local_anchor"):return INF
+	var anchor:Vector2=plate.get_meta("rendered_local_anchor")
+	if absf(anchor.x)>.01:return INF
+	return stage.to_local(plate.global_position).distance_to(stage.to_local(body.global_position))
 
 func mass_nameplate_tether(index:int)->Dictionary:
 	if not mass_mode or not positions.has(index):return {}
@@ -566,6 +583,7 @@ func _clear()->void:
 			_mass_hud.remove_child(node);node.queue_free()
 	rows.clear()
 	bodies.clear()
+	_small_plates.clear()
 	positions.clear()
 	sizes.clear()
 	shown_hp.clear()
@@ -732,11 +750,26 @@ func _layout(initial:Array)->void:
 		if int(row.get("hp",0))<=0:
 			body.modulate=Color(.42,.42,.49,.35)
 		_sync_ground_shadow(id)
-	var overlay:=Overlay.new()
-	overlay.host=self
-	overlay.font=stage.font
-	overlay.z_index=20
-	stage.add_child(overlay)
+	if mass_mode:
+		var overlay:=Overlay.new()
+		overlay.host=self
+		overlay.font=stage.font
+		overlay.z_index=20
+		stage.add_child(overlay)
+	else:
+		# RemoteTransform2D propagates the actual body transform in the
+		# same render update as its sprite. Separate stage parent keeps
+		# names readable even when a dead body fades; z-order unchanged.
+		for id in bodies:
+			var body:Node2D=bodies[id]
+			var plate:=Overlay.new()
+			plate.actor_index=int(id);plate.host=self;plate.font=stage.font
+			plate.name="SmallNameplate%d"%id;plate.z_index=20;plate.position=body.position
+			stage.add_child(plate);_small_plates[id]=plate
+			var link:=RemoteTransform2D.new()
+			link.name="NameplateTransform";link.use_global_coordinates=true
+			link.update_position=true;link.update_rotation=false;link.update_scale=false
+			body.add_child(link);link.remote_path=link.get_path_to(plate);link.force_update_cache()
 
 func play(battle_result:Dictionary)->void:
 	_standalone_manual_cursor.reset()

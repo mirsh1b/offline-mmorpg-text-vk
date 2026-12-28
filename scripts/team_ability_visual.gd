@@ -206,19 +206,9 @@ func _draw()->void:
 		else:
 			var t:float=clampf(float(c.age)/float(c.span),0.0,1.0)
 			if mass:
-				# Compact art-aligned pigment only; no mass screen wash.
-				var fade:float=(1.0-t)*.78
-				var direction:Vector2=Vector2(c.anchors.direction)
-				if str(cue.kind)=="miss":
-					Brush.stamp(self,"brush",b,Vector2(26,7)*s,direction.angle(),Color("d4dfe3"),fade)
-				elif int(cue.damage)==0 and int(cue.absorbed)>0:
-					Brush.stamp(self,"smoke",b,Vector2(44,57)*s,direction.angle(),Color("8fd9e8"),fade)
-					Brush.stamp(self,"brush",b,Vector2(36,9)*s,direction.angle()+PI*.42,Color("d3f0ef"),fade)
-				elif int(cue.damage)>0:
-					var style:String=cue.style
-					var kind:String="flame" if style=="fire_wave" or style=="arcane_orb" else ("brush" if style in Brush.BLADES or style=="shield_bash" else "spark")
-					Brush.stamp(self,kind,b,Vector2(49,22 if kind=="flame" else 10)*s,direction.angle(),cue.color,fade)
-					Brush.stamp(self,"spark",b,Vector2(24,7)*s,direction.angle()+.35,cue.color.lightened(.48),fade)
+				# Already-verified exact local target pigment; distinct class
+				# signature without extra projectile, unearned hit or crowd wash.
+				Brush.compact_impact(self,cue,b,Vector2(c.anchors.direction),t,s)
 				continue
 			for passive in cue.get("passives",[]):
 				if passive is Dictionary:Brush.passive(self,passive,a if passive.get("at")=="actor" else b,t,s)

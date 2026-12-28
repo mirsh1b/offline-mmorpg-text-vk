@@ -388,3 +388,71 @@ static func impact(layer:CanvasItem,cue:Dictionary,a:Vector2,b:Vector2,t:float,s
 			_burst(layer,b,dir,t,s,Color("e29b51"),Color("ffeeae"),fade,17,58.0)
 	if int(cue.get("absorbed",0))>0:stamp(layer,"smoke",b,Vector2(53,66)*s,dir.angle(),Color("86d3ec"),fade*.45)
 	if bool(cue.get("crit",false)):_burst(layer,b,dir,t,s,Color("d9ac67"),Color("fff0bd"),fade*.82,5,45.0)
+
+# Crowd-safe pigment at a target silhouette that the caller already verified
+# for one actual committed event. Distinct 15-class signatures with at most
+# four small stamps per highlight; no new projectile, proc or screen wash.
+static func compact_impact(layer:CanvasItem,cue:Dictionary,at:Vector2,direction:Vector2,t:float,s:float)->void:
+	var fade:float=(1.0-clampf(t,0.0,1.0))*.82
+	var angle:float=direction.angle()
+	var hue:Color=cue.get("color",Color("#e5c783"))
+	var pale:Color=hue.lightened(.48)
+	if str(cue.get("kind"))=="miss":
+		stamp(layer,"brush",at,Vector2(30,7)*s,angle,Color("#d4dfe3"),fade)
+		return
+	if int(cue.get("damage",0))==0 and int(cue.get("absorbed",0))>0:
+		stamp(layer,"smoke",at,Vector2(39,46)*s,angle,Color("#8fd9e8"),fade)
+		stamp(layer,"brush",at,Vector2(35,8)*s,angle+PI*.42,Color("#d3f0ef"),fade)
+		return
+	if int(cue.get("damage",0))<=0:return
+	match str(cue.get("style","")):
+		"steel_slice":
+			stamp(layer,"brush",at,Vector2(52,12)*s,angle-.55,hue,fade)
+			stamp(layer,"spark",at,Vector2(26,7)*s,angle-.47,pale,fade)
+		"shield_bash":
+			stamp(layer,"smoke",at,Vector2(38,40)*s,angle,pale,fade*.58)
+			stamp(layer,"brush",at,Vector2(42,13)*s,angle+PI*.5,hue,fade)
+		"guard_cut":
+			stamp(layer,"brush",at,Vector2(39,8)*s,angle+.45,hue,fade)
+			stamp(layer,"spark",at,Vector2(24,7)*s,angle-.3,pale,fade*.82)
+		"quick_blade":
+			stamp(layer,"brush",at,Vector2(39,7)*s,angle-.61,hue,fade)
+			stamp(layer,"brush",at,Vector2(29,6)*s,angle+.55,pale,fade*.84)
+		"hidden_blade":
+			stamp(layer,"brush",at,Vector2(47,10)*s,angle+.48,hue,fade)
+			stamp(layer,"spark",at+direction*4.0*s,Vector2(20,6)*s,angle,pale,fade)
+		"shadow_cut":
+			stamp(layer,"smoke",at,Vector2(44,34)*s,angle,hue.darkened(.24),fade*.76)
+			stamp(layer,"brush",at,Vector2(42,8)*s,angle-.43,pale,fade)
+		"arcane_orb":
+			stamp(layer,"smoke",at,Vector2(42,42)*s,angle,hue,fade*.85)
+			stamp(layer,"spark",at,Vector2(29,9)*s,angle+.5,pale,fade)
+		"fire_wave":
+			stamp(layer,"flame",at,Vector2(57,27)*s,angle,hue,fade)
+			stamp(layer,"spark",at,Vector2(27,8)*s,angle,pale,fade*.90)
+		"arcane_bolt":
+			stamp(layer,"spark",at,Vector2(44,12)*s,angle,hue,fade)
+			stamp(layer,"spark",at,Vector2(23,7)*s,angle+PI*.46,pale,fade)
+		"great_swing":
+			stamp(layer,"brush",at,Vector2(64,15)*s,angle-.65,hue,fade)
+			stamp(layer,"spark",at,Vector2(26,8)*s,angle-.3,pale,fade)
+		"cleave":
+			stamp(layer,"brush",at,Vector2(64,15)*s,angle+.64,hue,fade)
+			stamp(layer,"brush",at,Vector2(45,10)*s,angle-.28,pale,fade*.75)
+		"blood_rush":
+			stamp(layer,"smoke",at,Vector2(45,39)*s,angle,hue,fade*.58)
+			stamp(layer,"brush",at,Vector2(60,12)*s,angle-.78,hue,fade)
+			stamp(layer,"spark",at,Vector2(25,7)*s,angle,pale,fade)
+		"arrow":
+			stamp(layer,"spark",at,Vector2(31,7)*s,angle,hue,fade)
+		"aim_arrow":
+			stamp(layer,"spark",at,Vector2(42,10)*s,angle,pale,fade)
+			stamp(layer,"smoke",at,Vector2(27,27)*s,angle,hue,fade*.5)
+		"volley_arrow":
+			# One real committed row = one point of impact, not an invented
+			# extra arrow. This is just its distinct small color signature.
+			stamp(layer,"spark",at,Vector2(33,8)*s,angle,hue,fade)
+			stamp(layer,"spark",at,Vector2(19,5)*s,angle+.7,pale,fade*.82)
+		_:return
+	if int(cue.get("absorbed",0))>0:
+		stamp(layer,"spark",at,Vector2(22,5)*s,angle+PI*.35,Color("#a8e7ff"),fade*.65)

@@ -11,6 +11,8 @@ const WeaponGlow=preload("res://scripts/weapon_glow.gd")
 const BowVFX=preload("res://scripts/bow_projectile_fx.gd")
 const TeamArcher=preload("res://scripts/team_archer_release.gd")
 const TeamVisual=preload("res://scripts/team_ability_visual.gd")
+const PreviewMeter=preload("res://scripts/team_prefix_meter.gd")
+var _preview_meter=PreviewMeter.new()
 const HUD=preload("res://scripts/battle_hud_skin.gd")
 const MassPresentation=preload("res://scripts/mass_actor_presentation.gd")
 const ArenaFloor=preload("res://scripts/arena_floor_projection.gd")
@@ -119,20 +121,22 @@ class Field extends Node2D:
 			var label:String="ВАШ ОТРЯД" if side==0 else "ПРОТИВНИКИ"
 			if host.mass_mode:
 				# A quiet transparent strip, not a second black banner.
-				draw_rect(Rect2(x,9,284,36),Color(.035,.05,.065,.63))
+				draw_rect(Rect2(x,9,284,50),Color(.035,.05,.065,.74))
 				draw_line(Vector2(x,10),Vector2(x+284,10),Color(c,.48),1,true)
 				_txt(label,x+8,23,11,c)
 				_txt("%d/%d"%[alive[side],total[side]],x+223,23,12,TEXT,50,HORIZONTAL_ALIGNMENT_RIGHT)
 				_center("%d / %d HP"%[hps[side],maxs[side]],x+142,35,268,10,TEXT)
-				var bar:=Rect2(x+8,38,268,3.8)
+				var bar:=Rect2(x+8,51,268,4.0)
+				_center("Урон: %d · DPS %s"%[host._preview_meter.damage[side],host._preview_meter.dps(side)],x+142,46,268,11,TEXT)
 				draw_rect(bar,Color(.02,.035,.05,.76));draw_rect(Rect2(bar.position,Vector2(bar.size.x*clampf(float(hps[side])/maxf(1,maxs[side]),0,1),bar.size.y)),c)
 			else:
-				HUD.plate(self,Rect2(x,10,284,38),HUD.INK,c.darkened(.20),true)
+				HUD.plate(self,Rect2(x,10,284,52),HUD.INK,c.darkened(.20),true)
 				_txt(label,x+8,24,12,c)
 				_txt("%d/%d"%[alive[side],total[side]],x+223,24,12,TEXT,50,HORIZONTAL_ALIGNMENT_RIGHT)
 				var bar:=Rect2(x+8,29,268,13)
 				HUD.health(self,bar,clampf(float(hps[side])/maxf(1,maxs[side]),0,1),c)
 				_center("%d / %d HP"%[hps[side],maxs[side]],x+142,39,268,10,TEXT)
+				_center("Урон: %d · DPS %s"%[host._preview_meter.damage[side],host._preview_meter.dps(side)],x+142,55,268,11,TEXT)
 		HUD.plate(self,Rect2(389,10,182,38),HUD.INK,GOLD.darkened(.18),true)
 		_center("ХОД  %02d / %02d"%[host.round_n,host.total_rounds],480,25,176,13,GOLD)
 		_center("МАССОВАЯ · %d%%"%roundi(host.zoom_level*100) if host.mass_mode else "КОМАНДНЫЙ БОЙ",480,40,176,10,TEXT)
@@ -212,7 +216,10 @@ class Overlay extends Node2D:
 				var crest:Texture2D=meta.get("guild_crest");var vip_icon:Texture2D=meta.get("vip_icon")
 				var icon_size:float=minf(16.0,float(name_px)-2.0)
 				var left:float=icon_size+3.0 if crest!=null or meta.has("league_index") else 0.0
-				var right:float=icon_size+3.0 if vip_icon!=null else 0.0
+				var vip_number:String=str(meta["vip"]) if vip_icon!=null and meta.has("vip") else ""
+				var vip_px:int=maxi(12,name_px-3)
+				var vip_w:float=ceilf(font.get_string_size(vip_number,HORIZONTAL_ALIGNMENT_LEFT,-1,vip_px).x)+2.0 if not vip_number.is_empty() else 0.0
+				var right:float=icon_size+vip_w+5.0 if vip_icon!=null else 0.0
 				var nw:float=box.size.x-left-right-8.0
 				var nick:String=str(values["nick"])
 				while font.get_string_size(nick,HORIZONTAL_ALIGNMENT_LEFT,-1,name_px).x>nw and nick.length()>1:
@@ -227,12 +234,28 @@ class Overlay extends Node2D:
 				if crest!=null:
 					var icon_rect:=Rect2(group_x,y+2,icon_size,icon_size)
 					draw_texture_rect(crest,icon_rect,false,Color(1,1,1,.97 if hp>0 else .52))
-					if meta.get("guild_rank_id","") in ["leader","officer","veteran"]:draw_rect(icon_rect.grow(.5),Color(meta.get("guild_rank_color",TEXT)),false,.9)
+					if meta.get("guild_rank_id","") in ["leader","deputy","officer","veteran"]:
+						var rank_color:Color=Color(meta.get("guild_rank_color",TEXT))
+						draw_rect(icon_rect.grow(.5),rank_color,false,1.3)
+						# One small rank underline, actual rank metadata only.
+						draw_line(icon_rect.position+Vector2(1,icon_size+1),icon_rect.position+Vector2(icon_size-1,icon_size+1),rank_color,1.4,true)
+					if meta.has("league_index"):
+						# A compact league diamond at the crest corner retains
+						# the actual PvP rank even when a guild crest is shown.
+						var badge:=icon_rect.end-Vector2(1.0,1.0)
+						var rank_c:Color=Color(meta.get("league_color",TEXT))
+						var rr:float=3.0
+						draw_colored_polygon(PackedVector2Array([badge+Vector2(0,-rr),badge+Vector2(rr,0),badge+Vector2(0,rr),badge+Vector2(-rr,0)]),rank_c)
 				elif meta.has("league_index"):
 					var badge:=Vector2(group_x+icon_size*.5,y+2+icon_size*.5);var rank_c:Color=meta.get("league_color",TEXT)
 					var r0:float=icon_size*.40
 					draw_colored_polygon(PackedVector2Array([badge+Vector2(0,-r0),badge+Vector2(r0,0),badge+Vector2(0,r0),badge+Vector2(-r0,0)]),Color(rank_c,.95))
-				if vip_icon!=null:draw_texture_rect(vip_icon,Rect2(group_x+left+name_w+2,y+2,icon_size,icon_size),false,Color(1,1,1,.94 if hp>0 else .5))
+				if vip_icon!=null:
+					var icon_x:float=group_x+left+name_w+2
+					draw_texture_rect(vip_icon,Rect2(icon_x,y+2,icon_size,icon_size),false,Color(1,1,1,.94 if hp>0 else .5))
+					if not vip_number.is_empty():
+						var vip_col:Color=Color(meta.get("vip_color",GOLD)).lerp(Color("#fff0cf"),.36) if hp>0 else Color("#aab8bf")
+						_mass_text(vip_number,Vector2(icon_x+icon_size+1,y+float(name_px)-1),vip_px,vip_w,vip_col,outline)
 				_mass_text(nick,Vector2(group_x+left,y+float(name_px)),name_px,name_w,name_color,outline)
 				# The exact level/GS/current/max HP remains on ONE readable row.
 				# Tighten only glyph spacing if necessary; never shrink stat size.
@@ -449,6 +472,7 @@ func camera_state()->Dictionary:
 
 func _clear()->void:
 	_generation+=1
+	_preview_meter.reset()
 	_archer_shots.clear() # stage children and tweens are retired immediately below
 	_named_motion_actors.clear()
 	if is_instance_valid(_ability_layer):_ability_layer.clear()
@@ -623,6 +647,7 @@ func show_snapshot(snapshot:Dictionary,presentation_start:int=-1)->void:
 	var es:Array=snapshot.get("events",[])
 	# Only the already committed manual prefix; no next event or local clock.
 	events=es;event_ndx=es.size()
+	_preview_meter.advance(events,event_ndx)
 	narration=str(es.back().get("text","")) if not es.is_empty() else "Отряды готовы"
 	running=false
 	complete=false
@@ -637,12 +662,15 @@ func show_snapshot(snapshot:Dictionary,presentation_start:int=-1)->void:
 	if start<0:start=_standalone_manual_cursor.advance(snapshot,"team-view:%d"%get_instance_id(),true)
 	start=clampi(maxi(start,es.size()-6),0,es.size())
 	var recent:Array=AbilityPresentation.prefix_cues(snapshot,start)
-	var moved:Dictionary={};var highlighted:int=0
+	var moved:Dictionary={};var highlighted:int=0;var close_contact_used:bool=false
 	for i in range(recent.size()-1,-1,-1):
 		var item:Dictionary=recent[i];var ev:Dictionary=item.event;var cue:Dictionary=item.cue
 		var actor:int=int(ev.get("actor",-1))
 		if not moved.has(actor) and moved.size()<3 and str(ev.get("kind","")) in ["attack","miss"]:
-			moved[actor]=true;var flew:bool=_mass_actor_motion(ev,cue,int(item.index),highlighted<3)
+			moved[actor]=true
+			var near_melee:bool=highlighted<3 and _mass_front_contact(cue)
+			var flew:bool=_mass_actor_motion(ev,cue,int(item.index),highlighted<3 and (not near_melee or not close_contact_used))
+			if near_melee and bool(cue.get("team_direct_defer_label",false)):close_contact_used=true
 			if not cue.is_empty():cue["external_arrow"]=flew
 		if highlighted<3:
 			_mass_effect(ev,cue,int(item.index));highlighted+=1
@@ -839,6 +867,10 @@ func _direct_advance(cue:Dictionary,anchors:Dictionary,move:Vector2,compact:bool
 	if anchors.is_empty() or move.is_zero_approx():return start
 	var p:Dictionary=TeamVisual.profile(str(cue.style))
 	var cap:float=75.0 if compact else (230.0 if rows.size()<=2 else 132.0)
+	# In mass, only one selected front-to-front actual melee highlight may
+	# approach the opponent along the checked floor. All other actors keep
+	# their compact weight transfer and immutable formation slots.
+	if compact and mass_mode:cap=210.0
 	if _ground_scene!="arena":cap=minf(cap,62.0) # preserve existing PvE composition
 	var gap:float=maxf(3.0,float(p.gap)*_direct_scale(cue))
 	var travel:float=clampf((Vector2(anchors.to)-Vector2(anchors.from)).dot(move)-gap,0.0,cap)
@@ -1135,6 +1167,7 @@ func _mass_step()->void:
 		target_index=int(ev.get("target",-1))
 		round_n=int(ev.get("round",round_n))
 		narration=str(ev.get("text",""))
+	_preview_meter.advance(events,event_ndx)
 	visible_events_changed.emit(event_ndx,false)
 	if rows.has(active_index):
 		title="%s · %s · %d/%d"%[rows[active_index].get("nick","Боец"),batch.back().get("skill","Удар"),event_ndx,events.size()]
@@ -1143,13 +1176,18 @@ func _mass_step()->void:
 		if bool(batch[i].get("crit",false)) and effects.size()<2:effects.append(i)
 	if not (batch.size()-1 in effects):effects.append(batch.size()-1)
 	if effects.size()<2 and batch.size()>1 and not 0 in effects:effects.append(0)
-	var moved:Dictionary={}
+	var moved:Dictionary={};var close_contact_used:bool=false
 	for i in batch.size():
 		var ev:Dictionary=batch[i];var cue:Dictionary=cues[i]
 		var actor:int=int(ev.get("actor",-1))
 		if not moved.has(actor) and str(ev.get("kind","")) in ["attack","miss"]:
 			moved[actor]=true
-			var flew:bool=_mass_actor_motion(ev,cue,batch_start+i,i in effects)
+			var show_contact:bool=i in effects
+			# One close-combat emphasis per batch; other selected real
+			# events keep labels/compact direct FX, no competing charge.
+			var near_melee:bool=show_contact and _mass_front_contact(cue)
+			var flew:bool=_mass_actor_motion(ev,cue,batch_start+i,show_contact and (not near_melee or not close_contact_used))
+			if near_melee and bool(cue.get("team_direct_defer_label",false)):close_contact_used=true
 			if not cue.is_empty():cue["external_arrow"]=flew
 		if not i in effects and not _named_direct(cue):_ability_emit(cue,"windup")
 	for i in effects:_mass_effect(batch[i],cues[i],batch_start+i)
@@ -1167,11 +1205,18 @@ func _mass_effect(ev:Dictionary,confirmed:Variant=null,event_index:int=-1)->void
 	# Named Archer has exactly one selected real flight. An unselected or
 	# unverified named event still shows only its truthful committed label.
 	if not _named_direct(cue):_ability_emit(cue,"full")
-	elif mass_mode and not _named_archer(cue) and _entered_direct(ev,cue,event_index):
+	elif mass_mode and not _named_archer(cue) and not bool(cue.get("team_direct_defer_label",false)) and _entered_direct(ev,cue,event_index):
 		# Raw selected mass events only, already applied. Compact local
 		# contact paint, no extra mass flight or phantom skill/proc.
 		_direct_visual_impact(cue,event_index,_direct_geometry(cue,event_index,26.0))
 	if not bool(cue.get("team_archer_defer_label",false)) and not bool(cue.get("team_direct_defer_label",false)) and not str(cue.label).is_empty():_damage(cue.label,at,cue.label_color,cue.crit)
+
+# Choreograph only one genuine nearby front-rank contact, never reorder
+# canonical formation/depth or move a ranged/rear unit into a fictitious hit.
+func _mass_front_contact(cue:Dictionary)->bool:
+	if not mass_mode or not _named_direct(cue) or not positions.has(cue.actor) or not positions.has(cue.target):return false
+	var a:Dictionary=rows[cue.actor];var b:Dictionary=rows[cue.target]
+	return str(a.get("class_id","")) not in ["mage","archer"] and int(a.get("formation_row",-1))==0 and int(b.get("formation_row",-1))==0 and Vector2(positions[cue.actor]).distance_to(positions[cue.target])<=380.0
 
 func _mass_actor_motion(ev:Dictionary,cue:Dictionary={},event_index:int=-1,show_impact:bool=false)->bool:
 	if cue.is_empty():cue=_ability_cue(ev)
@@ -1196,7 +1241,8 @@ func _mass_actor_motion(ev:Dictionary,cue:Dictionary={},event_index:int=-1,show_
 				if not str(actual.label).is_empty():_damage(actual.label,positions[target]-Vector2(0,float(sizes[target])*.47),actual.label_color,actual.crit)
 		)
 		return true
-	if _named_direct(cue) and not mass_mode and _entered_direct(ev,cue,event_index):
+	var front_contact:bool=show_impact and _mass_front_contact(cue)
+	if _named_direct(cue) and (not mass_mode or front_contact) and _entered_direct(ev,cue,event_index):
 		var motion_t:Tween=_track(create_tween().set_speed_scale(speed_multiplier))
 		var actual_cue:Dictionary=cue.duplicate(true)
 		var g:int=_generation
@@ -1282,6 +1328,7 @@ func _impact(ev:Dictionary,archer_visual:Dictionary={},direct_visual:Dictionary=
 	var target:int=int(ev.get("target",-1))
 	narration=str(ev.get("text",""))
 	_update_rows(ev.get("units",[]))
+	_preview_meter.advance(events,event_ndx)
 	visible_events_changed.emit(event_ndx,false)
 	if cue.is_empty():return
 	var at:Vector2=positions[target]-Vector2(0,float(sizes[target])*.48)
@@ -1428,6 +1475,8 @@ func _finish()->void:
 	if is_instance_valid(_team_visual_layer):_team_visual_layer.clear()
 	running=false
 	complete=true
+	_preview_meter.advance(events,events.size())
+	_preview_meter.terminal(result)
 	_update_rows(result.get("units",[]),true)
 	for id in bodies:
 		_berserker_pose(int(id),"idle")

@@ -113,7 +113,6 @@ static func public_view(game,aid:String,confirmed:Dictionary)->Dictionary:
 	view.erase("private_stamp")
 	for kind in KINDS:
 		var b:Dictionary=view.get("season",{}).get("modes",{}).get(kind,{})
-		var current_board:Dictionary=live.get("season",{}).get("modes",{}).get(kind,{})
 		if live.get("season",{}).get("epoch")!=view.get("season",{}).get("epoch"):return {}
 		for row in b.get("own_rows",[]):
 			if row.get("status")=="waiting":

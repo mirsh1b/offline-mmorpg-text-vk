@@ -2,6 +2,7 @@ extends RefCounted
 
 # Guild interface exclusively presents and invokes the persistent Guild/Game API.
 const Timing=preload("res://scripts/ui_group_timing.gd")
+const CommandUI=preload("res://scripts/ui_coop_guild_command.gd")
 const Heraldry=preload("res://scripts/ui_heraldry.gd")
 const GOLD = Color("e4c28a")
 const IVORY = Color("eee9df")
@@ -105,7 +106,7 @@ func render(owner) -> void:
 	ui._text(xp_row,"Опыт %s / %s" % [ui._fmt(guild.get("xp",0)),ui._fmt(bar.max_value)],13,MUTED)
 	Timing.mount(ui,ui.center,guild)
 	var tabs=ui._h(ui.center,5)
-	var sections=[["members","Состав"],["recruit","Набор и заявки"],["raid","Боссы и рейды"],["war","Войны"],["treasury","Казна и трофеи"],["log","Хроника и отчёты"]]
+	var sections=[["members","Состав"],["recruit","Набор и заявки"],["raid","Боссы и рейды"],["war","Войны"],["command","Командование"],["treasury","Казна и трофеи"],["log","Хроника и отчёты"]]
 	if Guild.has_method("career_snapshot"):
 		var offers=_career_invitations(actor,guild)
 		sections.insert(1,["career","Карьера" if offers.is_empty() else "Карьера · приглашения %d"%offers.size()])
@@ -121,6 +122,7 @@ func render(owner) -> void:
 		"recruit":_render_recruit(guild,actor)
 		"raid":_render_raid(guild,actor)
 		"war":_render_war(guild,actor)
+		"command":CommandUI.host(ui,ui.center,not _available())
 		"treasury":_render_treasury(guild,actor)
 		"calendar":
 			if Guild.has_method("upcoming_activities"):_render_calendar(guild,actor)
@@ -131,7 +133,7 @@ func render(owner) -> void:
 func timing_signature()->String:
 	if ui==null or Guild==null:return ""
 	var guild=Guild.get_guild(ui.game,public_guild_id) if not public_guild_id.is_empty() else Guild.guild_of(ui.game,ui._actor())
-	return str([guild.get("id",""),Timing.group_signature(ui.game,guild),guild.get("level",0),guild.get("treasury",0),hash(guild.get("applications",[])),hash(guild.get("log",[])),hash(guild.get("activity_plan",{})),hash(guild.get("members",[])),int(Time.get_ticks_msec()/5000.0)])
+	return str([guild.get("id",""),Timing.group_signature(ui.game,guild),guild.get("level",0),guild.get("treasury",0),hash(guild.get("applications",[])),hash(guild.get("log",[])),hash(guild.get("activity_plan",{})),hash(guild.get("tactics_appointment",{})),hash(guild.get("members",[])),int(Time.get_ticks_msec()/5000.0)])
 
 func _guild_stat(parent:Control,caption:String,value:String,tip:String)->void:
 	var v=ui._v(parent,1)

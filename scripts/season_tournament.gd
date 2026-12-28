@@ -228,6 +228,8 @@ static func _valid_context(row:Dictionary,c:Dictionary,kind:String,actor_ids:Dic
 	var started:int=roundi(float(ctx["started_at"])*60000.0)
 	if started<int(row["open_ms"]) or started>=int(row["close_ms"]):return false
 	if ctx.get("tournament")!={"epoch":c["id"],"match_id":row["id"]} or ctx.get("kind")!=kind or ctx.get("guild_id")!=row["guild_ids"][0] or ctx.get("enemy_guild_id")!=row["guild_ids"][1]:return false
+	var size:int=MODES[kind]
+	if not _valid_roster(ctx.get("left_ids"),size,actor_ids) or not _valid_roster(ctx.get("right_ids"),size,actor_ids):return false
 	if ctx.has(CoopBattle.KEY):
 		var shared:Variant=ctx[CoopBattle.KEY]
 		if not shared is Dictionary or shared.get("tournament")!=ctx["tournament"] or shared.get("actor")!=ctx.get("actor_id"):return false
@@ -235,8 +237,6 @@ static func _valid_context(row:Dictionary,c:Dictionary,kind:String,actor_ids:Dic
 		if not CoopBattle.valid_completed_link(link,kind) or link.get("tournament")!=ctx["tournament"] or link["humans"]!=CoopBattle.human_ids(ctx.get("left_ids",[])+ctx.get("right_ids",[])):return false
 		for aid in link["humans"]:
 			if not actor_ids.has(aid):return false
-	var size:int=MODES[kind]
-	if not _valid_roster(ctx.get("left_ids"),size,actor_ids) or not _valid_roster(ctx.get("right_ids"),size,actor_ids):return false
 	if not ctx.get("actor_id") in ctx["left_ids"] or ctx.get("participants")!=ctx["left_ids"]:return false
 	var joins:Variant=ctx.get("tournament_joined_ms")
 	if not joins is Dictionary or joins.size()!=size*2:return false

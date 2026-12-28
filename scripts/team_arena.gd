@@ -4,6 +4,7 @@ extends RefCounted
 const Combat=preload("res://scripts/combat.gd")
 const Economy=preload("res://scripts/economy.gd")
 const Relations=preload("res://scripts/world_relations.gd")
+const Career=preload("res://scripts/guild_career.gd")
 const Party=preload("res://scripts/parties.gd")
 const World=preload("res://scripts/world.gd")
 const Guild=preload("res://scripts/guilds.gd")
@@ -183,17 +184,22 @@ static func _schedule_now(game,t:Dictionary)->bool:
 static func _invalidate(t:Dictionary)->void:
 	t["revision"]=int(t["revision"])+1
 	t["schedule"]={};t["defense"]={};t["session"]={};t["rsvp"]={}
+	for member in t["member_stats"].values():
+		var seen:Dictionary=member.get("dispute_seen",{})
+		for key in seen.keys():
+			if not str(key).get_slice("|",0) in t["members"]:seen.erase(key)
 
 # Genuine recruitment: interpersonal trust, actual history, gear strength,
 # schedule intersection and role coverage; VIP is never a recruitment input.
-static func _merit(data:Dictionary,size:int,a:Dictionary)->float:
-	var id=_actor_id(a)
-	var career:Dictionary=data["career"][_mode(size)].get(id,{})
-	var wins:int=int(career.get("wins",0));var matches:int=int(career.get("matches",0))
-	var solo:int=int(a.get("wins",0))+int(a.get("losses",0))
-	var skill:float=(float(wins)+2.0)/(float(matches)+4.0)
-	var solo_skill:float=(float(a.get("wins",0))+2.0)/(float(solo)+4.0)
-	return clampf(0.65*skill+0.35*solo_skill,0.0,1.0)
+static func _merit(game,_data:Dictionary,_size:int,a:Dictionary,cache:Dictionary={})->float:
+	# Only recent actual actively played receipts count as proof of skill.
+	# Passive defenses and repeated weak opponents cannot substitute for
+	# contribution, activity and reliability (nor can VIP or donation).
+	var key:String="merit:"+_actor_id(a)
+	if cache.has(key):return float(cache[key])
+	var evidence:Dictionary=Career.evidence(a,_now(game))
+	var value:float=clampf(0.44*float(evidence["skill"])+0.26*float(evidence["reliability"])+0.30*float(evidence["team"]),0.0,1.0)
+	cache[key]=value;return value
 static func _reliability(data:Dictionary,size:int,a:Dictionary)->float:
 	var book:Dictionary=data["career"][_mode(size)].get(_actor_id(a),{})
 	var attended:int=int(book.get("attended",0));var missed:int=int(book.get("missed",0))
@@ -212,26 +218,25 @@ static func _score_context(game,t:Dictionary,cache:Dictionary)->Dictionary:
 static func _score(game,data:Dictionary,t:Dictionary,a:Dictionary,prepared:Dictionary={})->Dictionary:
 	var context=_score_context(game,t,{}) if prepared.is_empty() else prepared
 	var leader:Dictionary=context["leader"];var roster:Array=context["roster"]
-	var trust:float=0.0;var grievance:float=0.0
+	var trust:float=0.0;var closest:float=0.0;var grievance:float=0.0
 	for member in roster:
-		trust+=Relations.friendship(member,a)
-		var ab:Dictionary=a.get("relations",{}).get(_actor_id(member),{})
-		var ba:Dictionary=member.get("relations",{}).get(_actor_id(a),{})
-		if int(ab.get("loot_unfair_count",0))>=3:grievance=maxf(grievance,float(ab.get("loot_grievance",0)))
-		if int(ba.get("loot_unfair_count",0))>=3:grievance=maxf(grievance,float(ba.get("loot_grievance",0)))
+		var bond:float=Relations.friendship(member,a)
+		trust+=bond;closest=maxf(closest,bond)
+		grievance=maxf(grievance,float(Relations.repeated_grievance(a,member)["severity"]))
+		grievance=maxf(grievance,float(Relations.repeated_grievance(member,a)["severity"]))
 	trust/=maxi(1,roster.size())
 	var duplicate_role:bool=context["roles"].has(Party.role(a))
 	var strength:float=maxf(1.0,float(_power_cached(a,context["cache"])))/float(context["avg"])
 	var fit:float=exp(-0.65*absf(log(strength)))
-	var merit:float=_merit(data,int(t["size"]),a);var reliability:float=_reliability(data,int(t["size"]),a)
+	var merit:float=_merit(game,data,int(t["size"]),a,context["cache"]);var reliability:float=_reliability(data,int(t["size"]),a)
 	var availability=_availability(a);var common:PackedByteArray=context["overlap"]
 	var overlap:bool=false
 	for n in range(336):
 		if common[n]>0 and availability[n]>0:overlap=true;break
 	var leader_trust:float=Relations.friendship(leader,a)
-	var value:float=0.24+0.25*fit+0.19*merit+0.16*reliability+0.20*trust+0.08*leader_trust+(0.055 if not duplicate_role else 0.0)+(0.075 if overlap else 0.0)-0.25*grievance
+	var value:float=0.29+0.21*fit+0.22*merit+0.14*reliability+0.13*trust+0.08*leader_trust+0.10*closest+(0.055 if not duplicate_role else 0.0)+(0.075 if overlap else 0.0)-0.25*grievance
 	var threshold:float=(0.60 if int(t["size"])==2 else 0.64)+clampf(float(int(t["rating"])-1050)/1200.0,0.0,0.24)
-	return {"score":value,"threshold":threshold,"merit":merit,"reliability":reliability,"friendship":trust,"power_ratio":strength,"overlap":overlap,"loot_grievance":grievance}
+	return {"score":value,"threshold":threshold,"merit":merit,"reliability":reliability,"friendship":trust,"closest_friendship":closest,"power_ratio":strength,"overlap":overlap,"loot_grievance":grievance,"guild_grievance":grievance}
 static func _recruit_reason(game,data:Dictionary,t:Dictionary,a:Dictionary,score:Dictionary={},jid:String="") ->String:
 	var size:int=int(t["size"]);var id=_actor_id(a)
 	if not _canonical(game,a) or id in t["members"]:return "Участник не найден или уже в составе."
@@ -241,10 +246,15 @@ static func _recruit_reason(game,data:Dictionary,t:Dictionary,a:Dictionary,score
 	if not _online(game,a,jid):return "Герой не в сети или занят."
 	var s=score if not score.is_empty() else _score(game,data,t,a)
 	if size==5 and not bool(s["overlap"]):return "Участники не имеют общего игрового окна."
-	if float(s.get("loot_grievance",0))>=.60:return "Не улажены повторяющиеся реальные споры о добыче между участниками."
+	if float(s.get("guild_grievance",0))>=.60:return "Не улажены повторяющиеся реальные споры о добыче или казне между участниками."
 	if float(s["score"])<float(s["threshold"]):return "Команда требует более убедительных результатов, совместимости и доверия."
-	if int(t["rating"])>=1250 and float(s["power_ratio"])<0.42 and (float(s["merit"])<0.7 or float(s["friendship"])<0.45):
-		return "Для сильной пачки нужны доказанные результаты и подходящая сила."
+	if int(t["rating"])>=1250 and float(s["power_ratio"])<0.42:
+		# A weaker but genuinely useful friend may be given a chance without
+		# assuming the entire existing five-man roster already knows them.
+		# Real active merit and reliability remain mandatory; no bypass of
+		# online, schedule, energy, membership or actual combat rules.
+		if float(s["merit"])<0.60 or float(s["reliability"])<0.50 or float(s["closest_friendship"])<0.45:
+			return "Для сильной пачки нужны доказанный вклад, надёжность и подходящая сила или доверие."
 	return ""
 static func _free_reason(game,data:Dictionary,a:Dictionary,size:int,jid:String="")->String:
 	if not _canonical(game,a) or not _online(game,a,jid):return "Герой не в сети или занят."
@@ -286,7 +296,7 @@ static func _add(game,d:Dictionary,t:Dictionary,a:Dictionary)->Dictionary:
 	t["member_stats"][id]=_stats_for(_now(game));_record(d,size,id)
 	_clear_requests(d,size,id);_invalidate(t)
 	_log(game,t,"%s принят в «%s»." % [_nick(a),t["name"]])
-	return _ok({"team_id":t["id"],"member_id":id})
+	return _ok({"team_id":t["id"],"member_id":id,"player_group_changed":"player" in t["members"]})
 static func recruit(game,actor:Dictionary,size:int,target_id:String,jid:String="")->Dictionary:
 	if jid.is_empty() and Locks.enabled(game):return Locks.request(game,actor,"team_recruit",{"size":size,"target_id":target_id})
 	if not jid.is_empty() and not Locks.authorized_action(game,_actor_id(actor),jid,"team_recruit",{"size":size,"target_id":target_id}):return _bad("Действие команды не подтверждено.")
@@ -316,7 +326,7 @@ static func apply(game,actor:Dictionary,size:int,target_team_id:String,jid:Strin
 		if str(request.get("actor_id",""))==_actor_id(actor):return _bad("Заявка уже отправлена.")
 	if t["applications"].size()>=20:return _bad("Очередь заявок заполнена.")
 	t["applications"].append({"actor_id":_actor_id(actor),"nick":_nick(actor),"time":_now(game)})
-	return _ok({"team_id":t["id"],"pending":true})
+	return _ok({"team_id":t["id"],"pending":true,"player_group_changed":"player" in t["members"]})
 static func decide_application(game,actor:Dictionary,size:int,target_id:String,accept:bool,jid:String="")->Dictionary:
 	if jid.is_empty() and Locks.enabled(game):return Locks.request(game,actor,"team_decide_application",{"size":size,"target_id":target_id,"accept":accept})
 	if not jid.is_empty() and not Locks.authorized_action(game,_actor_id(actor),jid,"team_decide_application",{"size":size,"target_id":target_id,"accept":accept}):return _bad("Действие команды не подтверждено.")
@@ -326,7 +336,7 @@ static func decide_application(game,actor:Dictionary,size:int,target_id:String,a
 	if not _leader(t,actor) or not _online(game,actor,jid) or _locked(t):return _bad("Решение доступно капитану вне боя.")
 	for i in range(t["applications"].size()):
 		if str(t["applications"][i].get("actor_id",""))!=target_id:continue
-		if not accept:t["applications"].remove_at(i);return _ok()
+		if not accept:t["applications"].remove_at(i);return _ok({"player_group_changed":target_id=="player" or "player" in t["members"]})
 		var a:Dictionary=game.get_actor(target_id)
 		var reason=_recruit_reason(game,d,t,a,{},jid)
 		if not reason.is_empty():return _bad(reason)
@@ -341,15 +351,18 @@ static func _archive(game,d:Dictionary,t:Dictionary)->void:
 	_invalidate(t);_log(game,t,"Команда закрыта; её реальные матчи сохранены.")
 static func _depart(game,d:Dictionary,t:Dictionary,id:String,voluntary:bool)->Dictionary:
 	if _locked(t) or not id in t["members"]:return _bad("Состав заблокирован или участник не найден.")
-	var size:int=int(t["size"])
+	var size:int=int(t["size"]);var player_changed:bool="player" in t["members"]
 	t["members"].erase(id);t["member_stats"].erase(id);_member_map(d,size).erase(id)
 	d["cooldowns"][_mode(size)][id]=_now(game)+(15.0 if size==2 else 240.0)
 	var stats=_record(d,size,id);stats["departures"]=int(stats["departures"])+1
 	t["last_departure_at"]=_now(game);_invalidate(t)
 	_log(game,t,"%s покинул «%s»%s." % [_nick(game.get_actor(id)),t["name"],"" if voluntary else " после повторяющихся разногласий"])
 	if t["members"].is_empty():_archive(game,d,t)
-	elif str(t["captain_id"])==id:t["captain_id"]=t["members"][0]
-	return _ok({"team_id":t["id"]})
+	elif str(t["captain_id"])==id:
+		t["captain_id"]=t["members"][0]
+		for member_id in t["members"]:
+			if str(member_id)!="player":t["captain_id"]=member_id;break
+	return _ok({"team_id":t["id"],"player_group_changed":player_changed})
 static func leave(game,actor:Dictionary,size:int,jid:String="")->Dictionary:
 	if jid.is_empty() and Locks.enabled(game):return Locks.request(game,actor,"team_leave",{"size":size})
 	if not jid.is_empty() and not Locks.authorized_action(game,_actor_id(actor),jid,"team_leave",{"size":size}):return _bad("Действие команды не подтверждено.")
@@ -357,7 +370,10 @@ static func leave(game,actor:Dictionary,size:int,jid:String="")->Dictionary:
 	var d=ensure_data(game);var t=_team_of(d,size,_actor_id(actor))
 	if not t.is_empty() and Locks.occupied(game,Locks.team_key(str(t["id"])),jid):return _bad("Другая операция команды ещё выполняется.")
 	if t.is_empty() or not _online(game,actor,jid):return _bad("Нет доступной команды.")
-	return _depart(game,d,t,_actor_id(actor),true)
+	var dispute:Dictionary=_loot_evidence(game,t,_actor_id(actor))
+	var member:Dictionary=t["member_stats"].get(_actor_id(actor),{})
+	var conflict:bool=_actor_id(actor)!="player" and float(dispute["grievance"])>=0.60 and float(member.get("frustration",0.0))>=0.50
+	return _depart(game,d,t,_actor_id(actor),not conflict)
 static func disband(game,actor:Dictionary,size:int,jid:String="")->Dictionary:
 	if jid.is_empty() and Locks.enabled(game):return Locks.request(game,actor,"team_disband",{"size":size})
 	if not jid.is_empty() and not Locks.authorized_action(game,_actor_id(actor),jid,"team_disband",{"size":size}):return _bad("Действие команды не подтверждено.")
@@ -365,7 +381,8 @@ static func disband(game,actor:Dictionary,size:int,jid:String="")->Dictionary:
 	var d=ensure_data(game);var t=_team_of(d,size,_actor_id(actor))
 	if not t.is_empty() and Locks.occupied(game,Locks.team_key(str(t["id"])),jid):return _bad("Другая операция команды ещё выполняется.")
 	if not _leader(t,actor) or not _online(game,actor,jid) or _locked(t):return _bad("Закрыть команду может капитан вне боя.")
-	_archive(game,d,t);return _ok()
+	var player_changed:bool="player" in t["members"]
+	_archive(game,d,t);return _ok({"player_group_changed":player_changed})
 
 static func schedule(game,actor:Dictionary,size:int,start_hour:int,end_hour:int,jid:String="")->Dictionary:
 	if jid.is_empty() and Locks.enabled(game):return Locks.request(game,actor,"team_schedule",{"size":size,"start_hour":start_hour,"end_hour":end_hour})
@@ -383,10 +400,11 @@ static func schedule(game,actor:Dictionary,size:int,start_hour:int,end_hour:int,
 		t["schedule"]=proposal;t["session"]={};t["rsvp"]={}
 		_log(game,t,"Предложено игровое окно %02d:00–%02d:00." % [start_hour,end_hour])
 	var p:Dictionary=t["schedule"]
+	var changed:bool=not same or not _actor_id(actor) in p["approved_by"]
 	if not _actor_id(actor) in p["approved_by"]:p["approved_by"].append(_actor_id(actor))
 	if jid.is_empty() and not Locks.enabled(game):_approve_npcs(game,t,p)
 	else:p["approved"]=_same_roster(p["approved_by"],t["members"])
-	return _ok({"schedule":p.duplicate(true)})
+	return _ok({"schedule":p.duplicate(true),"player_group_changed":changed and "player" in t["members"]})
 static func approve_defense(game,actor:Dictionary,size:int,member_ids:Array,formation:Array=[],jid:String="")->Dictionary:
 	if jid.is_empty() and Locks.enabled(game):return Locks.request(game,actor,"team_defense",{"size":size,"member_ids":member_ids,"formation":formation})
 	if not jid.is_empty() and not Locks.authorized_action(game,_actor_id(actor),jid,"team_defense",{"size":size,"member_ids":member_ids,"formation":formation}):return _bad("Действие команды не подтверждено.")
@@ -408,10 +426,11 @@ static func approve_defense(game,actor:Dictionary,size:int,member_ids:Array,form
 		t["defense"]={"member_ids":member_ids.duplicate(),"formation":preferences,"approved_by":[],"approved":false}
 		_log(game,t,"Предложена новая утверждаемая расстановка защиты.")
 	var p:Dictionary=t["defense"]
+	var changed:bool=not same or not _actor_id(actor) in p["approved_by"]
 	if not _actor_id(actor) in p["approved_by"]:p["approved_by"].append(_actor_id(actor))
 	if jid.is_empty() and not Locks.enabled(game):_approve_npcs(game,t,p)
 	else:p["approved"]=_same_roster(p["approved_by"],t["members"])
-	return _ok({"defense":p.duplicate(true)})
+	return _ok({"defense":p.duplicate(true),"player_group_changed":changed and "player" in t["members"]})
 
 static func _pair_key(a:String,b:String)->String:return a+"|"+b if a<b else b+"|"+a
 static func _pair_reason(game,d:Dictionary,size:int,a:Dictionary,b:Dictionary)->String:
@@ -901,7 +920,7 @@ static func _rsvp_covers(game,t:Dictionary,id:String,at:float) ->bool:
 	var span=_rsvp_interval(game,entry)
 	return float(span[0])<=at and at<float(span[1])
 static func _prune_rsvp(game,t:Dictionary)->void:
-	if not t.has("rsvp"):return
+	if _locked(t) or not t.has("rsvp"):return
 	for id in t["rsvp"].keys():
 		var entry:Dictionary=t["rsvp"][id];var span=_rsvp_interval(game,entry)
 		if not id in t["members"] or float(span[1])<=_now(game):t["rsvp"].erase(id)
@@ -909,7 +928,7 @@ static func _member_row(game,d:Dictionary,size:int,t:Dictionary,a:Dictionary)->D
 	var id=_actor_id(a);var reason=_ready_reason(game,d,a);var s:Dictionary=t.get("member_stats",{}).get(id,{})
 	return {"id":id,"nick":_nick(a),"class_id":str(a.get("class_id","")),"role":Party.role(a),"level":int(a.get("level",1)),"gear_score":Economy.gear_score(a),"power":Combat.power(a),
 		"online":_online(game,a),"energy":game.energy_of(a),"ready":reason.is_empty(),"reason":reason,"joined_at":s.get("joined_at",0),"attended":s.get("attended",0),"missed":s.get("missed",0),
-		"merit":_merit(d,size,a),"reliability":_reliability(d,size,a)}
+		"merit":_merit(game,d,size,a),"reliability":_reliability(d,size,a)}
 static func view(game,actor:Dictionary,size:int)->Dictionary:
 	if not size in MODES or not _canonical(game,actor):return _bad("Неверный формат или герой.")
 	var d=ensure_data(game);var t=_team_of(d,size,_actor_id(actor));var members:Array=[];var candidates:Array=[];var teams:Array=[]
@@ -1093,6 +1112,10 @@ static func _finish_window(game,d:Dictionary,t:Dictionary)->void:
 	t["session"]={}
 static func _attendance(game,d:Dictionary,t:Dictionary)->void:
 	if int(t["size"])!=5 or not _full(t) or not _approved(t["schedule"],t["members"]):return
+	# Let the canonical match finish before deciding whether the window was
+	# played. Never mark real present fighters absent because their job has
+	# not yet settled; expired RSVP energy is already ignored by its span.
+	if _locked(t):return
 	if not _schedule_now(game,t):_finish_window(game,d,t);return
 	var start:int=int(t["schedule"]["start_hour"])
 	var key=floori((_calendar(game)-float(start*60))/1440.0)
@@ -1122,32 +1145,49 @@ static func _attendance(game,d:Dictionary,t:Dictionary)->void:
 # Reflect already-existing relationship facts, including guild loot conflicts.
 # We never manufacture personal trust or rivalries in a parallel system.
 static func _loot_evidence(game,t:Dictionary,id:String)->Dictionary:
-	# Shared directional Relations ledger is the sole source of loot disputes;
-	# never blame a recipient merely because another member got an item.
-	var a:Dictionary=game.get_actor(id);var count:int=0;var grievance:float=0.0
+	var a:Dictionary=game.get_actor(id)
+	var best:Dictionary={"count":0,"grievance":0.0,"kind":"","against":""}
 	for other in t["members"]:
 		if str(other)==id:continue
-		var link:Dictionary=a.get("relations",{}).get(str(other),{})
-		count=maxi(count,int(link.get("loot_unfair_count",0)))
-		if int(link.get("loot_unfair_count",0))>=3:grievance=maxf(grievance,float(link.get("loot_grievance",0)))
-	return {"count":count,"grievance":grievance}
+		var peer:Dictionary=game.get_actor(str(other))
+		var evidence:Dictionary=Relations.repeated_grievance(a,peer)
+		if float(evidence["severity"])>float(best["grievance"]):
+			best={"count":evidence["count"],"grievance":evidence["severity"],"kind":evidence["kind"],"against":str(other)}
+	return best
 static func _relationship_willingness(game,t:Dictionary)->void:
 	if t["members"].size()<2 or _locked(t):return
 	for id in t["members"]:
 		var member:Dictionary=t["member_stats"][id]
 		var evidence=_loot_evidence(game,t,str(id))
 		var count:int=int(evidence["count"]);var grievance:float=float(evidence["grievance"])
-		var seen_count:int=int(member.get("loot_count_seen",0));var seen_grievance:float=float(member.get("loot_grievance_seen",0))
-		if count>seen_count and count>=3 and grievance>=.60 and _now(game)-float(member.get("last_trust_event",-10000))>=360.0:
-			member["loot_count_seen"]=count;member["loot_grievance_seen"]=grievance;member["last_trust_event"]=_now(game)
-			member["frustration"]=clampf(float(member["frustration"])+.25,0,1)
-			if _now(game)-float(t["last_conflict_at"])>=360.0:
-				t["conflict"]=clampf(float(t["conflict"])+.24,0,1);t["last_conflict_at"]=_now(game)
-				_log(game,t,"Повторяющийся подтверждённый конфликт о распределении лута повлиял на готовность играть вместе.")
-		elif grievance<seen_grievance-.15:
-			member["loot_grievance_seen"]=grievance;member["frustration"]=maxf(0,float(member["frustration"])-.15)
-			t["conflict"]=maxf(0,float(t["conflict"])-.08)
-			_log(game,t,"Подтверждённое примирение после спора о добыче улучшило отношения в составе.")
+		var legacy_count:int=int(member.get("loot_count_seen",0));var legacy_grievance:float=float(member.get("loot_grievance_seen",0.0))
+		if not member.has("dispute_seen"):
+			member["dispute_seen"]={}
+			# Old v4 aggregated observations cannot be re-attributed precisely.
+			# Conservatively seed the currently strongest real ledger, not a
+			# fresh manufactured dispute for previously observed consequences.
+			if not str(evidence["against"]).is_empty() and legacy_count>0:
+				member["dispute_seen"][str(evidence["against"])+"|"+str(evidence["kind"])]={"count":legacy_count,"severity":legacy_grievance}
+		var seen:Dictionary=member["dispute_seen"]
+		var key:String=str(evidence["against"])+"|"+str(evidence["kind"])
+		if not str(evidence["against"]).is_empty():
+			var prior:Dictionary=seen.get(key,{"count":0,"severity":0.0})
+			if count>int(prior["count"]) and count>=3 and grievance>=.60 and _now(game)-float(member.get("last_trust_event",-10000))>=360.0:
+				seen[key]={"count":count,"severity":grievance};member["last_trust_event"]=_now(game)
+				member["frustration"]=clampf(float(member["frustration"])+.25,0,1)
+				if _now(game)-float(t["last_conflict_at"])>=360.0:
+					t["conflict"]=clampf(float(t["conflict"])+.24,0,1);t["last_conflict_at"]=_now(game)
+					_log(game,t,"Повторяющийся подтверждённый спор о казне повлиял на готовность играть вместе." if evidence["kind"]=="treasury" else "Повторяющийся подтверждённый конфликт о добыче повлиял на готовность играть вместе.")
+		# Recovery is credited once per observed directional dispute, even
+		# when another manager's unresolved ledger is now the strongest.
+		for recorded_key in seen.keys():
+			var other_id:String=str(recorded_key).get_slice("|",0);var category:String=str(recorded_key).get_slice("|",1)
+			var ab:Dictionary=game.get_actor(str(id)).get("relations",{}).get(other_id,{})
+			var actual:float=clampf(float(ab.get(category+"_grievance",0.0)),0.0,1.0)
+			if actual<float(seen[recorded_key]["severity"])-.15 and not ab.is_empty():
+				seen[recorded_key]["severity"]=actual;member["frustration"]=maxf(0,float(member["frustration"])-.15)
+				t["conflict"]=maxf(0,float(t["conflict"])-.08)
+				_log(game,t,"Тяжесть подтверждённого спора в составе уменьшилась.")
 		var current=_average_trust(game,t,str(id));var previous:float=float(member.get("last_trust",-1.0))
 		if previous<0.0:member["last_trust"]=current;continue
 		if current<previous-.12 and _now(game)-float(member.get("last_trust_event",-10000))>=360.0:
@@ -1170,6 +1210,7 @@ static func _rare_exit(game,d:Dictionary,t:Dictionary,rng:RandomNumberGenerator)
 	if _now(game)-float(t["last_departure_at"])<1440.0:return
 	for id in t["members"].duplicate():
 		if str(id)=="player":continue # human decides whether to leave
+		if str(id)==str(t["captain_id"]) and t["members"].size()==2 and "player" in t["members"]:continue
 		if Locks.enabled(game) and not _online(game,game.get_actor(str(id))):continue
 		var member:Dictionary=t["member_stats"][id]
 		if _now(game)-float(member["joined_at"])<4320.0:continue
@@ -1280,7 +1321,7 @@ static func _subset(a:Array,b:Array)->bool:
 	return true
 static func _finite_number(value:Variant)->bool:
 	return (value is int or value is float) and is_finite(float(value))
-static func _valid_member_stats(value:Variant)->bool:
+static func _valid_member_stats(value:Variant,members:Array=[],member_id:String="")->bool:
 	if not value is Dictionary:return false
 	for field in ["matches","wins","losses","attended","missed","trust_drops"]:
 		if not value.get(field) is int or int(value[field])<0:return false
@@ -1290,6 +1331,13 @@ static func _valid_member_stats(value:Variant)->bool:
 	if float(value["joined_at"])<0 or float(value["frustration"])<0 or float(value["frustration"])>1:return false
 	if value.has("loot_count_seen") and (not value["loot_count_seen"] is int or int(value["loot_count_seen"])<0):return false
 	if value.has("loot_grievance_seen") and (not _finite_number(value["loot_grievance_seen"]) or float(value["loot_grievance_seen"])<0 or float(value["loot_grievance_seen"])>1):return false
+	if value.has("dispute_seen"):
+		var observed:Variant=value["dispute_seen"]
+		if not observed is Dictionary or observed.size()>maxi(0,members.size()-1)*2:return false
+		for key in observed:
+			if not key is String or str(key).get_slice_count("|")!=2 or not str(key).get_slice("|",0) in members or str(key).get_slice("|",0)==member_id or not str(key).get_slice("|",1) in ["loot","treasury"]:return false
+			var row:Variant=observed[key]
+			if not row is Dictionary or row.size()!=2 or not row.get("count") is int or int(row["count"])<0 or not _finite_number(row.get("severity")) or float(row["severity"])<0 or float(row["severity"])>1:return false
 	return true
 static func _validate_proposal(p:Variant,members:Array,defense:bool)->bool:
 	if not p is Dictionary:return false
@@ -1407,7 +1455,7 @@ static func validate_loaded(value:Variant,actor_ids:Dictionary,manual:Dictionary
 			if bool(team.get("active",false)):
 				if members.is_empty() or members.size()>size or not team.get("captain_id","") in members:return false
 				for id in members:
-					if not id is String or not actor_ids.has(id) or derived.has(id) or not _valid_member_stats(team["member_stats"].get(id)):return false
+					if not id is String or not actor_ids.has(id) or derived.has(id) or not _valid_member_stats(team["member_stats"].get(id),members,id):return false
 					derived[id]=team_id
 				if team["member_stats"].size()!=members.size():return false
 				if not _validate_proposal(team.get("schedule"),members,false) or not _validate_proposal(team.get("defense"),members,true):return false

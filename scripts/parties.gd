@@ -207,10 +207,11 @@ static func set_goal(game,actor:Dictionary,dungeon_id:int,stage:int,difficulty:S
 	if not str(p["pending_battle"]).is_empty():return _bad("Бой уже идёт.")
 	var reason:String=_gate(actor,difficulty,dungeon_id,stage)
 	if not reason.is_empty():return _bad(reason)
+	var changed:bool=p["difficulty"]!=difficulty or p["dungeon_id"]!=dungeon_id or p["stage"]!=stage or p["target_size"]!=clampi(target_size,2,5) or p["open"]!=open_party
 	p["difficulty"]=difficulty;p["dungeon_id"]=dungeon_id;p["stage"]=stage;p["target_size"]=clampi(target_size,2,5);p["open"]=open_party
 	p["last_active"]=float(game.time_min)
-	_log(game,p,"Цель","%s обновил цель: %s, этап %d."%[_nick(actor),str(Combat.stage_info(dungeon_id,stage,difficulty).get("name","Подземелье")),stage])
-	return _ok({"message":"Цель группы обновлена.","player_group_changed":"player" in p["members"]})
+	if changed:_log(game,p,"Цель","%s обновил цель: %s, этап %d."%[_nick(actor),str(Combat.stage_info(dungeon_id,stage,difficulty).get("name","Подземелье")),stage])
+	return _ok({"message":"Цель группы обновлена.","player_group_changed":changed and "player" in p["members"]})
 static func _member_since(game,p:Dictionary)->Dictionary:
 	if not p.has("member_since"):
 		var since:Dictionary={}
@@ -721,11 +722,12 @@ static func tick(game,minutes:float)->void:
 		if leader.is_empty():_dissolve(game,p);continue
 		if _review_disputes(game,p):continue
 		if str(leader["id"])=="player":continue
-		if not _online(game,leader):
-			# Only truly abandoned empty recruitment can age out. A real roster
-			# remains across nights and work schedules; no forced human action.
-			if p["members"].size()==1 and int(p.get("fights",0))==0 and p["applications"].is_empty() and p["invitations"].is_empty() and float(game.time_min)-float(p["last_active"])>1440.0 and not Locks.occupied(game,Locks.party_member(str(leader["id"]))):_dissolve(game,p)
-			continue
+		if not _online(game,leader):continue
+		# A leader may close an abandoned never-played solo recruitment on
+		# returning to the game. No offline actor or established roster is
+		# automatically deleted: this is its existing canonical disband job.
+		if p["members"].size()==1 and int(p.get("fights",0))==0 and p["applications"].is_empty() and p["invitations"].is_empty() and float(game.time_min)-float(p["last_active"])>1440.0:
+			if disband(game,leader).get("ok",false):continue
 		p["last_active"]=float(game.time_min)
 		if _review_goal(game,p,leader):continue
 		if not p["applications"].is_empty() and p["members"].size()<int(p["target_size"]):

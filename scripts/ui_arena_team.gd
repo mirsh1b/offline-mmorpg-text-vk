@@ -261,7 +261,7 @@ func _recruit(state:Dictionary)->void:
 		_cell(row,ui._fmt(c.get("power",0)),110,16,GOLD)
 		_cell(row,"В сети" if c.get("online",false) else "Офлайн",90,15,GREEN if c.get("online",false) else MUTED)
 		var score=_cell(row,"%.2f / %.2f"%[float(c.get("score",0)),float(c.get("threshold",0))],125,15,GREEN if eligible else MUTED)
-		score.tooltip_text="Реальная оценка отбора %.2f / %.2f · надёжность %d%% · заслуги %d%%"%[float(c.get("score",0)),float(c.get("threshold",0)),roundi(100.0*float(c.get("reliability",0))),roundi(100.0*float(c.get("merit",0)))]
+		score.tooltip_text="Реальная оценка отбора %.2f / %.2f · надёжность %d%% · активный вклад %d%% · ближайший знакомый %d%%"%[float(c.get("score",0)),float(c.get("threshold",0)),roundi(100.0*float(c.get("reliability",0))),roundi(100.0*float(c.get("merit",0))),roundi(100.0*float(c.get("closest_friendship",0)))]
 		_cell(row,str(c.get("reason","")),240,15,GREEN if eligible else MUTED,true)
 		var invite=ui._button(row,"Пригласить",func():_action("team_arena_recruit",[mode,id]),130,30,GREEN);invite.disabled=not eligible or not _available();invite.tooltip_text=str(c.get("reason",""))
 	_pager(ui.center,page,candidates.size(),limit,func(n):recruit_pages[mode]=n;ui._render_center())

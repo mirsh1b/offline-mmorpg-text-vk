@@ -19,11 +19,11 @@ static func _retention(e:Dictionary,now:float)->float:
 	return trust+float(e.get("rivalry",0.0))*0.5+minf(1.0,float(journey)*0.035)+grievance*2.0+lasting-maxf(0.0,now-float(e.get("last_time",now)))/144000.0
 
 static func _evict_one(links:Dictionary,now:float)->void:
-	var weakest:String="";var low:float=INF
+	var weakest:Variant=null;var low:float=INF
 	for key in links:
 		var score:float=_retention(links[key],now)
-		if score<low:low=score;weakest=str(key)
-	if not weakest.is_empty():links.erase(weakest)
+		if weakest==null or score<low:low=score;weakest=key
+	if weakest!=null:links.erase(weakest)
 
 static func _relation_slot(a:Dictionary,b:Dictionary,now:float)->Dictionary:
 	if not a.has("relations"):a["relations"]={}

@@ -273,6 +273,16 @@ def current_solo_journey_gate(godot: Path, project: Path, scratch: Path,
     # own-credit purchase, physical item custody and pending+settled restart.
     run_script(godot, project, "tests/solo_market_quote_acceptance_c05_qa.gd",
                env, logs, timeout=300)
+    if version == "beta5":
+        # Verify the real cross-party durability receipt and existing v4
+        # restart in a separate disposable profile, never a live save.
+        social_data = scratch / "beta5-social-data"
+        social_data.mkdir()
+        checked_run([str(godot), "--headless", "--path", str(project), "--script",
+                     "res://tests/solo_beta5_social_c01_qa.gd"], cwd=project,
+                    env={**env, "XDG_DATA_HOME": str(social_data),
+                         "RUBEZH_SOLO_QA_XDG": str(social_data)},
+                    log=logs / "beta5-social-c01.log", timeout=240)
 
 
 def game_qa(godot: Path, source: Path, project: Path, scratch: Path, env: dict, logs: Path, channel: str) -> None:

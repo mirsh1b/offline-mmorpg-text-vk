@@ -1300,50 +1300,61 @@ static func stage_targets_set(stage:Dictionary,family:String)->bool:
 # a physical, legally wearable piece in a distinct slot. Sold and auction-
 # escrowed items are not here. Legacy missing owner metadata is accepted,
 # but an explicitly foreign item, future level, or wrong weapon is not.
-static func _legal_held_set_piece(a:Dictionary,item:Variant,family:String,slot:String="")->bool:
+static func _legal_held_set_piece(a:Dictionary,item:Variant,family:String,slot:String="",min_item_level:int=1)->bool:
 	if not item is Dictionary or item.is_empty():return false
 	var actual_slot:String=str(item.get("slot",""))
 	var owner:String=str(a.get("id",""))
-	return not owner.is_empty() and not str(item.get("id","")).is_empty() and str(item.get("owner_id",owner))==owner and actual_slot in Economy.SLOTS and (slot.is_empty() or actual_slot==slot) and str(item.get("set_id",""))==family and int(item.get("rarity",0))>=2 and Economy.can_equip_item(a,item)
+	return not owner.is_empty() and not str(item.get("id","")).is_empty() and str(item.get("owner_id",owner))==owner and actual_slot in Economy.SLOTS and (slot.is_empty() or actual_slot==slot) and str(item.get("set_id",""))==family and int(item.get("rarity",0))>=2 and int(item.get("level",1))>=min_item_level and Economy.can_equip_item(a,item)
 
-static func held_target_set_slots(a:Dictionary,family:String)->Dictionary:
+static func held_target_set_slots(a:Dictionary,family:String,min_item_level:int=1)->Dictionary:
 	var held:Dictionary={}
 	if not Economy.SET_DEFINITIONS.has(family):return held
 	var worn:Dictionary=a.get("equipment",{})
 	for slot in Economy.SLOTS:
-		if _legal_held_set_piece(a,worn.get(slot,{}),family,str(slot)):held[slot]=true
+		if _legal_held_set_piece(a,worn.get(slot,{}),family,str(slot),min_item_level):held[slot]=true
 	if held.size()==Economy.SLOTS.size():return held
 	for item in a.get("inventory",[]):
-		if _legal_held_set_piece(a,item,family):
+		if _legal_held_set_piece(a,item,family,"",min_item_level):
 			held[str(item["slot"])]=true
 			if held.size()==Economy.SLOTS.size():break
 	return held
 
-# A collector can pursue genuine discovery even without changing a combat
-# build. A resident that once had all seven slots may still need an actual
-# missing piece today. A fully held set gives no further targeted bonus.
-# The static decision weight is bounded at the old targeted multiplier.
+# Current mature gear uses the existing upgrade durability window (within
+# ten levels). Old physical pieces remain legal equipment and discoveries;
+# only the mature resident's farming goal distinguishes them from new gear.
+static func target_set_min_level(a:Dictionary)->int:
+	var level:int=clampi(int(a.get("level",1)),1,Economy.MAX_LEVEL)
+	return level-10 if level>=95 else 1
+
+static func _target_set_discovery_drive(a:Dictionary,family:String)->float:
+	var book:Dictionary=a.get("collections",{}).get("sets",{}).get(family,{})
+	var discovered:int=0
+	for slot in Economy.SLOTS:
+		if book.has(slot):discovered+=1
+	var history_gap:float=clampf(1.0-float(discovered)/float(maxi(1,Economy.SLOTS.size())),0.0,1.0)
+	if history_gap<=0.0:return 0.0
+	return (0.10+0.25*history_gap)*lerpf(0.8,1.0,clampf(float(a.get("profile",{}).get("persistence",0.5)),0.0,1.0))
+
+# A historical collection and a physically useful held set are independent
+# goals. Every distinct currently useful owned/worn slot counts just once.
 static func target_set_farm_drive(a:Dictionary,family:String,collection_focus:bool)->float:
 	if not Economy.SET_DEFINITIONS.has(family):return 0.0
 	var count:float=float(maxi(1,Economy.SLOTS.size()))
-	var held_gap:float=clampf(1.0-float(held_target_set_slots(a,family).size())/count,0.0,1.0)
+	var held_gap:float=clampf(1.0-float(held_target_set_slots(a,family,target_set_min_level(a)).size())/count,0.0,1.0)
 	var profile:Dictionary=a.get("profile",{})
 	var identity:Dictionary=a.get("identity",{})
 	var builder:float=0.7*clampf(float(profile.get("builds",0.5)),0.0,1.0)+0.3*clampf(float(identity.get("ambition",0.5)),0.0,1.0)
 	var drive:float=(0.30+0.70*held_gap)*lerpf(0.65,1.0,builder) if held_gap>0.0 else 0.0
-	if collection_focus:
-		var book:Dictionary=a.get("collections",{}).get("sets",{}).get(family,{})
-		var discovered:int=0
-		for slot in Economy.SLOTS:
-			if book.has(slot):discovered+=1
-		var history_gap:float=clampf(1.0-float(discovered)/count,0.0,1.0)
-		if history_gap>0.0:drive+=(0.10+0.25*history_gap)*lerpf(0.8,1.0,clampf(float(profile.get("persistence",0.5)),0.0,1.0))
+	if collection_focus:drive+=_target_set_discovery_drive(a,family)
 	return clampf(drive,0.0,1.35)
 
 # Exact catalog expectation only: the existing rare+ set roll happens
 # inside the existing loot roll. Do not assign value to a wrong-family
 # source or treat this score as an extra reward/rarity roll.
-static func target_set_stage_value(stage:Dictionary,family:String,drive:float)->float:
+static func target_set_stage_value(stage:Dictionary,family:String,drive:float,min_item_level:int=1,discovery_drive:float=0.0)->float:
+	# An underlevel source cannot fulfill a mature-gear goal, but an actual
+	# missing historical discovery can still make it worthwhile for collectors.
+	if int(stage.get("loot_tier",1))<min_item_level:drive=discovery_drive
 	if drive<=0.0 or not Economy.SET_DEFINITIONS.has(family):return 0.0
 	var family_share:float=1.0 if stage_targets_set(stage,family) else 0.0
 	# Existing last-stage elite/heroic loot explicitly chooses any of
@@ -1708,6 +1719,8 @@ static func _farm(game, a: Dictionary) -> bool:
 	var decision_noise=lerpf(0.25,0.06,float(profile["luck"]))
 	var wanted_family=wanted_set_family(a)
 	var set_drive:float=target_set_farm_drive(a,wanted_family,collection_focus) if collection_focus or lv>=95 else 0.0
+	var set_min_level:int=target_set_min_level(a)
+	var discovery_drive:float=_target_set_discovery_drive(a,wanted_family) if collection_focus else 0.0
 	var late_need:float=_late_gear_need(a) if lv>=75 else 0.0
 	for difficulty in mode_choices:
 		var complete=_dungeons_complete(a,str(difficulty))
@@ -1731,7 +1744,7 @@ static func _farm(game, a: Dictionary) -> bool:
 				var gold_weight=0.8 if kind=="Экономный" else 0.25
 				var score=float(stage_cfg.get("xp",1))*xp_weight+float(stage_cfg.get("gold",1))*gold_weight
 				if difficulty!="normal" and (collection_focus or lv>=95):
-					var set_value:float=target_set_stage_value(stage_cfg,wanted_family,set_drive)
+					var set_value:float=target_set_stage_value(stage_cfg,wanted_family,set_drive,set_min_level,discovery_drive)
 					score+=float(stage_cfg.get("loot_chance",0.0))*(float(stage_cfg.get("loot_tier",1))*2.5+set_value)
 				if difficulty!="normal" and lv>=75:
 					# Reward potential, not a grant: higher-level, better rarity pools

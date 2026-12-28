@@ -6,6 +6,7 @@ const Economy=preload("res://scripts/economy.gd")
 const Guild=preload("res://scripts/guilds.gd")
 const Art=preload("res://scripts/art.gd")
 const Scheduler=preload("res://scripts/activity_scheduler.gd")
+const Worker=preload("res://scripts/activity_combat_worker.gd")
 const SaveLease=preload("res://scripts/save_lease.gd")
 var game: Variant
 func _init(host: Variant)->void:game=host
@@ -563,6 +564,46 @@ func _qa_mass_roster(guild:Dictionary,leader_id:String)->Array:
 		if roster.size()==30:break
 	return roster
 
+# Normal fixture-only wait for an actual guild's exact pending canonical
+# noncombat reservation. Never clear a marker, assign the clock, invent
+# a receipt, replace a job, or settle at a future time out of order.
+func _qa_mass_drain(guild_id:String)->bool:
+	if game.save_enabled or not game.activity_scheduler_enabled():return false
+	var begin:int=Scheduler.now_ms(game)
+	for _attempt in 32:
+		var guild:Dictionary=Guild.get_guild(game,guild_id)
+		if guild.is_empty():return false
+		var lock_id:String=str(guild.get("pending_action",""))
+		if lock_id.is_empty():return true
+		var job:Dictionary=Scheduler.job(game,lock_id)
+		var ctx:Dictionary=job.get("context",{})
+		var owner_id:String=str(ctx.get("actor_id",""))
+		var owner:Dictionary=game.get_actor(owner_id)
+		var kind:String=str(job.get("kind",""))
+		var due:int=int(job.get("due_ms",-1))
+		var now:int=Scheduler.now_ms(game)
+		var valid:bool=not job.is_empty() and job.get("id")==lock_id and job.get("status")=="timed" and job.get("category")=="noncombat" and kind in Guild.ACTION_KINDS and ctx.get("kind")==kind and guild_id in ctx.get("guild_ids",[]) and job.get("real_ids")==[owner_id] and not owner.is_empty() and owner.get("guild_pending_action")=={"job_id":lock_id,"digest":Worker.digest(ctx)} and job.get("duration_ms")==1000 and job.get("end_ms")==due and job.get("result")=={"interaction_units":1} and job.get("digest")==Worker.digest(job.get("result",{})) and due>=now and due-begin<=60000
+		if not valid:
+			printerr("QA_MASS_DRAIN_INVALID guild=",guild_id," job=",lock_id," owner=",owner_id," kind=",kind," status=",job.get("status")," due=",due," now=",now)
+			return false
+		var expected:Dictionary={"id":lock_id,"seq":job["seq"],"kind":kind,"end_ms":due,"digest":job["digest"]}
+		if due>now:game._advance_world(Scheduler.to_minutes(due-now),false)
+		else:
+			var process:Dictionary=game.activity_process_due_until(now)
+			if not process.get("ok",false):return false
+		var receipts:int=0
+		for receipt in Scheduler.ensure_data(game).get("receipts",[]):
+			if receipt==expected:receipts+=1
+		var actual_guild:Dictionary=Guild.get_guild(game,guild_id)
+		var current_owner:Dictionary=game.get_actor(owner_id)
+		var owner_marker:Dictionary=current_owner.get("guild_pending_action",{})
+		var released:bool=not actual_guild.is_empty() and str(actual_guild.get("pending_action",""))!=lock_id and str(owner_marker.get("job_id",""))!=lock_id
+		var complete:bool=receipts==1 and Scheduler.job(game,lock_id).is_empty() and Scheduler.now_ms(game)==due and released and str(game.activity_status().get("clock_error","")).is_empty()
+		print("QA_MASS_DRAIN guild=",guild_id," job=",lock_id," owner=",owner_id," kind=",kind," due=",due," receipt=",receipts," released=",released," complete=",complete)
+		if not complete:return false
+	printerr("QA_MASS_DRAIN_LIMIT guild=",guild_id," start=",begin," now=",Scheduler.now_ms(game))
+	return false
+
 func _qa_mass_match(manual: bool) -> Dictionary:
 	# Endgame-only QA fixture, not a naturally elapsed server outcome. The 60
 	# units are distinct persistent real actors; level/energy prerequisites
@@ -570,6 +611,15 @@ func _qa_mass_match(manual: bool) -> Dictionary:
 	# guild roster and reward transaction run unchanged.
 	if game.save_enabled or not game.activity_scheduler_enabled():
 		return {"ok":false,"error":"QA: нужен изолированный канонический мир без сохранения."}
+	# A deliberately bounded setup schedule in this disposable visual fixture.
+	# Defer only *new* unrelated NPC decisions during roster assembly; retain
+	# all current jobs, their exact due times, income and the guild services.
+	# World._tick_timed rebuilds the actual decision queue from these fields;
+	# existing reservations still settle through the normal canonical clock.
+	var fixture_deadline:float=game.time_min+60.0
+	for actual_npc in game.npcs:
+		actual_npc["next_action"]=maxf(float(actual_npc.get("next_action",0.0)),fixture_deadline)
+	print("QA_MASS_FIXTURE_SCHEDULE existing_npcs=",game.npcs.size()," new_decisions_after=",fixture_deadline," pending_jobs=",Scheduler.ensure_data(game).get("jobs",{}).size())
 	if not bool(_qa_finish(game.guild_create("Стражи Рассвета", true)).get("ok", false)):
 		return {"ok": false, "error": "Не создана тестовая гильдия."}
 	var own: Dictionary = Guild.guild_of(game, game.player)
@@ -584,6 +634,8 @@ func _qa_mass_match(manual: bool) -> Dictionary:
 	for g in [own, enemy]: g["level"] = 9
 	# A successful canonical schedule is not in itself proof of a policy:
 	# require the settled actual guild state before attempting applications.
+	if not _qa_mass_drain(str(own["id"])) or not _qa_mass_drain(str(enemy["id"])):
+		return {"ok":false,"error":"QA: не завершена реальная гильдейская резервация перед политикой набора."}
 	var enemy_policy:Dictionary=_qa_finish(Guild.set_recruit_policy(game, chief, 32, "mass", true, 1))
 	var own_policy:Dictionary=_qa_finish(game.guild_set_recruit_policy(32, "mass", true, 1))
 	for pair in [[own,own_policy],[enemy,enemy_policy]]:
@@ -606,10 +658,30 @@ func _qa_mass_match(manual: bool) -> Dictionary:
 			var npc:Dictionary=candidate["actor"]
 			var id:String=str(npc.get("id",""))
 			if attempted.has(id) or not Guild.guild_of(game,npc).is_empty():continue
-			if not _qa_mass_presence(npc,not online_only):continue
-			attempted[id]=true
+			# A natural pending guild action owns its normal one-second
+			# reservation; drain it before consuming another candidate.
+			# Recompute both actual rosters after every legitimate settlement.
+			if not _qa_mass_drain(str(own["id"])) or not _qa_mass_drain(str(enemy["id"])):
+				return {"ok":false,"error":"QA: не завершена реальная резервация набора."}
+			left=_qa_mass_roster(own,"player")
+			right=_qa_mass_roster(enemy,str(chief["id"]))
+			if left.size()==30 and right.size()==30:break
 			var destination:Dictionary=own if left.size()<30 and (left.size()<=right.size() or right.size()==30) else enemy
+			if not str(destination.get("pending_action","")).is_empty():
+				if not _qa_mass_drain(str(destination["id"])):return {"ok":false,"error":"QA: не освобождена целевая гильдия."}
+				left=_qa_mass_roster(own,"player")
+				right=_qa_mass_roster(enemy,str(chief["id"]))
+				if left.size()==30 and right.size()==30:break
+				destination=own if left.size()<30 and (left.size()<=right.size() or right.size()==30) else enemy
+				# A changed destination may have received a new legitimate
+				# holder concurrently; leave candidate unconsumed.
+				if not str(destination.get("pending_action","")).is_empty():continue
+			# Revalidate the actual actor after advancing the real clock.
+			if not Guild.guild_of(game,npc).is_empty() or not _qa_mass_presence(npc,not online_only):continue
+			if int(destination.get("recruit_target",0))!=32 or not bool(destination.get("open",false)) or str(destination.get("strategy",""))!="mass":
+				return {"ok":false,"error":"QA: каноническая политика набора изменилась."}
 			if destination.get("members",[]).size()>=Guild.capacity(destination):continue
+			attempted[id]=true
 			var joined:Dictionary=_qa_finish(Guild.apply(game,npc,str(destination["id"])))
 			if bool(joined.get("ok",false)) and str(npc.get("guild_id",""))==str(destination["id"]) and id in destination.get("members",[]):
 				accepted+=1
@@ -620,6 +692,13 @@ func _qa_mass_match(manual: bool) -> Dictionary:
 			right=_qa_mass_roster(enemy,str(chief["id"]))
 		if left.size()==30 and right.size()==30:break
 		if not str(game.activity_status().get("clock_error","")).is_empty():break
+	if not _qa_mass_drain(str(own["id"])) or not _qa_mass_drain(str(enemy["id"])):
+		return {"ok":false,"error":"QA: не завершена реальная резервация перед массовым боем."}
+	left=_qa_mass_roster(own,"player")
+	right=_qa_mass_roster(enemy,str(chief["id"]))
+	for actual_guild in [own,enemy]:
+		if not str(actual_guild.get("pending_action","")).is_empty() or not str(actual_guild.get("pending_war","")).is_empty() or not str(actual_guild.get("pending_raid","")).is_empty():
+			return {"ok":false,"error":"QA: перед боем осталась настоящая резервация гильдии."}
 	var unique:Dictionary={}
 	for id in left+right:unique[id]=true
 	print("QA_MASS_RECRUIT actual_left=",left.size()," actual_right=",right.size()," unique=",unique.size()," committed_applications=",accepted," failures=",failures," clock=",game.activity_status().get("clock_error",""))

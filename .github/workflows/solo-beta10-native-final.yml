@@ -13,8 +13,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  CANDIDATE_SHA: 08d9b92806097138ac512cc6a0e8fe2a6ecd9076
-  CANDIDATE_TREE: a08f068124e752ba30c64196e281cb7db494cec3
+  CANDIDATE_SHA: 42d36c7d6a3f97e994945e2de73704d02f04f3a1
+  CANDIDATE_TREE: 6c879775e5b65d69a6aa0a285fabe3d6eef697e4
 
 jobs:
   native_acceptance:
@@ -24,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 08d9b92806097138ac512cc6a0e8fe2a6ecd9076
+          ref: 42d36c7d6a3f97e994945e2de73704d02f04f3a1
           path: candidate
           fetch-depth: 1
           persist-credentials: false
@@ -183,7 +183,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: rubezh-beta10-08d9b9280609-native-ui-originals
+          name: rubezh-beta10-42d36c7d6a3f-native-ui-originals
           path: ${{ runner.temp }}/rubezh-beta10-final-output/ui-frames/
           if-no-files-found: warn
           retention-days: 7
@@ -192,7 +192,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: rubezh-beta10-08d9b9280609-native-ui-key-originals
+          name: rubezh-beta10-42d36c7d6a3f-native-ui-key-originals
           path: |
             ${{ runner.temp }}/rubezh-beta10-final-output/ui-frames/1920x1080_creation.png
             ${{ runner.temp }}/rubezh-beta10-final-output/ui-frames/1920x1080_hero.png
@@ -210,7 +210,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: rubezh-beta10-08d9b9280609-native-art-originals
+          name: rubezh-beta10-42d36c7d6a3f-native-art-originals
           path: ${{ runner.temp }}/rubezh-beta10-final-output/art-frames/
           if-no-files-found: warn
           retention-days: 7
@@ -219,7 +219,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: rubezh-beta10-08d9b9280609-native-final-logs
+          name: rubezh-beta10-42d36c7d6a3f-native-final-logs
           path: ${{ runner.temp }}/rubezh-beta10-final-output/logs/
           if-no-files-found: warn
           retention-days: 7

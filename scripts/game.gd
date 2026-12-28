@@ -28,6 +28,7 @@ const CoopSocial=preload("res://scripts/coop_social.gd")
 const PeerTrade=preload("res://scripts/peer_trade.gd")
 const CoopTrade=preload("res://scripts/coop_trade_adapter.gd")
 const CoopBattle=preload("res://scripts/coop_battle_contract.gd")
+const CoopHumanChat=preload("res://scripts/coop_human_chat.gd")
 # Integration branch only: all mode adapters and global chronology must pass
 # before this constant becomes true in a user-facing build. Tests explicitly
 # enable the staged bridge; there is no production UI toggle for partial timing.
@@ -66,6 +67,9 @@ var peer_actors: Array[Dictionary] = []
 var coop_accounts:Dictionary={}
 # Co-op-only canonical direct trade ledger; offers and consent are transient.
 var coop_trade:Dictionary=PeerTrade.fresh_state()
+var coop_human_chat:Dictionary={}
+# Exact initial loader proof; Session never reconstructs it from live state.
+var _coop_chat_loaded_proof:Dictionary={}
 var _coop_trade_indeterminate:bool=false
 var _coop_v5:bool=false
 var _actor_index: Dictionary = {}
@@ -262,6 +266,7 @@ func _migrate_coop_v5(legacy_path:String)->bool:
 	staged["player"]["party_tenure"]=0 if str(staged["player"].get("party_id","")).is_empty() else 1
 	for a in staged["peer_actors"]:a["party_tenure"]=0
 	staged["coop_trade"]=PeerTrade.fresh_state()
+	staged["coop_human_chat"]=CoopHumanChat.new_ledger(str(staged["world_nonce"]))
 	# Same full staged loader, but no offline progress until a real v6
 	# snapshot is atomically installed. Writable path is NEVER old_path.
 	if not _load_game_checked(false,false,destination,"missing","missing",staged):return _coop_migration_failure(old_lease,"Не удалось проверить сохранение для v6.")
@@ -272,7 +277,7 @@ func _migrate_coop_v5(legacy_path:String)->bool:
 	# progress, game clock or RNG are advanced by this copy itself.
 	if not save_game(stamp):return _coop_migration_failure(old_lease,"Не удалось атомарно записать новый совместный мир.")
 	var committed:Variant=_read_save_data(destination)
-	if not committed is Dictionary or committed.get("version")!=COOP_SAVE_VERSION or committed.get("world_nonce")!=raw["world_nonce"] or float(committed.get("saved_at_unix",-1.0))!=stamp or committed.get("time_min")!=raw["time_min"] or committed.get("rng_seed")!=raw["rng_seed"] or committed.get("rng_state")!=raw["rng_state"] or committed.get("coop_accounts")!=coop_accounts or committed.get("coop_trade")!=PeerTrade.fresh_state() or _file_identity(destination)!=_save_expected_hash or not _save_lease.held(destination) or not old_lease.held(old_path) or _file_identity(old_path)!=original_hash or _file_identity(old_path+".manual")!=original_journal:
+	if not committed is Dictionary or committed.get("version")!=COOP_SAVE_VERSION or committed.get("world_nonce")!=raw["world_nonce"] or float(committed.get("saved_at_unix",-1.0))!=stamp or committed.get("time_min")!=raw["time_min"] or committed.get("rng_seed")!=raw["rng_seed"] or committed.get("rng_state")!=raw["rng_state"] or committed.get("coop_accounts")!=coop_accounts or committed.get("coop_trade")!=PeerTrade.fresh_state() or committed.get("coop_human_chat")!=CoopHumanChat.new_ledger(str(raw["world_nonce"])) or _file_identity(destination)!=_save_expected_hash or not _save_lease.held(destination) or not old_lease.held(old_path) or _file_identity(old_path)!=original_hash or _file_identity(old_path+".manual")!=original_journal:
 		return _coop_migration_failure(old_lease,"Не удалось подтвердить записанный новый мир.")
 	var actual_ids:Array=committed.get("activity_data",{}).get("jobs",{}).keys();actual_ids.sort()
 	if actual_ids!=old_ids:return _coop_migration_failure(old_lease,"Не подтверждены сохранённые незавершённые действия.")
@@ -600,6 +605,8 @@ func create_character(nick: String, avatar: int, class_id: String, server: Strin
 	server_name = clean_server
 	player = make_actor(clean_nick, class_id, avatar, mode, "player")
 	peer_actors.clear();coop_accounts.clear();coop_trade=PeerTrade.fresh_state()
+	coop_human_chat=CoopHumanChat.new_ledger(world_nonce) if _coop_v5 else {}
+	_coop_chat_loaded_proof.clear()
 	npcs.assign(World.make_npcs(self, NPC_COUNT))
 	_rebuild_actor_index()
 	guilds.clear()
@@ -2732,9 +2739,15 @@ func _save_problem(message: String) -> bool:
 	push_warning(message)
 	return false
 
+# Small host-only snapshot of current authority. No NPC data or account
+# tokens enter the human-chat projections.
+func coop_human_chat_scope()->Dictionary:
+	return CoopHumanChat.compact({"world_nonce":world_nonce,"time_min":time_min,"player":player,"peer_actors":peer_actors,"coop_accounts":coop_accounts,"guilds":guilds,"parties":parties})
+
 func _prepare_save_write() -> bool:
 	if _coop_trade_indeterminate:return _save_problem("Обмен ожидает проверки сохранения. Запись запрещена до перезапуска.")
 	if _coop_v5 and not PeerTrade.valid_state(coop_trade,CoopTrade.registered_ids(coop_accounts),ActivityScheduler.now_ms(self)):return _save_problem("Некорректный журнал прямого обмена. Запись запрещена.")
+	if _coop_v5 and not CoopHumanChat.validate(coop_human_chat_scope(),coop_human_chat):return _save_problem("Некорректный журнал чата реальных игроков. Запись запрещена.")
 	var destination := _save_absolute()
 	if _save_conflict_path==destination:return _save_problem("Сохранение изменено вне этого сеанса. Запись запрещена; перезапустите игру.")
 	# A live world may be exported to a new (unused) test slot, but may never
@@ -2789,6 +2802,7 @@ func _capture_save_state(timestamp_override: float = -1.0) -> Dictionary:
 		snapshot["peer_actors"]=stored_peers
 		snapshot["coop_accounts"]=coop_accounts
 		snapshot["coop_trade"]=coop_trade
+		snapshot["coop_human_chat"]=coop_human_chat
 	return snapshot
 
 func _coop_save_proof(snapshot:Dictionary)->Dictionary:
@@ -2806,7 +2820,7 @@ func _coop_save_proof(snapshot:Dictionary)->Dictionary:
 	var social:Dictionary=CoopSocial.frozen(snapshot)
 	for aid in social:
 		if views.has(aid):views[aid].merge(social[aid],true)
-	return {"world_nonce":snapshot.get("world_nonce",""),"receipts":activity.get("receipts",[]).duplicate(true),"activity_seq":int(activity.get("seq",0)),"accounts":accounts,"peer_ids":peer_ids,"jobs":jobs,"views":views,"trade":CoopTrade.frozen_proof(snapshot)}
+	return {"world_nonce":snapshot.get("world_nonce",""),"receipts":activity.get("receipts",[]).duplicate(true),"activity_seq":int(activity.get("seq",0)),"accounts":accounts,"peer_ids":peer_ids,"jobs":jobs,"views":views,"trade":CoopTrade.frozen_proof(snapshot),"human_chat":CoopHumanChat.frozen(snapshot)}
 
 func _commit_save_blob(temp_absolute: String, destination_absolute: String, generation: int, clear_journal: bool = false, verified_hash: String = "", report_snapshot: Dictionary = {}, provenance_snapshot: Dictionary = {}, coop_snapshot:Dictionary={}) -> bool:
 	# Neither an old background snapshot nor a new write may replace an
@@ -3044,13 +3058,18 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 	var loaded_peers:Variant=data.get("peer_actors",[])
 	var loaded_accounts:Variant=data.get("coop_accounts",{})
 	var loaded_trade:Variant=data.get("coop_trade",PeerTrade.fresh_state())
+	var loaded_human_chat:Variant=data.get("coop_human_chat",{})
+	var loaded_chat_proof:Dictionary={}
 	if _coop_v5:
 		if not is_finite(float(data.get("time_min",0.0))) or float(data.get("time_min",0.0))<0.0:return false
 		if not data.has("peer_actors") or not data.has("coop_accounts") or not CoopAccounts.validate(loaded_peers,loaded_accounts,data.get("activity_data",{}),ActivityScheduler.to_ms(float(data.get("time_min",0.0))),str(data.get("world_nonce",""))):return _save_problem("Некорректные записи героев совместного мира.")
 		if not data.has("coop_trade") or not PeerTrade.valid_state(loaded_trade,CoopTrade.registered_ids(loaded_accounts),ActivityScheduler.to_ms(float(data.get("time_min",0.0)))):return _save_problem("Некорректная запись прямого обмена.")
 		for a in [loaded_player]+loaded_peers:
 			if not a.get("party_tenure") is int or int(a["party_tenure"])<0 or (not str(a.get("party_id","")).is_empty() and int(a["party_tenure"])<1):return _save_problem("Некорректное поколение участия реального героя в пати.")
-	elif data.has("peer_actors") or data.has("coop_accounts") or data.has("coop_trade"):return _save_problem("Совместный мир нельзя открывать как одиночный.")
+		if not data.has("coop_human_chat"):return _save_problem("Нет обязательного журнала чата совместного мира v6.")
+		loaded_chat_proof=CoopHumanChat.frozen(data)
+		if loaded_chat_proof.is_empty():return _save_problem("Некорректный журнал чата совместного мира.")
+	elif data.has("peer_actors") or data.has("coop_accounts") or data.has("coop_trade") or data.has("coop_human_chat"):return _save_problem("Совместный мир нельзя открывать как одиночный.")
 	if loaded_player.is_empty() or loaded_npcs.size() != NPC_COUNT:
 		push_warning("Сохранение неполное: ожидалось %d постоянных виртуальных игроков." % NPC_COUNT)
 		return false
@@ -3187,6 +3206,7 @@ func _load_game_checked(apply_offline: bool, async_catchup: bool, destination:St
 	player = loaded_player
 	npcs.assign(loaded_npcs)
 	peer_actors.assign(loaded_peers);coop_accounts=loaded_accounts;coop_trade=loaded_trade
+	coop_human_chat=loaded_human_chat;_coop_chat_loaded_proof=loaded_chat_proof
 	# StageA v5 had no market event ledger; an empty additive field is not a backfilled transaction.
 	for account in coop_accounts.values():
 		if not account.has("market_events"):account["market_events"]=[]
@@ -3415,7 +3435,7 @@ func reset_game(confirmation: String = "") -> void:
 	_activity_unsaved.clear();_sleep_fast_forward=false;_activity_clock_error=""
 	player = {}
 	npcs.clear()
-	peer_actors.clear();coop_accounts.clear();coop_trade=PeerTrade.fresh_state();_coop_controlled_actor_id="";_coop_dispatch_actor_id=""
+	peer_actors.clear();coop_accounts.clear();coop_trade=PeerTrade.fresh_state();coop_human_chat.clear();_coop_chat_loaded_proof.clear();_coop_controlled_actor_id="";_coop_dispatch_actor_id=""
 	_actor_index.clear()
 	guilds.clear()
 	parties.clear()

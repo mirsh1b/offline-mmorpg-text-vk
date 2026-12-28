@@ -1,0 +1,30 @@
+name: Beta10 isolated actual Windows update and reopen
+on:
+  push:
+    branches: [qa/solo-beta10-postpublic-windows-42d36c7d6a3f]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    if: github.repository == 'mirsh1b/offline-mmorpg-text-vk' && github.ref == 'refs/heads/qa/solo-beta10-postpublic-windows-42d36c7d6a3f'
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Run real prior launcher against the real public beta channel
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD^) -ne '42d36c7d6a3f97e994945e2de73704d02f04f3a1') { throw 'Wrong QA parent' }
+          & ./.github/qa/solo-beta10-postpublic-windows.ps1
+      - name: Retain Windows smoke evidence even on partial or unsupported GUI
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rubezh-beta10-public-windows-42d36c7d6a3f-evidence
+          path: ${{ runner.temp }}/rubezh-beta10-public-smoke/evidence/
+          if-no-files-found: warn
+          retention-days: 7

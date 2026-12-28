@@ -886,13 +886,10 @@ static func _process_actor(game, a: Dictionary) -> void:
 		if bool(free_result.get("ok", false)):
 			_record_pack(game, a, free_result)
 			_maybe_equip(game, a)
-	# Real choices: savings, upgrades, resource purchases, farming, and PvP.
-	var rich = str(a.get("mode", "f2p")) == "whale"
-	var style = str(a.get("spend_style", "Без доната"))
-	# Acquiring a build creates a desire to test it. Wealthy players also try
-	# to level before burning their whole budget on low-level equipment.
-	var equipped_for_combat = int(a.get("vip", 0)) >= 3
-	var combat_due = equipped_for_combat and now - float(a.get("last_combat", -10000)) > (6.0 if rich else 24.0)
+	# Desire to test genuinely worn gear and advance comes from the same
+	# personal traits regardless of where the equipment was obtained.
+	var combat_choice:Dictionary=combat_choice_profile(a)
+	var combat_due:bool=float(combat_choice["gear_ready"])>0.0 and now-float(a.get("last_combat",-10000))>float(combat_choice["test_gap"])
 	var energy = int(game.energy_of(a))
 	var reserve:int=0
 	if not str(a.get("guild_id","" )).is_empty() and game.has_method("_guild_script"):
@@ -904,18 +901,14 @@ static func _process_actor(game, a: Dictionary) -> void:
 			var team:Variant=load("res://scripts/team_arena.gd")
 			if team!=null and team.has_method("reserved_energy"):reserve+=int(team.reserved_energy(game,a))
 	var solo_energy:int=maxi(0,energy-reserve)
-	var test_build = solo_energy >= 10 and combat_due and rng.randf() < ((0.95 if style == "Конкурентный" else 0.74) if rich else 0.45)
+	var test_build:bool=solo_energy>=10 and combat_due and rng.randf()<float(combat_choice["test_chance"])
 	var acted = false
-	var paid=int(a.get("donated",0))>0
 	var lv=int(a.get("level",1))
 	var pve_gap=now-float(a.get("last_pve",-10000.0))
-	var pve_preference=clampf(float(profile["builds"])*0.45+float(profile["persistence"])*0.35+float(a.get("identity",{}).get("ambition",0.5))*0.2,0.0,1.0)
-	# A real spender still needs levels to unlock better item tiers. Strategic
-	# donors give more priority to PvE; impulsive collectors can still waste
-	# early resources by choice. No combat or reward outcome is adjusted.
-	var progress_due=paid and solo_energy>=12 and (pve_gap>lerpf(58.0,24.0,pve_preference) or (lv<5 and pve_gap>14.0))
-	var progress_chance=pve_preference*(1.15 if style=="Планирующий" else (0.65 if style=="Импульсивный" else 0.95))
-	if progress_due and rng.randf()<clampf(progress_chance,0.0,0.9):
+	# Every resident with room for level progress may prioritize PvE before
+	# spending, according to their real build, persistence and activity goal.
+	var progress_due:bool=lv<Economy.MAX_LEVEL and solo_energy>=12 and (pve_gap>float(combat_choice["progress_gap"]) or (lv<5 and pve_gap>14.0))
+	if progress_due and rng.randf()<float(combat_choice["progress_chance"]):
 		acted=_farm(game,a)
 		if acted and not timed:a["last_combat"]=now
 	if not acted and not test_build:
@@ -949,8 +942,8 @@ static func _process_actor(game, a: Dictionary) -> void:
 						var leader:Dictionary=game.get_actor(str(g.get("leader_id","")))
 						if not leader.is_empty():Relations.interaction(game,a,leader,"guild_join",0.035,0.0)
 						break
-	if not acted and solo_energy >= 10 and _want_arena(game, a):
-		var target = _choose_target(game, a)
+	if not acted and solo_energy >= 10 and _want_arena(game,a,combat_choice):
+		var target = _choose_target(game,a,combat_choice)
 		if not target.is_empty():
 			a["activity"] = "Арена против %s" % target["nick"]
 			var result:Dictionary=game.activity_start_solo(a,"arena",{"npc_id":str(target["id"])},false,false) if timed else game.do_arena(a,target,false)
@@ -975,9 +968,6 @@ static func _process_actor(game, a: Dictionary) -> void:
 	_refresh_goals(a)
 	WorldChat.idle(game,a)
 	var interval = lerpf(18.0, 3.6, float(profile["activity"])) * rng.randf_range(0.72, 1.45)
-	if not timed and rich and int(a.get("vip", 0)) < int(a.get("vip_goal", 8)):
-		# Legacy purchasing/opening packs takes less time than a dungeon run.
-		interval *= 0.63 if style == "Импульсивный" else (0.90 if style == "Планирующий" else 0.78)
 	interval *= 1.0 + 0.35 * float(a.get("fatigue", 0.0))
 	interval *= 1.0+0.50*float(a.get("burnout",0.0))
 	interval /= maxf(0.50,float(a.get("season",{}).get("activity_mult",1.0)))
@@ -1424,34 +1414,36 @@ static func _try_maintenance(game, a: Dictionary) -> bool:
 				var score:float=_build_score(a,item);var current:float=_build_score(a,equipped)
 				if score<current*0.92 and (int(item.get("level",1))+3<=int(a["level"]) or score<current*0.72):
 					if _start_economy(game,a,"sell",{"item_id":str(item["id"])},"Продаёт устаревший предмет"):return true
-			return false
-		_maybe_equip(game, a, true)
-		var before = int(a.get("gold", 0))
-		# NPC bulk cleanup must not vendor an unusually high-rank common item.
-		_sell_ordinary_npc_rarity(a,0)
-		if inv.size() > 25:
-			_sell_ordinary_npc_rarity(a,1)
-			# Sell only real obsolete ordinary alternatives. Rare/unique/set or
-			# highly enhanced gear is held or traded through actual auction custody,
-			# never silently destroyed as vendor clutter.
-			var candidates: Array = a.get("inventory", []).duplicate()
-			for item in candidates:
-				if a.get("inventory", []).size() <= 18:
-					break
-				var equipped: Dictionary = a.get("equipment", {}).get(str(item.get("slot", "")), {})
-				if equipped.is_empty() or Economy.npc_protected_loot(item):
-					continue
-				# Eligibility includes actor level. Keep future-level alternatives
-				# through this score-based cleanup rather than treating them as zero value.
-				if int(item.get("level",1))>int(a.get("level",1)):continue
-				var old_enough = int(item.get("level", 1)) + 3 <= int(a.get("level", 1))
-				var candidate_score = _build_score(a,item)
-				var current_score = _build_score(a,equipped)
-				if (old_enough or candidate_score < current_score*0.72) and candidate_score < current_score * 0.92:
-					Economy.sell(a, str(item["id"]))
-		if int(a.get("gold", 0)) > before:
-			a["activity"] = "Продаёт ненужные предметы"
-			return true
+			# Nothing can be safely sold: continue to normal shop/upgrade
+			# decisions below, rather than starving an actor with protected loot.
+		else:
+			_maybe_equip(game, a, true)
+			var before = int(a.get("gold", 0))
+			# NPC bulk cleanup must not vendor an unusually high-rank common item.
+			_sell_ordinary_npc_rarity(a,0)
+			if inv.size() > 25:
+				_sell_ordinary_npc_rarity(a,1)
+				# Sell only real obsolete ordinary alternatives. Rare/unique/set or
+				# highly enhanced gear is held or traded through actual auction custody,
+				# never silently destroyed as vendor clutter.
+				var candidates: Array = a.get("inventory", []).duplicate()
+				for item in candidates:
+					if a.get("inventory", []).size() <= 18:
+						break
+					var equipped: Dictionary = a.get("equipment", {}).get(str(item.get("slot", "")), {})
+					if equipped.is_empty() or Economy.npc_protected_loot(item):
+						continue
+					# Eligibility includes actor level. Keep future-level alternatives
+					# through this score-based cleanup rather than treating them as zero value.
+					if int(item.get("level",1))>int(a.get("level",1)):continue
+					var old_enough = int(item.get("level", 1)) + 3 <= int(a.get("level", 1))
+					var candidate_score = _build_score(a,item)
+					var current_score = _build_score(a,equipped)
+					if (old_enough or candidate_score < current_score*0.72) and candidate_score < current_score * 0.92:
+						Economy.sell(a, str(item["id"]))
+			if int(a.get("gold", 0)) > before:
+				a["activity"] = "Продаёт ненужные предметы"
+				return true
 	var equip: Dictionary = a.get("equipment", {})
 	var gold = int(a.get("gold", 0))
 	if gold >= Economy.shop_gear_price(a) * 2 and rng.randf() < 0.08 * float(profile["builds"]):
@@ -1708,23 +1700,53 @@ static func _farm(game, a: Dictionary) -> bool:
 		_say(game,a,"Не прошёл этап %d в «%s», нужно усилиться."%[stage,title],0.16)
 	return true
 
-static func _want_arena(game, a: Dictionary) -> bool:
-	if int(a.get("level", 1)) < 2 and int(a.get("vip", 0)) < 3:
-		return false
+static func combat_choice_profile(a:Dictionary)->Dictionary:
+	# Decision preferences, not extra actions or combat bonuses. Same actual
+	# attributes and worn items give the same choices even if budget, VIP,
+	# spending style or archetype labels differ. Count only real worn progress.
+	var profile:Dictionary=a.get("profile",{})
+	var identity:Dictionary=a.get("identity",{})
+	var aggression:float=clampf(float(profile.get("aggression",0.5)),0.0,1.0)
+	var builds:float=clampf(float(profile.get("builds",0.5)),0.0,1.0)
+	var persistence:float=clampf(float(profile.get("persistence",0.5)),0.0,1.0)
+	var risk:float=clampf(float(profile.get("risk",0.5)),0.0,1.0)
+	var ambition:float=clampf(float(identity.get("ambition",0.5)),0.0,1.0)
+	var focus:String=_focus(a)
+	var progressed:int=0
+	var equipment:Dictionary=a.get("equipment",{})
+	for slot in Economy.SLOTS:
+		var item:Dictionary=equipment.get(slot,{})
+		if item.is_empty() or str(item.get("id","")).is_empty() or str(item.get("owner_id",a.get("id","")))!=str(a.get("id","")) or not Economy.can_equip_item(a,item):continue
+		if int(item.get("level",1))>1 or int(item.get("rarity",0))>0 or int(item.get("upgrade",0))>0:
+			progressed+=1
+	var gear_ready:float=clampf(float(progressed)/3.0,0.0,1.0)
+	var competitive:float=clampf(0.65*aggression+0.20*builds+0.15*ambition,0.0,1.0)
+	var pve_preference:float=clampf(0.45*builds+0.35*persistence+0.20*ambition,0.0,1.0)
+	var progress_focus:float=1.15 if focus in ["Подземелья","Башня"] else (0.65 if focus=="Экономика" else 0.95)
+	return {"gear_ready":gear_ready,"test_gap":lerpf(24.0,6.0,competitive),
+		"test_chance":lerpf(0.45,0.95,competitive)*gear_ready,
+		"progress_gap":lerpf(58.0,24.0,pve_preference),
+		"progress_chance":clampf(pve_preference*progress_focus*lerpf(0.55,1.0,gear_ready),0.0,0.9),
+		"arena_gap":lerpf(9.0,4.0,competitive),
+		"arena_bonus":0.32*clampf((competitive-0.60)/0.40,0.0,1.0),
+		"target_ratio":lerpf(0.55,1.06,risk),"rating_distance":lerpf(180.0,145.0,builds),
+		"target_weight":lerpf(2.4,1.45,risk),"strong_ratio":lerpf(1.05,1.40,risk)}
+
+static func _want_arena(game, a: Dictionary, choice:Dictionary={}) -> bool:
+	var policy:Dictionary=choice if not choice.is_empty() else combat_choice_profile(a)
+	if int(a.get("level",1))<2 and float(policy["gear_ready"])<=0.0:return false
 	var profile: Dictionary = a["profile"]
-	if game.time_min - float(a.get("last_attack", -10000.0)) < (4.0 if str(a.get("archetype", "")) == "Кит" else 9.0):
-		return false
+	if game.time_min-float(a.get("last_attack",-10000.0))<float(policy["arena_gap"]):return false
 	var aggression = float(profile["aggression"])
 	var chance = aggression * aggression * 0.70
 	chance *= 1.45 if _focus(a)=="Арена" else (0.65 if _focus(a)=="Подземелья" else 1.0)
 	if _dungeons_complete(a):
 		chance += 0.10 * aggression
 		if int(a.get("level",1))>=30:chance+=0.12+0.10*aggression
-	if str(a["archetype"]) == "Кит" and int(a["vip"]) >= 5:
-		chance += 0.32
+	chance+=float(policy["arena_bonus"])
 	if game.time_min - float(a.get("last_loss", -10000.0)) < 15.0:
 		chance *= 0.55 + float(profile["persistence"])
-	return game.rng.randf() < chance
+	return game.rng.randf()<clampf(chance,0.0,1.0)
 
 static func _recent_opponent(a: Dictionary, b: Dictionary, now: float) -> bool:
 	var history: Array = a.get("history", [])
@@ -1769,10 +1791,11 @@ static func _defender_available(game,b:Dictionary)->bool:
 	if _timed(game):return Scheduler.can_passive_defend(game,str(b["id"]))
 	return not (str(b["id"])=="player" and _player_busy(game)) and not (game.has_method("actor_in_manual_battle") and game.actor_in_manual_battle(str(b["id"])))
 
-static func _choose_target(game, a: Dictionary) -> Dictionary:
+static func _choose_target(game, a: Dictionary, choice:Dictionary={}) -> Dictionary:
 	var rng: RandomNumberGenerator = game.rng
 	var own_power = maxf(1.0, float(Combat.power(a)))
 	var profile: Dictionary = a["profile"]
+	var policy:Dictionary=choice if not choice.is_empty() else combat_choice_profile(a)
 	var best: Dictionary = {}
 	var best_score = INF
 	if float(profile["aggression"]) > 0.65 and rng.randf() < 0.18:
@@ -1800,16 +1823,15 @@ static func _choose_target(game, a: Dictionary) -> Dictionary:
 		# The human remains a real eligible defender, not a special matching target.
 		var their_power = maxf(1.0, float(Combat.power(b)))
 		var ratio = their_power / own_power
-		var rich = str(a.get("archetype", "")) == "Кит"
-		var desired = lerpf(0.45, 0.92, float(profile["risk"])) if rich else lerpf(0.67, 1.06, float(profile["risk"]))
-		var score = absf(float(a.get("rating", 1000)) - float(b.get("rating", 1000))) / (145.0 if rich else 180.0)
+		var desired:float=float(policy["target_ratio"])
+		var score = absf(float(a.get("rating",1000))-float(b.get("rating",1000)))/float(policy["rating_distance"])
 		var bond:Dictionary=a.get("relations",{}).get(str(b.get("id","")),{})
 		score -= float(bond.get("rivalry",0.0))*float(a.get("identity",{}).get("competitive_memory",0.5))*0.85
 		score += Relations.friendship(a,b)*1.35 + float(bond.get("trust",0.0))*0.25
-		score += absf(log(maxf(0.05, ratio / desired))) * (1.45 if rich else 2.4)
+		score += absf(log(maxf(0.05, ratio / desired)))*float(policy["target_weight"])
 		score += _class_matchup_cost(a,b)
 		score += rng.randf_range(0.0, lerpf(1.1, 0.35, float(profile["luck"])))
-		if ratio > (1.05 if rich else 1.4) and float(profile["risk"]) < 0.8:
+		if ratio>float(policy["strong_ratio"]) and float(profile["risk"])<0.8:
 			score += 3.0
 		if score < best_score:
 			best_score = score

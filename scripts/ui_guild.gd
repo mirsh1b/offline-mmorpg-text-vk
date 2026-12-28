@@ -1269,32 +1269,32 @@ func _confirm_treasury(scope:Array,kind:String,args:Dictionary)->void:
 	var guild:Dictionary=Guild.guild_of(ui.game,ui._actor())
 	var dialog=ConfirmationDialog.new();dialog.title="Подтвердить решение казны"
 	dialog.ok_button_text="Подтвердить";dialog.cancel_button_text="Отмена";dialog.min_size=Vector2i(565,200)
-	var body=VBoxContainer.new();body.add_theme_constant_override("separation",7);body.custom_minimum_size.x=520;dialog.add_child(body)
-	ui._text(body,str(guild.get("name","Гильдия")),22,GOLD,true)
+	dialog.dialog_autowrap=true
+	var lines:PackedStringArray=[str(guild.get("name","Гильдия"))]
 	var target:Dictionary=ui._find_actor(str(frozen.get("target_id","")))
 	if not target.is_empty():
-		ui._text(body,"Получатель: %s · %s · ур. %s"%[target.get("nick","Герой"),_role_name(_role(guild,target)),target.get("level",1)],18,TEAL,true)
+		lines.append("Получатель: %s · %s · ур. %s"%[target.get("nick","Герой"),_role_name(_role(guild,target)),target.get("level",1)])
 	match kind:
 		"guild_grant_treasury":
-			ui._text(body,"Передать %s золота из казны точному получателю."%ui._fmt(frozen["gold"]),19,IVORY,true)
-			ui._text(body,"Казна после выдачи по текущему остатку: %s зол."%ui._fmt(int(guild.get("treasury",0))-int(frozen["gold"])),16,MUTED,true)
+			lines.append("Передать %s золота из казны точному получателю."%ui._fmt(frozen["gold"]))
+			lines.append("Казна после выдачи по текущему остатку: %s зол."%ui._fmt(int(guild.get("treasury",0))-int(frozen["gold"])))
 		"guild_invest":
 			var amount:int=int(frozen["amount"])
-			ui._text(body,"Безвозвратно вложить %s золота из казны · +%s опыта."%[ui._fmt(amount),ui._fmt(maxi(1,floori(float(amount)/8.0)))],19,IVORY,true)
+			lines.append("Безвозвратно вложить %s золота из казны · +%s опыта."%[ui._fmt(amount),ui._fmt(maxi(1,floori(float(amount)/8.0)))])
 		"guild_allocate_loot":
 			var item:Dictionary=Guild._find_bank_item(guild,str(frozen["item_id"]))
-			var line=ui._h(body,8);ui._item_icon(line,item,42)
-			ui._text(line,"%s · ур. %s · %s"%[item.get("name","Предмет"),item.get("level",1),ui._rarity_name(ui._rarity(item))],18,ui._rarity_color(ui._rarity(item)),true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			lines.append("Трофей: %s · ур. %s · %s"%[item.get("name","Предмет"),item.get("level",1),ui._rarity_name(ui._rarity(item))])
 			var evidence:Dictionary={}
 			for candidate in Guild.loot_candidates(ui.game,str(guild["id"]),str(frozen["item_id"])):
 				if candidate.get("actor_id")==frozen["target_id"]:evidence=candidate;break
 			if evidence.is_empty():
-				ui._text(body,"Для этого получателя нет сохранённого вклада именно в этот бой.",16,MUTED,true)
+				lines.append("Для этого получателя нет сохранённого вклада именно в этот бой.")
 			else:
-				ui._text(body,"Подтверждённый вклад %.1f%% · потребность %+.1f%% · служба %s"%[float(evidence.get("contribution",0))*100.0,float(evidence.get("need",0))*100.0,evidence.get("service",0)],16,TEAL,true)
-				if not str(evidence.get("reason","")).is_empty():ui._text(body,str(evidence["reason"]),15,MUTED,true)
-			ui._text(body,"Рекомендация не ограничивает право главы или заместителя решить, кому передать трофей.",15,MUTED,true)
-	ui._text(body,"Если состав, полномочия или доступность изменятся, решение не будет выполнено.",15,MUTED,true)
+				lines.append("Подтверждённый вклад %.1f%% · потребность %+.1f%% · служба %s"%[float(evidence.get("contribution",0))*100.0,float(evidence.get("need",0))*100.0,evidence.get("service",0)])
+				if not str(evidence.get("reason","")).is_empty():lines.append(str(evidence["reason"]))
+			lines.append("Рекомендация не ограничивает право главы или заместителя решить, кому передать трофей.")
+	lines.append("Если получатель, полномочия или доступность перестанут соответствовать условиям, решение не будет выполнено.")
+	dialog.dialog_text="\n".join(lines)
 	dialog.set_meta("treasury_review",frozen.duplicate(true))
 	dialog.confirmed.connect(func():dialog.queue_free();_treasury_dispatch(identity,kind,frozen))
 	dialog.canceled.connect(dialog.queue_free);dialog.close_requested.connect(dialog.queue_free)

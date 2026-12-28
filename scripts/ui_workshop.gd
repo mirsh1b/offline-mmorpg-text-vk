@@ -501,7 +501,9 @@ func _confirm_bulk_sale(r:int)->void:
 	var d=ConfirmationDialog.new()
 	d.set_meta("bulk_sale_confirmation",true)
 	d.title="Массовая продажа"
-	d.dialog_text="Продать %d предметов редкости «%s» за %s золота? Только подтверждённые вещи в сумке. Новые находки и экипированные вещи не продаются." % [count,ui._rarity_name(r),ui._fmt(total)]
+	d.dialog_autowrap=true
+	d.min_size=Vector2i(565,200)
+	d.dialog_text="Продать %d предметов редкости «%s» за %s золота?\nНовые находки и экипированные вещи не продаются." % [count,ui._rarity_name(r),ui._fmt(total)]
 	if ui._timing_enabled():d.dialog_text+="\nПродажа займёт %d игровых секунд; золото после завершения."%count
 	d.ok_button_text="Продать"
 	d.cancel_button_text="Отмена"

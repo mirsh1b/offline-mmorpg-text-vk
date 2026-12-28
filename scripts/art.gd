@@ -2528,6 +2528,28 @@ static func hero_render_layout(actor:Variant,size:int=144,skin:int=0,pose:String
 	var source:Texture2D=_asset(name)
 	return _hero_layout(name,source.get_size(),size) if source!=null else {}
 
+# Each of these exact source PNGs has a fully painted silhouette inside
+# the measured crop; only disconnected alpha=1/255 edge noise is excluded.
+# Preserve authored enemy dimensions in the existing grounded fit without
+# altering any hero source, animation anchor, weapon mask or worn atlas.
+static func _enemy_source_crop(prefix:String,tex:Texture2D)->Texture2D:
+	var crop:=Rect2i()
+	var source_size:=Vector2i(tex.get_size())
+	match prefix:
+		"enemy_goblin_archer":
+			if source_size==Vector2i(1145,1374):crop=Rect2i(81,132,1036,1138)
+		"enemy_goblin_shaman":
+			if source_size==Vector2i(1307,1203):crop=Rect2i(65,72,1121,1080)
+	if not crop.has_area() or tex.resource_path!=ASSET_DIR+prefix+".png":return tex
+	var key:String="enemy_trimmed_"+prefix
+	if _cache.has(key):return _cache[key]
+	var source:Image=tex.get_image()
+	if source==null:return tex
+	if source.is_compressed():source.decompress()
+	var trimmed:=ImageTexture.create_from_image(source.get_region(crop))
+	_cache[key]=trimmed
+	return trimmed
+
 static func _generated_unit(key:String,skin:int,pose:String,tier:int=2)->Texture2D:
 	if key in HERO_CLASSES:
 		# Never borrow an attack pose (or idle texture) from another outfit.
@@ -2539,7 +2561,7 @@ static func _generated_unit(key:String,skin:int,pose:String,tier:int=2)->Texture
 	if key=="tower_guard":prefixes.append("enemy_undead")
 	for prefix in prefixes:
 		var tex:Texture2D=_asset_for_pose(prefix,skin,pose)
-		if tex!=null:return tex
+		if tex!=null:return _enemy_source_crop(prefix,tex)
 	return null
 
 static func _recolor_avatar(img:Image,skin:int)->void:

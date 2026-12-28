@@ -365,14 +365,18 @@ def channel_state(channel: str, token: str | None = None) -> ChannelState:
     branch = api(f"/git/ref/heads/{BETA_BRANCH}", token=token, missing_ok=True)
     if branch is None:
         return ChannelState(None, None)
-    head = branch["object"]["sha"]
-    require(SHA_RE.fullmatch(head) is not None, "Invalid beta pointer branch head")
+    require(branch.get("object", {}).get("type") == "commit", "Invalid beta pointer ref")
+    return beta_state_at(branch["object"]["sha"], token)
+
+
+def beta_state_at(head: str, token: str | None) -> ChannelState:
+    require(isinstance(head, str) and SHA_RE.fullmatch(head) is not None, "Invalid beta pointer branch head")
     pointer = api(f"/contents/update.json?ref={head}", token=token)
     require(pointer is not None and pointer.get("type") == "file" and pointer.get("encoding") == "base64", "Beta channel pointer missing")
     raw = base64.b64decode(pointer["content"].replace("\n", ""), validate=True)
     file_sha = pointer["sha"]
     require(SHA_RE.fullmatch(file_sha) is not None, "Invalid beta pointer blob SHA")
-    return ChannelState(validate_manifest(strict_json(raw), channel), hashlib.sha256(raw).hexdigest(), head, file_sha)
+    return ChannelState(validate_manifest(strict_json(raw), "beta"), hashlib.sha256(raw).hexdigest(), head, file_sha)
 
 
 def state_identity(state: ChannelState) -> dict:
@@ -430,48 +434,82 @@ def find_release(tag: str, token: str) -> dict | None:
     return matches[0] if matches else None
 
 
-def remote_assets(tag: str, files: Path, token: str) -> None:
-    release = find_release(tag, token)
-    require(release is not None and release.get("tag_name") == tag and release.get("draft") is True,
-            "Expected an unpublished release draft")
+def verify_release_assets(release: dict, tag: str, files: Path, *, draft: bool, channel: str) -> None:
+    require(release is not None and release.get("tag_name") == tag and release.get("draft") is draft
+            and release.get("prerelease") is (channel == "beta"), "Unexpected release visibility, tag or channel")
     expected = {*FILES.values(), "update.json"}
     assets = release.get("assets", [])
-    require({item["name"] for item in assets} == expected and len(assets) == len(expected), "Draft release asset list mismatch")
+    require(isinstance(assets, list) and all(isinstance(item, dict) for item in assets)
+            and {item.get("name") for item in assets} == expected and len(assets) == len(expected), "Release asset list mismatch")
     for item in assets:
         path = files / item["name"]
-        require(item.get("state") == "uploaded" and item.get("size") == path.stat().st_size, "Draft asset upload incomplete")
+        require(item.get("state") == "uploaded" and item.get("size") == path.stat().st_size, "Release asset upload incomplete")
         # GitHub records the digest of the bytes it actually received.
-        require(item.get("digest") == "sha256:" + sha256_file(path), "GitHub draft asset digest missing or different")
+        require(item.get("digest") == "sha256:" + sha256_file(path), "GitHub release asset digest missing or different")
+
+
+def remote_assets(tag: str, files: Path, token: str) -> None:
+    release = find_release(tag, token)
+    verify_release_assets(release, tag, files, draft=True, channel="beta" if tag.startswith("beta-") else "stable")
 
 
 def write_beta_pointer(raw: bytes, previous: ChannelState, commit: str, token: str) -> None:
-    # The beta-channel branch is a dedicated mutable pointer only. All EXE
-    # and public update.json assets remain versioned and never overwritten.
+    # Construct one exact direct-child commit without touching any immutable
+    # asset; a non-force ref update rejects a concurrently created sibling.
     current = channel_state("beta", token)
     require(state_identity(current) == state_identity(previous) and current.file_sha == previous.file_sha,
             "Beta channel moved concurrently; refusing pointer replacement")
+    parent = previous.branch_head or commit
+    parent_object = api(f"/git/commits/{parent}", token=token)
+    base_tree = parent_object.get("tree", {}).get("sha", "")
+    require(SHA_RE.fullmatch(base_tree) is not None, "Invalid prior pointer tree")
+    tree = api("/git/trees", token=token, method="POST",
+               data={"base_tree": base_tree, "tree": [{"path":"update.json","mode":"100644","type":"blob","content":raw.decode("utf-8")}]})
+    require(SHA_RE.fullmatch(tree.get("sha", "")) is not None, "Invalid verified pointer tree")
+    ready = api("/git/commits", token=token, method="POST",
+                data={"message":"Advance verified Rubezh beta manifest","tree":tree["sha"],"parents":[parent]})
+    head = ready.get("sha", "")
+    require(SHA_RE.fullmatch(head) is not None, "Invalid verified pointer commit")
+    before = channel_state("beta", token)
+    require(state_identity(before) == state_identity(previous) and before.file_sha == previous.file_sha,
+            "Beta channel moved concurrently; refusing pointer replacement")
     if previous.branch_head is None:
-        api("/git/refs", token=token, method="POST",
-            data={"ref": f"refs/heads/{BETA_BRANCH}", "sha": commit})
-    body = {"message": "Advance verified Rubezh beta manifest", "branch": BETA_BRANCH,
-            "content": base64.b64encode(raw).decode("ascii")}
-    if previous.file_sha is not None:
-        body["sha"] = previous.file_sha
-    api("/contents/update.json", token=token, method="PUT", data=body)
+        api("/git/refs", token=token, method="POST", data={"ref":f"refs/heads/{BETA_BRANCH}","sha":head})
+    else:
+        api(f"/git/refs/heads/{BETA_BRANCH}", token=token, method="PATCH", data={"sha":head,"force":False})
+    after = channel_state("beta", token)
+    require(after.branch_head == head and after.fingerprint == hashlib.sha256(raw).hexdigest(),
+            "Beta channel does not match the verified pointer commit")
 
 
 def verify_public_pointer(url: str, expected: bytes) -> None:
-    # Public raw branch pointers can be cached briefly. Never treat a stale
-    # pointer or a failed download as a working update channel.
-    for attempt in range(8):
+    # GitHub's raw branch pointer can be cached for up to five minutes.
+    for attempt in range(12):
         try:
             if public_bytes(url) == expected:
                 return
         except ReleaseError:
             pass
-        if attempt != 7:
-            time.sleep(20)
+        if attempt != 11:
+            time.sleep(30)
     raise ReleaseError("Published update endpoint is not yet serving the verified manifest")
+
+
+def retained_previous(channel: str, files: Path, current: ChannelState, token: str) -> ChannelState:
+    info = strict_json((files / "build-info.json").read_bytes())
+    recorded = info.get("previous")
+    require(isinstance(recorded, dict) and set(recorded) == {"branch_head", "manifest_sha256"}, "Invalid retained previous channel identity")
+    if recorded == state_identity(current):
+        return current
+    # A previous invocation may already have published the pointer but failed
+    # while waiting for the public cache. Rebuild the bundle against the exact
+    # prior immutable commit, never against a newer or arbitrary channel.
+    require(channel == "beta" and current.fingerprint == sha256_file(files / "update.json"),
+            "Previous channel state changed; do not resume")
+    old_head = recorded["branch_head"]
+    previous = ChannelState(None, None) if old_head is None else beta_state_at(old_head, token)
+    require(recorded == state_identity(previous), "Retained previous pointer differs from original build")
+    return previous
 
 
 def reviewed_ref(channel: str, commit: str, token: str | None) -> None:
@@ -508,39 +546,49 @@ def publish(root: Path, channel: str, files: Path, commit: str, scratch: Path) -
     reviewed_ref(channel, commit, token)
     require(os.environ.get("WINDOWS_REVIEWED") == "true" and os.environ.get("PUBLISH_REQUESTED") == "true",
             "Windows review and explicit publication approval are required")
-    previous = channel_state(channel, token)
+    current = channel_state(channel, token)
+    previous = retained_previous(channel, files, current, token)
     info, manifest = verify_bundle(root, channel, files, commit, previous)
     tag = info["tag"]
-    require(api(f"/git/ref/tags/{tag}", token=token, missing_ok=True) is None
-            and find_release(tag, token) is None,
-            "Release tag already exists; never edit or overwrite an immutable release")
-    paths = [str(files / name) for name in (*FILES.values(), "update.json")]
-    args = ["release", "create", tag, *paths, "--target", commit, "--draft", "--latest=false",
-            "--title", f"Рубеж {'ТЕХНИЧЕСКАЯ БЕТА' if channel == 'beta' else 'релиз'} · {manifest['game']['version']} / Launcher {manifest['launcher']['version']}",
-            "--notes-file", str(files / "release-notes.md")]
-    if channel == "beta":
-        args += ["--prerelease"]
-    run_gh(*args)
-    remote_assets(tag, files, token)
-    require(state_identity(channel_state(channel, token)) == state_identity(previous), "Channel moved during publication; draft retained")
-    reviewed_ref(channel, commit, token)
-    run_gh("release", "edit", tag, "--draft=false", "--latest=false" if channel == "beta" else "--latest",
-           "--prerelease=true" if channel == "beta" else "--prerelease=false")
-    release = api(f"/releases/tags/{tag}", token=None)
-    require(release is not None and release.get("draft") is False
-            and release.get("prerelease") is (channel == "beta"), "Release not visible publicly in expected channel")
-    ref = api(f"/git/ref/tags/{tag}", token=None)
+    raw = (files / "update.json").read_bytes()
+    pointer_already_exact = channel == "beta" and current.fingerprint == hashlib.sha256(raw).hexdigest()
+    tag_ref = api(f"/git/ref/tags/{tag}", token=token, missing_ok=True)
+    existing = find_release(tag, token)
+    if tag_ref is None and existing is None:
+        require(not pointer_already_exact, "Exact beta pointer exists without its immutable public release")
+        paths = [str(files / name) for name in (*FILES.values(), "update.json")]
+        args = ["release", "create", tag, *paths, "--target", commit, "--draft", "--latest=false",
+                "--title", f"Рубеж {'ТЕХНИЧЕСКАЯ БЕТА' if channel == 'beta' else 'релиз'} · {manifest['game']['version']} / Launcher {manifest['launcher']['version']}",
+                "--notes-file", str(files / "release-notes.md")]
+        if channel == "beta":
+            args += ["--prerelease"]
+        run_gh(*args)
+        remote_assets(tag, files, token)
+        require(state_identity(channel_state(channel, token)) == state_identity(previous), "Channel moved during publication; draft retained")
+        reviewed_ref(channel, commit, token)
+        run_gh("release", "edit", tag, "--draft=false", "--latest=false" if channel == "beta" else "--latest",
+               "--prerelease=true" if channel == "beta" else "--prerelease=false")
+    else:
+        # Resume ONLY a fully public, exact beta. Drafts, orphan tags, changed
+        # assets or incomplete releases cannot be edited or replaced here.
+        require(channel == "beta" and tag_ref is not None and existing is not None
+                and existing.get("draft") is False, "Existing release is not a complete public beta; no edits permitted")
+    # Scoped repository token verifies metadata/tag identity even if the
+    # anonymous GitHub API rate limit is exhausted. The public bytes below
+    # are still fetched anonymously and must match the complete local bundle.
+    release = api(f"/releases/tags/{tag}", token=token)
+    verify_release_assets(release, tag, files, draft=False, channel=channel)
+    ref = api(f"/git/ref/tags/{tag}", token=token)
     require(ref is not None and isinstance(ref.get("object"), dict), "Public release tag missing")
     obj = ref["object"]
     if obj.get("type") == "tag":
         tag_sha = obj.get("sha", "")
         require(SHA_RE.fullmatch(tag_sha) is not None, "Invalid annotated tag")
-        annotated = api(f"/git/tags/{tag_sha}", token=None)
+        annotated = api(f"/git/tags/{tag_sha}", token=token)
         require(annotated is not None, "Annotated release tag unavailable")
         obj = annotated.get("object", {})
     require(obj.get("type") == "commit" and obj.get("sha") == commit,
             "Public release tag does not reference the reviewed source commit")
-    raw = (files / "update.json").read_bytes()
     require(public_bytes(versioned_url(tag, "update.json")) == raw, "Versioned public manifest differs from build")
     scratch.mkdir(parents=True, exist_ok=False)
     for kind, name in FILES.items():
@@ -548,8 +596,12 @@ def publish(root: Path, channel: str, files: Path, commit: str, scratch: Path) -
         # component uploaded with its same bytes for convenient downloads.
         download_asset(manifest[kind], kind, channel, scratch / name, url_override=versioned_url(tag, name))
     if channel == "beta":
-        # Stable latest remains untouched, even while the beta pointer advances.
-        write_beta_pointer(raw, previous, commit, token)
+        reviewed_ref(channel, commit, token)
+        actual = channel_state(channel, token)
+        if actual.fingerprint != hashlib.sha256(raw).hexdigest():
+            require(state_identity(actual) == state_identity(previous) and actual.file_sha == previous.file_sha,
+                    "Beta channel moved during public verification; refusing pointer replacement")
+            write_beta_pointer(raw, previous, commit, token)
         verify_public_pointer(BETA_MANIFEST, raw)
     else:
         verify_public_pointer(STABLE_MANIFEST, raw)

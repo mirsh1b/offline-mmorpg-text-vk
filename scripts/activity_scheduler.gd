@@ -240,6 +240,7 @@ static func _commit_reservation(game,data:Dictionary,j:Dictionary)->Dictionary:
 		for id in j["physiology_after"]:data["physiology"][id]=j["physiology_after"][id].duplicate(true)
 	return _ok({"job_id":j["id"],"seq":j["seq"],"kind":j["kind"],"started_ms":j["start_ms"],"due_ms":j["due_ms"],"manual":j["manual"],"previous_speed":j["previous_speed"]})
 static func reserve_combat(game,kind:String,context:Dictionary,left:Array,right:Array,costs:Dictionary,opts:Dictionary={})->Dictionary:
+	if game.has_method("initial_save_pending") and game.initial_save_pending():return _bad("Сначала запишите первое сохранение мира.")
 	var clock_error:Variant=game.get("_activity_clock_error")
 	if clock_error is String and not clock_error.is_empty():return _bad("Игровые часы остановлены из-за ошибки.")
 	if not kind in MODES or not _plain_context(context) or not Worker.plain(opts):return _bad("Неизвестное или непереносимое действие.")
@@ -274,6 +275,7 @@ static func reserve_combat(game,kind:String,context:Dictionary,left:Array,right:
 	if not Tactics.valid_bound(context.get("tactic_plan",{}),context,j["left"],j["right"],j["manual"]) or not Worker.valid_request(_worker_request(j)):return _bad("Не удалось подтвердить снимок боевого запроса.")
 	return _commit_reservation(game,data,j)
 static func reserve_activity(game,kind:String,context:Dictionary,participants:Array,costs:Dictionary={},units:int=1)->Dictionary:
+	if game.has_method("initial_save_pending") and game.initial_save_pending():return _bad("Сначала запишите первое сохранение мира.")
 	var clock_error:Variant=game.get("_activity_clock_error")
 	if clock_error is String and not clock_error.is_empty():return _bad("Игровые часы остановлены из-за ошибки.")
 	# Non-combat adapter validates/reserves gold/items/etc in the SAME start

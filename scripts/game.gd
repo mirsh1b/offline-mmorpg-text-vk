@@ -2747,7 +2747,7 @@ func coop_human_chat_scope()->Dictionary:
 func _prepare_save_write() -> bool:
 	if _coop_trade_indeterminate:return _save_problem("Обмен ожидает проверки сохранения. Запись запрещена до перезапуска.")
 	if _coop_v5 and not PeerTrade.valid_state(coop_trade,CoopTrade.registered_ids(coop_accounts),ActivityScheduler.now_ms(self)):return _save_problem("Некорректный журнал прямого обмена. Запись запрещена.")
-	if _coop_v5 and not CoopHumanChat.validate(coop_human_chat_scope(),coop_human_chat):return _save_problem("Некорректный журнал чата реальных игроков. Запись запрещена.")
+	if _coop_v5 and not player.is_empty() and not CoopHumanChat.validate(coop_human_chat_scope(),coop_human_chat):return _save_problem("Некорректный журнал чата реальных игроков. Запись запрещена.")
 	var destination := _save_absolute()
 	if _save_conflict_path==destination:return _save_problem("Сохранение изменено вне этого сеанса. Запись запрещена; перезапустите игру.")
 	# A live world may be exported to a new (unused) test slot, but may never

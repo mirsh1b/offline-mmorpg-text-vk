@@ -675,6 +675,79 @@ static func npc_rare_quote(game, actor: Dictionary, item: Dictionary) -> Diction
 	var buy_price: int = clampi(roundi(judged * (0.99 if need else lerpf(1.12,1.20,careful))),start_price,MAX_PRICE)
 	return {"fair":fair,"start_price":start_price,"buy_now":buy_price,"cash_need":need}
 
+# One bounded real surplus decision. Quote each distinct sampled candidate
+# in order of appeal until an actual affordable listing can be reserved.
+# A costly trophy must not hide an ordinary sale the owner can fund.
+static func _list_sampled_surplus(game,actor:Dictionary,risk:float,set_choices:Dictionary)->bool:
+	var state:Dictionary=ensure_state(game)
+	var rng:RandomNumberGenerator=game.rng
+	var actor_id:String=str(actor.get("id",""))
+	var gold:int=int(actor.get("gold",0))
+	var cls:String=str(actor.get("class_id","warrior"))
+	var inventory:Array=actor.get("inventory",[])
+	var equipment:Dictionary=actor.get("equipment",{})
+	var candidates:Array=[]
+	# Sparse partial shuffle: up to sixteen distinct actual bag indices,
+	# bounded work even for a very full collector's bag.
+	var remap:Dictionary={}
+	var remaining:int=inventory.size()
+	for i in mini(16,remaining):
+		var pos:int=rng.randi_range(0,remaining-1)
+		var index:int=int(remap.get(pos,pos))
+		remaining-=1
+		remap[pos]=int(remap.get(remaining,remaining));remap.erase(remaining)
+		var item:Dictionary=inventory[index]
+		if item.has("auction_last_trade_at") and float(game.time_min)-float(item["auction_last_trade_at"])<RELIST_COOLDOWN:continue
+		if int(item.get("rarity",0))<1 and not Economy.npc_protected_loot(item):continue
+		if Economy.npc_protected_loot(item):
+			if Economy.npc_loot_intent(actor,item,set_choices)!="market":continue
+		else:
+			var current:Dictionary=equipment.get(str(item.get("slot","")),{})
+			var gain:float=Economy.item_score(item,cls)-Economy.item_score(current,cls)
+			if not str(current.get("set_id","")).is_empty():gain=float(Economy.compare_items(actor,item)["score_delta"])
+			if gain>0.01 and int(item.get("level",1))>=int(actor["level"])-2:continue
+		var fair:int=estimate_price(item,game)
+		candidates.append({"item":item,"fair":fair})
+	candidates.sort_custom(func(x,y):
+		if int(x["fair"])!=int(y["fair"]):return int(x["fair"])>int(y["fair"])
+		return str(x["item"]["id"])<str(y["item"]["id"]))
+	var market:Array=state["listings"]
+	for row in candidates:
+		var selected:Dictionary=row["item"]
+		var fair:int=int(row["fair"])
+		var start_price:int
+		var buy_price:int
+		var rare:bool=Economy.npc_protected_loot(selected)
+		var cash_need:bool=false
+		if rare:
+			var quote:Dictionary=npc_rare_quote(game,actor,selected)
+			start_price=int(quote["start_price"]);buy_price=int(quote["buy_now"])
+			cash_need=bool(quote["cash_need"])
+		else:
+			start_price=clampi(roundi(float(fair)*rng.randf_range(0.60,0.95)),1,MAX_PRICE)
+			buy_price=clampi(roundi(float(fair)*rng.randf_range(1.0,1.35)),start_price,MAX_PRICE)
+		# Fees are real gold sinks. Never discount the listing fee or spend
+		# fictional future proceeds to make a trophy affordable.
+		if gold<listing_fee(start_price):continue
+		var comparable_key:String=_market_key(selected)
+		var competing:int=0
+		for i in mini(24,market.size()):
+			var other:Dictionary=market[rng.randi_range(0,market.size()-1)]
+			if not comparable_key.is_empty() and _active(other) and _market_key(other["item"])==comparable_key and int(other["buy_now"])>0 and str(other["seller_id"])!=actor_id:
+				competing=int(other["buy_now"]) if competing==0 else mini(competing,int(other["buy_now"]))
+		# Real competing asks can influence an impatient seller, but are
+		# not historical sales and cannot reduce the auction start below its ask.
+		if competing>0 and (cash_need or gold<500 or risk<0.5):
+			buy_price=clampi(mini(buy_price,maxi(start_price,roundi(float(competing)*0.97))),start_price,MAX_PRICE)
+		var duration:int=180 if rng.randf()<0.65 else 360
+		var terms:Dictionary=listing_terms(game,actor,str(selected["id"]),start_price,buy_price,duration)
+		if not terms.get("allowed",false):continue
+		var posted:Dictionary=_market_action(game,actor,"auction_list",{"item_id":str(selected["id"]),"start_price":start_price,"buy_now":buy_price,"duration":duration})
+		if posted.get("ok",false):
+			actor["activity"]="Продаёт редкий трофей ради золота" if rare and cash_need else "Выставляет трофей на аукцион"
+			return true
+	return false
+
 static func actor_action(game, actor: Dictionary) -> bool:
 	# NPCs use exactly the same listing, bidding and purchase functions.
 	# The decision source is individual taste, need, and a finite wallet.
@@ -707,60 +780,8 @@ static func actor_action(game, actor: Dictionary) -> bool:
 					return true
 	# Try selling authentic surplus. Valuable items are not automatically
 	# posted if they are good enough to equip as an immediate upgrade.
-	if not inventory.is_empty() and gold >= 2 and rng.randf() < 0.05+0.07*builds and _count_seller(state,actor_id)<MAX_PER_SELLER:
-		var selected: Dictionary = {}
-		var best: float = -INF
-		for i in range(mini(16,inventory.size())):
-			var item: Dictionary = inventory[rng.randi_range(0,inventory.size()-1)]
-			if item.has("auction_last_trade_at") and float(game.time_min)-float(item["auction_last_trade_at"])<RELIST_COOLDOWN: continue
-			if int(item.get("rarity",0)) < 1 and not Economy.npc_protected_loot(item):
-				continue
-			if Economy.npc_protected_loot(item):
-				if Economy.npc_loot_intent(actor,item,set_choices) != "market":
-					continue
-			else:
-				var current: Dictionary = equipment.get(str(item.get("slot","")),{})
-				var gain: float = Economy.item_score(item,cls)-Economy.item_score(current,cls)
-				if not str(current.get("set_id","")).is_empty():
-					gain = float(Economy.compare_items(actor,item)["score_delta"])
-				if gain > 0.01 and int(item.get("level",1)) >= int(actor["level"])-2:
-					continue
-			var appeal: float = float(estimate_price(item,game))*(0.6+risk*0.4)
-			if appeal > best:
-				best = appeal
-				selected = item
-		if not selected.is_empty():
-			var fair: int = estimate_price(selected,game)
-			var start_price: int
-			var buy_price: int
-			var rare: bool = Economy.npc_protected_loot(selected)
-			var cash_need: bool = false
-			if rare:
-				var quote: Dictionary = npc_rare_quote(game,actor,selected)
-				start_price = int(quote["start_price"])
-				buy_price = int(quote["buy_now"])
-				cash_need = bool(quote["cash_need"])
-			else:
-				start_price = clampi(roundi(float(fair)*rng.randf_range(0.60,0.95)),1,MAX_PRICE)
-				buy_price = clampi(roundi(float(fair)*rng.randf_range(1.0,1.35)),start_price,MAX_PRICE)
-			var market: Array=state["listings"]
-			var comparable_key: String=_market_key(selected)
-			var competing: int=0
-			for i in range(mini(24,market.size())):
-				var other: Dictionary=market[rng.randi_range(0,market.size()-1)]
-				if not comparable_key.is_empty() and _active(other) and _market_key(other["item"])==comparable_key and int(other["buy_now"])>0 and str(other["seller_id"])!=actor_id:
-					competing=int(other["buy_now"]) if competing==0 else mini(competing,int(other["buy_now"]))
-			# Actual current competing offers influence a more impatient seller,
-			# but are never treated as historical completed-sale prices.
-			if competing>0 and (cash_need or gold<500 or risk<0.5):
-				buy_price=clampi(mini(buy_price,maxi(start_price,roundi(float(competing)*0.97))),start_price,MAX_PRICE)
-			if gold >= listing_fee(start_price):
-				var duration: int = 180 if rng.randf()<0.65 else 360
-				var quote: Dictionary = listing_terms(game,actor,str(selected["id"]),start_price,buy_price,duration)
-				var posted: Dictionary = _market_action(game,actor,"auction_list",{"item_id":str(selected["id"]),"start_price":start_price,"buy_now":buy_price,"duration":duration}) if quote.get("allowed",false) else {}
-				if posted.get("ok",false):
-					actor["activity"] = "Продаёт редкий трофей ради золота" if rare and cash_need else "Выставляет трофей на аукцион"
-					return true
+	if not inventory.is_empty() and gold>=2 and rng.randf()<0.05+0.07*builds and _count_seller(state,actor_id)<MAX_PER_SELLER:
+		if _list_sampled_surplus(game,actor,risk,set_choices):return true
 	var listings: Array = state["listings"]
 	if listings.is_empty() or gold < 100 or rng.randf() > 0.08+0.10*builds:
 		return false

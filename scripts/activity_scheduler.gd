@@ -14,7 +14,7 @@ const MIN_COMBAT_MS=1
 const RECEIPT_LIMIT=1024
 const MAX_INTERACTION_UNITS=10000
 const MODES=["dungeon","tower","boss","arena","party_dungeon","team_arena_2v2","team_arena_5v5","guild_raid","guild_war","guild_mass_war"]
-const NONCOMBAT=["rest","sleep","pack_open","pack_buy","equip","quick_equip","unequip","cosmetic_equip","title_equip","formation","upgrade","sell","sell_rarity","buy_gear","buy_crystals","daily","collection_claim","tower_claim","auction_list","auction_buy","auction_bid","auction_cancel","auction_claim","guild_create","guild_apply","guild_invite","guild_join","guild_leave","guild_rank","guild_contribute","guild_invest","guild_allocate_loot","guild_grant_treasury","guild_policy","guild_loot_policy","guild_decide_application","guild_kick","guild_attendance","party_create","party_set_goal","party_offer_help","party_friend_offer","party_invite","party_join","party_respond_invite","party_decide_application","party_leave","party_kick","party_disband","team_create","team_apply","team_recruit","team_decide_application","team_leave","team_disband","team_schedule","team_defense","team_attendance","chat_reply"]
+const NONCOMBAT=["rest","sleep","pack_open","pack_buy","equip","quick_equip","unequip","cosmetic_equip","title_equip","formation","upgrade","sell","sell_rarity","buy_gear","buy_crystals","daily","collection_claim","tower_claim","auction_list","auction_buy","auction_bid","auction_cancel","auction_claim","guild_create","guild_apply","guild_invite","guild_join","guild_leave","guild_rank","guild_deputy","guild_contribute","guild_invest","guild_allocate_loot","guild_grant_treasury","guild_policy","guild_loot_policy","guild_decide_application","guild_kick","guild_attendance","party_create","party_set_goal","party_offer_help","party_friend_offer","party_invite","party_join","party_respond_invite","party_decide_application","party_leave","party_kick","party_disband","team_create","team_apply","team_recruit","team_decide_application","team_leave","team_disband","team_schedule","team_defense","team_attendance","chat_reply"]
 const STATUSES=["reserved","computing","timed","manual_turn","manual_wait"]
 
 static func _bad(message:String)->Dictionary:return {"ok":false,"error":message}
@@ -442,6 +442,25 @@ static func _manual_advance(j:Dictionary,session:Dictionary,at:int,result:Dictio
 	else:
 		j["session"]=session;j["digest"]=Worker.digest(session);j["status"]="manual_turn";j["due_ms"]=_boundary(j,duration_ms(session));j["turn_ms"]=-1;j["deadline_ms"]=-1
 	return _ok({"job_id":j["id"],"status":j["status"],"due_ms":j["due_ms"],"end_ms":j["end_ms"],"duration_ms":j["duration_ms"],"manual_wait_ms":j["manual_wait_ms"]})
+# A user decision only advances one already-reserved combat session. Capture
+# that exact job and its clock instead of duplicating every NPC job/receipt.
+static func manual_checkpoint(game,id:String)->Dictionary:
+	var data:Dictionary=ensure_data(game);var j:Dictionary=_ref(data,id);var at:int=now_ms(game)
+	if j.is_empty() or j["status"]!="manual_wait" or not bool(j["manual"]) or at<int(j["turn_ms"]) or at>=int(j["deadline_ms"]) or not _locks_match(data,j) or j["digest"]!=Worker.digest(j["session"]):return {}
+	return {"clock_ms":at,"job":j.duplicate(true)}
+
+static func restore_manual_checkpoint(game,id:String,checkpoint:Dictionary)->bool:
+	# Called synchronously ONLY after a verified unsuccessful atomic save.
+	# Restore no other occupation, RNG, actor, job or past receipt.
+	var data:Dictionary=ensure_data(game);var current:Dictionary=_ref(data,id)
+	var old:Variant=checkpoint.get("job")
+	if checkpoint.get("clock_ms")!=now_ms(game) or not old is Dictionary or old.get("id")!=id or old.get("status")!="manual_wait" or old.get("digest")!=Worker.digest(old.get("session",{})) or current.is_empty() or current.size()!=old.size() or not current.get("status") in ["manual_turn","timed"] or not _locks_match(data,current) or not _session_matches(old,old["session"]):return false
+	var mutable:Array=["status","manual_wait_ms","due_ms","end_ms","duration_ms","turn_ms","deadline_ms","session","result","digest"]
+	for key in old:
+		if not current.has(key) or (not key in mutable and current[key]!=old[key]):return false
+	data["jobs"][id]=old.duplicate(true)
+	return true
+
 static func manual_step(game,id:String,target_index:int,skill_id:String)->Dictionary:
 	var j=_ref(ensure_data(game),id);var at=now_ms(game)
 	if j.is_empty() or j["status"]!="manual_wait" or at<int(j["turn_ms"]) or at>=int(j["deadline_ms"]):return _bad("Ручное решение ещё недоступно или время хода истекло.")

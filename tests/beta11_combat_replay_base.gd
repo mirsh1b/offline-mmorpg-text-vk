@@ -386,7 +386,7 @@ func _run()->void:
 	if is_instance_valid(old_view):old_view.skip()
 	var sized_ok:bool=await SmallReplay.run(self,game,result["initial_units"],full_path.get_base_dir())
 	_check(sized_ok,"real persistent actors, actual detailed Combat results and current native 1v1/2v2/5v5 renderer")
-	var gear_ok:bool=await preload("res://tests/beta6_earned_outfit_capture.gd").run(self,ui,game,full_path.get_base_dir())
+	var gear_ok:bool=await preload("res://tests/beta11_earned_outfit_capture.gd").run(self,ui,game,full_path.get_base_dir())
 	_check(gear_ok,"actual earned outfit native profiles and authoritative precedence")
 	print("SOLO_VISUAL_ACCEPTANCE passed=",errors.is_empty()," errors=",errors.size()," source=",source_sha," total_events=",actual.size())
 	quit(0 if errors.is_empty() else 1)

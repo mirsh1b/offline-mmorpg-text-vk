@@ -20,6 +20,10 @@ func _screen_hero() -> void:
 	ui._text(hv,"Опыт: %s / %s" % [ui._fmt(p.get("xp",0)),ui._fmt(xp.max_value)],15,ui.MUTED)
 	if ui._has_gear_score():ui._text(hv,"ГС — надетые вещи · Мощь — итоговая сила",15,ui.TEAL,true)
 	ui._text(hv,"Облик снаряжения %d/6: %s" % [ui._visual_tier(p),ui._visual_tier_name(ui._visual_tier(p))],16,ui.GOLD,true)
+	var outfit_caption:String=ui._outfit_caption(p)
+	if not outfit_caption.is_empty():ui._text(hv,outfit_caption,17,ui.GOLD,true)
+	var enchant_caption:String=ui._enchant_caption(p)
+	if not enchant_caption.is_empty():ui._text(hv,enchant_caption,15,ui.TEAL,true)
 	ui._button(hv,"Сравнить 7 обликов",func():
 		if is_instance_valid(ui.tier_gallery_view):ui.center_scroll.ensure_control_visible(ui.tier_gallery_view)
 	,0,38,ui.TEAL)
@@ -161,6 +165,10 @@ func _visual_tier_gallery(parent:Control,a:Dictionary)->Control:
 		var content=ui._v(card,3)
 		var name_label=ui._text(content,"%d · %s" % [tier,ui._visual_tier_name(tier)],15,ui.GOLD if is_current else ui.IVORY,true)
 		name_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		if tier==current:
+			var current_caption:String=ui._outfit_caption(a)
+			if not current_caption.is_empty():
+				var cap=ui._text(content,current_caption,14,ui.TEAL,true);cap.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 		var tex:Texture2D=gallery_textures[tier]
 		var preview=ui._texture(content,tex,cell_width,ceili(float(tex.get_height())*150.0/420.0) if tex!=null else 150)
 		preview.size_flags_horizontal=Control.SIZE_EXPAND_FILL

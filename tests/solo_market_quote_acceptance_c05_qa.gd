@@ -4,6 +4,7 @@ extends "res://tests/post_beta_provenance_pointer_qa.gd"
 ## Run only in fresh isolated user data after source integration.
 const A=preload("res://scripts/auction.gd")
 const E=preload("res://scripts/economy.gd")
+const WorldAI=preload("res://scripts/world.gd")
 var seller_id:String=""
 var rival_id:String=""
 var lot_id:String=""
@@ -30,6 +31,39 @@ func _button_action(caption:String,kind:String,amount:int=-1)->Dictionary:
 	ui._render_center();await frames(3)
 	if not await press(find_button(ui.center,caption),caption):return {}
 	return _player_job(kind,amount)
+func _mythic_ai_check(mode:String)->bool:
+	# Explicit isolated QA endgame wallet fixture; use a real seeded resident
+	# of this financial mode and the production NPC action/timing adapters.
+	# No simulated donation, newly granted crystals or RNG scripting.
+	var actor:Dictionary={}
+	for candidate in game.npcs:
+		var id:String=str(candidate["id"])
+		if candidate.get("mode")==mode and id not in [seller_id,rival_id] and not S.is_busy(game,id):
+			actor=candidate;break
+	if not check(not actor.is_empty(),"actual seeded "+mode+" resident available"):return false
+	_prepare_actor(actor)
+	var id:String=str(actor["id"])
+	actor["level"]=75;actor["gold"]=0;actor["spend_style"]="Без доната" if mode=="f2p" else "Планирующий"
+	actor["identity"]["frugality"]=0.90;actor["identity"]["ambition"]=0.90;actor["profile"]["persistence"]=0.90
+	actor["season"]["focus"]="Коллекция"
+	actor["last_free_chest"]=E.day_index(game.calendar_minutes());actor["free_chests_used"]=int(E.vip_benefits(int(actor["vip"]))["free_chests"])
+	for pack_id in WorldAI.PACK_IDS:actor["keys"][pack_id]=0
+	var price:int=int(E.pack_info("mythic")["price"])
+	var before:Array=[actor["budget"],actor["donated"],actor["vip"],actor["inventory"].size()]
+	actor["crystals"]=price-1
+	if not check(WorldAI._prefers_mythic_savings(actor) and not WorldAI._try_pack(game,actor) and not S.is_busy(game,id) and int(actor["crystals"])==price-1,"patient "+mode+" saves below full mythic price"):return false
+	actor["crystals"]=price
+	# Allow ordinary probabilistic decisions without overriding the saved RNG.
+	# The real policy is not required to purchase on its first decision.
+	for attempt in range(24):
+		if WorldAI._try_pack(game,actor):break
+	var job:Dictionary=S.job(game,S.busy_job(game,id))
+	var args:Dictionary=job.get("context",{}).get("args",{})
+	if not check(job.get("kind")=="pack_buy" and args.get("pack_id")=="mythic" and args.get("count")==1 and int(actor["crystals"])==0 and int(actor["keys"]["mythic"])==0,"actual "+mode+" timed mythic buy reserves exactly one existing wallet cost"):return false
+	if not _advance(int(job["end_ms"])):return false
+	actor=game.get_actor(id)
+	return check(actor.get("mode")==mode and int(actor["keys"]["mythic"])==1 and int(actor["crystals"])==0 and [actor["budget"],actor["donated"],actor["vip"],actor["inventory"].size()]==before,"actual "+mode+" settlement grants only purchased key, no rubles, VIP or fabricated item")
+
 func _finish()->void:
 	game.save_enabled=false
 	print("SOLO_MARKET_QUOTE ",checks-failures,"/",checks," checks, pointer dispatches=",clicks," failures=",failures)
@@ -93,4 +127,9 @@ func _run()->void:
 	check(not upgrade.is_empty() and upgrade.get("cost")==E.upgrade_cost(owned) and upgrade.get("chance")==E.upgrade_chance(owned) and upgrade.get("gear_score_gain",0)>0 and _snapshot()==before,"next-rank preview reads actual cost/chance/stats with no mutation or RNG draw")
 	check(_advance(end) and _snapshot()==before,"duplicate due cannot debit or transfer again")
 	check(game.save_game() and game.load_game(false) and _snapshot()==before,"final actual committed market state reload exact")
+	# Keep the verified original market journey unchanged; this narrow
+	# final pair uses the same isolated world and scheduler, no new suite.
+	game.save_enabled=false
+	if not _mythic_ai_check("f2p"):_finish();return
+	if not _mythic_ai_check("small"):_finish();return
 	_finish()

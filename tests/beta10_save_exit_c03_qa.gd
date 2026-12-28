@@ -30,15 +30,18 @@ func frames(n:int=3)->void:
 
 func click(window:Window,b:Button,label:String)->bool:
 	if not check(is_instance_valid(b) and b.is_visible_in_tree() and not b.disabled,label+" enabled actual control"):return false
+	# Embedded popup controls are local to their Window. Dispatch through the
+	# root exactly as the production pointer route (same as treasury QA).
 	var at:Vector2=b.get_global_rect().get_center()
-	if not check(window.get_visible_rect().has_point(at),label+" actual pointer target"):return false
+	if window!=root:at+=Vector2(window.position)
+	if not check(root.get_visible_rect().has_point(at),label+" actual pointer target"):return false
 	var fired:=[0]
 	b.pressed.connect(func():fired[0]+=1,CONNECT_ONE_SHOT)
-	var movement:=InputEventMouseMotion.new();movement.position=at;movement.global_position=at;window.push_input(movement,true)
+	var movement:=InputEventMouseMotion.new();movement.position=at;movement.global_position=at;root.push_input(movement,true)
 	for down in [true,false]:
 		var event:=InputEventMouseButton.new()
 		event.button_index=MOUSE_BUTTON_LEFT;event.pressed=down;event.position=at;event.global_position=at
-		window.push_input(event,true)
+		root.push_input(event,true)
 		if down:await process_frame
 	if fired[0]==1:clicks+=1
 	return check(fired[0]==1,label+" actual pointer delivery")
@@ -72,12 +75,30 @@ func _run()->void:
 	await frames(5)
 	var ui=current_scene
 	ui.name_input.text="QA Exit Hero";ui.server_input.text="QA Exit World"
+	var first_temp:=obstruct(game)
+	if first_temp.is_empty():done("close");return
 	if not await click(root,button(ui,"ВОЙТИ В МИР"),"create world"):done("close");return
 	await frames(3)
-	if not check(not game.initial_save_pending() and FileAccess.file_exists(game.save_path) and game.npcs.size()==1000,"actual durable first world"):done("close");return
+	if not check(game.initial_save_pending() and not FileAccess.file_exists(game.save_path) and game.npcs.size()==1000,"actual generated world held before first save"):done("close");return
+	var first_nonce:String=game.world_nonce
+	var first_hero:Dictionary=game.player.duplicate(true)
+	var first_exit_temp:=obstruct(game)
+	if first_exit_temp.is_empty():done("close");return
+	root.propagate_notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+	await frames(5)
+	var initial_dialog:ConfirmationDialog=game.get_node_or_null("SaveExitConfirmation")
+	if not check(is_instance_valid(initial_dialog) and initial_dialog.visible and "ещё не записаны" in initial_dialog.dialog_text,"initial pending close warns that hero/world are not saved"):done("close");return
+	if not await click(initial_dialog,initial_dialog.get_cancel_button(),"stay with generated hero"):done("close");return
+	await frames(3)
+	check(game.initial_save_pending() and game.world_nonce==first_nonce and game.player==first_hero and not FileAccess.file_exists(game.save_path),"initial canceled exit retains same unsaved generated world")
+	if not check(DirAccess.remove_absolute(first_temp)==OK and DirAccess.remove_absolute(first_exit_temp)==OK,"remove only unique first-save obstructions"):done("close");return
+	if not await click(root,button(ui,"ПОВТОРИТЬ СОХРАНЕНИЕ"),"retry first exact world"):done("close");return
+	await frames(3)
+	if not check(not game.initial_save_pending() and FileAccess.file_exists(game.save_path) and game.npcs.size()==1000 and game.world_nonce==first_nonce,"same actual durable first world"):done("close");return
 	game.time_scale=0
-	var old_hash:String=game._file_identity(game._save_absolute())
 	game._advance_world(0.2,false)
+	game._drain_autosave(false)
+	var old_hash:String=game._file_identity(game._save_absolute())
 	var nonce:String=game.world_nonce
 	var held_time:float=game.time_min
 	var hero:Dictionary=game.player.duplicate(true)
@@ -85,7 +106,7 @@ func _run()->void:
 	if temp.is_empty():done("close");return
 	# The real WM_CLOSE notification enters the same autoload handler as the
 	# operating system close request. No direct helper/confirmation callback.
-	root.propagate_notification(NOTIFICATION_WM_CLOSE_REQUEST)
+	root.propagate_notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
 	await frames(5)
 	var dlg:ConfirmationDialog=game.get_node_or_null("SaveExitConfirmation")
 	if not check(is_instance_valid(dlg) and dlg.visible and game._window_close_pending,"failed actual close request leaves visible risk dialog and live world"):done("close");return
@@ -97,7 +118,7 @@ func _run()->void:
 	if not check(DirAccess.remove_absolute(temp)==OK,"remove only our synthetic first obstruction"):done("close");return
 	temp=obstruct(game)
 	if temp.is_empty():done("close");return
-	root.propagate_notification(NOTIFICATION_WM_CLOSE_REQUEST)
+	root.propagate_notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
 	await frames(3)
 	if not check(dlg.visible and game._window_close_pending,"second actual close again fails safely"):done("close");return
 	if not check(DirAccess.remove_absolute(temp)==OK,"remove only our synthetic second obstruction"):done("close");return

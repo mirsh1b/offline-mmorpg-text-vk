@@ -1072,6 +1072,16 @@ static func _record_recharge(game,a:Dictionary,vip_before:int,donated_before:int
 		_say(game, a, "VIP %d, теперь проверим паки." % a["vip"], 0.65)
 
 
+static func _prefers_mythic_savings(a:Dictionary)->bool:
+	# A patient, ambitious resident may save earned crystals for an endgame
+	# pack rather than repeatedly spending them on cheaper ones. This is a
+	# personal preference, not a financial class, reward, or mandatory spend.
+	var identity:Dictionary=a.get("identity",{})
+	var profile:Dictionary=a.get("profile",{})
+	return (int(a.get("level",1))>=50 and str(a.get("spend_style",""))!="Импульсивный"
+		and float(identity.get("frugality",0.5))>=0.68 and float(identity.get("ambition",0.5))>=0.60
+		and float(profile.get("persistence",0.5))>=0.70 and (_focus(a)=="Коллекция" or float(profile.get("builds",0.5))>=0.75))
+
 static func _try_pack(game, a: Dictionary, just_funded: bool = false) -> bool:
 	var profile: Dictionary = a["profile"]
 	var rng: RandomNumberGenerator = game.rng
@@ -1114,16 +1124,23 @@ static func _try_pack(game, a: Dictionary, just_funded: bool = false) -> bool:
 		# the real late-game build even when the average equipped level is high.
 		pack_interest=maxf(pack_interest, (1.0 if _focus(a)=="Коллекция" else 0.65)*_late_gear_need(a))
 	var frugality=float(a.get("identity",{}).get("frugality",0.5))
-	# Decisions depend on actual remaining currency and on inventory/build needs.
-	if crystals >= mythic_price and (mode == "whale" or mode == "medium") and (just_funded or rng.randf() < 0.66*pack_interest):
+	# All residents may choose the same pack when their actual crystal
+	# wallet permits it. Bulk-purchase habits still reflect spending style,
+	# never eligibility or the rarity probabilities. A saver may spend
+	# surplus crystals on cheaper packs without dipping into the goal.
+	var crystal_surplus:int=maxi(0,crystals-mythic_price) if _prefers_mythic_savings(a) else crystals
+	if crystals >= mythic_price and (just_funded or rng.randf() < 0.66*pack_interest):
 		desired = "mythic"
-		amount = mini(int(crystals / mythic_price), (rng.randi_range(4,9) if style=="Импульсивный" else (rng.randi_range(1,4) if style=="Планирующий" else rng.randi_range(2,7))) if mode=="whale" else rng.randi_range(1,3))
-	elif crystals >= legendary_price and (just_funded or rng.randf() < 0.48*pack_interest):
+		var limit:int=1
+		if mode=="whale":limit=rng.randi_range(4,9) if style=="Импульсивный" else (rng.randi_range(1,4) if style=="Планирующий" else rng.randi_range(2,7))
+		elif mode=="medium":limit=rng.randi_range(1,3)
+		amount = mini(int(crystals / mythic_price),limit)
+	elif crystal_surplus >= legendary_price and (just_funded or rng.randf() < 0.48*pack_interest):
 		desired = "legendary"
-		amount = mini(int(crystals / legendary_price), rng.randi_range(1, 4))
-	elif crystals >= elite_price and (just_funded or rng.randf() < 0.32*pack_interest):
+		amount = mini(int(crystal_surplus / legendary_price), rng.randi_range(1, 4))
+	elif crystal_surplus >= elite_price and (just_funded or rng.randf() < 0.32*pack_interest):
 		desired = "elite"
-		amount = mini(int(crystals / elite_price), rng.randi_range(1, 3))
+		amount = mini(int(crystal_surplus / elite_price), rng.randi_range(1, 3))
 	elif gold >= normal_price + 70 and rng.randf() < (0.05 if str(a["archetype"]) == "Экономный" else (0.13 + float(profile["builds"]) * 0.07)*pack_interest*(1.15-0.65*frugality)):
 		desired = "normal"
 		amount = mini(int((gold - 50) / normal_price), rng.randi_range(1, 3))

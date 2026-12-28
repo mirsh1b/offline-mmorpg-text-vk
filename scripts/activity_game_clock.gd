@@ -40,7 +40,7 @@ static func process_until(game,target_ms:int)->Dictionary:
 		# actor/finance/service boundary, so worker speed cannot shift rewards.
 		game.time_min=Scheduler.to_minutes(nearest)
 		Seasons.roll_to(game,game.time_min)
-		var events:Array=Scheduler.due_jobs(game,nearest)
+		var events:Array=Scheduler.dispatch_due_jobs(game,nearest)
 		if events.is_empty():return {"ok":false,"error":"Пустая очередь на занятой границе."}
 		var first:Dictionary=events[0];var id:String=str(first["job_id"])
 		var response:Dictionary={}

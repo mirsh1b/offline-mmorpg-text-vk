@@ -519,17 +519,46 @@ static func _event_kind(status:String)->String:
 		"manual_turn":return "manual_ready"
 		"manual_wait":return "manual_timeout"
 	return ""
-static func due_jobs(game,at_ms:int=-1)->Array:
-	var at=now_ms(game) if at_ms<0 else at_ms;var out:Array=[]
-	for j in ensure_data(game)["jobs"].values():
-		if int(j["due_ms"])<=at:
-			out.append({"job_id":j["id"],"seq":j["seq"],"kind":j["kind"],"event":_event_kind(j["status"]),"due_ms":j["due_ms"]})
+static func _due_row(j:Dictionary)->Dictionary:
+	return {"job_id":j["id"],"seq":j["seq"],"kind":j["kind"],"event":_event_kind(j["status"]),"due_ms":j["due_ms"]}
+static func _sort_due_rows(out:Array)->void:
 	out.sort_custom(func(a,b):
 		if int(a["due_ms"])!=int(b["due_ms"]):return int(a["due_ms"])<int(b["due_ms"])
 		# Completions release occupied actors before new computation at a tie.
 		if (a["event"]=="complete")!=(b["event"]=="complete"):return a["event"]=="complete"
 		return int(a["seq"])<int(b["seq"]))
+static func due_jobs(game,at_ms:int=-1)->Array:
+	# Authoritative full scan: public queries and complete() retain this
+	# independent coverage/order check regardless of any derived index.
+	var at=now_ms(game) if at_ms<0 else at_ms;var out:Array=[]
+	for j in ensure_data(game)["jobs"].values():
+		if int(j["due_ms"])<=at:out.append(_due_row(j))
+	_sort_due_rows(out)
 	return out
+
+static func dispatch_due_jobs(game,at_ms:int)->Array:
+	# Clock calls this only after next_due_ms() selected the boundary. Use
+	# a derived shortlist for completion dispatch, because complete() then
+	# independently verifies first due against the full authoritative map.
+	# No other event may use a shortlist to bypass exact coverage checks.
+	var jobs:Dictionary=ensure_data(game)["jobs"]
+	var index:Variant=game.get_meta(DUE_INDEX_META) if game.has_meta(DUE_INDEX_META) else null
+	if jobs.size()>=DUE_INDEX_MIN_JOBS and index is DueIndex and index.matches(jobs):
+		var candidates:Dictionary=index.candidates_through(at_ms)
+		if candidates.get("ok",false):
+			var out:Array=[];var valid:bool=true
+			for id in candidates["ids"]:
+				var j:Dictionary=jobs.get(id,{})
+				if j.is_empty() or j.get("id")!=id or not j.get("due_ms") is int or int(j["due_ms"])>at_ms:
+					valid=false;break
+				out.append(_due_row(j))
+			if valid:
+				_sort_due_rows(out)
+				if not out.is_empty() and out[0]["event"]=="complete":return out
+			else:game.remove_meta(DUE_INDEX_META)
+		else:game.remove_meta(DUE_INDEX_META)
+	return due_jobs(game,at_ms)
+
 static func next_due_ms(game)->int:
 	var jobs:Dictionary=ensure_data(game)["jobs"]
 	if jobs.size()>=DUE_INDEX_MIN_JOBS:

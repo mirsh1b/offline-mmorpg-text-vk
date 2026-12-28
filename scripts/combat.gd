@@ -396,6 +396,11 @@ static func world_boss_tier(cycle:int)->Dictionary:
 	tier["level"]=level
 	return tier
 
+# Accept the reserved enemy from both current and old v4 boss contexts.
+# No actor level, new rotation lookup, reward RNG or new context migration.
+static func world_boss_reward_level(context:Dictionary)->int:
+	return clampi(int(context.get("enemy",{}).get("level",5)),1,100)
+
 static func world_boss(level: int = 12) -> Dictionary:
 	level = clampi(level, 1, 100)
 	# Historical/directed non-rotation callers retain the same base stats.

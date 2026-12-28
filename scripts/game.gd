@@ -1024,7 +1024,7 @@ func _complete_boss(actor: Dictionary, ctx: Dictionary, result: Dictionary) -> D
 		# cycle changes, and for existing v4 in-flight contexts without
 		# newer descriptive fields. Never grant actor-level loot for a
 		# starter-level boss. Original weights/gold/XP remain unchanged.
-		var boss_level:int=clampi(int(ctx.get("enemy",{}).get("level",5)),1,100)
+		var boss_level:int=Combat.world_boss_reward_level(ctx)
 		reward = _reward(actor, 500, 140, {"chance": 1.0, "tier": boss_level, "weights": [10, 35, 42, 11.5, 1.45, 0.05], "source": "Древний дракон"}, ctx.get("reward_seed", null))
 		_grant_activity_bonus(actor, "boss", ctx, reward)
 		add_event("Босс", "%s одолел Древнего дракона!" % actor.get("nick", ""))

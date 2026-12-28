@@ -19,7 +19,6 @@ const KINDS=["attack","dot","reflect","heal","shield","status","miss","stun","fo
 const SORT_KEYS=["dps","damage","damage_taken","shield_absorbed","armor_prevented","cc_turns","cc_applied","lifesteal_healed"]
 const NAMES={"dps":"DPS · урон/с","damage":"Нанесено HP","damage_taken":"Получено HP","shield_absorbed":"Поглощено","armor_prevented":"Митигировано","cc_turns":"Ходов контроля","cc_applied":"Оглушений","lifesteal_healed":"Вампиризм"}
 const TOP_COUNT=3
-const REFRESH_MS=100
 var _roster:Array=[]
 var _prefix:Array=[]
 var _exact:Array=[]
@@ -36,13 +35,15 @@ var _mass_compact:bool=false
 var _heading:Label
 var _options:HBoxContainer
 var _built:bool=false
-var _dirty:bool=false
-var _timer:Timer
+var _expanded_refresh_pending:bool=false
 var _sort_option:OptionButton
 var _mode_label:Label
 var _toggle:Button
 var _top_cards:Array=[]
 var _top_rows:Array=[]
+var _top_slots:Array=[]
+var _top_empty:Array=[]
+var _tree_items:Array[TreeItem]=[]
 var _large:Tree
 var _detail_note:Label
 var _header:HBoxContainer
@@ -75,7 +76,14 @@ func _build()->void:
 	for side in 2:
 		var card:=PanelContainer.new();card.add_theme_stylebox_override("panel",_box(INNER,TEAL.darkened(0.55) if side==0 else RED.darkened(0.55),5));_compact.add_child(card);_top_cards.append(card)
 		var v:=_v(card,2);_label(v,"Сторона I" if side==0 else "Сторона II",14,TEAL if side==0 else RED)
-		_top_rows.append(_v(v,1))
+		var top:=_v(v,1);_top_rows.append(top)
+		var slots:Array=[]
+		for i in TOP_COUNT:
+			var line:=_h(top,5);var who:=_label(line,"",13,IVORY)
+			var val:=_label(line,"",13,TEAL if side==0 else RED)
+			val.custom_minimum_size.x=130;val.size_flags_horizontal=Control.SIZE_SHRINK_END;val.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
+			line.hide();slots.append({"line":line,"who":who,"value":val})
+		_top_slots.append(slots);_top_empty.append(_label(v,"Нет данных.",13,MUTED))
 	_large=Tree.new();_large.name="MeterFullRoster";_large.hide_root=true;_large.columns=10;_large.column_titles_visible=true;_large.select_mode=Tree.SELECT_ROW
 	_large.add_theme_stylebox_override("panel",_box(INNER,EDGE,3));_large.add_theme_font_size_override("font_size",14)
 	var headers:Array=["Боец","Стор.","Урон","DPS","Получ.","Щит","Броня","Огл.","КК ходы","Вамп."]
@@ -84,7 +92,7 @@ func _build()->void:
 		_large.set_column_title(i,headers[i]);_large.set_column_custom_minimum_width(i,widths[i]);_large.set_column_expand(i,i==0)
 	_large.custom_minimum_size=Vector2(0,245);_large.size_flags_horizontal=Control.SIZE_EXPAND_FILL;_root.add_child(_large);_large.hide()
 	_detail_note=_label(_root,"—  показатель ещё не записан",12,MUTED);_detail_note.tooltip_text="DPS = фактический урон по HP / прошедшие канонические секунды боя. Скорость анимации и ожидание решения не учитываются."
-	_timer=Timer.new();_timer.one_shot=true;_timer.wait_time=float(REFRESH_MS)/1000.0;add_child(_timer);_timer.timeout.connect(_refresh)
+	visibility_changed.connect(_refresh_visibility)
 	_refresh()
 func _count(v:Variant)->bool:return v is int and int(v)>=0
 func _num(v:Variant)->bool:return (v is int or v is float) and is_finite(float(v)) and float(v)>=0.0
@@ -108,6 +116,10 @@ func begin(initial_units:Array,detailed:bool=true)->bool:
 		seen[row["id"]]=true;counts[row["side"]]+=1
 		rows.append({"id":row["id"],"index":i,"side":row["side"],"nick":str(row.get("nick",row["id"]))})
 	if counts[0]<1 or counts[1]<1 or counts[0]>30 or counts[1]>30:return false
+	# The expanded table's stable items belong to this exact roster only.
+	# Forget them at begin, never on a displayed event or tab density change.
+	_expanded_refresh_pending=false
+	if _large.get_root()!=null:_tree_items.clear();_large.clear()
 	_roster=rows;_detailed=detailed;_prefix=_blank_rows();_exact=[];_has_snapshot=false;_cursor=0;_elapsed=0;_last_time=0.0;_last_round=0;_last_boundary={};_queue_refresh(true);return true
 func _inc(rows:Array,index:int,key:String,amount:int)->void:rows[index][key]=int(rows[index].get(key,0))+amount
 func _valid_event(e:Variant,last_time:float,last_round:int)->bool:
@@ -158,14 +170,19 @@ func set_prefix(events:Array,visible_count:int,reset_boundary:bool=false)->bool:
 		var observed:Variant=events[_cursor-1]
 		if not observed is Dictionary or not _valid_event(observed,0.0,0) or _boundary(observed)!=_last_boundary:return false
 	if not rewind and visible_count==_cursor:return true
-	var rows:Array=_blank_rows() if rewind else _prefix.duplicate(true)
+	# Validate the complete newly visible suffix BEFORE writing any counter.
+	# A malformed later event cannot leak a partial earlier mutation. Once
+	# validated, counters belong exclusively to this meter (public snapshots
+	# always duplicate), so no 60-row deep copy is needed for each impact.
 	var start:int=0 if rewind else _cursor;var time:float=0.0 if rewind else _last_time;var round_no:int=0 if rewind else _last_round
-	var last:Dictionary={} if rewind else _last_boundary
 	for i in range(start,visible_count):
 		var raw:Variant=events[i]
 		if not _valid_event(raw,time,round_no):return false
-		var event:Dictionary=raw;_observe(rows,event);time=float(event["time"]);round_no=int(event["round"]);last=_boundary(event)
-	_prefix=rows;_cursor=visible_count;_last_time=time;_last_round=round_no;_last_boundary=last
+		time=float(raw["time"]);round_no=int(raw["round"])
+	if rewind:_prefix=_blank_rows()
+	for i in range(start,visible_count):_observe(_prefix,events[i])
+	_cursor=visible_count;_last_time=time;_last_round=round_no
+	_last_boundary=_boundary(events[visible_count-1]) if visible_count>0 else {}
 	# Actual engine initiative unit = 1000 canonical ms. No render delays,
 	# animation speed, update cadence, or manual decision waits in this.
 	_elapsed=0 if time<=0.0 else ceili(time*float(Scheduler.MS_PER_INITIATIVE))
@@ -211,16 +228,34 @@ func _rows()->Array:
 func meter_snapshot()->Dictionary:
 	# No source array/session or future counters returned.
 	return {"visible_events":_cursor,"canonical_elapsed_ms":_elapsed,"authoritative":_has_snapshot,"detailed":_detailed,"rows":_rows()}
-func _sorted(rows:Array,side:int=-1)->Array:
-	var out:Array=[]
-	for row in rows:
-		if side<0 or row["side"]==side:out.append(row)
-	out.sort_custom(func(a,b):
-		var ma:Variant=a.get("dps") if _sort=="dps" else a["metrics"].get(_sort)
-		var mb:Variant=b.get("dps") if _sort=="dps" else b["metrics"].get(_sort)
-		if (ma==null)!=(mb==null):return ma!=null
-		if ma!=null and mb!=null and float(ma)!=float(mb):return float(ma)>float(mb)
-		return int(a["index"])<int(b["index"]))
+# Internal render reads these counter dictionaries without handing references
+# to external callers. The ranking is identical to meter_snapshot(): known
+# metrics first, descending value, stable real formation index for a tie.
+func _metrics(index:int)->Dictionary:return _exact[index] if _has_snapshot else _prefix[index]
+func _dps_value(index:int)->Variant:
+	var m:Dictionary=_metrics(index)
+	return float(m["damage"])*1000.0/float(_elapsed) if _elapsed>0 and m.has("damage") else null
+func _rank_value(index:int)->Variant:return _dps_value(index) if _sort=="dps" else _metrics(index).get(_sort)
+static func _rank_before(a:int,b:int,ma:Variant,mb:Variant)->bool:
+	if (ma==null)!=(mb==null):return ma!=null
+	if ma!=null and mb!=null and float(ma)!=float(mb):return float(ma)>float(mb)
+	return a<b
+func _top_indices(side:int)->Array[int]:
+	# Only the three displayed leaders and their scores, not a fully sorted
+	# 30-row copy. Each candidate's value is read exactly once per refresh.
+	var best:Array[int]=[];var scores:Array=[]
+	for i in _roster.size():
+		if _roster[i]["side"]!=side:continue
+		var value:Variant=_rank_value(i);var at:int=0
+		while at<best.size() and not _rank_before(i,best[at],value,scores[at]):at+=1
+		if at<TOP_COUNT:
+			best.insert(at,i);scores.insert(at,value)
+			if best.size()>TOP_COUNT:best.pop_back();scores.pop_back()
+	return best
+func _ordered_indices()->Array[int]:
+	var out:Array[int]=[];var scores:Array=[]
+	for i in _roster.size():out.append(i);scores.append(_rank_value(i))
+	out.sort_custom(func(a,b):return _rank_before(int(a),int(b),scores[a],scores[b]))
 	return out
 func set_sort_metric(key:String)->bool:
 	if not key in SORT_KEYS:return false
@@ -240,6 +275,11 @@ func _apply_density()->void:
 		_sort_option.custom_minimum_size.x=122 if _mass_compact and not _expanded else 142
 		size_flags_vertical=Control.SIZE_SHRINK_BEGIN if _mass_compact and not _expanded else Control.SIZE_FILL
 		_toggle.text="Свернуть" if _expanded else ("Все %d"%_roster.size() if _mass_compact else "Все бойцы")
+		var compact_font:int=14 if _mass_compact and not _expanded else 13
+		for slots in _top_slots:
+			for slot in slots:
+				slot["who"].add_theme_font_size_override("font_size",compact_font)
+				slot["value"].add_theme_font_size_override("font_size",compact_font)
 		if _mass_compact and not _expanded:
 			if _mode_label.get_parent()!=_root:
 				_mode_label.reparent(_root,false);_root.move_child(_mode_label,_options.get_index())
@@ -252,42 +292,89 @@ func _apply_density()->void:
 
 func set_expanded(enabled:bool)->void:
 	_expanded=enabled;_compact.visible=not enabled;_large.visible=enabled;_apply_density();expanded_changed.emit(enabled)
+func _refresh_visibility()->void:
+	# Hidden HUD still consumes each actual prefix, but performs no visual
+	# work until reopened. Display the current prefix synchronously on show.
+	if is_visible_in_tree():_queue_refresh(true)
 func _queue_refresh(now:bool=false)->void:
-	if not _built:return
-	_dirty=true
-	if now or not is_inside_tree():
-		if not _timer.is_stopped():_timer.stop()
-		_refresh();return
-	if _timer.is_stopped():_timer.start()
-func _clear(node:Node)->void:
-	for child in node.get_children():node.remove_child(child);child.queue_free()
+	if not _built or (is_inside_tree() and not is_visible_in_tree()):return
+	_refresh(now)
 func _format(v:Variant)->String:return "—" if v==null else str(int(v))
-func _dps(row:Dictionary)->String:return ("%.1f"%float(row["dps"])).replace(".",",") if row.has("dps") else "—"
-func _refresh()->void:
-	_dirty=false
-	if not _built:return
-	if _mass_compact and not _expanded:_toggle.text="Все %d"%_roster.size()
-	var rows:Array=_rows()
-	_mode_label.text=("%.3f с"% (float(_elapsed)/1000.0)).replace(".",",")+(" · точный снимок" if _has_snapshot else (" · события" if _detailed else " · данных нет"))
+func _dps_text(index:int)->String:
+	var v:Variant=_dps_value(index)
+	return ("%.1f"%float(v)).replace(".",",") if v!=null else "—"
+func _put(label:Label,value:String)->void:
+	if label.text!=value:label.text=value
+func _tip(label:Label,value:String)->void:
+	if label.tooltip_text!=value:label.tooltip_text=value
+func _refresh_compact()->void:
 	for side in 2:
-		_clear(_top_rows[side])
-		var sorted:Array=_sorted(rows,side)
-		for a in sorted.slice(0,mini(TOP_COUNT,sorted.size())):
-			var line:=_h(_top_rows[side],5);var who:=_label(line,str(a["nick"]),14 if _mass_compact and not _expanded else 13,IVORY);who.tooltip_text=str(a["nick"])
-			var m:Dictionary=a["metrics"]
-			var values:String=_format(m.get("damage"))+"  |  "+_dps(a)
-			var tip:String="Урон по HP "+_format(m.get("damage"))+" · DPS "+_dps(a)
+		var ranked:Array[int]=_top_indices(side)
+		if _top_empty[side].visible!=ranked.is_empty():_top_empty[side].visible=ranked.is_empty()
+		for i in TOP_COUNT:
+			var slot:Dictionary=_top_slots[side][i]
+			if slot["line"].visible!=(i<ranked.size()):slot["line"].visible=i<ranked.size()
+			if i>=ranked.size():continue
+			var index:int=ranked[i];var who:Label=slot["who"];var val:Label=slot["value"]
+			var nick:String=str(_roster[index]["nick"]);var m:Dictionary=_metrics(index)
+			_put(who,nick);_tip(who,nick)
+			var damage:String=_format(m.get("damage"));var dps:String=_dps_text(index)
+			var values:String=damage+"  |  "+dps
+			var tip:String="Урон по HP "+damage+" · DPS "+dps
 			if not _sort in ["damage","dps"]:values+="  |  "+_format(m.get(_sort));tip+=" · "+str(NAMES[_sort])+" "+_format(m.get(_sort))
-			var val:=_label(line,values,14 if _mass_compact and not _expanded else 13,TEAL if side==0 else RED);val.custom_minimum_size.x=185 if not _sort in ["damage","dps"] else 130;val.size_flags_horizontal=Control.SIZE_SHRINK_END;val.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT;val.tooltip_text=tip
-		if sorted.is_empty():_label(_top_rows[side],"Нет данных.",13,MUTED)
-	_large.clear()
-	if _expanded:
-		var root:=_large.create_item()
-		for a in _sorted(rows):
-			var item:=_large.create_item(root);var m:Dictionary=a["metrics"]
-			item.set_text(0,str(a["nick"]));item.set_tooltip_text(0,str(a["nick"]));item.set_metadata(0,a["id"]);item.set_text(1,"I" if a["side"]==0 else "II");item.set_custom_color(1,TEAL if a["side"]==0 else RED)
-			var values:Array=[_format(m.get("damage")),_dps(a),_format(m.get("damage_taken")),_format(m.get("shield_absorbed")),_format(m.get("armor_prevented")),_format(m.get("cc_applied")),_format(m.get("cc_turns")),_format(m.get("lifesteal_healed"))]
-			for i in values.size():
-				item.set_text(i+2,values[i]);item.set_text_alignment(i+2,HORIZONTAL_ALIGNMENT_RIGHT)
-				if values[i]=="—":item.set_custom_color(i+2,MUTED)
-	_detail_note.text="Урон | DPS · без анимации" if _mass_compact and not _expanded else ("Урон | DPS | "+str(NAMES[_sort]) if not _sort in ["damage","dps"] else "Урон | DPS")+"  ·  — нет записи; без учёта анимации"
+			var width:float=185.0 if not _sort in ["damage","dps"] else 130.0
+			if val.custom_minimum_size.x!=width:val.custom_minimum_size.x=width
+			_put(val,values);_tip(val,tip)
+func _ensure_tree_items()->void:
+	if _tree_items.size()==_roster.size() and _large.get_root()!=null:return
+	_tree_items.clear();_large.clear()
+	var parent:=_large.create_item()
+	for row in _roster:
+		var item:=_large.create_item(parent)
+		item.set_text(0,str(row["nick"]));item.set_tooltip_text(0,str(row["nick"]));item.set_metadata(0,row["id"])
+		item.set_text(1,"I" if row["side"]==0 else "II");item.set_custom_color(1,TEAL if row["side"]==0 else RED)
+		for col in range(2,10):item.set_text_alignment(col,HORIZONTAL_ALIGNMENT_RIGHT)
+		_tree_items.append(item)
+func _refresh_expanded()->void:
+	if not _built or not _expanded or (is_inside_tree() and not is_visible_in_tree()):return
+	_ensure_tree_items()
+	var previous:TreeItem=null
+	# Reorder the same real-identity TreeItems, rather than recreating sixty
+	# items and losing scroll/selection on every HP event. Cells only change
+	# text/color when their actual display value changes.
+	for index in _ordered_indices():
+		var item:TreeItem=_tree_items[index]
+		if previous==null:
+			var first:TreeItem=_large.get_root().get_first_child()
+			if item!=first:item.move_before(first)
+		elif previous.get_next()!=item:item.move_after(previous)
+		previous=item
+		var m:Dictionary=_metrics(index)
+		var values:Array=[_format(m.get("damage")),_dps_text(index),_format(m.get("damage_taken")),_format(m.get("shield_absorbed")),_format(m.get("armor_prevented")),_format(m.get("cc_applied")),_format(m.get("cc_turns")),_format(m.get("lifesteal_healed"))]
+		for i in values.size():
+			var col:int=i+2;var old:String=item.get_text(col);var value:String=values[i]
+			if old==value:continue
+			item.set_text(col,value)
+			if value=="—":item.set_custom_color(col,MUTED)
+			elif old=="—":item.clear_custom_color(col)
+func _flush_expanded()->void:
+	if not _expanded_refresh_pending:return
+	_expanded_refresh_pending=false;_refresh_expanded()
+func _refresh(now:bool=true)->void:
+	if not _built:return
+	if _mass_compact and not _expanded:
+		var caption:String="Все %d"%_roster.size()
+		if _toggle.text!=caption:_toggle.text=caption
+	_put(_mode_label,("%.3f с"% (float(_elapsed)/1000.0)).replace(".",",")+(" · точный снимок" if _has_snapshot else (" · события" if _detailed else " · данных нет")))
+	if not _expanded:
+		# The compact meter must show an impact's canonical values on the same
+		# actual presentation boundary, not a wall-clock 100ms timer later.
+		_refresh_compact()
+	elif now or not is_inside_tree():
+		_expanded_refresh_pending=false;_refresh_expanded()
+	elif not _expanded_refresh_pending:
+		# Coalesce multiple impacts delivered in one render frame only. The
+		# latest visible prefix is rendered at the next idle pass, not delayed
+		# by a timer or derived from precomputed future events.
+		_expanded_refresh_pending=true;_flush_expanded.call_deferred()
+	_put(_detail_note,"Урон | DPS · без анимации" if _mass_compact and not _expanded else ("Урон | DPS | "+str(NAMES[_sort]) if not _sort in ["damage","dps"] else "Урон | DPS")+"  ·  — нет записи; без учёта анимации")

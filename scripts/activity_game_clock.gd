@@ -25,7 +25,7 @@ static func process_until(game,target_ms:int)->Dictionary:
 		# market expiry precedes active results: quotes may not cross expiry.
 		if market_ms>=0 and market_ms<=target_ms and (nearest<0 or market_ms<=nearest):
 			game.time_min=Scheduler.to_minutes(market_ms)
-			Seasons.roll_to(game,game.time_min)
+			if Seasons.roll_to(game,game.time_min):World.invalidate_sleep_decision_scope(game)
 			var coop_before:Dictionary=game.coop_market_passive_before(market_ms) if game.has_method("coop_market_passive_before") else {}
 			var market_result:=TimedEconomy.settle_passive(game,market_ms)
 			if not bool(market_result.get("ok",false)):return market_result
@@ -34,12 +34,12 @@ static func process_until(game,target_ms:int)->Dictionary:
 			continue
 		if nearest<0 or nearest>target_ms:
 			game.time_min=Scheduler.to_minutes(target_ms)
-			Seasons.roll_to(game,game.time_min)
+			if Seasons.roll_to(game,game.time_min):World.invalidate_sleep_decision_scope(game)
 			return {"ok":true,"processed":processed,"time_ms":target_ms}
 		# Step exactly to the pending event. World will call at each chronological
 		# actor/finance/service boundary, so worker speed cannot shift rewards.
 		game.time_min=Scheduler.to_minutes(nearest)
-		Seasons.roll_to(game,game.time_min)
+		if Seasons.roll_to(game,game.time_min):World.invalidate_sleep_decision_scope(game)
 		var events:Array=Scheduler.dispatch_due_jobs(game,nearest)
 		if events.is_empty():return {"ok":false,"error":"Пустая очередь на занятой границе."}
 		var first:Dictionary=events[0];var id:String=str(first["job_id"])

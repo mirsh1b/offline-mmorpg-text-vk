@@ -1155,10 +1155,17 @@ func activity_cancel_fast_forward() -> void:
 	changed.emit()
 
 func _process_sleep_forward() -> void:
-	# Real canonical world advances in small chunks; no multi-hour UI freeze
-	# or fabricated skip. The same scheduler processes every intervening job.
+	# Keep the original three-game-second slices. Only the possible NPC
+	# candidate indices may be reused within this synchronous render frame.
 	if not _activity_clock_error.is_empty():
 		activity_cancel_fast_forward();return
+	World.begin_sleep_decision_scope(self)
+	_process_sleep_forward_scoped()
+	World.end_sleep_decision_scope(self)
+
+func _process_sleep_forward_scoped() -> void:
+	# Real canonical world advances in small chunks; no multi-hour UI freeze
+	# or fabricated skip. The same scheduler processes every intervening job.
 	var frame_started:=Time.get_ticks_usec()
 	for _i in range(20):
 		var active:Dictionary=activity_status().get("active",{})

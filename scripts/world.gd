@@ -362,7 +362,9 @@ static func install_attendance_override(game,a:Dictionary,key:String,at_min:floa
 	if bool(a.get("online",false)) and at_min-float(a.get("session_end",0.0))<=20.0 and float(a.get("fatigue",0.0))<0.92:
 		a["session_end"]=maxf(float(a["session_end"]),at_min+duration_min)
 	if not bool(a.get("online",false)) and (not _timed(game) or not Scheduler.active_busy(game,str(a["id"]))):
-		a["next_action"]=minf(float(a.get("next_action",INF)),float(option["start"]))
+		var old:float=float(a.get("next_action",INF));var earlier:float=minf(old,float(option["start"]))
+		a["next_action"]=earlier
+		if earlier<old:invalidate_sleep_decision_scope(game)
 
 static func clear_attendance_override(a:Dictionary,key:String)->void:
 	if str(a.get("attendance_override",{}).get("key",""))==key:a.erase("attendance_override")
@@ -451,6 +453,7 @@ static func _refresh_goals(a: Dictionary) -> void:
 	a["goals"] = goals
 
 static func ensure_season(game)->void:
+	invalidate_sleep_decision_scope(game)
 	# Migrate an existing durable roster without reseeding or changing identity.
 	for a in game.npcs:
 		var schedule:Dictionary=a.get("schedule",{})
@@ -513,6 +516,49 @@ static func tick(game, minutes: float) -> void:
 	Seasons.roll_to(game,end)
 	game.time_min = end
 
+# The sleep UI advances up to twenty exact 3-second slices synchronously
+# in one frame. Within that no-yield scope, cache ONLY a superset of indices
+# that can be due by the current one-minute service epoch. Each slice still
+# rebuilds its own original heap from the live timestamps. Never persist or
+# reuse across a user frame, roster/world replacement or service epoch.
+const SLEEP_CANDIDATE_SCOPE:StringName=&"_rubezh_sleep_candidate_scope"
+static func begin_sleep_decision_scope(game)->void:
+	if bool(game.get("_coop_v5")):return # solo-only UI fast-forward
+	game.set_meta(SLEEP_CANDIDATE_SCOPE,{"epoch":-1,"builds":0,"reuses":0,"source_visits":0})
+
+static func end_sleep_decision_scope(game)->Dictionary:
+	if not game.has_meta(SLEEP_CANDIDATE_SCOPE):return {}
+	var scope:Dictionary=game.get_meta(SLEEP_CANDIDATE_SCOPE)
+	game.remove_meta(SLEEP_CANDIDATE_SCOPE)
+	return {"builds":scope["builds"],"reuses":scope["reuses"],"source_visits":scope["source_visits"]}
+
+static func invalidate_sleep_decision_scope(game)->void:
+	# A cross-actor settlement may move a previously excluded actor earlier.
+	# Invalidate for the NEXT slice; the current local heap retains the same
+	# historical slice-boundary behavior as the authoritative full scan.
+	if game.has_meta(SLEEP_CANDIDATE_SCOPE):
+		var scope:Dictionary=game.get_meta(SLEEP_CANDIDATE_SCOPE);scope["epoch"]=-1
+
+static func _sleep_scope_candidates(game,start:int,end:int)->Variant:
+	if not game.has_meta(SLEEP_CANDIDATE_SCOPE):return null
+	var scope:Dictionary=game.get_meta(SLEEP_CANDIDATE_SCOPE)
+	var marker:Variant=Scheduler.ensure_data(game).get("service_next_ms")
+	if not marker is int or int(marker)<end or int(marker)-start>60000:
+		invalidate_sleep_decision_scope(game);return null
+	var epoch:int=marker;var size:int=game.npcs.size();var nonce:Variant=game.get("world_nonce")
+	if scope.get("epoch")==epoch and scope.get("world")==nonce and scope.get("count")==size and is_same(scope.get("npcs"),game.npcs):
+		scope["reuses"]=int(scope["reuses"])+1
+		return scope["indices"]
+	var candidates:Array[int]=[];var through:float=Scheduler.to_minutes(epoch)
+	for i in size:
+		var a:Dictionary=game.npcs[i];var at:float=float(a.get("next_action",INF))
+		# Include all live timestamps through the epoch, even if actor is
+		# currently controlled/busy. Slice validation is still authoritative.
+		if (is_finite(at) and maxi(start,ceili(at*60000.0-0.00001))<=epoch) or Finance.due(a,through):candidates.append(i)
+	scope["epoch"]=epoch;scope["world"]=nonce;scope["npcs"]=game.npcs;scope["count"]=size;scope["indices"]=candidates
+	scope["builds"]=int(scope["builds"])+1;scope["source_visits"]=int(scope["source_visits"])+size
+	return candidates
+
 # All real NPC/finance decision events share one canonical millisecond queue.
 # At a timestamp settle prior jobs FIRST, then reserve disjoint new jobs in
 # stable actor order; one final dispatcher pass batches that timestamp.
@@ -520,8 +566,13 @@ static func _tick_timed(game,minutes:float)->void:
 	var end:int=Scheduler.to_ms(float(game.time_min))
 	var start:int=Scheduler.to_ms(maxf(0.0,float(game.time_min)-minutes))
 	game.time_min=Scheduler.to_minutes(start)
-	var initial:Array=[]
-	for i in game.npcs.size():
+	var initial:Array=[];var candidates:Variant=_sleep_scope_candidates(game,start,end)
+	var source_count:int=game.npcs.size() if candidates==null else candidates.size()
+	if game.has_meta(SLEEP_CANDIDATE_SCOPE):
+		var scope:Dictionary=game.get_meta(SLEEP_CANDIDATE_SCOPE)
+		scope["source_visits"]=int(scope["source_visits"])+source_count
+	for ordinal in source_count:
+		var i:int=ordinal if candidates==null else int(candidates[ordinal])
 		var a:Dictionary=game.npcs[i]
 		var at:float=float(a.get("next_action",INF))
 		# A connected guest makes its own explicit decisions. Actual finance
@@ -701,7 +752,9 @@ static func on_sleep_completed(game,a:Dictionary,ctx:Dictionary,result:Dictionar
 	# never a second voluntary start in the same rolling day.
 	var earliest:float=voluntary_sleep_earliest(a,now)
 	if next-earliest>=float(SLEEP_MIN_MINUTES):next=minf(next,maxf(now+0.01,earliest))
+	var old:float=float(a.get("next_action",INF))
 	a["next_action"]=next
+	if next<old:invalidate_sleep_decision_scope(game)
 
 # A first instinct about a real scheduled window is stable even if the
 # same resident is in both 2x2 and 5x5, or sees several upcoming windows.

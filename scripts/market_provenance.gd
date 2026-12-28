@@ -95,8 +95,9 @@ static func observe(actors:Dictionary,guilds:Array,state:Dictionary,item:Diction
 	var history:Variant=state.get("history",[])
 	if not history is Array or history.size()>Auction.HISTORY_LIMIT:return _bad("Некорректная история торгов.")
 	var key:String=Auction._market_key(item);var cutoff:float=maxf(0.0,now-minutes)
+	var comparison_kind:String=Auction.comparison_kind(item)
 	var previous_time:float=-1.0;var seen_lots:Dictionary={};var seen_items:Dictionary={};var seen_pairs:Dictionary={}
-	var sold:Array=[];var samples:Array=[];var observed_prices:Array=[];var excluded:int=0
+	var sold:Array=[];var samples:Array=[];var observed_prices:Array=[];var excluded:int=0;var unknown_affinity_sales:int=0
 	for row in history:
 		if not _valid_history(row,actors,now) or seen_lots.has(row["id"]) or float(row["time"])<previous_time:return _bad("Повреждённая или дублированная история торгов.")
 		seen_lots[row["id"]]=true;previous_time=float(row["time"])
@@ -106,10 +107,16 @@ static func observe(actors:Dictionary,guilds:Array,state:Dictionary,item:Diction
 		# within existing observation gaps stay in raw volume, but do not
 		# overweight the comparable-price sample. Symmetric pair key.
 		var old:float=float(seen_items.get(item_id,-INF));seen_items[item_id]=at
+		var row_key:String=Auction._market_key(row)
+		# Legacy weapon transactions remain real history. Count the otherwise
+		# comparable unknown rows separately; never assert their weapon class.
+		if row_key.is_empty():
+			if at>=cutoff and Auction._market_base_key(row)==Auction._market_base_key(item):unknown_affinity_sales+=1
+			continue
 		var pair:Array=[row["seller_id"],row["buyer_id"]];pair.sort()
-		var pair_key:String=JSON.stringify(pair)+":"+Auction._market_key(row)
+		var pair_key:String=JSON.stringify(pair)+":"+row_key
 		var pair_old:float=float(seen_pairs.get(pair_key,-INF));seen_pairs[pair_key]=at
-		if at<cutoff or Auction._market_key(row)!=key:continue
+		if key.is_empty() or at<cutoff or row_key!=key:continue
 		var fact:Dictionary={"sale_id":row["id"],"item_id":item_id,"price":row["price"],"time":at,"mode":row["mode"]}
 		sold.append(fact)
 		if at-old<1440.0 or at-pair_old<60.0:
@@ -118,7 +125,7 @@ static func observe(actors:Dictionary,guilds:Array,state:Dictionary,item:Diction
 	var asks:Array=[];var opening_asks:Array=[];var buy_now_asks:Array=[];var bid_prices:Array=[];var blocked:int=0;var expired_unsettled:int=0
 	for lot in state.get("listings",[]):
 		if seen_lots.has(lot["id"]) or not _valid_listing(lot,actors,now):return _bad("Лот и история не согласованы.")
-		if Auction._market_key(lot["item"])!=key:continue
+		if key.is_empty() or Auction._market_key(lot["item"])!=key:continue
 		if lot.get("status","active")=="blocked":blocked+=1;continue
 		if float(lot["expires_at"])<=now:expired_unsettled+=1;continue
 		asks.append({"lot_id":lot["id"],"item_id":lot["item"]["id"],"start_price":lot["start_price"],"highest_bid":lot["highest_bid"],"buy_now":lot["buy_now"],"expires_at":lot["expires_at"]})
@@ -130,7 +137,7 @@ static func observe(actors:Dictionary,guilds:Array,state:Dictionary,item:Diction
 	summary["last_time"]=samples.back()["time"] if not samples.is_empty() else null
 	var retained_from:Variant=float(history[0]["time"]) if not history.is_empty() else null
 	var asks_summary:Dictionary={"opening":_summary(opening_asks),"buy_now":_summary(buy_now_asks),"highest_bid":_summary(bid_prices)}
-	return {"ok":true,"observed":{"from":cutoff,"through":now,"retained_from":retained_from,"coverage":"retained_history_only","history_limit":Auction.HISTORY_LIMIT,"history_rows":history.size(),"possibly_truncated":history.size()==Auction.HISTORY_LIMIT},"sold":sold,"sale_count":sold.size(),"sample":samples,"sample_excluded":excluded,"completed_prices":summary,"active_asks":asks,"ask_prices":asks_summary,"blocked_escrow":blocked,"expired_unsettled_escrow":expired_unsettled,"price_status":"observed_sales" if not samples.is_empty() else "no_observed_sales"}
+	return {"ok":true,"observed":{"from":cutoff,"through":now,"retained_from":retained_from,"coverage":"retained_history_only","history_limit":Auction.HISTORY_LIMIT,"history_rows":history.size(),"possibly_truncated":history.size()==Auction.HISTORY_LIMIT},"sold":sold,"sale_count":sold.size(),"sample":samples,"sample_excluded":excluded,"completed_prices":summary,"active_asks":asks,"ask_prices":asks_summary,"blocked_escrow":blocked,"expired_unsettled_escrow":expired_unsettled,"comparison_kind":comparison_kind,"comparison_label":Auction.comparison_label(item),"unknown_affinity_sales":unknown_affinity_sales,"price_status":"unknown_weapon_affinity" if key.is_empty() else ("observed_sales" if not samples.is_empty() else "no_observed_sales")}
 
 static func current_item(actors:Dictionary,guilds:Array,state:Dictionary,viewer_id:String,item_id:String,now:float)->Dictionary:
 	# Only actual own equipment/bag or public active listing; a historical

@@ -18,9 +18,8 @@ func committing()->bool:return _writing
 func _frozen(game:Node)->Dictionary:
 	# The initial verified loader may supply a proof only before this process
 	# has a committed generation. A fresh live snapshot is never a fallback.
-	if _session._committed_generation>0:
-		if _session._committed_proof.get("world_nonce")!=str(game.world_nonce):return {}
-		return _session._committed_proof.get("human_chat",{})
+	if _session._committed_proof.get("world_nonce")==str(game.world_nonce) and not _session._committed_proof.get("human_chat",{}).is_empty():return _session._committed_proof["human_chat"]
+	if _session._committed_generation>0:return {}
 	return game._coop_chat_loaded_proof if game._coop_chat_loaded_proof.get("state",{}).get("world_nonce")==str(game.world_nonce) else {}
 
 func refresh()->void:

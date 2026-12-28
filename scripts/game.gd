@@ -96,6 +96,9 @@ var save_load_error := ""
 # A generated world is not playable until its first verified checkpoint.
 var _initial_save_pending := false
 var _initial_save_retrying := false
+# A failed requested exit is a modal, transient pause; never serialize it.
+var _window_close_pending := false
+var _window_close_dialog: ConfirmationDialog
 var rng := RandomNumberGenerator.new()
 var server_name := "Рубеж"
 var time_min := 0.0
@@ -142,6 +145,10 @@ var _last_boss_announced := -1
 var _last_boss_warning := -1
 
 func _ready() -> void:
+	# Only the authoritative solo autoload owns the application close request.
+	# A fresh source-test Game instance must not change its host SceneTree.
+	if get_node_or_null("/root/Game")==self:
+		get_tree().auto_accept_quit=false
 	_legacy_immediate_qa = OS.has_feature("editor") and DisplayServer.get_name()=="headless" and "--legacy-immediate-qa" in OS.get_cmdline_user_args()
 	rng.randomize()
 	_last_tick_ms = Time.get_ticks_msec()
@@ -254,7 +261,7 @@ func _process(_delta: float) -> void:
 	var now_ms := Time.get_ticks_msec()
 	var real_seconds := maxf(0.0, float(now_ms - _last_tick_ms) / 1000.0)
 	_last_tick_ms = now_ms
-	if player.is_empty() or _initial_save_pending:
+	if player.is_empty() or _initial_save_pending or _window_close_pending:
 		return
 	if offline_catchup_active:
 		_process_offline()
@@ -279,15 +286,67 @@ func _process(_delta: float) -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
-		# A mid-catch-up close deliberately keeps the previous durable save.
-		# The real elapsed time will be replayed deterministically on next load.
-		save_game()
-		_drain_autosave(false)
+		if is_inside_tree() and get_node_or_null("/root/Game")==self:
+			_request_window_close.call_deferred()
 	elif what == NOTIFICATION_PREDELETE:
 		# Fresh Game objects used by headless tests need cleanup even when
 		# they were never added to a SceneTree.
 		_drain_autosave(true)
 		if _save_lease!=null:_save_lease.release()
+
+func _request_window_close() -> void:
+	if _window_close_pending:return
+	_window_close_pending=true
+	_try_window_close()
+
+func _try_window_close() -> void:
+	# Discard an older worker before attempting the current synchronous
+	# checkpoint. A mid-catch-up close deliberately keeps the previous durable
+	# save: real elapsed time will be replayed on next load as before.
+	_drain_autosave(false)
+	if player.is_empty() or offline_catchup_active:
+		get_tree().quit()
+		return
+	var saved:bool=false
+	if _initial_save_pending:
+		saved=bool(retry_initial_save().get("ok",false))
+	else:
+		saved=save_game()
+	if saved:
+		get_tree().quit()
+		return
+	_show_window_close_failure()
+
+func _show_window_close_failure() -> void:
+	if not is_instance_valid(_window_close_dialog):
+		_window_close_dialog=ConfirmationDialog.new()
+		_window_close_dialog.name="SaveExitConfirmation"
+		_window_close_dialog.title="Сохранение не завершено"
+		_window_close_dialog.ok_button_text="Повторить запись и выйти"
+		_window_close_dialog.cancel_button_text="Остаться в игре"
+		_window_close_dialog.dialog_hide_on_ok=false
+		_window_close_dialog.add_button("Выйти без сохранения",true,"discard_unsaved")
+		_window_close_dialog.confirmed.connect(_try_window_close)
+		_window_close_dialog.canceled.connect(_cancel_window_close)
+		_window_close_dialog.custom_action.connect(_window_close_action)
+		add_child(_window_close_dialog)
+	var risk:String="Этот герой и мир ещё не записаны на диск." if _initial_save_pending else "Изменения после последнего сохранения могут быть потеряны."
+	var reason:String=initial_save_message() if _initial_save_pending else save_load_error
+	if reason.is_empty():reason="Не удалось записать текущее состояние."
+	_window_close_dialog.dialog_text=reason+"\n\n"+risk+"\nМир приостановлен. Можно повторить запись или остаться в игре.\nВыход без сохранения возможен только по вашему выбору."
+	_window_close_dialog.popup_centered(Vector2i(700,240))
+
+func _cancel_window_close() -> void:
+	_window_close_pending=false
+	if is_instance_valid(_window_close_dialog):_window_close_dialog.hide()
+	_last_tick_ms=Time.get_ticks_msec()
+
+func _window_close_action(action:StringName) -> void:
+	if action!="discard_unsaved" or not _window_close_pending:return
+	# This path is an explicit user button, not an automatic fallback. Do not
+	# commit an older queued worker on destruction or touch the durable file.
+	_drain_autosave(false)
+	get_tree().quit()
 
 func _exit_tree() -> void:
 	# A Thread must always be joined; no writer survives this autoload.

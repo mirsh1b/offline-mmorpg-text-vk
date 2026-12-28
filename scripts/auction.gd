@@ -235,8 +235,8 @@ static func history(game, actor_id: String = "", limit: int = 100) -> Array:
 
 static func comparison_kind(item:Dictionary)->String:
 	if str(item.get("slot",""))!="weapon":return "armor"
-	var affinity:Variant=item.get("affinity",null)
-	return "weapon_"+str(affinity) if affinity in Economy.WEAPON_AFFINITIES else "weapon_unknown"
+	var affinity:String=str(item.get("affinity",""))
+	return "weapon_"+affinity if affinity in Economy.WEAPON_AFFINITIES else "weapon_unknown"
 
 static func comparison_label(item:Dictionary)->String:
 	return str({"armor":"Тот же слот снаряжения","weapon_warrior":"Меч воина","weapon_assassin":"Клинки ассасина","weapon_mage":"Посох мага","weapon_berserker":"Двуручный меч","weapon_archer":"Лук","weapon_unknown":"Тип старого оружия не подтверждён"}.get(comparison_kind(item),"Тип не подтверждён"))
@@ -310,7 +310,8 @@ static func market_insights(game,item: Dictionary) -> Dictionary:
 	if game!=null:
 		var state: Dictionary=ensure_state(game)
 		var now: float=float(game.time_min)
-		for row in state["market_samples"].get(key,[]) if not key.is_empty() else []:
+		var comparable_rows:Array=state["market_samples"].get(key,[]) if not key.is_empty() else []
+		for row in comparable_rows:
 			if not row is Dictionary or float(row["time"])>now or now-float(row["time"])>float(MARKET_DAYS)*1440.0: continue
 			# Old cache entries could count a reverse-direction repeat. Keep
 			# factual history intact, but do not use that repeat as a price fact.
@@ -429,7 +430,7 @@ static func _record(game, state: Dictionary, listing: Dictionary, status: String
 		"slot":item.get("slot",""), "rarity":int(item.get("rarity",0)), "level":int(item.get("level",1)),
 		"upgrade":int(item.get("upgrade",0)), "unique":bool(item.get("unique",false)), "special":not item.get("special_affix",{}).is_empty(),
 		"set_id":str(item.get("set_id","")),
-		"affinity":str(item["affinity"]) if item.get("slot")=="weapon" and item.get("affinity") in Economy.WEAPON_AFFINITIES else "",
+		"affinity":str(item["affinity"]) if item.get("slot")=="weapon" and str(item.get("affinity","")) in Economy.WEAPON_AFFINITIES else "",
 		"seller_id":listing["seller_id"],"seller_nick":listing["seller_nick"],
 		"buyer_id":str(buyer.get("id","")), "buyer_nick":_nick(buyer) if not buyer.is_empty() else "",
 		"price":price,"fee":fee,"listing_fee":listing.get("listing_fee",0),"time":float(game.time_min)

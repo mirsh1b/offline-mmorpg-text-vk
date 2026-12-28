@@ -153,31 +153,27 @@ func _ready() -> void:
 			# QA export only. Never open or overwrite a player's production save.
 			call_deferred("_visual_qa", arg.trim_prefix("--rubezh-visual="))
 			return
+	# This release always opens the original isolated solo save directly.
+	# There is no network autoload or mode-selection wait.
 	_coop_default_save_path=save_path
-	var coop:Node=get_node_or_null("/root/CoopSession")
-	if coop!=null and coop.has_method("startup_requires_mode") and coop.startup_requires_mode():
-		# An actual guest never loads a local solo or host world, never runs
-		# its own clock and never writes a local game save.
-		save_enabled=false;set_process(false);return
 	_open_startup_world()
 
 func _open_startup_world()->bool:
-	# Same historical solo loading/elapsed time behavior after choosing solo.
+	# Same historical solo loading and elapsed-time behavior on startup.
 	if FileAccess.file_exists(save_path) and not load_game(true,true):
 		if save_load_error.is_empty():save_load_error="Не удалось открыть сохранение. Игра не будет перезаписывать его автоматически."
 		return false
 	return true
 
+# Retained compatibility entry point, but the solo release can neither
+# open a network host slot nor switch away from its original v4 save.
 func coop_begin_local(host_mode:bool)->Dictionary:
+	if host_mode:return {"ok":false,"error":"Этот выпуск предназначен только для одиночной игры."}
 	if not player.is_empty():return {"ok":false,"error":"Мир уже открыт."}
-	if _coop_default_save_path.is_empty():_coop_default_save_path=save_path
-	# Hosting is an explicit distinct local slot; never open/overwrite the
-	# ordinary solo save merely by switching to network mode.
-	_coop_v5=host_mode
-	save_path=("user://rubezh_coop_beta_v5.save" if OS.has_feature("rubezh_qa") else "user://rubezh_coop_v5.save") if host_mode else _coop_default_save_path
+	_coop_v5=false
 	save_enabled=true;set_process(true);_last_tick_ms=Time.get_ticks_msec()
 	if not _open_startup_world():
-		save_enabled=false;set_process(false);_coop_v5=false
+		save_enabled=false;set_process(false)
 		return {"ok":false,"error":save_load_error}
 	return {"ok":true,"needs_character":player.is_empty()}
 

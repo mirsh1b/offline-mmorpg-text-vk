@@ -1,4 +1,4 @@
-extends "res://tests/solo_visual_replay_acceptance.gd"
+extends "res://tests/beta11_combat_replay_base.gd"
 ## Preserve the complete released native 1v1/2v2/5v5/30v30 replay fixture,
 ## including its raw prefix, motions, grounded soles, exact data and photos.
 ## Add only independent checks for the new original PNG and actual committed

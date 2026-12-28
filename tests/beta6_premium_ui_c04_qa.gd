@@ -13,6 +13,7 @@ var source_sha:String=""
 var failures:int=0
 var checks:int=0
 var pointer_clicks:int=0
+var inventory_only:bool=false
 var png_count:int=0
 
 func _initialize()->void:_run.call_deferred()
@@ -108,6 +109,8 @@ func layout_visual_checks(tab:String)->void:
 				var bounds:Rect2=enclosing.get_global_rect()
 				var text_bounds:Rect2=status.get_global_rect()
 				check(label_fits(status) and text_bounds.position.y>=bounds.position.y+2.0 and text_bounds.end.y<=bounds.end.y-2.0,"inventory GS/eligibility text visible within its card")
+				var viewport_bounds:Rect2=ui.center_scroll.get_global_rect()
+				check(bounds.position.y>=viewport_bounds.position.y-1.0 and bounds.end.y<=viewport_bounds.end.y+1.0 and text_bounds.end.y<=viewport_bounds.end.y-2.0,"all four inventory rows fit the initial visible viewport")
 		"dungeon":
 			meta_nodes(ui.center,"action_state_caption",rows)
 			check(not rows.is_empty(),"mounted campaign statuses")
@@ -229,6 +232,7 @@ func _run()->void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--out="):output_path=arg.trim_prefix("--out=")
 		if arg.begins_with("--source-sha="):source_sha=arg.trim_prefix("--source-sha=")
+		if arg=="--inventory-only":inventory_only=true
 	var xdg:String=OS.get_environment("XDG_DATA_HOME").simplify_path()
 	var expected:String=OS.get_environment("RUBEZH_UI_QA_XDG").simplify_path()
 	var user_root:String=ProjectSettings.globalize_path("user://").simplify_path()
@@ -251,7 +255,7 @@ func _run()->void:
 	for size in [Vector2i(1920,1080),Vector2i(1600,900)]:
 		root.size=size
 		await frames(5)
-		for tab in TAB_LIST:
+		for tab in (["inventory"] if inventory_only else TAB_LIST):
 			if tab=="inventory":
 				ui.inventory_page=0;ui.inventory_query="";ui.inventory_filter=-1;ui.selected_item=""
 			if tab=="wardrobe":

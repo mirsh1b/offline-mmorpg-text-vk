@@ -39,7 +39,7 @@ func signature()->String:
 	for id in party.get("members",[]):
 		var member=ui._find_actor(str(id));var job=Timing.actor_job(ui.game,str(id))
 		member_states.append([id,member.get("online",false),ui._energy(member),job.get("job_id",""),job.get("status","")])
-	return str([party.get("id",""),party.get("members",[]),hash(party.get("applications",[])),hash(party.get("invitations",[])),hash(party.get("last_result",{})),party.get("stage",1),party.get("difficulty","normal"),party.get("dungeon_id",0),party.get("target_size",3),party.get("open",true),party.get("next_dungeon_at",0),Timing.group_signature(ui.game,party),member_states,int(ui.game.time_min)])
+	return str([party.get("id",""),party.get("members",[]),hash(party.get("log",[])),hash(party.get("applications",[])),hash(party.get("invitations",[])),hash(party.get("last_result",{})),party.get("stage",1),party.get("difficulty","normal"),party.get("dungeon_id",0),party.get("target_size",3),party.get("open",true),party.get("next_dungeon_at",0),Timing.group_signature(ui.game,party),member_states,int(ui.game.time_min)])
 
 func _pending(party:Dictionary)->bool:
 	var v=party.get("pending_battle",null)
@@ -168,7 +168,7 @@ func _members(party:Dictionary,p:Dictionary)->void:
 			var row=ui._h(ui.center,7);ui._portrait(row,a,32)
 			var v=ui._v(row,2);v.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			ui._text(v,"%s · %s · ур. %d" % [a.get("nick","?"),c.get("role",ui._class(a)),a.get("level",1)],17,ui._nick_color(a),true)
-			ui._text(v,"%s · %s (×%.2f) · дружба %s" % [("Подходит" if str(c.get("reason","")).is_empty() else str(c.get("reason",""))),ui._power_line(a),float(c.get("power_ratio",1.0)),str(snappedf(float(c.get("friendship",0)),.01))],15,MUTED,true)
+			ui._text(v,"%s · %s (×%.2f) · дружба %d%% · вклад %d%%" % [("Подходит" if str(c.get("reason","")).is_empty() else str(c.get("reason",""))),ui._power_line(a),float(c.get("power_ratio",1.0)),roundi(100.0*float(c.get("friendship",0))),roundi(100.0*float(c.get("real_merit",0)))],15,MUTED,true)
 			var invite=ui._button(row,"Пригласить",func():ui._action("party_invite",[id]),128,38,GREEN)
 			invite.disabled=not _available(party) or not bool(c.get("eligible",false)) or party.get("members",[]).size()>=party.get("target_size",3)
 	else:

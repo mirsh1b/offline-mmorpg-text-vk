@@ -703,20 +703,68 @@ static func on_sleep_completed(game,a:Dictionary,ctx:Dictionary,result:Dictionar
 	if next-earliest>=float(SLEEP_MIN_MINUTES):next=minf(next,maxf(now+0.01,earliest))
 	a["next_action"]=next
 
+# A first instinct about a real scheduled window is stable even if the
+# same resident is in both 2x2 and 5x5, or sees several upcoming windows.
+# Retain only the format + exact absolute live window key, not attendance,
+# energy, or invented acceptance. The old single saved key is migrated
+# only against an actual row; old v4 actors need no new field on load.
+const TEAM_RSVP_DECISION_LIMIT:int=32
+static func _team_rsvp_decision_key(row:Dictionary)->String:
+	var size:Variant=row.get("size");var start:Variant=row.get("start_slot");var end:Variant=row.get("end_slot")
+	var team_id:Variant=row.get("team_id");var key:Variant=row.get("window_key")
+	if not size is int or int(size) not in [2,5] or not start is int or not end is int or end<=start or end-start>12:return ""
+	if not team_id is String or str(team_id).is_empty() or not key is String or key!="%s:window:%d:%d"%[team_id,start,end]:return ""
+	return "%d:%s"%[size,key]
+
+static func _team_rsvp_decisions(game,a:Dictionary)->Dictionary:
+	var raw:Variant=a.get("team_rsvp_decisions",{})
+	var book:Dictionary={};var calendar:float=float(game.calendar_minutes())
+	if raw is Dictionary:
+		for k in raw:
+			if not k is String or not raw[k] is int:continue
+			var key:String=k;var cut:int=key.rfind(":window:")
+			if cut<=2 or not (key.begins_with("2:") or key.begins_with("5:")):continue
+			var slots:PackedStringArray=key.substr(cut+8).split(":",false)
+			if slots.size()!=2 or not slots[0].is_valid_int() or not slots[1].is_valid_int():continue
+			var start_slot:int=int(slots[0]);var end_slot:int=int(slots[1])
+			if end_slot<=start_slot or end_slot-start_slot>12 or raw[k]!=end_slot or float(end_slot)*30.0<=calendar:continue
+			book[key]=end_slot
+	# Never discard a live choice to make room for a reroll. A legacy or
+	# malformed oversized book can only shrink by expiration/invalid keys;
+	# the runtime below never appends beyond the bounded capacity.
+	if raw!=book:
+		if book.is_empty():a.erase("team_rsvp_decisions")
+		else:a["team_rsvp_decisions"]=book
+	return book
+
 static func _consider_attendance(game,a:Dictionary)->bool:
 	var guild:Variant=game._guild_script() if game.has_method("_guild_script") else null
 	if guild!=null and guild.has_method("consider_attendance") and guild.consider_attendance(game,a):return true
 	if not game.has_method("group_start_scheduled"):return false
 	var team:Variant=load("res://scripts/team_arena.gd")
-	if team==null or not team.has_method("attendance_windows"):return false
-	var now:float=float(game.time_min)
+	if team==null or not team.has_method("attendance_windows") or not team.has_method("attendance_status"):return false
+	var now:float=float(game.time_min);var book:Dictionary=_team_rsvp_decisions(game,a)
+	var legacy:String=str(a.get("last_team_rsvp_decision",""))
 	for row in team.attendance_windows(game,str(a["id"]),90.0):
-		var key:String=str(row.get("window_key",""));var at:float=maxf(now+0.05,float(row.get("time_min",now)))
-		if key.is_empty() or not bool(row.get("available",false)) or bool(row.get("reserved",false)) or str(a.get("last_team_rsvp_decision",""))==key:continue
+		var key:String=str(row.get("window_key",""));var decision:String=_team_rsvp_decision_key(row)
+		if decision.is_empty():continue
+		# Retain an old real decision for the same absolute key even if its
+		# current reservation is locked; never fabricate the prior answer.
+		if legacy==key:
+			if book.has(decision) or book.size()<TEAM_RSVP_DECISION_LIMIT:
+				book[decision]=int(row["end_slot"]);a["team_rsvp_decisions"]=book
+				a.erase("last_team_rsvp_decision");legacy=""
+			continue
+		if book.has(decision) or book.size()>=TEAM_RSVP_DECISION_LIMIT or not bool(row.get("available",false)) or bool(row.get("reserved",false)):continue
+		var at:float=maxf(now+0.05,float(row.get("time_min",now)))
 		if not attendance_option(game,a,at,5.0).get("possible",false):continue
+		var status:Dictionary=team.attendance_status(game,a,key,true)
+		if not bool(status.get("ok",false)) or not status.get("window") is Dictionary or _team_rsvp_decision_key(status["window"])!=decision:continue
 		var focus:String=_focus(a);var p:Dictionary=a.get("profile",{});var availability:Dictionary=Availability.profile(a)
 		var chance:float=0.22+0.20*float(p.get("aggression",0.5))+0.22*float(p.get("sociability",0.5))+0.15*float(availability["free_time"])+(0.20 if focus=="Арена" else 0.0)
-		a["last_team_rsvp_decision"]=key
+		# The genuine opportunity has been considered once. Declining or a
+		# later failed reservation isn't permission to reroll willingness.
+		book[decision]=int(row["end_slot"]);a["team_rsvp_decisions"]=book
 		if game.rng.randf()>=clampf(chance,0.10,0.94):continue
 		var result:Dictionary=game.group_start_scheduled(a,"team_attendance",{"window_key":key,"attend":true})
 		if result.get("ok",false):

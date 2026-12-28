@@ -287,7 +287,7 @@ func _process(_delta: float) -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
 		if is_inside_tree() and get_node_or_null("/root/Game")==self:
-			_request_window_close()
+			_request_window_close.call_deferred()
 	elif what == NOTIFICATION_PREDELETE:
 		# Fresh Game objects used by headless tests need cleanup even when
 		# they were never added to a SceneTree.

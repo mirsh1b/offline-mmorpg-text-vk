@@ -8,6 +8,8 @@ const PROTOCOL:int=3
 const CoopSocial=preload("res://scripts/coop_social.gd")
 const CoopBattle=preload("res://scripts/coop_battle_contract.gd")
 const SharedBattle=preload("res://scripts/coop_shared_battle.gd")
+const HumanChat=preload("res://scripts/coop_human_chat.gd")
+const HumanChatSession=preload("res://scripts/coop_human_chat_session.gd")
 const ACTIONS:Array=["rest","sleep","dungeon","tower","pack_open","pack_buy","equip","quick_equip","unequip","upgrade","sell","sell_rarity","buy_gear","buy_crystals","daily","collection_claim","tower_claim","auction_list","auction_buy","auction_bid","auction_cancel","auction_claim","cosmetic_equip","title_equip"]+CoopSocial.ACTIONS
 const CoopEconomy=preload("res://scripts/coop_economy.gd")
 const CoopTrade=preload("res://scripts/coop_trade_adapter.gd")
@@ -32,6 +34,9 @@ var _committed_generation:int=0
 var _pending_market_events:Array=[]
 var _pending_social:Array=[]
 var _shared_battle:Variant=null
+var _human_chat:Variant=null
+var _last_chat_request:String=""
+var _last_submitted_chat:bool=false
 var _pending_social_generation:int=0
 var _confirmed_views:Dictionary={}
 var _confirmed_market_events:Dictionary={}
@@ -188,12 +193,12 @@ func join(address:String,port:int,code:String,account_id:String="",reconnect_tok
 	if err!=OK:return _fail("Не удалось подключиться: %d."%err)
 	_peer=net;multiplayer.multiplayer_peer=_peer
 	mode="joining";_port=port;_bind_address=address;_join_code=code;_join_account=account_id;_join_token=reconnect_token;_join_elapsed=0.0
-	_trade_response.clear();_trade_response_revision=-1;_last_submitted_trade=false
+	_trade_response.clear();_trade_response_revision=-1;_last_submitted_trade=false;_last_submitted_chat=false
 	_epoch="";_session_id="";_next_seq=0;_pending_command=false;_mirror.clear();_views.clear();_view_revisions.clear();_last_ack.clear();_last_receipt.clear();_registration_candidate="";_registration_token=""
 	_message="Подключаемся к хосту…";status_changed.emit()
 	return {"ok":true,"pending":true}
 func disconnect_session()->void:
-	_trade=null;_trade_revision+=1;_last_trade_request="";_last_submitted_trade=false;_trade_response.clear();_trade_response_revision=-1
+	_trade=null;_trade_revision+=1;_last_trade_request="";_last_submitted_trade=false;_last_chat_request="";_last_submitted_chat=false;_trade_response.clear();_trade_response_revision=-1
 	var old_mode:String=mode
 	if old_mode=="host":
 		var game:Node=_g()
@@ -338,7 +343,7 @@ func _rpc_welcome(version:int,session:String,epoch:String,actor_id:String)->void
 		token=_join_token
 	if not Accounts.hex(token,32):return
 	_credential={"account_id":actor_id,"reconnect_token":token,"confirmed":true}
-	_trade_response.clear();_trade_response_revision=-1;_last_submitted_trade=false
+	_trade_response.clear();_trade_response_revision=-1;_last_submitted_trade=false;_last_submitted_chat=false
 	mode="guest";_session_id=session;_epoch=epoch;_guest_actor_id=actor_id;_join_code="";_join_account="";_join_token="";_registration_candidate="";_registration_token="";_next_seq=0;_pending_command=false;_revision=-1
 	_last_ack={"ok":true,"durable_identity":true,"actor_id":actor_id}
 	_message="Ваш сохранённый герой подключён."
@@ -360,9 +365,13 @@ func _world_view()->Dictionary:
 func _pending_save()->bool:
 	var game:Node=_g()
 	return _game_ready() and bool(game.activity_status().get("pending_save",false))
+func _chat_session()->Variant:
+	if _human_chat==null:_human_chat=HumanChatSession.new(self)
+	return _human_chat
+
 func _custody_blocked()->bool:
 	var game:Node=_g()
-	return _pending_save() or not _pending_receipts.is_empty() or not _pending_market_events.is_empty() or not _pending_social.is_empty() or _pending_social_generation>0 or (_trade!=null and _trade.committing()) or (is_instance_valid(game) and (game._coop_trade_indeterminate or not game._activity_clock_error.is_empty()))
+	return _pending_save() or not _pending_receipts.is_empty() or not _pending_market_events.is_empty() or not _pending_social.is_empty() or _pending_social_generation>0 or (_trade!=null and _trade.committing()) or (_human_chat!=null and _human_chat.committing()) or (is_instance_valid(game) and (game._coop_trade_indeterminate or not game._activity_clock_error.is_empty()))
 
 func _send_snapshot()->void:
 	if not _authority() or _guest_peer_id<=1 or _registering_peer:return
@@ -386,12 +395,16 @@ func _send_snapshot()->void:
 	info["battle_offer"]=_shared_battle.view(_guest_actor_id) if _shared_battle!=null and not pending else {}
 	info["battle_revision"]=int(_shared_battle.revision) if _shared_battle!=null else 0
 	info["battle_actions"]=SharedBattle.COMMANDS.duplicate()
+	info.merge(_chat_session().status_for(_guest_actor_id),true)
 	_rpc_snapshot.rpc_id(_guest_peer_id,_session_id,_epoch,_revision,info)
 @rpc("authority","call_remote","reliable")
 func _rpc_snapshot(session:String,epoch:String,revision:int,info:Dictionary)->void:
 	if mode!="guest" or multiplayer.get_remote_sender_id()!=1 or session!=_session_id or epoch!=_epoch or revision<=_revision:return
 	if not info.get("actor") is Dictionary or info["actor"].get("id")!=_guest_actor_id or not info.get("world") is Dictionary or not info.get("activity") is Dictionary or not info.get("pending_save") is bool:return
 	if not info.get("trade_revision") is int or info["trade_revision"]<0 or not info.get("trade_available") is bool:return
+	if not info.get("human_chat_revision") is int or info["human_chat_revision"]<0 or not info.get("human_chat_blocked") is bool or not info.get("human_chat_receipt") is Dictionary:return
+	if info["human_chat_blocked"] or int(info["human_chat_revision"])!=int(_mirror.get("human_chat_revision",-1)):
+		_views.erase("human_chat");_view_revisions.erase("human_chat")
 	if bool(info.get("social_blocked",true)) or int(info.get("social_revision",-1))!=int(_mirror.get("social_revision",-1)):
 		for which in CoopSocial.SECTIONS:_views.erase(which);_view_revisions.erase(which)
 	# A revoked/stale proposal response is not a cache of current terms.
@@ -401,6 +414,7 @@ func _rpc_snapshot(session:String,epoch:String,revision:int,info:Dictionary)->vo
 	if info.get("last_receipt") is Dictionary:_last_receipt=info["last_receipt"].duplicate(true)
 	status_changed.emit()
 func _valid_action(action:String,args:Dictionary)->bool:
+	if action in HumanChatSession.COMMANDS:return HumanChat.valid_command(action,args)
 	if action in CoopTrade.Commands:return CoopTrade.valid_command(action,args)
 	if action=="rest":return args.size()==1 and args.get("minutes") is int and int(args["minutes"]) in range(5,16)
 	if action=="sleep":return args.size()==1 and args.get("minutes") is int and int(args["minutes"]) in range(360,481)
@@ -413,6 +427,9 @@ func submit(action:String,args:Dictionary={})->Dictionary:
 	if not _valid_action(action,args):return _fail("Эта команда не поддерживается гостем.")
 	if bool(_mirror.get("pending_save",false)):return _fail("Хост сохраняет результат.")
 	if action in CoopSocial.ACTIONS and (bool(_mirror.get("social_blocked",true)) or int(args.get("view_revision",-1))!=int(_mirror.get("social_revision",-2)) or int(args.get("view_revision",-1))!=int(_view_revisions.get(CoopSocial.section(action),-3))):return _fail("Состав изменился. Обновите подтверждённый раздел.")
+	var chat_command:bool=action in HumanChatSession.COMMANDS
+	if chat_command and (bool(_mirror.get("human_chat_blocked",true)) or int(args.get("view_revision",-1))!=int(_mirror.get("human_chat_revision",-2)) or int(args.get("view_revision",-1))!=int(_view_revisions.get("human_chat",-3))):return _fail("Канал изменился. Обновите подтверждённый чат.")
+	_last_submitted_chat=chat_command
 	var trade_command:bool=action in CoopTrade.Commands
 	if trade_command and not _mirror.get("trade_available",false):return _fail("Обмен сейчас недоступен.")
 	_last_submitted_trade=trade_command
@@ -436,9 +453,16 @@ func _rpc_command(session:String,epoch:String,seq:int,action:String,args:Diction
 		# retransmission can receive only the exact same typed trade response.
 		if action in CoopTrade.Commands or _last_ack.has("trade"):
 			if not CoopTrade.valid_command(action,args) or Worker.digest([action,args])!=_last_trade_request:return
+		if action in HumanChatSession.COMMANDS or _last_ack.has("human_chat"):
+			if not HumanChat.valid_command(action,args) or Worker.digest([action,args])!=_last_chat_request:return
 		_rpc_ack.rpc_id(sender,_session_id,_epoch,_last_ack);return
 	if seq<1 or seq>1000000000 or seq!=_last_seq+1:return
-	_last_seq=seq;_last_trade_request=""
+	_last_seq=seq;_last_trade_request="";_last_chat_request=""
+	if action in HumanChatSession.COMMANDS:
+		_last_chat_request=Worker.digest([action,args])
+		var chat_result:Dictionary=_chat_session().submit(_guest_actor_id,action,args)
+		_last_ack={"ok":bool(chat_result.get("ok",false)),"error":str(chat_result.get("error","")),"request_seq":seq,"human_chat":chat_result.get("receipt",{}).duplicate(true),"durable_chat":bool(chat_result.get("receipt",{}).get("durable",false))}
+		_rpc_ack.rpc_id(sender,_session_id,_epoch,_last_ack);_send_snapshot();status_changed.emit();return
 	if action in CoopTrade.Commands:
 		var trade_result:Dictionary
 		if not CoopTrade.valid_command(action,args):trade_result=_fail("Недопустимая команда обмена.")
@@ -499,6 +523,8 @@ func _rollback_job(game,id:String,action:String)->bool:
 @rpc("authority","call_remote","reliable")
 func _rpc_ack(session:String,epoch:String,ack:Dictionary)->void:
 	if mode!="guest" or multiplayer.get_remote_sender_id()!=1 or session!=_session_id or epoch!=_epoch or ack.get("request_seq")!=_next_seq:return
+	var chat_reply:bool=ack.has("human_chat")
+	if chat_reply!=_last_submitted_chat or (chat_reply and not ack["human_chat"] is Dictionary):return
 	var trade_reply:bool=ack.has("trade")
 	if trade_reply!=_last_submitted_trade:return
 	if trade_reply and (not ack["trade"] is Dictionary or not ack.get("trade_revision") is int or ack["trade_revision"]<0):return
@@ -508,6 +534,8 @@ func _rpc_ack(session:String,epoch:String,ack:Dictionary)->void:
 		if _trade_response.has("offer") and (_trade_response_revision<int(_mirror.get("trade_revision",0)) or not _mirror.get("trade_available",false)):
 			_trade_response.clear();_trade_response_revision=-1
 		_message="Обмен сохранён." if ack.get("durable_trade",false) else ("" if ack.get("ok",false) else str(ack.get("error","Обмен недоступен.")))
+	elif chat_reply:
+		_message="Сообщение сохранено хозяином." if ack.get("durable_chat",false) else str(ack.get("error","Сообщение не подтверждено."))
 	elif ack.has("battle"):
 		_message=("Совместный резерв сохранён." if ack.get("durable_reservation",false) else "Предложение или решение принято.") if ack.get("ok",false) else str(ack.get("error","Совместный бой отклонён."))
 	else:_message=("Нет изменений." if ack.get("noop",false) else "Резерв сохранён на хосте.") if ack.get("ok",false) else str(ack.get("error","Команда отклонена."))
@@ -557,6 +585,11 @@ func host_battle(action:String,args:Dictionary={})->Dictionary:
 	if mode!="host":return _fail("Совместное предложение доступно только хозяину мира.")
 	var answer:Dictionary=_dispatch_battle("player",0,action,args)
 	_send_snapshot();status_changed.emit();return answer
+
+func host_human_chat(action:String,args:Dictionary={})->Dictionary:
+	if mode!="host":return _fail("Чат реальных игроков доступен только в совместном мире.")
+	var result:Dictionary=_chat_session().submit("player",action,args)
+	_send_snapshot();status_changed.emit();return result
 
 func host_set_speed(mult:int)->Dictionary:
 	var game:Node=_g()
@@ -787,7 +820,8 @@ func _publish_committed_views(snapshot:Dictionary)->void:
 		_confirmed_market_events[aid]=snapshot["accounts"][aid].get("market_events",[]).duplicate(true)
 
 func request_view(section:String)->Dictionary:
-	if mode!="guest" or _peer==null or _epoch.is_empty() or not section in ["economy","market"]+CoopSocial.SECTIONS:return _fail("Этот раздел недоступен.")
+	if mode!="guest" or _peer==null or _epoch.is_empty() or not section in ["economy","market","human_chat"]+CoopSocial.SECTIONS:return _fail("Этот раздел недоступен.")
+	if section=="human_chat" and (bool(_mirror.get("pending_save",false)) or bool(_mirror.get("human_chat_blocked",true))):return _fail("Чат ожидает подтверждённого сохранения.")
 	if section=="market" and bool(_mirror.get("pending_save",false)):return _fail("Рынок ожидает подтверждённого сохранения.")
 	if section in CoopSocial.SECTIONS and bool(_mirror.get("social_blocked",true)):return _fail("Состав ожидает подтверждённого сохранения.")
 	_rpc_view_request.rpc_id(1,_session_id,_epoch,section)
@@ -795,8 +829,12 @@ func request_view(section:String)->Dictionary:
 @rpc("any_peer","call_remote","reliable")
 func _rpc_view_request(session:String,epoch:String,section:String)->void:
 	var sender:int=multiplayer.get_remote_sender_id()
-	if not _authority() or _registering_peer or sender!=_guest_peer_id or session!=_session_id or epoch!=_epoch or not section in ["economy","market"]+CoopSocial.SECTIONS:return
+	if not _authority() or _registering_peer or sender!=_guest_peer_id or session!=_session_id or epoch!=_epoch or not section in ["economy","market","human_chat"]+CoopSocial.SECTIONS:return
 	if section!="economy" and _custody_blocked():return
+	if section=="human_chat":
+		var own_chat:Dictionary=_chat_session().view_for(_guest_actor_id)
+		if own_chat.get("actor_id")==_guest_actor_id:_rpc_view.rpc_id(sender,_session_id,_epoch,section,int(own_chat["revision"]),own_chat)
+		return
 	var confirmed:Dictionary=_confirmed_views.get(_guest_actor_id,{})
 	if confirmed.is_empty():return
 	var view:Dictionary={}
@@ -811,8 +849,9 @@ func _rpc_view_request(session:String,epoch:String,section:String)->void:
 
 @rpc("authority","call_remote","reliable")
 func _rpc_view(session:String,epoch:String,section:String,revision:int,view:Dictionary)->void:
-	if mode!="guest" or multiplayer.get_remote_sender_id()!=1 or session!=_session_id or epoch!=_epoch or not section in ["economy","market"]+CoopSocial.SECTIONS or view.get("actor_id")!=_guest_actor_id or revision<int(_view_revisions.get(section,-1)):return
+	if mode!="guest" or multiplayer.get_remote_sender_id()!=1 or session!=_session_id or epoch!=_epoch or not section in ["economy","market","human_chat"]+CoopSocial.SECTIONS or view.get("actor_id")!=_guest_actor_id or revision<int(_view_revisions.get(section,-1)):return
 	if section in CoopSocial.SECTIONS and (bool(_mirror.get("social_blocked",true)) or revision!=int(_mirror.get("social_revision",-1))):return
+	if section=="human_chat" and (bool(_mirror.get("human_chat_blocked",true)) or bool(_mirror.get("pending_save",false)) or revision!=int(_mirror.get("human_chat_revision",-1)) or view.get("revision")!=revision):return
 	_view_revisions[section]=revision;_views[section]=view.duplicate(true);status_changed.emit()
 
 func world_replacement_allowed()->bool:
@@ -834,6 +873,7 @@ func status()->Dictionary:
 	# particular the host must not receive the guest's private projection,
 	# and a stale proposal may not linger in this secondary cache.
 	info["last_ack"].erase("trade")
+	if mode!="guest":info["last_ack"].erase("human_chat")
 	if mode in ["host","solo"] and _game_ready():
 		info["actor"]={} if game._coop_trade_indeterminate else _actor_view(game.player);info["world"]=_world_view();info["activity"]=game.activity_status();info["pending_save"]=_custody_blocked()
 		if mode=="host":
@@ -844,6 +884,10 @@ func status()->Dictionary:
 			info["battle_actions"]=SharedBattle.COMMANDS.duplicate()
 			info["battle_offer"]=_shared_battle.view("player") if _shared_battle!=null and not _custody_blocked() else {}
 			info["battle_revision"]=int(_shared_battle.revision) if _shared_battle!=null else 0
+			var chat:Dictionary=_chat_session().status_for("player",true)
+			var own_chat:Dictionary=chat.get("view",{});chat.erase("view");info.merge(chat,true)
+			if not own_chat.is_empty():
+				info["views"]["human_chat"]=own_chat;info["view_revisions"]["human_chat"]=own_chat["revision"]
 		if mode=="host" and not _guest_actor_id.is_empty():
 			if not _custody_blocked():_guest_cache=_confirmed_actor_view(game.get_actor(_guest_actor_id))
 			info["guest_actor"]=_guest_cache.duplicate(true)
@@ -852,7 +896,7 @@ func status()->Dictionary:
 		# A proposal response is valid only for this exact advertised revision.
 		info["trade_response"]=_trade_response.duplicate(true)
 		info["trade_response_revision"]=_trade_response_revision
-		for key in ["actor","world","activity","pending_save","economy_revision","market_revision","social_revision","social_blocked","trade_revision","trade_available","battle_offer","battle_revision","battle_actions"]:
+		for key in ["actor","world","activity","pending_save","economy_revision","market_revision","social_revision","social_blocked","trade_revision","trade_available","battle_offer","battle_revision","battle_actions","human_chat_actions","human_chat_revision","human_chat_blocked","human_chat_receipt"]:
 			if _mirror.has(key):info[key]=_mirror[key]
 		if not str(_mirror.get("message","")).is_empty():info["message"]=_mirror["message"]
 	return info

@@ -149,6 +149,9 @@ func _ready() -> void:
 	# A fresh source-test Game instance must not change its host SceneTree.
 	if get_node_or_null("/root/Game")==self:
 		get_tree().auto_accept_quit=false
+		# Listen only to the actual main Window's OS close-request signal.
+		# Dialog windows handle their own close and never request an app exit.
+		get_tree().root.close_requested.connect(_request_window_close,CONNECT_DEFERRED)
 	_legacy_immediate_qa = OS.has_feature("editor") and DisplayServer.get_name()=="headless" and "--legacy-immediate-qa" in OS.get_cmdline_user_args()
 	rng.randomize()
 	_last_tick_ms = Time.get_ticks_msec()
@@ -285,10 +288,7 @@ func _process(_delta: float) -> void:
 		changed.emit()
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_WM_CLOSE_REQUEST:
-		if is_inside_tree() and get_node_or_null("/root/Game")==self:
-			_request_window_close.call_deferred()
-	elif what == NOTIFICATION_PREDELETE:
+	if what == NOTIFICATION_PREDELETE:
 		# Fresh Game objects used by headless tests need cleanup even when
 		# they were never added to a SceneTree.
 		_drain_autosave(true)

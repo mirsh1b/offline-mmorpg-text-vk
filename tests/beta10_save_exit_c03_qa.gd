@@ -84,7 +84,7 @@ func _run()->void:
 	var first_hero:Dictionary=game.player.duplicate(true)
 	var first_exit_temp:=obstruct(game)
 	if first_exit_temp.is_empty():done("close");return
-	root.propagate_notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+	root.close_requested.emit()
 	await frames(5)
 	var initial_dialog:ConfirmationDialog=game.get_node_or_null("SaveExitConfirmation")
 	if not check(is_instance_valid(initial_dialog) and initial_dialog.visible and "ещё не записаны" in initial_dialog.dialog_text,"initial pending close warns that hero/world are not saved"):done("close");return
@@ -104,9 +104,10 @@ func _run()->void:
 	var hero:Dictionary=game.player.duplicate(true)
 	var temp:=obstruct(game)
 	if temp.is_empty():done("close");return
-	# The real WM_CLOSE notification enters the same autoload handler as the
-	# operating system close request. No direct helper/confirmation callback.
-	root.propagate_notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+	# Godot's main Window emits close_requested on its own OS WM_CLOSE event.
+	# Emit that actual root signal, not a notification to every nested Window;
+	# the production autoload's binding, dialog and pointers do the rest.
+	root.close_requested.emit()
 	await frames(5)
 	var dlg:ConfirmationDialog=game.get_node_or_null("SaveExitConfirmation")
 	if not check(is_instance_valid(dlg) and dlg.visible and game._window_close_pending,"failed actual close request leaves visible risk dialog and live world"):done("close");return
@@ -118,7 +119,7 @@ func _run()->void:
 	if not check(DirAccess.remove_absolute(temp)==OK,"remove only our synthetic first obstruction"):done("close");return
 	temp=obstruct(game)
 	if temp.is_empty():done("close");return
-	root.propagate_notification(Node.NOTIFICATION_WM_CLOSE_REQUEST)
+	root.close_requested.emit()
 	await frames(3)
 	if not check(dlg.visible and game._window_close_pending,"second actual close again fails safely"):done("close");return
 	if not check(DirAccess.remove_absolute(temp)==OK,"remove only our synthetic second obstruction"):done("close");return

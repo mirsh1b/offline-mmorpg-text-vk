@@ -118,7 +118,7 @@ class Field extends Node2D:
 		for side in [0,1]:
 			var x:float=18.0 if side==0 else 658.0
 			var c:Color=ALLY if side==0 else FOE
-			var label:String="ВАШ ОТРЯД" if side==0 else "ПРОТИВНИКИ"
+			var label:String=("ГЕРОЙ" if side==0 else "ПРОТИВНИК") if host._is_duel() else ("ВАШ ОТРЯД" if side==0 else "ПРОТИВНИКИ")
 			if host.mass_mode:
 				# A quiet transparent strip, not a second black banner.
 				draw_rect(Rect2(x,9,284,50),Color(.035,.05,.065,.74))
@@ -139,7 +139,7 @@ class Field extends Node2D:
 				_center("Урон: %d · DPS %s"%[host._preview_meter.damage[side],host._preview_meter.dps(side)],x+142,55,268,11,TEXT)
 		HUD.plate(self,Rect2(389,10,182,38),HUD.INK,GOLD.darkened(.18),true)
 		_center("ХОД  %02d / %02d"%[host.round_n,host.total_rounds],480,25,176,13,GOLD)
-		_center("МАССОВАЯ · %d%%"%roundi(host.zoom_level*100) if host.mass_mode else "КОМАНДНЫЙ БОЙ",480,40,176,10,TEXT)
+		_center("МАССОВАЯ · %d%%"%roundi(host.zoom_level*100) if host.mass_mode else ("ДУЭЛЬ" if host._is_duel() else "КОМАНДНЫЙ БОЙ"),480,40,176,10,TEXT)
 		var footer:float=summary_height-51.0 if host.mass_mode else 425.0
 		var r:=Rect2(18,footer,924,47 if host.mass_mode else 36)
 		HUD.plate(self,r,Color(.045,.065,.083,.94),GOLD.darkened(.25),true)
@@ -316,7 +316,7 @@ class Overlay extends Node2D:
 				for j in mini(4,ef.size()):
 					var rr:=Rect2(bar.position.x+j*13,y+20,12,12)
 					draw_texture_rect(Art.status_icon(str(ef[j]),24),rr,false)
-			if int(r.get("group_size",1))>1 and active:
+			if int(r.get("group_size",1))>1:
 				draw_string_outline(font,Vector2(bar.position.x,y+46),"%d/%d отряд"%[r.get("alive_count",1),r.get("group_size",1)],HORIZONTAL_ALIGNMENT_CENTER,w,10,2,Color("#081117"))
 				draw_string(font,Vector2(bar.position.x,y+46),"%d/%d отряд"%[r.get("alive_count",1),r.get("group_size",1)],HORIZONTAL_ALIGNMENT_CENTER,w,10,col)
 
@@ -522,6 +522,41 @@ func _set_ground_backdrop(initial:Array)->void:
 func ground_contains(at:Vector2)->bool:
 	return ArenaFloor.contains(at,arena_dimensions(),_ground_scene,mass_mode)
 
+# Only established row-based results may use the unified replay. Do not
+# reinterpret historical aggregate-only snapshots or invent unit indices.
+static func has_canonical_rows(battle_result:Dictionary)->bool:
+	var initial:Variant=battle_result.get("initial_units",[])
+	if not initial is Array or initial.size()<2:return false
+	var seen:Dictionary={}
+	for row in initial:
+		if not row is Dictionary or not row.get("index") is int or not row.get("side") in [0,1] or seen.has(row.index):return false
+		seen[row.index]=true
+	return true
+
+func _is_duel()->bool:
+	return rows.size()==2 and not mass_mode
+
+# A multi-creature combat row has one canonical HP/event cursor. Its extra
+# figures depict only the recorded group count, never extra selectable units.
+# The primary sprite stays at the front for exact projectile/contact geometry.
+func _pack_sprites(id:int)->Array[Sprite2D]:
+	var out:Array[Sprite2D]=[]
+	if not bodies.has(id) or not is_instance_valid(bodies[id]):return out
+	var sprite:Sprite2D=bodies[id].get_node_or_null("BaseSprite")
+	if is_instance_valid(sprite):out.append(sprite)
+	for child in bodies[id].get_children():
+		if child is Sprite2D and child.has_meta("pack_member"):out.append(child)
+	return out
+
+func _sync_pack(id:int)->void:
+	var alive:int=clampi(int(rows[id].get("alive_count",1)),0,int(rows[id].get("group_size",1)))
+	var sprites:Array[Sprite2D]=_pack_sprites(id)
+	for i in sprites.size():
+		if i==0:continue
+		sprites[i].modulate.a=1.0 if i<alive else .12
+		var shadow:Node2D=sprites[i].get_meta("pack_shadow",null) as Node2D
+		if is_instance_valid(shadow):shadow.modulate.a=1.0 if i<alive else .16
+
 func _layout(initial:Array)->void:
 	var counts:Array[int]=[0,0]
 	var seen:Array[int]=[0,0]
@@ -542,7 +577,9 @@ func _layout(initial:Array)->void:
 		# a quarter of the scene height except bosses; the environment remains the main composition.
 		var x:float=325.0 if side==0 else 635.0
 		var y:float=365.0
-		var sp_size:float=188.0 if bool(row.get("boss",false)) else 132.0
+		var sp_size:float=188.0 if bool(row.get("boss",false)) else (145.0 if initial.size()==2 and int(row.get("group_size",1))==1 else 132.0)
+		var pack_size:int=clampi(int(row.get("group_size",1)),1,4) if not mass_mode else 1
+		if pack_size>1:sp_size=114.0
 		var mirror:float=1.0 if side==0 else -1.0
 		if mass_mode:
 			# Actual rank 0 faces the opponent. 3 ranks × 2 staggered files ×
@@ -583,6 +620,24 @@ func _layout(initial:Array)->void:
 		sprite.flip_h=side==1
 		Grounded.plant(sprite,row,roundi(sp_size*2),"idle",Vector2.ZERO)
 		sprite.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
+		# Back-file members share the exact same row, skin and current count;
+		# distinct grounded formations remain legible on a duel canvas.
+		for member in range(1,pack_size):
+			var companion:=Sprite2D.new()
+			companion.name="PackMember%d"%member
+			companion.texture=sprite.texture
+			companion.scale=Vector2(.44,.44)
+			companion.flip_h=sprite.flip_h
+			companion.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
+			companion.set_meta("pack_member",member)
+			var floor:=Vector2(-mirror*(28.0+float(member-1)*31.0),-12.0+float(member%2)*18.0)
+			Grounded.plant(companion,row,roundi(sp_size*2),"idle",floor)
+			var shadow_pivot:=Node2D.new()
+			shadow_pivot.position=floor
+			body.add_child(shadow_pivot)
+			Grounded.attach_shadow(shadow_pivot,sp_size*.52,ALLY if side==0 else FOE,false)
+			companion.set_meta("pack_shadow",shadow_pivot)
+			body.add_child(companion)
 		body.add_child(sprite)
 		WeaponGlow.attach(sprite,row,roundi(sp_size*2),int(row.get("avatar",0)),"idle",not mass_mode)
 		var rig=CosmeticRigScript.new()
@@ -593,6 +648,7 @@ func _layout(initial:Array)->void:
 		rig.set_speed(speed_multiplier)
 		stage.add_child(body)
 		bodies[id]=body
+		_sync_pack(id)
 		if int(row.get("hp",0))<=0:
 			body.modulate=Color(.42,.42,.49,.35)
 		_sync_ground_shadow(id)
@@ -615,7 +671,7 @@ func play(battle_result:Dictionary)->void:
 	event_ndx=0
 	round_n=0
 	total_rounds=int(result.get("rounds",0))
-	title="Отряды вступают в бой"
+	title="Бой начинается" if _is_duel() else "Отряды вступают в бой"
 	narration="Результат рассчитан единым боевым движком"
 	running=true
 	complete=false
@@ -770,6 +826,8 @@ func _lean_actor(id:int,angle:float)->void:
 	var body:Node2D=bodies[id]
 	var sprite:Sprite2D=body.get_node_or_null("BaseSprite")
 	if is_instance_valid(sprite):Grounded.set_lean(sprite,angle)
+	for companion in _pack_sprites(id):
+		if companion!=sprite:Grounded.set_lean(companion,angle*.67)
 	var rig:Node2D=body.get_node_or_null("EquippedCosmetics")
 	if is_instance_valid(rig):rig.rotation=angle
 	_sync_ground_shadow(id)
@@ -1299,16 +1357,19 @@ func _update_rows(snap:Array,instant:bool=false)->void:
 		var prior:int=int(rows[id].get("hp",0))
 		rows[id].merge(row.duplicate(true),true)
 		var hp:int=int(rows[id].get("hp",0))
+		_sync_pack(id)
 		if instant:shown_hp[id]=float(hp)
 		if hp<=0 and (prior>0 or instant):
 			var b:Node2D=bodies[id]
 			if instant:
 				b.modulate=Color(.48,.48,.56,.27)
-				b.rotation=-.25 if int(rows[id].get("side",0))==0 else .25
+				_lean_actor(id,-.25 if int(rows[id].get("side",0))==0 else .25)
 			else:
 				var fall:Tween=_track(create_tween().set_speed_scale(speed_multiplier))
 				fall.tween_property(b,"modulate",Color(.42,.42,.49,.29),.25)
-				fall.parallel().tween_property(b,"rotation",-.25 if int(rows[id].get("side",0))==0 else .25,.23)
+				var sprite:Sprite2D=b.get_node_or_null("BaseSprite")
+				var initial_lean:float=sprite.rotation if is_instance_valid(sprite) else 0.0
+				fall.parallel().tween_method(func(v:float):_lean_actor(id,v),initial_lean,-.25 if int(rows[id].get("side",0))==0 else .25,.23)
 		elif hp>0:
 			bodies[id].modulate=Color.WHITE
 			bodies[id].rotation=0.0
@@ -1487,7 +1548,7 @@ func _finish()->void:
 	target_index=-1
 	round_n=int(result.get("rounds",round_n))
 	var won:bool=int(result.get("winner",0))==0
-	title="ПОБЕДА ОТРЯДА" if won else "ОТРЯД ПОТЕРПЕЛ ПОРАЖЕНИЕ"
+	title=("ПОБЕДА" if won else "ПОРАЖЕНИЕ") if _is_duel() else ("ПОБЕДА ОТРЯДА" if won else "ОТРЯД ПОТЕРПЕЛ ПОРАЖЕНИЕ")
 	narration="Ходов: %d · нанесено %d · выживших: %d"%[round_n,int(result.get("a_damage",0)),int(result.get("left_remaining",0))]
 	var card:=PanelContainer.new()
 	card.position=Vector2(300,170)

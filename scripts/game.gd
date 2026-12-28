@@ -2103,12 +2103,20 @@ func sell(item_id: String) -> Dictionary:
 	var before := _economy_checkpoint()
 	return _finish_durable_economy(Economy.sell(player, item_id), before, "Предмет продан.")
 
-func sell_rarity(rarity: int) -> Dictionary:
-	if activity_scheduler_enabled(): return activity_start_economy(player,"sell_rarity",{"rarity":rarity})
+func sell_rarity(rarity: int, expected_prices: Variant = null) -> Dictionary:
+	var quote: Dictionary = {}
+	if expected_prices != null:
+		quote = Economy.rarity_sale_quote(player,rarity,expected_prices)
+		if not quote.get("ok",false): return _reject(str(quote.get("error","Подтверждённый список изменился.")))
+	if activity_scheduler_enabled():
+		var args: Dictionary = {"rarity":rarity}
+		if not quote.is_empty(): args["item_ids"] = quote["item_ids"]
+		return activity_start_economy(player,"sell_rarity",args)
 	if offline_catchup_active or player.is_empty() or not manual_pending.is_empty():
 		return _reject("Действие недоступно во время загрузки или ручного боя.")
 	var before := _economy_checkpoint()
-	return _finish_durable_economy(Economy.sell_rarity(player, rarity), before, "Продажа завершена.")
+	var result: Dictionary = Economy.sell_rarity(player,rarity) if quote.is_empty() else Economy.sell_ids(player,quote["item_ids"])
+	return _finish_durable_economy(result, before, "Продажа завершена.")
 
 func upgrade(item_id: String) -> Dictionary:
 	if activity_scheduler_enabled(): return activity_start_economy(player,"upgrade",{"item_id":item_id})

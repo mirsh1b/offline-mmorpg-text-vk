@@ -3,6 +3,7 @@ extends RefCounted
 # Hero loadout, visual-tier gallery, item bag and sale confirmation.
 # Inventory selection, theme, item helpers and durable actions stay on the
 # shell. This controller only builds the existing controls.
+const EquipmentComparison=preload("res://scripts/equipment_comparison.gd")
 var ui
 var inventory_surface_shader:Shader
 var inventory_surface_cache:Dictionary={}
@@ -444,17 +445,16 @@ func _item_summary(parent:Control,it:Dictionary,caption:String,slot:String)->voi
 		none.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 
 func _compare_equipment(detail:Control,p:Dictionary,found:Dictionary)->void:
+	var projection:Dictionary=EquipmentComparison.replacement(p,found)
+	if projection.is_empty():return
 	var compare:Dictionary=ui.Economy.compare_items(p,found)
-	var hypothetical=p.duplicate(false)
-	var equipment=p.get("equipment",{}).duplicate(false)
-	equipment[str(found.get("slot",""))]=found
-	hypothetical["equipment"]=equipment
+	var hypothetical:Dictionary=projection["hypothetical"]
 	var grid=ui._h(detail,6)
 	if ui._has_gear_score():
-		var gs_delta=ui._gear_score(hypothetical)-ui._gear_score(p)
-		_metric(grid,"ГС ПОСЛЕ ЗАМЕНЫ",ui._fmt(ui._gear_score(hypothetical)),_delta_color(gs_delta),"%+d"%gs_delta)
-	var power_delta=ui._stat_power(hypothetical)-ui._stat_power(p)
-	_metric(grid,"МОЩЬ ПОСЛЕ ЗАМЕНЫ",ui._fmt(ui._stat_power(hypothetical)),_delta_color(power_delta),"%+d"%power_delta)
+		var gs_delta:int=projection["gs_delta"]
+		_metric(grid,"ГС ПОСЛЕ ЗАМЕНЫ",ui._fmt(projection["gs_after"]),_delta_color(gs_delta),"%+d"%gs_delta)
+	var power_delta:int=projection["power_delta"]
+	_metric(grid,"МОЩЬ ПОСЛЕ ЗАМЕНЫ",ui._fmt(projection["power_after"]),_delta_color(power_delta),"%+d"%power_delta)
 	var score=float(compare.get("score_delta",0))
 	ui._text(detail,"Оценка сборки: %s%s" % ["+" if score>0 else "",str(snappedf(score,.01))],15,_delta_color(score))
 	var next_tier=ui._visual_tier(hypothetical)
@@ -462,7 +462,7 @@ func _compare_equipment(detail:Control,p:Dictionary,found:Dictionary)->void:
 	var glow:Dictionary=preload("res://scripts/weapon_upgrade_visual.gd").replacement_preview(p,found)
 	if not glow.is_empty():
 		ui._text(detail,"Оружие: +%d · %s → +%d · %s"%[glow["rank_before"],glow["caption_before"],glow["rank_after"],glow["caption_after"]],15,ui.TEAL,true)
-	var delta:Dictionary=compare.get("delta",{})
+	var delta:Dictionary=projection["delta"]
 	var set_change:Dictionary=compare.get("set_delta",{})
 	ui._text(detail,"Изменения характеристик",17,ui.GOLD)
 	if delta.is_empty():
@@ -477,7 +477,7 @@ func _compare_equipment(detail:Control,p:Dictionary,found:Dictionary)->void:
 			if change>0 and not value.begins_with("+"):value="+"+value
 			ui._text(row,value,16,_delta_color(change))
 	if not set_change.is_empty():
-		ui._text(detail,"В том числе бонусы комплекта",14,ui.TEAL)
+		ui._text(detail,"Бонусы комплекта (до боевых ограничений)",14,ui.TEAL)
 		for key in set_change:
 			var amount=float(set_change[key])
 			if is_zero_approx(amount):continue
@@ -493,18 +493,19 @@ func _delta_color(change:float)->Color:
 func _confirm_bulk_sale(r:int)->void:
 	if r<0:return
 	if ui._timing_blocked("sell_rarity"):ui._show_notice("Герой занят другим действием.");return
-	var count=0
-	var total=0
-	for it in ui._actor().get("inventory",[]):
-		if ui._rarity(it)==r:count+=1;total+=int(it.get("sell_price",0))
+	var quote:Dictionary=ui.Economy.rarity_sale_quote(ui._actor(),r)
+	if not quote.get("ok",false):ui._show_notice(str(quote["error"]));return
+	var count:int=quote["count"];var total:int=quote["gold"]
 	if count==0:ui._show_notice("В сумке нет предметов этой редкости.");return
+	var prices:Dictionary=quote["prices"].duplicate(true)
 	var d=ConfirmationDialog.new()
+	d.set_meta("bulk_sale_confirmation",true)
 	d.title="Массовая продажа"
-	d.dialog_text="Продать %d предметов редкости «%s» за %s золота? Экипированные вещи не продаются." % [count,ui._rarity_name(r),ui._fmt(total)]
+	d.dialog_text="Продать %d предметов редкости «%s» за %s золота? Только подтверждённые вещи в сумке. Новые находки и экипированные вещи не продаются." % [count,ui._rarity_name(r),ui._fmt(total)]
 	if ui._timing_enabled():d.dialog_text+="\nПродажа займёт %d игровых секунд; золото после завершения."%count
 	d.ok_button_text="Продать"
 	d.cancel_button_text="Отмена"
-	d.confirmed.connect(func():ui.selected_item="";ui._action("sell_rarity",[r]);d.queue_free())
+	d.confirmed.connect(func():ui.selected_item="";ui._action("sell_rarity",[r,prices]);d.queue_free())
 	d.canceled.connect(d.queue_free)
 	ui.add_child(d)
 	d.popup_centered(Vector2i(565,200))

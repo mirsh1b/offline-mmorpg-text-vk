@@ -9,6 +9,7 @@ const RED=Color("ea9b8a")
 const EDGE=Color("485751")
 const PANEL=Color("1b2932")
 const PAGE_SIZE=10
+const EquipmentComparison=preload("res://scripts/equipment_comparison.gd")
 var ui
 var Auction
 var section="buy"
@@ -24,6 +25,7 @@ var affordability_filter=0
 var page=0
 var mine_history=true
 var detailed_item_id=""
+var comparison_lot_id=""
 
 func render(owner)->void:
 	ui=owner
@@ -242,6 +244,38 @@ func _commit_lot(method:String,id:String,shown:Dictionary,amount:int=0)->void:
 		ui._show_notice("Лот, цена или доступность изменились. Проверьте обновлённые условия.");ui._render_center();return
 	ui._action(method,[id,amount] if method=="auction_bid" else [id])
 
+func _comparison_color(change:float)->Color:
+	return GREEN if change>0 else RED if change<0 else MUTED
+
+func _equipment_comparison(parent:Control,p:Dictionary,item:Dictionary,lot_id:String)->void:
+	var projection:Dictionary=EquipmentComparison.replacement(p,item)
+	if projection.is_empty():return
+	var row=ui._h(parent,6)
+	row.set_meta("market_comparison_lot",lot_id)
+	var gs:int=projection["gs_delta"];var power:int=projection["power_delta"]
+	var caption=ui._text(row,"Если надеть:",14,MUTED)
+	caption.tooltip_text="Сравнение с текущим слотом. ГС — оценка вещей; мощь — приблизительная боевая оценка, не гарантия победы."
+	ui._text(row,"ГС %+d"%gs,15,_comparison_color(gs)).set_meta("market_gs_delta",gs)
+	ui._text(row,"Мощь %+d"%power,15,_comparison_color(power)).set_meta("market_power_delta",power)
+	var expand=ui._button(row,"Скрыть сравнение" if comparison_lot_id==lot_id else "Сравнить",func():
+		comparison_lot_id="" if comparison_lot_id==lot_id else lot_id
+		ui._render_center(true)
+	,0,29,TEAL)
+	expand.set_meta("market_compare_lot",lot_id)
+	if comparison_lot_id!=lot_id:return
+	var current:Dictionary=projection["current"]
+	ui._text(parent,"Надето: %s → этот лот · ГС %s → %s · мощь %s → %s"%[str(current.get("name","Пустой слот")),ui._fmt(projection["gs_before"]),ui._fmt(projection["gs_after"]),ui._fmt(projection["power_before"]),ui._fmt(projection["power_after"])],14,IVORY,true)
+	var delta:Dictionary=projection["delta"]
+	var details:PackedStringArray=[]
+	for key in delta:
+		var value:float=delta[key]
+		var formatted:String=ui._stat_value(key,value)
+		if value>0 and not formatted.begins_with("+"):formatted="+"+formatted
+		details.append(ui._stat_name(key)+" "+formatted)
+	var stats=ui._text(parent,"Боевые характеристики: "+("без изменений" if details.is_empty() else " · ".join(details)),14,MUTED,true)
+	stats.set_meta("market_comparison_stats",lot_id)
+	stats.tooltip_text="Учтены класс героя, бонусы комплекта и боевые ограничения. Покупка не надевает предмет автоматически."
+
 func _listing(parent:Control,l:Dictionary,p:Dictionary)->void:
 	var item=l.get("item",{});var id=str(l.get("id",""));var player_id=str(p.get("id",""))
 	var own=str(l.get("seller_id",""))==player_id
@@ -264,6 +298,8 @@ func _listing(parent:Control,l:Dictionary,p:Dictionary)->void:
 	if not rejection.is_empty():
 		var warning=ui._text(meta,"Нельзя надеть: "+rejection,14,RED,true)
 		warning.tooltip_text="Торговля предметом не ограничена."
+	elif not own:
+		_equipment_comparison(desc,p,item,id)
 	ui._text(desc,_insight_text(item),14,TEAL,true)
 	if ui.game.has_method("market_observation"):
 		var item_id:String=str(item.get("id",""))

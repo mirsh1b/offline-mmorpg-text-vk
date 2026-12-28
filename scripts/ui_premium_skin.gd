@@ -67,15 +67,19 @@ static func crystal_region(tier:int)->Rect2i:
 	var y=0 if tier<2 else 580
 	return Rect2i(x,y,627,580 if tier<2 else 674)
 
+static func crystal_content_region(tier:int)->Rect2i:
+	# Measured from the exact source's alpha>=2/255 bounds, with 10px
+	# padding on each side. The original's alpha=1 isolated noise is
+	# outside the visible silhouettes and need not enlarge the icon.
+	return [Rect2i(132,124,395,399),Rect2i(81,87,410,470),Rect2i(31,72,581,486),Rect2i(9,25,578,564)][tier]
+
 static func crystal_bundle(quantity:int)->Texture2D:
 	var tier=crystal_tier(quantity)
 	if _bundles.has(tier):return _bundles[tier]
 	if _crystals==null:_crystals=_original(CRYSTAL_PATH)
 	if _crystals==null or _crystals.get_size()!=Vector2i(1254,1254):return null
 	var cell=_crystals.get_region(crystal_region(tier))
-	var bounds=cell.get_used_rect()
-	if bounds.size.x<1 or bounds.size.y<1:return null
-	var cut=cell.get_region(bounds)
+	var cut=cell.get_region(crystal_content_region(tier))
 	var side=ceili(float(maxi(bounds.size.x,bounds.size.y))*1.12)
 	var framed=Image.create(side,side,false,Image.FORMAT_RGBA8)
 	framed.fill(Color(0,0,0,0))

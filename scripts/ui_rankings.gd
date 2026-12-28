@@ -59,16 +59,17 @@ func _screen_rank() -> void:
 	var fast_pager=ui._h(pager_col,4)
 	ui._button(fast_pager,"‹",func():ui.ranking_page=maxi(0,ui.ranking_page-1);ui._render_center(),47,30,ui.TEAL).disabled=ui.ranking_page<=0
 	ui._button(fast_pager,"›",func():ui.ranking_page=mini(pages-1,ui.ranking_page+1);ui._render_center(),47,30,ui.TEAL).disabled=ui.ranking_page>=pages-1
-	var search = ui._h(ui.center,6)
-	ui._text(search,"Найдено: %d / %d" % [matching.size(),board.size()],16,ui.MUTED).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var search_col=ui._v(summary_row,2)
+	ui._text(search_col,"Найдено: %d / %d" % [matching.size(),board.size()],13,ui.MUTED)
+	var search=ui._h(search_col,4)
 	var input = LineEdit.new()
 	input.placeholder_text = "Поиск по нику"
 	input.text = ui.ranking_query
-	input.custom_minimum_size = Vector2(220,36)
+	input.custom_minimum_size = Vector2(200,34)
 	input.text_submitted.connect(func(value):ui.ranking_query=value.strip_edges();ui.ranking_page=0;ui._render_center())
 	search.add_child(input)
-	ui._button(search,"Найти",func():ui.ranking_query=input.text.strip_edges();ui.ranking_page=0;ui._render_center(),83,36)
-	ui._button(search,"Моё место",func():ui.ranking_query="";ui.ranking_page=maxi(0,your_rank-1)/ui.RANK_PAGE_SIZE;ui._render_center(),118,36)
+	ui._button(search,"Найти",func():ui.ranking_query=input.text.strip_edges();ui.ranking_page=0;ui._render_center(),70,34)
+	ui._button(search,"Моё место",func():ui.ranking_query="";ui.ranking_page=maxi(0,your_rank-1)/ui.RANK_PAGE_SIZE;ui._render_center(),105,34)
 	if not ui.ranking_query.is_empty(): ui._button(search,"Сброс",func():ui.ranking_query="";ui.ranking_page=0;ui._render_center(),87,36)
 	ui._button(search,"Таблица" if ui.ranking_portraits else "Портреты",func():ui.ranking_portraits=not ui.ranking_portraits;ui._render_center(),118,34,ui.TEAL)
 	if not ui.ranking_portraits:

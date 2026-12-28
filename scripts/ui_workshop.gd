@@ -81,7 +81,10 @@ func _screen_hero() -> void:
 	ui._hero_stage(hv,p,410,402)
 	var xp=ProgressBar.new();xp.max_value=maxi(1,int(ui.Economy.xp_needed(int(p.get("level",1)))) if ui.Economy!=null else 100);xp.value=p.get("xp",0);xp.show_percentage=false;xp.custom_minimum_size.y=13;hv.add_child(xp)
 	ui._text(hv,"Опыт: %s / %s" % [ui._fmt(p.get("xp",0)),ui._fmt(xp.max_value)],15,ui.MUTED)
-	if ui._has_gear_score():ui._text(hv,"ГС — надетые вещи · Мощь — итоговая сила",15,ui.TEAL,true)
+	if ui._has_gear_score():
+		var hint=ui._text(hv,"ГС — оценка вещей · Мощь — оценка боя ⓘ",15,ui.TEAL,true)
+		hint.tooltip_text=ui._rating_hint("gs")+"\n"+ui._rating_hint("power")
+		hint.mouse_filter=Control.MOUSE_FILTER_PASS
 	ui._text(hv,"Облик снаряжения %d/6: %s" % [ui._visual_tier(p),ui._visual_tier_name(ui._visual_tier(p))],16,ui.GOLD,true)
 	var outfit_caption:String=ui._outfit_caption(p)
 	if not outfit_caption.is_empty():ui._text(hv,outfit_caption,17,ui.GOLD,true)

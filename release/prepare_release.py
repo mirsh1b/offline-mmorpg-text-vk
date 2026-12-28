@@ -248,8 +248,8 @@ def current_beta3_solo_smoke(godot: Path, project: Path, scratch: Path,
                 cwd=project, env=solo_env, log=logs / "beta3-current-fresh-solo.log", timeout=120)
 
 
-def current_beta4_solo_gate(godot: Path, project: Path, scratch: Path,
-                            env: dict, logs: Path) -> None:
+def current_solo_journey_gate(godot: Path, project: Path, scratch: Path,
+                              env: dict, logs: Path, version: str) -> None:
     # Newly reviewed solo-only release: current actual entry, save/restart,
     # canonical combat/manual and one actual economy/escrow journey.
     # This runs against the exact candidate. No inherited QA claim and no
@@ -260,7 +260,7 @@ def current_beta4_solo_gate(godot: Path, project: Path, scratch: Path,
     rel.require(presets.count('scripts/coop_session.gd*') == 2 and
                 presets.count('scripts/ui_coop_*.gd*') == 2,
                 "Solo beta export must exclude network and mode-menu scripts")
-    data = scratch / "beta4-solo-entry-data"
+    data = scratch / (version + "-solo-entry-data")
     data.mkdir()
     solo_env = {**env, "XDG_DATA_HOME": str(data),
                 "RUBEZH_SOLO_QA_XDG": str(data)}
@@ -268,7 +268,7 @@ def current_beta4_solo_gate(godot: Path, project: Path, scratch: Path,
         checked_run([str(godot), "--headless", "--path", str(project), "--script",
                      "res://tests/solo_beta4_entry_qa.gd", "--", "--phase=" + phase],
                     cwd=project, env=solo_env,
-                    log=logs / ("beta4-solo-entry-" + phase + ".log"), timeout=180)
+                    log=logs / (version + "-solo-entry-" + phase + ".log"), timeout=180)
     # One actual market entrypoint: real controller pointer, raise/outbid,
     # own-credit purchase, physical item custody and pending+settled restart.
     run_script(godot, project, "tests/solo_market_quote_acceptance_c05_qa.gd",
@@ -279,8 +279,9 @@ def game_qa(godot: Path, source: Path, project: Path, scratch: Path, env: dict, 
     checked_run([str(godot), "--headless", "--path", str(project), "--check-only", "--script", "res://scripts/game.gd"],
                 cwd=project, env=env, log=logs / "game-parse.log")
     versions, _ = rel.read_config(source, channel)
-    if channel == "beta" and versions == {"game": "0.2.0-beta.4", "launcher": "1.0.0-beta.1"}:
-        current_beta4_solo_gate(godot, project, scratch, env, logs)
+    if channel == "beta" and versions.get("launcher") == "1.0.0-beta.1" and versions.get("game") in {"0.2.0-beta.4", "0.2.0-beta.5"}:
+        stage = {"0.2.0-beta.4": "beta4", "0.2.0-beta.5": "beta5"}[versions["game"]]
+        current_solo_journey_gate(godot, project, scratch, env, logs, stage)
         return
     if reviewed_beta3_continuation(source, channel):
         print(f"Early beta.3 policy continuation of official current-source QA run {BETA3_REVIEWED_CURRENT_RUN}; "

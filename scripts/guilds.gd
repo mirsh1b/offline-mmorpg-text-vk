@@ -217,7 +217,7 @@ static func _can_manage(guild: Dictionary, actor: Dictionary) -> bool:
 	return leader_operations(guild,actor) or (Authority.member(guild,actor) and _rank(actor)=="officer")
 
 static func _can_rank(guild:Dictionary,actor:Dictionary,target:Dictionary,rank:String)->bool:
-	return leader_operations(guild,actor) and Authority.member(guild,target) and target.get("id")!=actor.get("id") and target.get("id")!=guild.get("leader_id") and rank in RANKS and (rank!="leader" or _is_leader(guild,actor))
+	return leader_operations(guild,actor) and Authority.member(guild,target) and target.get("id")!=actor.get("id") and target.get("id")!=guild.get("leader_id") and rank in RANKS and (rank!="leader" or (_is_leader(guild,actor) and target.get("id")!="player"))
 
 static func _can_kick(guild:Dictionary,actor:Dictionary,target:Dictionary)->bool:
 	if not _can_manage(guild,actor) or not Authority.member(guild,target) or target.get("id") in [actor.get("id"),guild.get("leader_id")]:return false
@@ -554,13 +554,16 @@ static func leave(game, actor: Dictionary,settling_job_id:String="") -> Dictiona
 			return _ok({"disbanded":true,"message":"Гильдия распущена; казна возвращена основателю."})
 		var candidates: Array=members(game,str(guild["id"]))
 		candidates.erase(actor)
+		# An NPC chief cannot assign the player a titular job without
+		# their own choice. Prefer the actual deputy among eligible NPCs.
+		if id!="player":candidates=candidates.filter(func(a):return a.get("id")!="player")
 		candidates.sort_custom(func(a,b):
 			var ra: int=role_order(guild,a)
 			var rb: int=role_order(guild,b)
 			if ra!=rb:return ra<rb
 			return int(a.get("guild_contrib",0))>int(b.get("guild_contrib",0)))
 		if candidates.is_empty():
-			return _bad("Не найден преемник главы.")
+			return _bad("Нет преемника, который может принять руководство без принуждения игрока.")
 		var successor: Dictionary=candidates[0]
 		deputy_changed=_clear_deputy(game,guild)
 		deputy_changed=Authority.clear_offer(guild) or deputy_changed
@@ -1516,7 +1519,8 @@ static func tactics_resign(game,actor:Dictionary,revision:int=-1)->Dictionary:
 	return Tactics.resign_player(game,guild_of(game,actor),actor,revision) if actor.get("id")=="player" else Tactics.resign(game,guild_of(game,actor),actor)
 
 static func actor_action(game, actor: Dictionary) -> bool:
-	if _timed(game) and not str(game.get("_activity_clock_error")).is_empty():return false
+	var clock_error:Variant=game.get("_activity_clock_error")
+	if _timed(game) and clock_error is String and not clock_error.is_empty():return false
 	if not _real_actor(game,actor) or game.guilds.is_empty() or _human_actor(game,str(actor["id"])) or not bool(actor.get("online",false)) or _actor_busy(game,actor):
 		return false
 	var profile: Dictionary=actor.get("profile",{})
@@ -1525,7 +1529,8 @@ static func actor_action(game, actor: Dictionary) -> bool:
 	if _timed(game) and not guild.is_empty():
 		if Tactics.consider_offer(game,guild,actor) or Tactics.consider_resignation(game,guild,actor) or Tactics.consider_leader_offer(game,guild,actor):
 			return true
-		if not str(game.get("_activity_clock_error")).is_empty():return true
+		clock_error=game.get("_activity_clock_error")
+		if clock_error is String and not clock_error.is_empty():return true
 	var offer:Dictionary=_choose_offer(game,actor,guild)
 	if not offer.is_empty():
 		var accept_chance:float=0.45+0.45*float(profile.get("sociability",0.5))
@@ -1899,7 +1904,8 @@ static func _execute_plan(game,guild:Dictionary,manager:Dictionary)->bool:
 static func tick(game, minutes: float) -> void:
 	if minutes<=0.0:return
 	for guild in game.guilds.duplicate():
-		if _timed(game) and not str(game.get("_activity_clock_error")).is_empty():return
+		var clock_error:Variant=game.get("_activity_clock_error")
+		if _timed(game) and clock_error is String and not clock_error.is_empty():return
 		if float(guild.get("next_action",0.0))>float(game.time_min):continue
 		guild["next_action"]=float(game.time_min)+game.rng.randf_range(7.0,14.0)
 		# Expire old pending invitations and applications on the same simulated clock.

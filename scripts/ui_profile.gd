@@ -50,11 +50,13 @@ func _profile_overview(a:Dictionary)->void:
 	var enchant_caption:String=ui._enchant_caption(a)
 	if not enchant_caption.is_empty():ui._text(art,enchant_caption,15,ui.TEAL,true)
 	var names=ui._cosmetic_names(a)
-	if not names.is_empty():ui._text(art,"Надето: "+names,15,ui.TEAL,true)
+	if not names.is_empty():ui._text(art,"Выбрано: "+names,15,ui.TEAL,true)
+	for visual_caption in [ui._wing_caption(a),ui._weapon_skin_caption(a)]:
+		if not visual_caption.is_empty():ui._text(art,visual_caption,14,ui.MUTED,true)
 	var right=ui._v(split,7);right.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var identity_card=ui._panel(right,Color("1c2933"),Color("475650"),7)
 	var info=ui._v(identity_card,4)
-	ui._text(info,"%s · %s" % [ui._class(a),a.get("archetype","Житель")],23,ui.GOLD,true)
+	ui._text(info,"%s · %s" % [ui._class(a),a.get("archetype","Житель")],23,ui._class_color(str(a.get("class_id","warrior"))),true)
 	ui._text(info,"Активность: "+str(a.get("activity","Отдых")),17,ui.GREEN if a.get("online",false) else ui.MUTED,true)
 	if not str(a.get("active_title","")).is_empty():ui._text(info,"Титул: "+str(a.get("active_title","")),17,ui.GOLD,true)
 	if ui.party_ui!=null and not str(a.get("party_id","")).is_empty():

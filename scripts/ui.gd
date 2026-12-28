@@ -14,6 +14,7 @@ const OBSIDIAN = Color("10161d")
 const SURFACE = Color("19232c")
 const BRONZE = Color("6b5b43")
 const Heraldry=preload("res://scripts/ui_heraldry.gd")
+const UIArtwork=preload("res://scripts/ui_artwork.gd")
 const ActivityUI=preload("res://scripts/ui_activity.gd")
 const BattleMetrics=preload("res://scripts/ui_battle_metrics_bridge.gd")
 const MassPresentation=preload("res://scripts/mass_actor_presentation.gd")
@@ -721,7 +722,12 @@ func _portrait_texture(actor:Dictionary,size_px:int)->Texture2D:
 	return Art.portrait(actor,clampi(size_px*2,64,256),int(actor.get("avatar",0)))
 
 func _item_icon(parent: Control, it: Dictionary, size_px: int) -> TextureRect:
-	var t=_texture(parent,Art.icon(it,RARITY[_rarity(it)],clampi(size_px*2,64,200)) if Art != null else null,size_px,size_px)
+	var icon:Texture2D=UIArtwork.equipment_icon(it,_rarity(it))
+	var illustrated=icon!=null
+	if icon==null and Art!=null:icon=Art.icon(it,RARITY[_rarity(it)],clampi(size_px*2,64,200))
+	var t=_texture(parent,icon,size_px,size_px)
+	t.set_meta("equipment_art_cell",UIArtwork.equipment_cell(it,_rarity(it)))
+	t.set_meta("equipment_illustrated",illustrated)
 	t.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
 	return t
 
@@ -881,6 +887,12 @@ func _outfit_caption(a:Dictionary)->String:
 func _enchant_caption(a:Dictionary)->String:
 	return str(Art.enchant_caption(a)) if Art!=null and Art.has_method("enchant_caption") else ""
 
+func _wing_caption(a:Dictionary)->String:
+	return str(Art.wing_caption(a)) if Art!=null and Art.has_method("wing_caption") else ""
+
+func _weapon_skin_caption(a:Dictionary)->String:
+	return str(Art.weapon_skin_caption(a)) if Art!=null and Art.has_method("weapon_skin_caption") else ""
+
 func _hero_art_key(a:Dictionary)->String:
 	var variant=str(a.get("art_variant",""))
 	return str(a.get("class_id","")) if variant.is_empty() else variant
@@ -969,10 +981,15 @@ void fragment(){
  float etched=(exp(-pow((halo-.32)*150.,2.))+exp(-pow((halo-.36)*140.,2.)))*.026;
  float angle=atan(uv.y-.42,uv.x-.5);
  float runes=pow(abs(cos(angle*16.)),8.)*exp(-pow((halo-.34)*120.,2.))*.038;
- float light=ring*(.10+.018*sin(TIME*1.1))+ring2*.075+beam+etched+runes;
- vec3 bg=vec3(.025,.037,.051)+vec3(.035,.045,.052)*g;
- vec3 tint=mix(vec3(.48,.39,.27),accent.rgb,.52);
- COLOR=vec4(bg+tint*(g*.12+light),1.0);
+ float arch=length((uv-vec2(.5,.36))*vec2(1.0,.76));
+ float vault=(exp(-pow((arch-.37)*110.,2.))+exp(-pow((arch-.39)*140.,2.)))*.028;
+ float column=exp(-pow((abs(uv.x-.5)-.43)*110.,2.))*.045;
+ float seam=exp(-pow((abs(uv.x-.5)-.395)*140.,2.))*.018;
+ float rays=max(0.,cos(angle*7.))*.012*exp(-length(p)*2.5);
+ float light=ring*(.11+.018*sin(TIME*1.1))+ring2*.09+beam+etched+runes+vault+column+seam+rays;
+ vec3 bg=vec3(.028,.039,.053)+vec3(.035,.045,.052)*g;
+ vec3 tint=mix(vec3(.53,.43,.30),accent.rgb,.58);
+ COLOR=vec4(bg+tint*(g*.19+light),1.0);
 }"""
 	var mat=ShaderMaterial.new()
 	mat.shader=shader
@@ -987,6 +1004,16 @@ void fragment(){
 	box.shadow_size=0
 	frame.add_theme_stylebox_override("panel",box)
 	stage.add_child(frame)
+	if not creation:
+		var class_id=str(a.get("class_id","warrior"))
+		var seal=TextureRect.new()
+		seal.texture=UIArtwork.class_seal(class_id,_class_color(class_id))
+		seal.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+		seal.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		seal.position=Vector2(12,12);seal.size=Vector2(52,52)
+		seal.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		seal.set_meta("hero_class_seal",class_id)
+		stage.add_child(seal)
 	var hero=TextureRect.new()
 	hero.texture=_hero_texture(a)
 	hero.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
@@ -1359,7 +1386,7 @@ func _build_shell() -> void:
 	last_top_key = ""
 	last_chat_key = ""
 	var top=_panel(shell,OBSIDIAN,Color("4b493c"),5)
-	top.add_theme_stylebox_override("panel",_flat_box(Color("151d26"),Color("665746"),10,5,true))
+	top.add_theme_stylebox_override("panel",UIArtwork.material_panel(Color("151f29"),Color("79664a"),10,5))
 	shell_top=top
 	var head=_h(top,10)
 	var brand=_v(head,0)
@@ -1446,6 +1473,7 @@ func _build_shell() -> void:
 	var body = _h(shell,7)
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var left_panel=_panel(body,Color("17222b"),Color("3a4247"),8)
+	left_panel.add_theme_stylebox_override("panel",UIArtwork.material_panel(Color("19252f"),Color("5b5142"),8,6))
 	shell_left=left_panel
 	left_panel.custom_minimum_size.x=302
 	var left_scroll = ScrollContainer.new()
@@ -1454,6 +1482,7 @@ func _build_shell() -> void:
 	left = _v(left_scroll,5)
 	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var center_panel=_panel(body,Color("131e26"),Color("3b4146"),8)
+	center_panel.add_theme_stylebox_override("panel",UIArtwork.material_panel(Color("17212b"),Color("635740"),8,6))
 	center_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	center_scroll = ScrollContainer.new()
 	center_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -1462,6 +1491,7 @@ func _build_shell() -> void:
 	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	center.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var right_panel=_panel(body,Color("17222b"),Color("3a4247"),8)
+	right_panel.add_theme_stylebox_override("panel",UIArtwork.material_panel(Color("19252f"),Color("5b5142"),8,6))
 	shell_right=right_panel
 	right_panel.custom_minimum_size.x=333
 	var right_scroll=ScrollContainer.new()
@@ -1669,7 +1699,7 @@ func _render_left(p: Dictionary) -> void:
 	var name_col = _v(hero,3)
 	name_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_text(name_col,str(p.get("nick","Герой")),21,_nick_color(p),true)
-	_text(name_col,"%s · ур. %d" % [_class(p),int(p.get("level",1))],16,IVORY)
+	_text(name_col,"%s · ур. %d" % [_class(p),int(p.get("level",1))],16,_class_color(str(p.get("class_id","warrior"))))
 	_text(name_col,"Облик %d/6" % _visual_tier(p),14,TEAL)
 	_text(name_col,"VIP %d · %s" % [int(p.get("vip",0)),game.league(int(p.get("rating",1000)))],15,MUTED,true)
 	var need = maxi(1,int(Economy.xp_needed(int(p.get("level",1)))) if Economy != null else 100)
@@ -2542,7 +2572,9 @@ func _screen_wardrobe()->void:
 	var enchant_caption=_enchant_caption(p)
 	if not enchant_caption.is_empty():_text(showcase,enchant_caption,15,TEAL,true)
 	var names=_cosmetic_names(p)
-	_text(showcase,"Надето: "+(names if not names.is_empty() else "Без особых обликов"),16,TEAL,true)
+	_text(showcase,"Выбрано: "+(names if not names.is_empty() else "Без особых обликов"),16,TEAL,true)
+	for caption in [_wing_caption(p),_weapon_skin_caption(p)]:
+		if not caption.is_empty():_text(showcase,caption,14,MUTED,true)
 	if game.has_method("select_title"):
 		var titles:Array=[""]+p.get("titles",[])
 		var choose_title=OptionButton.new()
@@ -2560,6 +2592,7 @@ func _screen_wardrobe()->void:
 		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL;b.toggle_mode=true;b.set_pressed_no_signal(slot==wardrobe_slot)
 	var grid=GridContainer.new();grid.columns=3;grid.add_theme_constant_override("h_separation",7);grid.add_theme_constant_override("v_separation",7);controls.add_child(grid)
 	var catalog=Economy.cosmetics_catalog(p)
+	if wardrobe_slot=="weapon_skin":_text(controls,"Образцы эффектов. Свет реального оружия определяется заточкой; второй клинок не добавляется.",14,MUTED,true)
 	for item in catalog:
 		if str(item.get("slot",""))!=wardrobe_slot:continue
 		var unlocked=bool(item.get("unlocked",false))
@@ -2570,13 +2603,40 @@ func _screen_wardrobe()->void:
 		if color.a<.5 or color.get_luminance()<.16:color=TEAL
 		var card=_panel(grid,Color("193241"),color if unlocked else Color("3b5660"),8)
 		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		card.set_meta("wardrobe_catalog_id",str(item.get("id","")))
 		var v=_v(card,5)
-		var cosmetic_title=_text(v,str(item.get("name","Облик")),20,color if unlocked else MUTED,true)
+		var row=_h(v,8)
+		var sample=_panel(row,Color("101d28"),color.darkened(.55),4)
+		sample.custom_minimum_size.x=96
+		var art=_v(sample,2)
+		var layer:Texture2D=null
+		if str(item.get("style","none"))!="none" and Art!=null:
+			# Direct render of the real catalog sample, not a fictional
+			# equipped actor. Weapon artwork is an independent specimen.
+			var catalog_visuals:Dictionary={}
+			catalog_visuals[wardrobe_slot]=item
+			layer=Art._cosmetic_layer(catalog_visuals,wardrobe_slot,192)
+		var thumb=_texture(art,layer,88,78)
+		thumb.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		thumb.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
+		thumb.set_meta("wardrobe_sample",str(item.get("id","")))
+		thumb.set_meta("wardrobe_sample_asset",layer!=null)
+		if layer==null:
+			var neutral=_label("—" if str(item.get("style","none"))=="none" else "Нет изображения",15,MUTED,true)
+			neutral.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+			neutral.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;neutral.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+			neutral.mouse_filter=Control.MOUSE_FILTER_IGNORE
+			thumb.add_child(neutral)
+		var sample_caption=_text(art,"ОБРАЗЕЦ",13,MUTED);sample_caption.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		var info=_v(row,4);info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		var cosmetic_title=_text(info,str(item.get("name","Облик")),19,color if unlocked else IVORY,true)
 		cosmetic_title.set_meta("wardrobe_title",str(item.get("id","")))
-		_text(v,str(item.get("description","")),15,IVORY,true)
+		var state=_text(info,"ВЫБРАНО" if equipped else "ДОСТУПНО" if unlocked else "НЕ ОТКРЫТО",13,TEAL if equipped else GREEN if unlocked else MUTED)
+		state.set_meta("wardrobe_actual_status",str(item.get("id","")))
+		if int(item.get("prestige",0))>0:_text(info,"Престиж: %d" % item.get("prestige",0),15,GOLD)
 		_text(v,str(item.get("requirement","")),14,GREEN if unlocked else MUTED,true)
-		if int(item.get("prestige",0))>0:_text(v,"Престиж: %d" % item.get("prestige",0),15,GOLD)
-		var select=_timed_button("equip_cosmetic",v,"Надето" if equipped else ("Надеть" if unlocked else "Не получено"),func():_action("equip_cosmetic",[str(item.get("slot","")),str(item.get("id",""))]),0,38,TEAL)
+		var select=_timed_button("equip_cosmetic",v,"Выбрано" if equipped else ("Надеть" if unlocked else "Не получено"),func():_action("equip_cosmetic",[str(item.get("slot","")),str(item.get("id",""))]),0,38,TEAL)
+		select.set_meta("wardrobe_select_id",str(item.get("id","")))
 		select.disabled=not unlocked or equipped
 
 # Economy and pack openings ------------------------------------------------

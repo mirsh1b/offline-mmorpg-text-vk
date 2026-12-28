@@ -40,6 +40,11 @@ func _screen_profile() -> void:
 			ui._button(ui.center,"Вся история игрока",func():ui._show_actor_history(str(a.get("id",""))),0,35,ui.TEAL)
 		_:_profile_overview(a)
 
+func _guild_role_label(module,guild:Dictionary,actor:Dictionary)->String:
+	var rank:String=module.rank_name(str(actor.get("guild_rank","member")))
+	var role:String=module.member_role(guild,actor)
+	return "Заместитель · звание: "+rank if role=="deputy" else rank
+
 func _profile_overview(a:Dictionary)->void:
 	var split=ui._h(ui.center,10)
 	var portrait_card=ui._panel(split,Color("19262f"),Color("6d5f48"),7);portrait_card.custom_minimum_size.x=455
@@ -66,7 +71,7 @@ func _profile_overview(a:Dictionary)->void:
 		var module=load("res://scripts/guilds.gd");var guild=module.guild_of(ui.game,a)
 		if not guild.is_empty():
 			var guild_line=ui._h(info,6)
-			ui._text(guild_line,"Гильдия · "+module.rank_name(str(a.get("guild_rank","member"))),16,ui.TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			ui._text(guild_line,"Гильдия · "+_guild_role_label(module,guild,a),16,ui.TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			ui._button(guild_line,str(guild.get("name","Гильдия")),func():ui._go("guilds");ui.guild_ui._open_public(str(guild.get("id",""))),0,31,ui.GOLD)
 	ui._text(info,"Баланс: %s зол. · %s кр. · башня %d" % [ui._fmt(a.get("gold",0)),ui._fmt(a.get("crystals",0)),a.get("tower",0)],16,ui.IVORY,true)
 	ui._text(info,"Победы / поражения арены: %d / %d · Миф. экипировано %d/7" % [a.get("wins",0),a.get("losses",0),ui._mythic_equipped(a)],16,ui.IVORY,true)
@@ -168,7 +173,7 @@ func _profile_career(a:Dictionary)->void:
 		var guild=Guild.guild_of(ui.game,a)
 		if not guild.is_empty():
 			var line=ui._h(cv,6)
-			ui._text(line,"Братство · "+Guild.rank_name(str(a.get("guild_rank","member"))),16,ui.TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			ui._text(line,"Братство · "+_guild_role_label(Guild,guild,a),16,ui.TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			ui._button(line,str(guild.get("name","Гильдия")),func():ui._go("guilds");ui.guild_ui._open_public(str(guild.get("id",""))),0,31,ui.GOLD)
 	var season=a.get("season",{})
 	if not season.is_empty():

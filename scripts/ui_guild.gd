@@ -46,6 +46,9 @@ var public_page=0
 var public_history_page=0
 var treasury_page=0
 var treasury_view="bank"
+# Drafts are UI-only, never part of a save or a queued action.
+var treasury_scope:Array=[]
+var treasury_draft:Dictionary={}
 var row_material:ShaderMaterial
 var member_page=0
 var member_query=""
@@ -65,6 +68,7 @@ func render(owner) -> void:
 	if Guild==null:return
 	var actor=ui._actor()
 	var guild=Guild.guild_of(ui.game,actor)
+	_treasury_scope_for(guild,actor)
 	if not public_guild_id.is_empty():
 		var inspected=Guild.get_guild(ui.game,public_guild_id)
 		if not inspected.is_empty():
@@ -1187,7 +1191,117 @@ func _render_mass_war(guild:Dictionary,actor:Dictionary)->void:
 				if _tactical_available(actor):ui._button(row,"План тактика · авто",func():_tactical_preview("guild_mass_war",id,mass_members),142,42,GOLD).disabled=start.disabled
 	_render_result(guild.get("last_mass_war",{}),"Последняя массовая война")
 
+func _treasury_scope_for(guild:Dictionary,actor:Dictionary)->Array:
+	var scope:Array=[str(actor.get("id","")),str(guild.get("id",""))]
+	if scope!=treasury_scope:
+		treasury_scope=scope.duplicate()
+		treasury_draft.clear()
+	return scope
+
+func _treasury_amount(parent:Control,key:String,floor_value:int,live_max:int,width:int)->SpinBox:
+	var spin=SpinBox.new();spin.min_value=floor_value
+	# Keep an old amount visible, even if a world update made it unaffordable.
+	# The canonical quote will disable that draft; do not silently clamp it.
+	var value:int=int(treasury_draft.get(key,clampi(100,floor_value,maxi(floor_value,live_max))))
+	treasury_draft[key]=value
+	var identity:Array=treasury_scope.duplicate()
+	spin.max_value=maxi(maxi(floor_value,live_max),value)
+	spin.value=value;spin.custom_minimum_size=Vector2(width,33)
+	spin.set_meta("treasury_draft_key",key)
+	parent.add_child(spin)
+	spin.value_changed.connect(func(changed):
+		if identity==treasury_scope:treasury_draft[key]=int(changed))
+	return spin
+
+func _treasury_picker(parent:Control,key:String,members:Array)->OptionButton:
+	var picker=OptionButton.new();picker.custom_minimum_size.x=195
+	picker.add_item("Выберите получателя");picker.set_item_metadata(0,"")
+	var wanted:String=str(treasury_draft.get(key,""));var selected:int=0
+	for member in members:
+		var id:String=str(member.get("id",""))
+		if id.is_empty():continue
+		picker.add_item(str(member.get("nick","?")))
+		var i:int=picker.item_count-1;picker.set_item_metadata(i,id)
+		if id==wanted:selected=i
+	# A member who left is never replaced with the first available recipient.
+	if selected==0:treasury_draft.erase(key)
+	picker.select(selected);picker.set_meta("treasury_recipient_key",key)
+	var identity:Array=treasury_scope.duplicate()
+	parent.add_child(picker)
+	picker.item_selected.connect(func(i):
+		if identity==treasury_scope:treasury_draft[key]=str(picker.get_item_metadata(i)))
+	return picker
+
+func _treasury_target(picker:OptionButton)->String:
+	return str(picker.get_item_metadata(picker.selected)) if picker.selected>=0 else ""
+
+func _treasury_quote(scope:Array,kind:String,args:Dictionary)->Dictionary:
+	var actor:Dictionary=ui._actor();var guild:Dictionary=Guild.guild_of(ui.game,actor)
+	if scope!=[str(actor.get("id","")),str(guild.get("id",""))] or guild.is_empty():
+		return {"ok":false,"error":"Гильдия или герой изменились. Проверьте решение снова."}
+	if not _available():return {"ok":false,"error":"Дождитесь окончания текущего действия."}
+	if kind in ["guild_grant_treasury","guild_allocate_loot"] and str(args.get("target_id","")).is_empty():
+		return {"ok":false,"error":"Выберите получателя."}
+	return Guild._quote_action(ui.game,actor,kind,args)
+
+func _treasury_button_state(button:Button,scope:Array,kind:String,args:Dictionary,description:String)->void:
+	var quote:Dictionary=_treasury_quote(scope,kind,args)
+	button.disabled=not bool(quote.get("ok",false))
+	button.tooltip_text=description if not button.disabled else str(quote.get("error","Решение недоступно."))
+
+func _treasury_dispatch(scope:Array,kind:String,args:Dictionary)->void:
+	# Quote is checked again after the modal, using the same exact IDs and
+	# amount. The regular Game method reserves and settles the real action.
+	var quote:Dictionary=_treasury_quote(scope,kind,args)
+	if not quote.get("ok",false):
+		ui._show_notice(str(quote.get("error","Условия решения изменились.")));ui._render_center();return
+	match kind:
+		"guild_contribute":ui._action("guild_contribute",[int(args["gold"])])
+		"guild_grant_treasury":ui._action("guild_grant_treasury",[str(args["target_id"]),int(args["gold"])])
+		"guild_invest":ui._action("guild_invest",[int(args["amount"])])
+		"guild_allocate_loot":ui._action("guild_allocate_loot",[str(args["item_id"]),str(args["target_id"])])
+
+func _confirm_treasury(scope:Array,kind:String,args:Dictionary)->void:
+	var frozen:Dictionary=args.duplicate(true);var identity:Array=scope.duplicate()
+	var quote:Dictionary=_treasury_quote(identity,kind,frozen)
+	if not quote.get("ok",false):
+		ui._show_notice(str(quote.get("error","Условия решения изменились.")));ui._render_center();return
+	var guild:Dictionary=Guild.guild_of(ui.game,ui._actor())
+	var dialog=ConfirmationDialog.new();dialog.title="Подтвердить решение казны"
+	dialog.ok_button_text="Подтвердить";dialog.cancel_button_text="Отмена";dialog.min_size=Vector2i(565,200)
+	var body=VBoxContainer.new();body.add_theme_constant_override("separation",7);body.custom_minimum_size.x=520;dialog.add_child(body)
+	ui._text(body,str(guild.get("name","Гильдия")),22,GOLD,true)
+	var target:Dictionary=ui._find_actor(str(frozen.get("target_id","")))
+	if not target.is_empty():
+		ui._text(body,"Получатель: %s · %s · ур. %s"%[target.get("nick","Герой"),_role_name(_role(guild,target)),target.get("level",1)],18,TEAL,true)
+	match kind:
+		"guild_grant_treasury":
+			ui._text(body,"Передать %s золота из казны точному получателю."%ui._fmt(frozen["gold"]),19,IVORY,true)
+			ui._text(body,"Казна после выдачи по текущему остатку: %s зол."%ui._fmt(int(guild.get("treasury",0))-int(frozen["gold"])),16,MUTED,true)
+		"guild_invest":
+			var amount:int=int(frozen["amount"])
+			ui._text(body,"Безвозвратно вложить %s золота из казны · +%s опыта."%[ui._fmt(amount),ui._fmt(maxi(1,floori(float(amount)/8.0)))],19,IVORY,true)
+		"guild_allocate_loot":
+			var item:Dictionary=Guild._find_bank_item(guild,str(frozen["item_id"]))
+			var line=ui._h(body,8);ui._item_icon(line,item,42)
+			ui._text(line,"%s · ур. %s · %s"%[item.get("name","Предмет"),item.get("level",1),ui._rarity_name(ui._rarity(item))],18,ui._rarity_color(ui._rarity(item)),true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			var evidence:Dictionary={}
+			for candidate in Guild.loot_candidates(ui.game,str(guild["id"]),str(frozen["item_id"])):
+				if candidate.get("actor_id")==frozen["target_id"]:evidence=candidate;break
+			if evidence.is_empty():
+				ui._text(body,"Для этого получателя нет сохранённого вклада именно в этот бой.",16,MUTED,true)
+			else:
+				ui._text(body,"Подтверждённый вклад %.1f%% · потребность %+.1f%% · служба %s"%[float(evidence.get("contribution",0))*100.0,float(evidence.get("need",0))*100.0,evidence.get("service",0)],16,TEAL,true)
+				if not str(evidence.get("reason","")).is_empty():ui._text(body,str(evidence["reason"]),15,MUTED,true)
+			ui._text(body,"Рекомендация не ограничивает право главы или заместителя решить, кому передать трофей.",15,MUTED,true)
+	ui._text(body,"Если состав, полномочия или доступность изменятся, решение не будет выполнено.",15,MUTED,true)
+	dialog.set_meta("treasury_review",frozen.duplicate(true))
+	dialog.confirmed.connect(func():dialog.queue_free();_treasury_dispatch(identity,kind,frozen))
+	dialog.canceled.connect(dialog.queue_free);dialog.close_requested.connect(dialog.queue_free)
+	ui.add_child(dialog);dialog.popup_centered(Vector2i(565,200))
+
 func _render_treasury(guild:Dictionary,actor:Dictionary)->void:
+	var scope:Array=_treasury_scope_for(guild,actor)
 	ui._heading(ui.center,"Казна и банк трофеев","Только реальные взносы, заработанное золото и трофеи совместных боёв.")
 	var audit:Dictionary={}
 	if Guild.has_method("treasury_snapshot"):audit=Guild.treasury_snapshot(ui.game,str(guild.get("id","")),actor)
@@ -1203,22 +1317,28 @@ func _render_treasury(guild:Dictionary,actor:Dictionary)->void:
 	_guild_stat(row,"ВАШ КОШЕЛЁК",ui._fmt(actor.get("gold",0))+" зол.","Личные средства")
 	_guild_stat(row,"ЛИЧНЫЙ ВЗНОС",ui._fmt(actor.get("guild_contrib",0)),"Вклад в развитие братства")
 	var spacer=ui._spacer(row,0,1);spacer.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	var amount=SpinBox.new();amount.min_value=1;amount.max_value=maxi(1,int(actor.get("gold",0)));amount.value=mini(100,amount.max_value);amount.custom_minimum_size=Vector2(120,33);row.add_child(amount)
-	var contribute=ui._button(row,"Внести в казну",func():ui._action("guild_contribute",[int(amount.value)]),152,35,GREEN);contribute.disabled=actor.get("gold",0)<=0 or not _available()
+	var amount:SpinBox=_treasury_amount(row,"contribute_amount",1,int(actor.get("gold",0)),120)
+	var contribute=ui._button(row,"Внести в казну",func():_treasury_dispatch(scope,"guild_contribute",{"gold":int(amount.value)}),152,35,GREEN)
+	var sync_contribute=func():_treasury_button_state(contribute,scope,"guild_contribute",{"gold":int(amount.value)},"Личный взнос: "+ui._fmt(amount.value)+" зол.")
+	amount.value_changed.connect(func(_value):sync_contribute.call());sync_contribute.call()
 	var members=Guild.members(ui.game,str(guild.get("id","")))
 	if _is_leader(actor) and not members.is_empty():
 		ui._line(v)
 		var admin=ui._h(v,7);ui._text(admin,"Выдать золото",18,GOLD)
-		var target=OptionButton.new();target.custom_minimum_size.x=195
-		for a in members:target.add_item(str(a.get("nick","?")))
-		admin.add_child(target)
-		var gold=SpinBox.new();gold.min_value=1;gold.max_value=maxi(1,int(guild.get("treasury",0)));gold.value=mini(100,gold.max_value);gold.custom_minimum_size.x=105;admin.add_child(gold)
-		var grant=ui._button(admin,"Выдать",func():ui._action("guild_grant_treasury",[str(members[target.selected].get("id","")),int(gold.value)]),100,34);grant.disabled=guild.get("treasury",0)<=0 or not _available()
+		var target:OptionButton=_treasury_picker(admin,"grant_target",members)
+		var gold:SpinBox=_treasury_amount(admin,"grant_amount",1,int(guild.get("treasury",0)),105)
+		var grant=ui._button(admin,"Проверить",func():_confirm_treasury(scope,"guild_grant_treasury",{"target_id":_treasury_target(target),"gold":int(gold.value)}),100,34)
+		grant.set_meta("treasury_operation","guild_grant_treasury")
+		var sync_grant=func():_treasury_button_state(grant,scope,"guild_grant_treasury",{"target_id":_treasury_target(target),"gold":int(gold.value)},"Проверить точного получателя и сумму.")
+		target.item_selected.connect(func(_index):sync_grant.call());gold.value_changed.connect(func(_value):sync_grant.call());sync_grant.call()
 		var gap=ui._spacer(admin,0,0);gap.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		if ui.game.has_method("guild_invest"):
 			ui._text(admin,"Развитие братства",18,GOLD)
-			var investment=SpinBox.new();investment.min_value=100;investment.max_value=maxi(100,mini(5000,int(guild.get("treasury",0))));investment.value=100;investment.custom_minimum_size.x=105;admin.add_child(investment)
-			var invest=ui._button(admin,"Вложить в опыт",func():ui._action("guild_invest",[int(investment.value)]),146,34,GREEN);invest.disabled=guild.get("treasury",0)<100 or int(guild.get("level",1))>=20 or not _available();invest.tooltip_text="Безвозвратное вложение 100–5000 золота из казны. Каждые 8 золота дают 1 XP гильдии."
+			var investment:SpinBox=_treasury_amount(admin,"invest_amount",100,mini(5000,int(guild.get("treasury",0))),105)
+			var invest=ui._button(admin,"Вложить в опыт",func():_confirm_treasury(scope,"guild_invest",{"amount":int(investment.value)}),146,34,GREEN)
+			invest.set_meta("treasury_operation","guild_invest")
+			var sync_invest=func():_treasury_button_state(invest,scope,"guild_invest",{"amount":int(investment.value)},"Безвозвратное вложение 100–5000 золота из казны. Каждые 8 золота дают 1 XP гильдии.")
+			investment.value_changed.connect(func(_value):sync_invest.call());sync_invest.call()
 	if Guild.has_method("loot_policy_name"):
 		var policy_row=ui._h(ui.center,8)
 		ui._text(policy_row,"Правило трофеев",18,GOLD)
@@ -1233,6 +1353,9 @@ func _render_treasury(guild:Dictionary,actor:Dictionary)->void:
 			var set=ui._button(policy_row,"Установить",func():ui._action("guild_set_loot_policy",[policies[picker.selected]]),126,33,TEAL)
 			set.disabled=not _available() or ui._manual_active()
 	var bank:Array=guild.get("bank",[])
+	var item_keys:Array=bank.map(func(item):return "loot:"+str(item.get("id","")))
+	for key in treasury_draft.keys():
+		if str(key).begins_with("loot:") and not key in item_keys:treasury_draft.erase(key)
 	var title=ui._h(ui.center,8)
 	ui._text(title,"Банк добычи · %d предметов"%bank.size(),23,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	if not _is_leader(actor):ui._text(title,"Выдачи разрешены главе и заместителю",15,MUTED)
@@ -1259,11 +1382,11 @@ func _render_treasury(guild:Dictionary,actor:Dictionary)->void:
 				var inspect=ui._button(row_item,"Кандидаты · %d"%candidates.size(),func():_loot_candidates(guild,item,candidates),135,31,TEAL)
 				inspect.tooltip_text="Подтверждённый вклад в бой, потребность и оценка по правилу на момент добычи."
 			if _is_leader(actor) and not members.is_empty():
-				var recipient=OptionButton.new();recipient.custom_minimum_size.x=195
-				for a in members:recipient.add_item(str(a.get("nick","?")))
-				row_item.add_child(recipient)
-				var give=ui._button(row_item,"Выдать",func():ui._action("guild_allocate_loot",[item_id,str(members[recipient.selected].get("id",""))]),105,32,GREEN)
-				give.disabled=not _available()
+				var recipient:OptionButton=_treasury_picker(row_item,"loot:"+item_id,members)
+				var give=ui._button(row_item,"Проверить",func():_confirm_treasury(scope,"guild_allocate_loot",{"item_id":item_id,"target_id":_treasury_target(recipient)}),105,32,GREEN)
+				give.set_meta("treasury_operation","guild_allocate_loot");give.set_meta("treasury_item_id",item_id)
+				var sync_give=func():_treasury_button_state(give,scope,"guild_allocate_loot",{"item_id":item_id,"target_id":_treasury_target(recipient)},"Проверить этот трофей, получателя и сохранённый вклад.")
+				recipient.item_selected.connect(func(_index):sync_give.call());sync_give.call()
 	_render_result(guild.get("last_raid",{}),"Последняя добыча рейда")
 
 func _render_treasury_ledger(audit:Dictionary)->void:

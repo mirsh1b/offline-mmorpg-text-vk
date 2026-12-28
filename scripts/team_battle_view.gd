@@ -21,6 +21,7 @@ const ChoicePresentation=preload("res://scripts/manual_choice_presentation.gd")
 const AbilityFX=preload("res://scripts/ability_fx.gd")
 const Grounded=preload("res://scripts/grounded_actor_visual.gd")
 const Footwork=preload("res://scripts/battle_footwork.gd")
+const FloatingCue=preload("res://scripts/battle_floating_cue.gd")
 var _footwork_layer:Node2D
 var _ability_layer:Node2D
 var _team_visual_layer:Node2D
@@ -327,6 +328,7 @@ class Overlay extends Node2D:
 			if actor_index>=0:set_meta("rendered_local_anchor",Vector2(pos.x,y))
 			var active:bool=id in [host.active_index,host.target_index,host.hover_index]
 			var edge:Color=GOLD if active else col.darkened(.24)
+			if host._manual and id==host.active_index and id!=host.target_index:edge=ALLY
 			var visuals:Dictionary=r.get("cosmetic_visuals",{})
 			var frame:Dictionary=visuals.get("frame",{})
 			if str(frame.get("style","none"))!="none" and not active:edge=Color.html(str(frame.get("color","d4b68f")))
@@ -338,6 +340,11 @@ class Overlay extends Node2D:
 			var bar:=Rect2(pos.x-w*.5+4,y-8,w-8,12)
 			var badge:=Rect2(pos.x-w*.5,y-38,w,44)
 			HUD.plate(self,badge,Color(.063,.082,.114,.95),edge,active)
+			if host._manual and id==host.target_index and id in host._valid_targets:
+				# The selected legal target, not a hit marker or a second actor.
+				for direction:float in [-1.0,1.0]:
+					var x:float=pos.x+direction*(w*.5+4.0)
+					draw_line(Vector2(x,y-27),Vector2(x,y-4),GOLD,2.0,true)
 			var name_pos:=Vector2(pos.x-w*.5+4,y-24)
 			_mass_text(name_text,name_pos,name_px,w-8,TEXT if hp>0 else Color("#9baab5"),2)
 			# Numeric fields retain every digit at minimum readable height;
@@ -1527,7 +1534,7 @@ func _mass_effect(ev:Dictionary,confirmed:Variant=null,event_index:int=-1)->void
 		# Raw selected mass events only, already applied. Compact local
 		# contact paint, no extra mass flight or phantom skill/proc.
 		_direct_visual_impact(cue,event_index,_direct_geometry(cue,event_index,26.0))
-	if not bool(cue.get("team_archer_defer_label",false)) and not bool(cue.get("team_direct_defer_label",false)) and not str(cue.label).is_empty():_damage(cue.label,at,cue.label_color,cue.crit)
+	if not bool(cue.get("team_archer_defer_label",false)) and not bool(cue.get("team_direct_defer_label",false)) and not str(cue.label).is_empty():_damage(cue.label,at,cue.label_color,cue.crit,int(cue.target))
 
 # Choreograph only one genuine nearby front-rank contact, never reorder
 # canonical formation/depth or move a ranged/rear unit into a fictitious hit.
@@ -1556,7 +1563,7 @@ func _mass_actor_motion(ev:Dictionary,cue:Dictionary={},event_index:int=-1,show_
 			if show_impact:
 				var actual:Dictionary=shot.cue
 				if not anchors.is_empty():_direct_visual_impact(actual,int(shot.event),anchors)
-				if not str(actual.label).is_empty():_damage(actual.label,actor_render_position(target)-Vector2(0,float(sizes[target])*.47),actual.label_color,actual.crit)
+				if not str(actual.label).is_empty():_damage(actual.label,actor_render_position(target)-Vector2(0,float(sizes[target])*.47),actual.label_color,actual.crit,target)
 		)
 		return true
 	var front_contact:bool=show_impact and _mass_front_contact(cue)
@@ -1569,7 +1576,7 @@ func _mass_actor_motion(ev:Dictionary,cue:Dictionary={},event_index:int=-1,show_
 			if g!=_generation or complete:return
 			if show_impact:
 				_direct_visual_impact(actual_cue,event_index,anchors)
-				if not str(actual_cue.label).is_empty():_damage(actual_cue.label,actor_render_position(target)-Vector2(0,float(sizes[target])*.47),actual_cue.label_color,actual_cue.crit)
+				if not str(actual_cue.label).is_empty():_damage(actual_cue.label,actor_render_position(target)-Vector2(0,float(sizes[target])*.47),actual_cue.label_color,actual_cue.crit,target)
 		)
 		if scheduled:
 			if show_impact:cue["team_direct_defer_label"]=true
@@ -1662,7 +1669,7 @@ func _impact(ev:Dictionary,archer_visual:Dictionary={},direct_visual:Dictionary=
 	if _named_direct(cue):
 		_direct_visual_impact(cue,event_ndx-1,archer_visual if _named_archer(cue) else direct_visual)
 	else:_ability_emit(cue,"impact")
-	if not str(cue.label).is_empty():_damage(cue.label,at,cue.label_color,cue.crit)
+	if not str(cue.label).is_empty():_damage(cue.label,at,cue.label_color,cue.crit,int(cue.target))
 	if int(cue.damage)>0 and int(rows[target].get("hp",0))>0:
 		var target_body:Node2D=bodies[target]
 		var start:Vector2=positions[target]
@@ -1681,7 +1688,7 @@ func _impact(ev:Dictionary,archer_visual:Dictionary={},direct_visual:Dictionary=
 			if is_instance_valid(target_body) and target_body.get_meta("recoil_event",-1)==raw_index:target_body.remove_meta("recoil_event")
 		)
 
-func _damage(value:String,at:Vector2,col:Color,critical:bool)->void:
+func _damage(value:String,at:Vector2,col:Color,critical:bool,target:int=-1)->void:
 	_effects=_effects.filter(func(n):return is_instance_valid(n) and not n.is_queued_for_deletion())
 	var live:Array=_effects.filter(func(n):return n is Label and n.has_meta("combat_cue_label"))
 	if live.size()>=(12 if mass_mode else 8):
@@ -1694,15 +1701,33 @@ func _damage(value:String,at:Vector2,col:Color,critical:bool)->void:
 	l.add_theme_color_override("font_outline_color",Color("#12212b"))
 	l.add_theme_constant_override("outline_size",3 if mass_mode else 5)
 	l.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	l.position=at-(Vector2(45,28) if mass_mode else Vector2(95,85))
-	l.size=Vector2(90,22) if mass_mode else Vector2(190,32)
+	var rise:float=18.0 if mass_mode else FloatingCue.RISE
+	if mass_mode:
+		# Keep released whole-field geometry and transient budget unchanged.
+		l.position=at-Vector2(45,28);l.size=Vector2(90,22)
+	else:
+		var font_size:int=27 if critical else 21
+		var text_width:float=ceilf(stage.font.get_string_size(value,HORIZONTAL_ALIGNMENT_LEFT,-1,font_size).x)+12.0
+		var extent:=Vector2(maxf(52.0,text_width),36.0 if critical else 30.0)
+		var obstacles:Array[Rect2]=[]
+		for id in rows:
+			var anchor:Vector2=small_nameplate_anchor(int(id));var w:float=small_plate_width(int(id))
+			obstacles.append(Rect2(anchor-Vector2(w*.5,38),Vector2(w,44)).grow(5.0))
+		for previous in live:
+			if is_instance_valid(previous) and previous.visible:
+				obstacles.append(Rect2(previous.position,previous.size).grow(3.0))
+		var side:int=int(rows.get(target,{}).get("side",1));var facing:float=-1.0 if side==0 else 1.0
+		var placement:Dictionary=FloatingCue.place(at,extent,facing,obstacles)
+		l.position=placement.position;l.size=extent;rise=float(placement.rise)
+		l.set_meta("combat_cue_target",target)
+		l.set_meta("combat_cue_sweep",Rect2(l.position-Vector2(0,rise),extent+Vector2(0,rise)))
 	l.z_index=25
 	l.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	stage.add_child(l)
 	_effects.append(l)
 	var t:Tween=_track(create_tween().set_speed_scale(minf(speed_multiplier,4.0)))
 	_readable_label_tweens=_readable_label_tweens.filter(func(x):return is_instance_valid(x) and x.is_valid());_readable_label_tweens.append(t)
-	t.tween_property(l,"position:y",l.position.y-(18 if mass_mode else 35),.5).set_ease(Tween.EASE_OUT)
+	t.tween_property(l,"position:y",l.position.y-rise,.5).set_ease(Tween.EASE_OUT)
 	t.parallel().tween_property(l,"modulate:a",0.0,.32).set_delay(.18)
 	t.tween_callback(l.queue_free)
 

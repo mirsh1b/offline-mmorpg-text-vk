@@ -4,6 +4,7 @@ extends Node2D
 ## per arena, bounded clips, no reusable textures dependent on external art.
 ## Draw under nameplates so the 60-member view stays legible at x1/x8/x16.
 const Painterly=preload("res://scripts/ability_painterly_fx.gd")
+const PhaseBarrier=preload("res://scripts/battle_phase_barrier.gd")
 const MAX_CLIPS=24
 const RANGED=["arcane_orb","fire_wave","arcane_bolt","arrow","aim_arrow","volley_arrow"]
 const BLADES=["steel_slice","guard_cut","quick_blade","hidden_blade","shadow_cut","great_swing","cleave","blood_rush","hit"]
@@ -213,5 +214,5 @@ func _draw()->void:
 			if cue.absorbed>0:_draw_status("shield_bash",b,t,s,Color("9bdcf7"),fade)
 		elif direct:continue
 		else:
-			_draw_status(style,b,t,s,c,fade)
+			if not PhaseBarrier.paint(self,cue,b,t,s,mass):_draw_status(style,b,t,s,c,fade)
 			if cue.absorbed>0:_draw_status("shield_bash",b,t,s,Color("9bdcf7"),fade)

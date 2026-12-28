@@ -1853,7 +1853,8 @@ func _base_view_signature() -> String:
 			return str([p.get("party_id",""),hash(game.parties)])
 		"profile":
 			var a = _find_actor(selected_profile)
-			return str([a.get("level",0), a.get("equipment",{}),a.get("cosmetic_equipped",{}), a.get("activity",""), a.get("rating",0),a.get("donated",0),a.get("memory",[]),a.get("metrics",{}),a.get("gold",0),a.get("crystals",0),a.get("online",false),_energy(a),_energy(p),_visual_tier(a)])
+			var schedule_signature:Array=profile_ui.identity_schedule_signature(a) if profile_section=="identity" and profile_ui!=null and not a.is_empty() else []
+			return str([a.get("level",0), a.get("equipment",{}),a.get("cosmetic_equipped",{}), a.get("activity",""), a.get("rating",0),a.get("donated",0),a.get("memory",[]),a.get("metrics",{}),a.get("gold",0),a.get("crystals",0),a.get("online",false),_energy(a),_energy(p),_visual_tier(a),schedule_signature])
 	return ""
 
 func _view_signature()->String:

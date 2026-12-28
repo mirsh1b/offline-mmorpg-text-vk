@@ -2,6 +2,8 @@ extends RefCounted
 
 # Public hero profile and history presentation. The shell retains its shared
 # theme, navigation and selection state; actions still enter through Game.
+const Availability=preload("res://scripts/world_availability.gd")
+const Activity=preload("res://scripts/ui_activity.gd")
 var ui
 
 func _init(owner)->void:
@@ -197,9 +199,8 @@ func _profile_identity(a:Dictionary)->void:
 	if a.has("burnout"):
 		ui._text(lv,"Длительная нагрузка %d%% · восстановление %d%% · перерывов %d" % [roundi(float(a.get("burnout",0))*100),roundi(float(a.get("resilience",0))*100),a.get("burnout_breaks",0)],16,ui.RED if float(a.get("burnout",0))>.7 else ui.MUTED,true)
 		if not str(a.get("burnout_reason","")).is_empty():ui._text(lv,str(a.get("burnout_reason","")),15,ui.MUTED,true)
-	if a.get("schedule",{}).has("active_days"):ui._text(lv,"Играет %d из 7 дней · по своему расписанию" % int(a.get("schedule",{}).get("active_days",7)),16,ui.TEAL,true)
-	if float(a.get("break_until",0))>float(ui.game.time_min):ui._text(lv,"Длительный перерыв до "+ui._time_string(float(ui.game.get("clock_origin_min"))+float(a.get("break_until",0))),16,ui.GOLD,true)
-	elif not a.get("online",false) and float(a.get("next_action",0))>ui.game.time_min:ui._text(lv,"Следующая проверка входа: "+ui._time_string(float(ui.game.get("clock_origin_min"))+float(a.get("next_action",0))),15,ui.MUTED,true)
+	_profile_schedule(lv,a)
+	_profile_status(lv,a)
 	var character=ui._panel(split,Color("1c2933"),Color("4c5c58"),7);character.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var cv=ui._v(character,5);ui._text(cv,"Личность и игровой стиль",23,ui.GOLD)
 	var identity=a.get("identity",{})
@@ -223,6 +224,80 @@ func _profile_identity(a:Dictionary)->void:
 		for idx in range(memory.size()-1,maxi(-1,memory.size()-10),-1):
 			var e=memory[idx]
 			if e is Dictionary:ui._text(ui.center,"%s · %s" % [ui._short_time(float(e.get("time",e.get("time_min",0)))),e.get("text","")],16,ui.IVORY,true)
+
+# Display the genuinely saved weekly cycle, not an inferred work schedule.
+# Day numbers follow the game's seven-day calendar cycle (day 1..7).
+static func _cycle_days(mask:int)->String:
+	var days:Array=[]
+	for day in 7:
+		if (mask & (1<<day))!=0:days.append(str(day+1))
+	return ", ".join(days)
+
+static func _clock_text(minutes:float)->String:
+	var m:int=posmod(floori(minutes),1440)
+	return "%02d:%02d"%[m/60,m%60]
+
+static func _clock_span(start:float,duration:float)->String:
+	return _clock_text(start)+"–"+_clock_text(start+duration)+(" (+день)" if start+duration>=1440.0 else "")
+
+func _profile_schedule(parent:Control,a:Dictionary)->void:
+	var schedule:Dictionary=a.get("schedule",{})
+	var mask:Variant=schedule.get("week_mask")
+	var windows:Variant=schedule.get("windows",[])
+	if mask is int and mask>0 and mask<=127 and windows is Array:
+		var spans:Array=[]
+		for row in windows:
+			if not row is Dictionary:continue
+			var start:Variant=row.get("start");var duration:Variant=row.get("duration")
+			if not (start is int or start is float) or not (duration is int or duration is float):continue
+			if not is_finite(float(start)) or not is_finite(float(duration)) or float(start)<0.0 or float(start)>=1440.0 or float(duration)<=0.0 or float(duration)>1440.0:continue
+			spans.append(_clock_span(float(start),float(duration)))
+		if not spans.is_empty():
+			var label=ui._text(parent,"Обычные игровые окна · дни цикла "+_cycle_days(mask)+" · "+", ".join(spans),15,ui.TEAL,true)
+			label.set_meta("npc_play_schedule",true)
+			label.tooltip_text="Сохранённые привычки; работа, сон, перерыв или реальные события могут изменить следующий вход."
+	var availability:Variant=a.get("time_profile")
+	if Availability.valid(availability):
+		var work_kind:String=str(availability["work_kind"])
+		var work_text:String="Работа: нет фиксированной смены"
+		if int(availability["work_duration_min"])>0:
+			var kind:String=str({"day":"дневная","evening":"вечерняя","night":"ночная","flexible":"гибкая"}.get(work_kind,""))
+			work_text="Работа · "+kind+" · дни цикла "+_cycle_days(int(availability["work_week_mask"]))+" · "+_clock_span(float(availability["work_start_min"]),float(availability["work_duration_min"]))
+		var work=ui._text(parent,work_text,15,ui.MUTED,true);work.set_meta("npc_work_schedule",true)
+
+func _profile_status(parent:Control,a:Dictionary)->void:
+	var game=ui.game;var now:float=float(game.time_min);var origin:float=float(game.calendar_minutes())-now
+	var timing:Dictionary=game.activity_status(str(a.get("id",""))) if game.has_method("activity_status") else {}
+	var active:Dictionary=timing.get("active",{})
+	for lane in ["active","defense"]:
+		var job:Dictionary=timing.get(lane,{})
+		if job.is_empty():continue
+		var phase:String=str(job.get("status",""));var kind:String=str(job.get("kind",""))
+		var name:String=("Пассивная оборона · " if lane=="defense" else "")+Activity.kind_name(kind)
+		var caption:String=name+" · резерв / расчёт"
+		if phase not in ["reserved","computing"] and int(job.get("due_ms",-1))>=int(timing.get("now_ms",0)):
+			var end:String=ui._time_string(origin+float(job["due_ms"])/60000.0)
+			caption=("Спит до " if kind=="sleep" else name+" · "+("решение до " if phase=="manual_wait" else ("следующий ход до " if phase=="manual_turn" else "до ")))+end
+		var label=ui._text(parent,caption,16,ui.TEAL,true)
+		label.set_meta("npc_job_lane",lane)
+	if float(a.get("break_until",0))>now and is_finite(float(a["break_until"])):
+		ui._text(parent,"Длительный перерыв до "+ui._time_string(origin+float(a["break_until"])),16,ui.GOLD,true)
+	elif bool(a.get("online",false)):
+		var session_end:float=float(a.get("session_end",0))
+		if is_finite(session_end) and session_end>now:ui._text(parent,"План сессии до "+ui._time_string(origin+session_end),15,ui.MUTED,true)
+	elif active.is_empty():
+		var next:float=float(a.get("next_action",INF))
+		if is_finite(next) and next>now:
+			var label=ui._text(parent,"Следующая проверка NPC: "+ui._time_string(origin+next)+" · не обещание входа",15,ui.MUTED,true)
+			label.set_meta("npc_next_check",true)
+
+func identity_schedule_signature(a:Dictionary)->Array:
+	var state:Dictionary=ui.game.activity_status(str(a.get("id",""))) if ui.game.has_method("activity_status") else {}
+	var sig:Array=[a.get("next_action",0),a.get("session_end",0),a.get("break_until",0),hash(a.get("schedule",{})),hash(a.get("time_profile",{})),roundi(float(a.get("fatigue",0))*100),roundi(float(a.get("burnout",0))*100)]
+	for lane in ["active","defense"]:
+		var job:Dictionary=state.get(lane,{})
+		sig.append_array([job.get("job_id",""),job.get("status",""),job.get("due_ms",0)])
+	return sig
 
 # Only facts about the inspected actor's relationship with the viewer are
 # shown here. Never expose a third person's relation book or private receipts.

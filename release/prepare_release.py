@@ -366,6 +366,8 @@ def current_solo_journey_gate(godot: Path, project: Path, scratch: Path,
             ("beta9_manual_choice_c02_qa.gd", 300),
             ("solo_beta9_market_workshop_c05_qa.gd", 300),
             ("solo_beta9_rating_loot_tooltip_c05_qa.gd", 180),
+            ("solo_beta9_compact_ux_c05_qa.gd", 180),
+            ("beta9_sleep_calendar_c06_qa.gd", 240),
         ):
             data = scratch / ("beta9-" + script.replace(".gd", "") + "-data")
             data.mkdir()

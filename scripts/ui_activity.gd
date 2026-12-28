@@ -1,6 +1,7 @@
 extends RefCounted
 ## Read-only presentation of the canonical Game activity API. This controller
 ## never consults scheduler internals, advances the clock, or computes rewards.
+const Calendar=preload("res://scripts/ui_calendar.gd")
 const NAMES:Dictionary={
 	"dungeon":"Подземелье","tower":"Башня","boss":"Мировой босс","arena":"Арена 1×1",
 	"team_arena_2v2":"Арена 2×2","team_arena_5v5":"Арена 5×5","party_dungeon":"Групповой поход",
@@ -158,7 +159,7 @@ func rest_menu()->void:
 	modal.set_meta("activity_rest_menu",true)
 	var fade=ColorRect.new();fade.color=Color(0.01,.012,.02,.78);fade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);modal.add_child(fade)
 	var cent=CenterContainer.new();cent.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);modal.add_child(cent)
-	var card=ui._panel(cent,Color("1b2932"),Color("796d50"),14);card.custom_minimum_size=Vector2(510,0)
+	var card=ui._panel(cent,Color("1b2932"),Color("796d50"),14);card.custom_minimum_size=Vector2(610,0)
 	var v=ui._v(card,8);ui._text(v,"Отдых героя",25,ui.GOLD)
 	ui._text(v,"Мир продолжает жить. Здесь нет наград за ожидание.",16,ui.MUTED,true)
 	ui._text(v,"Короткий отдых · 5–15 игровых минут",18,ui.TEAL)
@@ -167,7 +168,28 @@ func rest_menu()->void:
 		var b=ui._button(row,"%d мин."%minutes,func():ui._close_modal();ui._action("rest_player",[minutes]),120,40,ui.GREEN);b.set_meta("activity_rest_minutes",minutes)
 	ui._line(v);ui._text(v,"Сон · 6–8 игровых часов",18,ui.TEAL)
 	ui._text(v,"Сон снижает накопленную нагрузку. После начала можно явно промотать мир до пробуждения или оставить обычную скорость.",15,ui.MUTED,true)
-	var sleep_row=ui._h(v,6)
+	var choices:Array=[]
 	for hours in [6,7,8]:
-		var b=ui._button(sleep_row,"%d ч."%hours,func():ui._close_modal();ui._action("sleep_player",[hours*60,false]),120,40,ui.GREEN);b.set_meta("activity_sleep_minutes",hours*60)
+		var sleep_row=ui._h(v,8)
+		var b=ui._button(sleep_row,"%d ч."%hours,func():ui._close_modal();ui._action("sleep_player",[hours*60,false]),95,38,ui.GREEN);b.set_meta("activity_sleep_minutes",hours*60)
+		var details=ui._v(sleep_row,1);details.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		var wake=ui._text(details,"",16,ui.IVORY,true);wake.set_meta("sleep_wake_preview",hours*60)
+		var warning=ui._text(details,"",14,ui.MUTED,true);warning.set_meta("sleep_overlap_preview",hours*60)
+		choices.append([hours*60,wake,warning])
+	var refresh_choices=func():
+		if not is_instance_valid(modal):return
+		var now:float=float(ui.game.calendar_minutes())
+		var windows:Array=Calendar.committed_windows(ui.game,ui._actor(),now+480.0)
+		for choice in choices:
+			var wake_at:float=now+float(choice[0])
+			var overlaps:Array=Calendar.sleep_overlaps(windows,now,wake_at)
+			choice[1].text="Если начать сейчас: "+ui._time_string(wake_at)
+			var titles:Array=overlaps.map(func(row):return str(row["title"]))
+			var warning:Label=choice[2]
+			warning.text="Нет пересечений с отмеченными событиями" if titles.is_empty() else "Пересечение: "+", ".join(titles.slice(0,2))+(" и ещё %d"%[titles.size()-2] if titles.size()>2 else "")
+			warning.tooltip_text="; ".join(overlaps.map(func(row):return str(row["title"])+" · "+ui._time_string(float(row["start"]))+" — "+ui._time_string(float(row["end"]))))
+			warning.add_theme_color_override("font_color",ui.MUTED if titles.is_empty() else ui.RED)
+	refresh_choices.call()
+	var preview_timer=Timer.new();preview_timer.wait_time=1.5;preview_timer.timeout.connect(refresh_choices);modal.add_child(preview_timer);preview_timer.start()
+	ui._text(v,"Пересечения не запрещают сон. Участие может быть пропущено.",14,ui.MUTED,true)
 	ui._button(v,"Закрыть",ui._close_modal,0,35,ui.TEAL)

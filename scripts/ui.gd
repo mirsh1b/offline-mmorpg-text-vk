@@ -40,8 +40,6 @@ var workshop_ui
 var auction_ui
 var party_ui
 var chat_ui
-var coop_ui
-var coop_network_button:Button
 var chronicle_ui
 var stats_ui
 var stats_actor_id=""
@@ -210,9 +208,6 @@ func _ready() -> void:
 		game.connect("manual_updated",_on_manual)
 		manual_ui=load("res://scripts/ui_manual.gd").new()
 	_refresh_scene()
-	# Only the actual Main scene gets the mode choice; existing programmatic
-	# UI fixtures and a build without the optional co-op core retain solo.
-	call_deferred("_coop_initial_menu")
 	if manual_ui!=null and _manual_active():call_deferred("_restore_manual")
 	refresh_timer = Timer.new()
 	refresh_timer.wait_time = 0.65
@@ -224,41 +219,11 @@ func _ready() -> void:
 	manual_timer.timeout.connect(_manual_auto_tick)
 	add_child(manual_timer)
 
-func _coop_available()->bool:
-	var coop:Node=get_node_or_null("/root/CoopSession")
-	return get_tree().current_scene==self and coop!=null and coop.has_method("startup_requires_mode") and bool(coop.call("startup_requires_mode"))
-
-func _coop_host_v2()->bool:
-	var coop:Node=get_node_or_null("/root/CoopSession")
-	return _coop_available() and coop!=null and coop.has_method("create_guest_character") and str(coop.call("status").get("mode",""))=="host"
-
-func _coop_world_speeds()->Array:
-	if _coop_host_v2() and game.has_method("coop_speed_choices"):
-		var choices:Variant=game.call("coop_speed_choices")
-		if choices is Array and not choices.is_empty():return choices
+func _world_speeds()->Array:
 	return [0,1,5,20]
 
-func _coop_world_actor_count()->int:
-	var count:int=game.npcs.size()+1
-	if _coop_host_v2():
-		var peers:Variant=game.get("peer_actors")
-		if peers is Array:count+=peers.size()
-	return count
-
-func _coop_redact_pending()->bool:
-	# Forward-compatible with the separately approved private chat guard.
-	# A hidden shell must not reveal stale private content on a network menu.
-	var pending:bool=ActivityUI.flag(_timing_status().get("pending_save",false))
-	if pending and chat_ui!=null and chat_ui.has_method("redact_private_pending"):chat_ui.redact_private_pending()
-	return pending
-
-func _coop_initial_menu()->void:
-	if _coop_available():_coop_open_menu()
-
-func _coop_open_menu()->void:
-	if not _coop_available():return
-	if coop_ui==null:coop_ui=load("res://scripts/ui_coop_menu.gd").new(self,get_node("/root/CoopSession"))
-	coop_ui.open()
+func _world_actor_count()->int:
+	return game.npcs.size()+1
 
 func _session_created() -> void:
 	current_tab = "city"
@@ -291,7 +256,6 @@ func _refresh_scene() -> void:
 		_build_creation()
 	else:
 		_build_shell()
-	if coop_ui!=null and coop_ui.blocks_local_ui():shell.hide()
 
 func _actor() -> Dictionary:
 	return game.player if is_instance_valid(game) else {}
@@ -1249,12 +1213,8 @@ func _build_creation() -> void:
 	var right_plate=_panel(hub,Color(0.055,0.06,0.082,0.94),Color("9b8258"),24)
 	right_plate.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var body=_v(right_plate,9)
-	var hosting:bool=false
-	if _coop_available():
-		var mode_info:Dictionary=get_node("/root/CoopSession").call("status")
-		hosting=str(mode_info.get("mode",""))=="host"
-	_text(body,"Создание героя хозяина" if hosting else "Создание героя",37,GOLD)
-	_text(body,"Отдельный совместный мир. Хозяин управляет временем и записью." if hosting else "Выберите героя и судьбу своего мира.",18,MUTED,true)
+	_text(body,"Создание героя",37,GOLD)
+	_text(body,"Выберите героя и судьбу своего мира.",18,MUTED,true)
 	_line(body)
 	var fields=_h(body,13)
 	var names=_v(fields,5)
@@ -1296,13 +1256,7 @@ func _build_creation() -> void:
 	_text(body,"1000 постоянных соперников · настоящий лут · только виртуальные покупки",16,MUTED,true)
 	banner=_text(body,"",16,RED,true)
 	banner.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	var create_parent:Control=body
-	if _coop_available():create_parent=_h(body,8)
-	var create=_button(create_parent,"ВОЙТИ В МИР",_create_character,0,63,GOLD)
-	if _coop_available():
-		create.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		coop_network_button=_button(create_parent,"Режим игры",_coop_open_menu,176,63,TEAL)
-		coop_network_button.set_meta("coop_mode_menu",true)
+	var create=_button(body,"ВОЙТИ В МИР",_create_character,0,63,GOLD)
 	_button_skin(create,GOLD,true)
 	create.add_theme_font_size_override("font_size",25)
 	create.add_theme_font_override("font",display_font)
@@ -1368,13 +1322,7 @@ func _build_shell() -> void:
 	brand.custom_minimum_size.x=152
 	var logo=_text(brand,"РУБЕЖ",28,GOLD)
 	logo.tooltip_text="Одиночная MMORPG · живой локальный мир"
-	var server_parent:Control=brand
-	if _coop_available():server_parent=_h(brand,4)
-	var server=_text(server_parent,game.server_name,13,MUTED)
-	if _coop_available():
-		server.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		coop_network_button=_button(server_parent,"Сеть",_coop_open_menu,62,25,TEAL)
-		coop_network_button.set_meta("coop_mode_menu",true)
+	var server=_text(brand,game.server_name,13,MUTED)
 	server.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 	server.tooltip_text=game.server_name
 	for data in [["hero","ГЕРОЙ"],["gold","ЗОЛОТО"],["crystals","КРИСТАЛЛЫ"],["vip","VIP"],["power","МОЩЬ"],["energy","ЭНЕРГИЯ"],["online","ОНЛАЙН"],["clock","ИГРОВОЕ ВРЕМЯ"]]:
@@ -1409,12 +1357,12 @@ func _build_shell() -> void:
 	var speed=_v(head,1)
 	_text(speed,"СКОРОСТЬ МИРА",12,MUTED)
 	var speed_h=_h(speed,3)
-	var speeds:Array=_coop_world_speeds()
+	var speeds:Array=_world_speeds()
 	for value in speeds:
 		var mult:int=int(value)
 		var b=_button(speed_h,"Ⅱ" if mult==0 else "×%d"%mult,func():_action("set_speed",[mult],false),36 if speeds.size()>4 else 43,29)
 		b.add_theme_font_size_override("font_size",15)
-		b.tooltip_text=("Пауза: единый мир и действия всех героев остановлены" if _coop_host_v2() else "Пауза: мир остановлен, когда игра открыта") if mult==0 else ("×1: минута мира равна реальной минуте" if mult==1 else "Время мира быстрее реального в %d раз" % mult)
+		b.tooltip_text="Пауза: мир остановлен, когда игра открыта" if mult==0 else ("×1: минута мира равна реальной минуте" if mult==1 else "Время мира быстрее реального в %d раз" % mult)
 		b.toggle_mode=true
 		header_labels["speed_%d" % mult]=b
 	if manual_ui!=null:
@@ -1530,10 +1478,6 @@ func _escape(s: String) -> String:
 	return s.replace("[","[lb]")
 
 func _refresh_live() -> void:
-	if coop_ui!=null:
-		_coop_redact_pending()
-		coop_ui.refresh()
-		if coop_ui.blocks_local_ui():return
 	var p = _actor()
 	if p.is_empty() or not is_instance_valid(left) or not is_instance_valid(right_feed): return
 	if activity_ui!=null:activity_ui.refresh()
@@ -1545,7 +1489,7 @@ func _refresh_live() -> void:
 		return # Keep the last confirmed presentation until Game confirms persistence.
 	var xp_need=maxi(1,int(Economy.xp_needed(int(p.get("level",1)))) if Economy!=null else 100)
 	var xp_pct=clampi(roundi(100.0*float(p.get("xp",0))/float(xp_need)),0,100)
-	var vals = {"hero":str(p.get("nick","Герой")),"hero_caption":"УР. %d · XP %d%%" % [p.get("level",1),xp_pct], "gold":"%s" % _fmt(p.get("gold",0)),"crystals":_fmt(p.get("crystals",0)),"vip":"VIP %s" % p.get("vip",0),"power":_fmt(_stat_power(p)),"energy":"%d/100" % _energy(p),"online":"%d / %d" % [game.online_count(),_coop_world_actor_count()],"clock":_time_string(_display_time())}
+	var vals = {"hero":str(p.get("nick","Герой")),"hero_caption":"УР. %d · XP %d%%" % [p.get("level",1),xp_pct], "gold":"%s" % _fmt(p.get("gold",0)),"crystals":_fmt(p.get("crystals",0)),"vip":"VIP %s" % p.get("vip",0),"power":_fmt(_stat_power(p)),"energy":"%d/100" % _energy(p),"online":"%d / %d" % [game.online_count(),_world_actor_count()],"clock":_time_string(_display_time())}
 	for k in vals:
 		if header_labels.has(k): header_labels[k].text = vals[k]
 	if header_labels.has("power_caption"):
@@ -1559,16 +1503,11 @@ func _refresh_live() -> void:
 	if header_labels.has("rest_button"):header_labels["rest_button"].disabled=_catching_up() or (_timing_blocked("rest_player") if _timing_enabled() else _energy(p)>=100)
 	if header_labels.has("hero"):header_labels["hero"].tooltip_text="%s · %s · ур. %d · XP %s / %s" % [p.get("nick","Герой"),_class(p),p.get("level",1),_fmt(p.get("xp",0)),_fmt(xp_need)]
 	if header_labels.has("hero_caption"):header_labels["hero_caption"].tooltip_text=header_labels["hero"].tooltip_text
-	for speed in _coop_world_speeds():
+	for speed in _world_speeds():
 		var key = "speed_%d" % speed
 		if header_labels.has(key):
 			header_labels[key].set_pressed_no_signal(int(game.time_scale)==speed)
 			header_labels[key].disabled=_catching_up() or _timing_blocked("set_speed",[speed])
-	if _coop_host_v2() and current_tab=="battle" and is_instance_valid(active_battle) and active_battle.has_method("set_speed"):
-		# This is a confirmed, non-interactive replay, not an active world timer.
-		# Original animation engine visual limits remain; clock is solely host.
-		var visual_speed:float=clampf(float(game.time_scale),1.0,16.0)
-		if absf(float(active_battle.get("speed_multiplier"))-visual_speed)>0.001:active_battle.set_speed(visual_speed)
 	if header_labels.has("manual_toggle"):header_labels.manual_toggle.disabled=_manual_active() or _catching_up()
 	var side_key = str([p.get("level",1),p.get("xp",0),p.get("equipment",{}),p.get("vip",0),p.get("rating",0),p.get("donated",0),p.get("cosmetic_equipped",{}),_energy(p),_catching_up(),_visual_tier(p),_activity_render_signature()])
 	if side_key != last_side_key:
@@ -1823,10 +1762,8 @@ func _render_center(preserve_scroll: bool = false) -> void:
 	if ActivityUI.flag(_timing_status().get("pending_save",false)) and center.get_child_count()>0:return
 	center.add_theme_constant_override("separation",6)
 	var combat_scene=current_tab in ["battle","manual"]
-	# In an authoritative co-op world the host must retain the one shared
-	# clock even while watching a confirmed battle or making a manual choice.
-	# Solo's existing full-screen compact battle layout remains unchanged.
-	if is_instance_valid(shell_top):shell_top.visible=not combat_scene or _coop_host_v2()
+	# Solo's existing full-screen compact battle layout.
+	if is_instance_valid(shell_top):shell_top.visible=not combat_scene
 	if is_instance_valid(shell_nav):shell_nav.visible=not combat_scene
 	if is_instance_valid(shell_chat):shell_chat.visible=not combat_scene
 	_sync_compact_chat()
@@ -2808,20 +2745,16 @@ func _screen_battle() -> void:
 	_text(center,str(battle_result.get("title","Сражение")),27,GOLD,true)
 	var commands = _h(center,5)
 	var speed_buttons: Dictionary = {}
-	if _coop_host_v2():
-		var playback_note:=_text(commands,"Просмотр завершённого боя · часы мира сверху",16,MUTED,true)
-		playback_note.tooltip_text="Это визуальный повтор уже подтверждённого результата. Отдельная скорость игры не задаётся и другие герои не останавливаются."
-	else:
-		# Completed, non-interactive replay only; never change the world clock.
-		for speed in [1,2,4,8,16]:
-			var b = _button(commands,"×%d" % speed,func():
-				battle_speed=speed
-				if is_instance_valid(active_battle) and active_battle.has_method("set_speed"): active_battle.set_speed(float(speed))
-				for key in speed_buttons: speed_buttons[key].set_pressed_no_signal(key==speed)
-			,65,37)
-			b.toggle_mode=true
-			b.set_pressed_no_signal(battle_speed==speed)
-			speed_buttons[speed]=b
+	# Completed, non-interactive replay only; never change the world clock.
+	for speed in [1,2,4,8,16]:
+		var b = _button(commands,"×%d" % speed,func():
+			battle_speed=speed
+			if is_instance_valid(active_battle) and active_battle.has_method("set_speed"): active_battle.set_speed(float(speed))
+			for key in speed_buttons: speed_buttons[key].set_pressed_no_signal(key==speed)
+		,65,37)
+		b.toggle_mode=true
+		b.set_pressed_no_signal(battle_speed==speed)
+		speed_buttons[speed]=b
 	var skip = _button(commands,"Пропустить",func():
 		if is_instance_valid(active_battle) and active_battle.has_method("skip"): active_battle.skip()
 		else: _render_battle_result()
@@ -2880,7 +2813,7 @@ func _screen_battle() -> void:
 			active_battle.set_actor_presentation(MassPresentation.build(game,battle_result.get("initial_units",[])))
 			active_battle.set_mass_nameplates_detailed(battle_nameplates_detailed)
 			if is_instance_valid(active_battle_meter):active_battle_meter.set_mass_compact(true)
-		active_battle.set_speed(clampf(float(game.time_scale),1.0,16.0) if _coop_host_v2() else float(battle_speed))
+		active_battle.set_speed(float(battle_speed))
 		var instance=active_battle
 		active_battle.finished.connect(func():
 			if not is_instance_valid(instance) or instance!=active_battle or current_tab!="battle": return

@@ -18,64 +18,119 @@ var page=0
 
 func render(owner)->void:
 	ui=owner
-	ui._scene_banner("city","Календарь Рубежа","Игровое время, подтверждённые совместные окна и фактическая доступность событий мира.",94)
+	ui._scene_banner("city","Календарь Рубежа","Подтверждённые планы, личные действия и реальные окна мира. Время в игре, не реальные часы.",86)
+	var all:Array=_collect()
+	var rows:Array=all.filter(func(row):return filter=="all" or filter==str(row.get("group","")))
 	var toolbar=ui._h(ui.center,8)
-	ui._text(toolbar,ui._time_string(ui._display_time()),22,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	for pair in [["all","Все"],["guild","Гильдия"],["arena","Арена"],["world","Мир"],["personal","Герой"]]:
-		var button=ui._button(toolbar,pair[1],func():filter=pair[0];page=0;ui._render_center(),104,33,TEAL)
-		ui._nav_skin(button);button.toggle_mode=true;button.set_pressed_no_signal(filter==pair[0])
-	var period=OptionButton.new();period.add_item("6 игровых часов");period.add_item("24 игровых часа");period.select(0 if horizon==360 else 1);period.custom_minimum_size.x=170;toolbar.add_child(period)
+	var clock=ui._v(toolbar,1);clock.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	ui._text(clock,"ИГРОВОЕ ВРЕМЯ · ×%s"%ui.game.time_scale,14,MUTED)
+	ui._text(clock,ui._time_string(ui._display_time()),22,GOLD)
+	var period=OptionButton.new();period.add_item("6 игровых часов");period.add_item("24 игровых часа");period.select(0 if horizon==360 else 1);period.custom_minimum_size.x=168;toolbar.add_child(period)
 	period.item_selected.connect(func(idx):horizon=360 if idx==0 else 1440;page=0;ui._render_center())
-	ui._button(toolbar,"Обновить",ui._render_center,114,33,TEAL)
+	ui._button(toolbar,"Обновить",ui._render_center,114,34,TEAL)
+	var filters=ui._h(ui.center,5)
+	for pair in [["all","Все"],["guild","Гильдия"],["arena","Арена"],["world","Мир"],["personal","Герой"]]:
+		var button=ui._button(filters,pair[1],func():filter=pair[0];page=0;ui._render_center(),0,35,TEAL)
+		ui._nav_skin(button);button.toggle_mode=true;button.set_pressed_no_signal(filter==pair[0]);button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	_summary(all)
 	Timing.mount(ui,ui.center)
 	if filter in ["all","guild"]:_tournament_calendar()
-	var all=_collect()
-	var rows=all.filter(func(row):return filter=="all" or filter==str(row.get("group","")))
-	var count=rows.size();var limit=12 if not ui.chat_expanded else 9
-	var pages=maxi(1,ceili(float(count)/float(limit)));page=clampi(page,0,pages-1)
-	var table=ui._v(ui._panel(ui.center,PANEL,EDGE,0),0)
+	var count:int=rows.size();var limit:int=9 if ui.chat_expanded else 12
+	var pages:int=maxi(1,ceili(float(count)/float(limit)));page=clampi(page,0,pages-1)
+	var table=ui._v(ui._panel(ui.center,PANEL,EDGE,0),2)
 	var header=_row(table,0,true)
-	for pair in [["ИГРОВОЕ ВРЕМЯ",166],["СОБЫТИЕ",310],["СТАТУС",210],["ГОТОВЫ СЕЙЧАС",125],["ПЕРЕСЕЧЕНИЯ",205],["УЧАСТИЕ",155],["ПОДРОБНОСТИ",110]]:
-		_cell(header,pair[0],pair[1],13,MUTED,pair[0]=="СОБЫТИЕ")
+	_cell(header,"КОГДА",132,14,MUTED)
+	_cell(header,"СОБЫТИЕ",160,14,MUTED,true)
+	_cell(header,"ГОТОВНОСТЬ",146,14,MUTED)
+	_cell(header,"УЧАСТИЕ",130,14,MUTED)
 	if rows.is_empty():_cell(_row(table,0),"В этом периоде нет доступных или подтверждённых событий.",0,17,MUTED,true)
-	for i in range(page*limit,mini(count,(page+1)*limit)):
-		var event=rows[i];var r=_row(table,i);r.set_meta("calendar_event",str(event.get("id","")))
-		_cell(r,ui._time_string(float(event.get("calendar_min",ui._calendar()))) if event.get("deadline_known",true) else "—",166,16,IVORY)
-		var description=ui._v(r,1);description.custom_minimum_size.x=310;description.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		ui._text(description,str(event.get("title","Событие")),17,GOLD,true)
-		var kind=str(event.get("group",""));var note=str(event.get("detail",""))
-		var detail=ui._text(description,note if not note.is_empty() else str({"guild":"Гильдия","arena":"Командная арена","world":"Мир"}.get(kind,"")),14,MUTED,true);detail.tooltip_text=detail.text
-		var state=str(event.get("state",""))
-		_cell(r,str({"planned":"Запланировано","available":"Доступно не раньше","active":"Активно","world_cycle":"Цикл мира","season_end":"Конец сезона","due":"Выполняется","decision":"До решения","turn":"До хода","save":"Ожидает сохранения"}.get(state,"—")),210,15,GREEN if state in ["planned","active"] else TEAL)
-		var ready=("%d/%d"%[event.get("ready",0),event.get("required",0)]) if event.has("required") else "—"
-		_cell(r,ready,125,16,TEAL)
-		_cell(r,"Пересечение окон" if bool(event.get("conflict",false)) else "—",205,15,RED if event.get("conflict",false) else MUTED)
-		var reserve=bool(event.get("reserved",false))
-		var attendance_method="team_arena_set_attendance" if kind=="arena" and event.has("window_key") else ("guild_set_attendance" if kind=="guild" else "")
-		if not attendance_method.is_empty() and event.get("can_reserve",false) and ui.game.has_method(attendance_method):
-			var id=str(event.get("window_key",event.get("id","")))
-			var button=ui._button(r,"Снять участие" if reserve else "Участвовать",func():ui._action(attendance_method,[id,not reserve]),155,32,TEAL if reserve else GREEN)
-			button.disabled=ui._catching_up() or ui._manual_active() or Timing.busy(ui.game);button.tooltip_text="Добровольная отметка вступит в силу после завершения операции; событие состоится при действительной готовности состава."
-		else:_cell(r,"Отмечено" if reserve else ("Добровольно" if event.get("optional",false) else "—"),155,15,MUTED)
-		ui._button(r,"Открыть",func():_open(event),110,32,TEAL)
+	for i in range(page*limit,mini(count,(page+1)*limit)):_event_row(table,rows[i],i)
 	var footer=ui._h(ui.center,8)
-	ui._button(footer,"‹ Назад",func():page-=1;ui._render_center(),105,30,TEAL).disabled=page<=0
+	ui._button(footer,"‹ Назад",func():page-=1;ui._render_center(),105,32,TEAL).disabled=page<=0
 	_cell(footer,"%d–%d из %d · страница %d/%d"%[page*limit+1 if count>0 else 0,mini(count,(page+1)*limit),count,page+1,pages],0,15,MUTED,true)
-	ui._button(footer,"Далее ›",func():page+=1;ui._render_center(),105,30,TEAL).disabled=page>=pages-1
+	ui._button(footer,"Далее ›",func():page+=1;ui._render_center(),105,32,TEAL).disabled=page>=pages-1
 	var recent=ui._h(ui.center,8);ui._text(recent,"Последние события мира",22,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	ui._button(recent,"Полная хроника",func():ui._go("chronicle"),158,32,TEAL)
 	var shown=0
 	for i in range(ui.game.events.size()-1,-1,-1):
 		var e=ui.game.events[i]
 		if str(e.get("category","")) not in ["Сервер","Босс","Сезоны","Сезон"]:continue
-		var line=ui._h(ui.center,7);_cell(line,ui._short_time(float(e.get("time",0))),100,15,MUTED);ui._text(line,str(e.get("text","")),16,IVORY,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		var line=ui._h(ui.center,7);_cell(line,ui._short_time(float(e.get("time",0))),100,15,MUTED)
+		ui._text(line,str(e.get("text","")),16,IVORY,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		shown+=1
 		if shown>=3:break
 	if shown==0:ui._text(ui.center,"Записей пока нет.",15,MUTED)
 
+func _summary(all:Array)->void:
+	var choices:int=0;var conflicts:int=0;var marked:int=0;var next:Dictionary={}
+	for event in all:
+		if event.get("state")=="planned":
+			choices+=1
+			if event.get("conflict",false):conflicts+=1
+			if event.get("reserved",false):marked+=1
+			if next.is_empty() and float(event.get("calendar_min",0))>=float(ui._calendar()):next=event
+	var card=ui._panel(ui.center,Color("203039"),Color("596a65"),8)
+	var line=ui._h(card,14)
+	var lead=ui._v(line,2);lead.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	ui._text(lead,"БЛИЖАЙШЕЕ ПОДТВЕРЖДЁННОЕ ОКНО",14,MUTED,true)
+	ui._text(lead,"Нет запланированного окна" if next.is_empty() else str(next.get("title","Событие")),18,IVORY,true)
+	if not next.is_empty():ui._text(lead,ui._time_string(float(next["calendar_min"]))+" · "+_relative(next),16,TEAL,true)
+	for pair in [["ПЛАНЫ",str(choices),IVORY],["ОТМЕЧЕНО",str(marked),GREEN],["ПЕРЕСЕЧЕНИЯ",str(conflicts),RED if conflicts>0 else MUTED]]:
+		var stat=ui._v(line,1)
+		ui._text(stat,pair[0],14,MUTED);ui._text(stat,pair[1],22,pair[2])
+
+func _relative(event:Dictionary)->String:
+	if not event.get("deadline_known",true):return "Время пока неизвестно"
+	var left:float=float(event.get("calendar_min",ui._calendar()))-float(ui._calendar())
+	if left<=0.0:return "Сейчас"
+	var minutes:int=ceili(left)
+	return "%d ч %02d мин"%[minutes/60,minutes%60] if minutes>=60 else "Через %d мин"%minutes
+
+func _event_row(table:Control,event:Dictionary,index:int)->void:
+	var r=_row(table,index);r.set_meta("calendar_event",str(event.get("id","")))
+	var when=ui._v(r,2);when.custom_minimum_size.x=132
+	var time:String=ui._time_string(float(event.get("calendar_min",ui._calendar()))) if event.get("deadline_known",true) else "Без срока"
+	ui._text(when,time,16,IVORY,true)
+	ui._text(when,_relative(event),14,TEAL,true)
+	var description=ui._v(r,2);description.custom_minimum_size.x=160;description.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var kind:String=str(event.get("group",""))
+	ui._text(description,str(event.get("title","Событие")),17,GOLD,true)
+	var note:String=str(event.get("detail",""))
+	ui._text(description,note if not note.is_empty() else str({"guild":"Гильдия","arena":"Командная арена","world":"Мир","personal":"Герой"}.get(kind,"")),15,MUTED,true)
+	var state:String=str(event.get("state",""))
+	var readiness=ui._v(r,2);readiness.custom_minimum_size.x=146
+	var state_text:String=str({"planned":"Запланировано","available":"Доступно не раньше","active":"Активно","world_cycle":"Цикл мира","season_end":"Конец сезона","due":"Выполняется","decision":"До решения","turn":"До хода","save":"Ожидает сохранения"}.get(state,"—"))
+	ui._text(readiness,state_text,15,GREEN if state in ["planned","active"] else TEAL,true)
+	if event.has("required"):ui._text(readiness,"Готовы %d из %d"%[event.get("ready",0),event.get("required",0)],15,IVORY,true)
+	if event.get("conflict",false):ui._text(readiness,"Пересечение окон",14,RED,true)
+	var actions=ui._v(r,3);actions.custom_minimum_size.x=130
+	var reserve:bool=bool(event.get("reserved",false))
+	var attendance_method:String="team_arena_set_attendance" if kind=="arena" and event.has("window_key") else ("guild_set_attendance" if kind=="guild" else "")
+	if not attendance_method.is_empty() and event.get("can_reserve",false) and ui.game.has_method(attendance_method):
+		var button=ui._button(actions,"Снять участие" if reserve else "Участвовать",func():_attendance(event,not reserve),130,32,TEAL if reserve else GREEN)
+		button.disabled=ui._catching_up() or ui._manual_active() or Timing.busy(ui.game)
+		button.tooltip_text="Добровольная отметка, вступает в силу после завершения операции"
+	elif reserve:ui._text(actions,"Участие отмечено",14,GREEN,true)
+	elif event.get("optional",false):ui._text(actions,"Добровольно",14,MUTED,true)
+	ui._button(actions,"Открыть",func():_open(event),130,31,TEAL)
+
+func _attendance(previous:Dictionary,desired:bool)->void:
+	if ui._catching_up() or ui._manual_active() or Timing.busy(ui.game):return
+	var id:String=str(previous.get("window_key",previous.get("id","")))
+	var kind:String=str(previous.get("group",""))
+	for event in _collect():
+		if str(event.get("window_key",event.get("id","")))!=id or event.get("group")!=kind:continue
+		# Don't toggle an outdated checkbox after a schedule/attendance change.
+		if not event.get("can_reserve",false) or bool(event.get("reserved",false))==desired:break
+		if event.get("calendar_min")!=previous.get("calendar_min"):break
+		var method:String="team_arena_set_attendance" if kind=="arena" and event.has("window_key") else ("guild_set_attendance" if kind=="guild" else "")
+		if not method.is_empty() and ui.game.has_method(method):ui._action(method,[id,desired]);return
+	ui._show_notice("Окно или ваша отметка изменились. Проверьте текущий календарь.")
+	ui._render_center()
+
 func _row(parent:Control,i:int,header:bool=false)->HBoxContainer:
 	var p=PanelContainer.new();var box=ui._flat_box(Color("29343a") if header else (Color("202b34") if i%2==0 else Color("18232c")),Color("3b4647"),7,3,true);box.border_width_bottom=1
-	p.add_theme_stylebox_override("panel",box);p.custom_minimum_size.y=30 if header else 47;parent.add_child(p)
+	p.add_theme_stylebox_override("panel",box);p.custom_minimum_size.y=34 if header else 52;parent.add_child(p)
 	return ui._h(p,8)
 
 func _cell(parent:Control,text:String,width:int,size:int,color:Color,expand:bool=false)->Label:
@@ -217,7 +272,7 @@ func _tournament_calendar()->void:
 			var opens:float=float(next["open_ms"])/60000.0+float(ui.game.clock_origin_min)
 			var closes:float=float(next["close_ms"])/60000.0+float(ui.game.clock_origin_min)
 			ui._text(col,"%s · %s · окно %s — %s"%[next["names"][0],next["names"][1],ui._time_string(opens),ui._time_string(closes)],15,IVORY,true)
-			ui._text(col,"Бой идёт" if next["status"]=="running" else "Старт только после согласия и полной готовности обоих составов.",13,MUTED,true)
+			ui._text(col,"Бой идёт" if next["status"]=="running" else "Старт только при полной готовности и подтверждении обоих составов.",15,MUTED,true)
 		elif data.get("registration_open",false):
 			var close:float=float(data["registration_end_ms"])/60000.0+float(ui.game.clock_origin_min)
 			ui._text(col,"Регистрация до "+ui._time_string(close)+" · сетка появится после настоящих заявок.",15,MUTED,true)

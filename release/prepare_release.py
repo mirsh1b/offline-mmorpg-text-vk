@@ -273,24 +273,30 @@ def current_solo_journey_gate(godot: Path, project: Path, scratch: Path,
     # own-credit purchase, physical item custody and pending+settled restart.
     run_script(godot, project, "tests/solo_market_quote_acceptance_c05_qa.gd",
                env, logs, timeout=300)
-    if version == "beta5":
+    if version in ("beta5", "beta6"):
         # Verify the real cross-party durability receipt and existing v4
         # restart in a separate disposable profile, never a live save.
-        social_data = scratch / "beta5-social-data"
+        social_data = scratch / (version + "-social-data")
         social_data.mkdir()
         checked_run([str(godot), "--headless", "--path", str(project), "--script",
                      "res://tests/solo_beta5_social_c01_qa.gd"], cwd=project,
                     env={**env, "XDG_DATA_HOME": str(social_data),
                          "RUBEZH_SOLO_QA_XDG": str(social_data)},
-                    log=logs / "beta5-social-c01.log", timeout=240)
+                    log=logs / (version + "-social-c01.log"), timeout=240)
+    if version == "beta6":
+        # One existing real report/archived receipt and Control layout
+        # fixture covers the changed combat reporting UI; no broad retest.
+        run_script(godot, project, "tests/ui_battle_report_qa.gd",
+                   env, logs, timeout=300)
 
 
 def game_qa(godot: Path, source: Path, project: Path, scratch: Path, env: dict, logs: Path, channel: str) -> None:
     checked_run([str(godot), "--headless", "--path", str(project), "--check-only", "--script", "res://scripts/game.gd"],
                 cwd=project, env=env, log=logs / "game-parse.log")
     versions, _ = rel.read_config(source, channel)
-    if channel == "beta" and versions.get("launcher") == "1.0.0-beta.1" and versions.get("game") in {"0.2.0-beta.4", "0.2.0-beta.5"}:
-        stage = {"0.2.0-beta.4": "beta4", "0.2.0-beta.5": "beta5"}[versions["game"]]
+    if channel == "beta" and versions.get("launcher") == "1.0.0-beta.1" and versions.get("game") in {"0.2.0-beta.4", "0.2.0-beta.5", "0.2.0-beta.6"}:
+        stage = {"0.2.0-beta.4": "beta4", "0.2.0-beta.5": "beta5",
+                 "0.2.0-beta.6": "beta6"}[versions["game"]]
         current_solo_journey_gate(godot, project, scratch, env, logs, stage)
         return
     if reviewed_beta3_continuation(source, channel):

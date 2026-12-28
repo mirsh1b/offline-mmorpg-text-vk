@@ -94,6 +94,7 @@ static func set_lean(sprite:Sprite2D,angle:float)->void:
 
 static func plant(sprite:Sprite2D,actor:Dictionary,size:int,pose:String,floor:Vector2)->void:
 	var measured:Dictionary=measure(sprite,actor,size,pose)
+	sprite.set_meta("ground_pose",pose)
 	sprite.set_meta("foot_offset",measured.offset)
 	sprite.set_meta("foot_alpha",measured.alpha)
 	sprite.set_meta("foot_source",measured.source)

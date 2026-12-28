@@ -4,6 +4,7 @@ const Combat=preload("res://scripts/combat.gd")
 const Economy=preload("res://scripts/economy.gd")
 const Seasons=preload("res://scripts/world_seasons.gd")
 const Relations=preload("res://scripts/world_relations.gd")
+const Career=preload("res://scripts/guild_career.gd")
 const Guild=preload("res://scripts/guilds.gd")
 const Scheduler=preload("res://scripts/activity_scheduler.gd")
 const Locks=preload("res://scripts/group_activity_lock.gd")
@@ -96,6 +97,25 @@ static func _available(game,a:Dictionary,difficulty:String,dungeon_id:int,stage:
 		if game.energy_of(a)<ENERGY+maxi(0,reserved):return "Энергия сохранена для подтверждённого командного или гильдейского события."
 	if float(a.get("party_next_at",0.0))>float(game.time_min):return "Отдыхает после группового боя."
 	return ""
+# Current real roster, not just its leader: old loot/treasury conflicts are
+# directional, and a single actual friend still matters in a larger party.
+static func _roster_grievance(a:Dictionary,roster:Array)->Dictionary:
+	var result:Dictionary={"count":0,"severity":0.0,"kind":"","against":""}
+	for other in roster:
+		if a.get("id")==other.get("id"):continue
+		var evidence:Dictionary=Relations.repeated_grievance(a,other)
+		if float(evidence["severity"])>float(result["severity"]):
+			result=evidence;result["against"]=str(other.get("id",""))
+	return result
+
+static func _roster_conflict(a:Dictionary,roster:Array)->float:
+	var severity:float=0.0
+	for other in roster:
+		if a.get("id")==other.get("id"):continue
+		severity=maxf(severity,float(Relations.repeated_grievance(a,other)["severity"]))
+		severity=maxf(severity,float(Relations.repeated_grievance(other,a)["severity"]))
+	return severity
+
 static func _score(game,leader:Dictionary,a:Dictionary,roster:Array=[])->Dictionary:
 	var trust:float=friendship(leader,a)
 	var lp:float=maxf(1.0,float(Combat.power(leader)));var ap:float=maxf(1.0,float(Combat.power(a)))
@@ -105,27 +125,35 @@ static func _score(game,leader:Dictionary,a:Dictionary,roster:Array=[])->Diction
 	var social:float=float(profile.get("sociability",0.52))
 	var risk:float=float(profile.get("risk",0.5))
 	var activity:float=float(profile.get("activity",0.5))
-	var actual_matches:int=int(a.get("wins",0))+int(a.get("losses",0))
-	var rep:float=float(a.get("wins",0))/actual_matches if actual_matches>=5 else 0.5
-	var grievance:float=maxf(Relations.guild_grievance(a,leader),Relations.guild_grievance(leader,a))
+	var evidence:Dictionary=Career.evidence(a,float(game.time_min))
+	var rep:float=0.45*float(evidence["skill"])+0.30*float(evidence["reliability"])+0.25*float(evidence["team"])
+	var peers:Array=roster.duplicate()
+	if not leader in peers:peers.append(leader)
+	var conflict:float=_roster_conflict(a,peers)
+	var grievance:float=maxf(maxf(Relations.guild_grievance(a,leader),Relations.guild_grievance(leader,a)),conflict)
+	var closest:float=trust
+	for other in peers:closest=maxf(closest,friendship(other,a))
 	var ranks:float=absf(float(a.get("rating",1000))-float(leader.get("rating",1000)))/800.0
 	var same_guild:bool=not str(a.get("guild_id","")).is_empty() and str(a.get("guild_id",""))==str(leader.get("guild_id",""))
 	var has_role:bool=role(leader)==role(a)
 	for member in roster:
 		if role(member)==role(a):has_role=true
-	var gap_weight:float=lerpf(0.28,0.055,trust)
+	var gap_weight:float=lerpf(0.28,0.055,closest)
 	var score:float=0.55 + trust*0.75 + social*0.22+activity*0.06+rep*0.10+risk*0.06 - gap*gap_weight-ranks*lerpf(0.10,0.02,trust)
 	score+=0.12 if same_guild else 0.0
 	score+=0.11 if not has_role else 0.0
-	score-=grievance*0.24
-	return {"actor":a,"score":score,"friendship":trust,"power_ratio":ratio,"role":role(a),"acceptance":clampf(score-0.18,0.06,0.92)}
+	score+=maxf(0.0,closest-trust)*0.20
+	score-=grievance*0.38
+	return {"actor":a,"score":score,"friendship":trust,"power_ratio":ratio,"role":role(a),"acceptance":0.0 if conflict>=0.60 else clampf(score-0.18,0.06,0.92),"real_merit":rep,"closest_friendship":closest}
 static func lfg_candidates(game,actor:Dictionary,difficulty:String="normal",dungeon_id:int=0,stage:int=1,count:int=10)->Array:
 	var rows:Array=[]
 	var roster:Array=members(game,str(actor.get("party_id","")))
 	for a in game.npcs:
 		if str(a["id"])==str(actor["id"]) or not _online(game,a) or not party_of(game,a).is_empty():continue
+		var reason:String=_available(game,a,difficulty,dungeon_id,stage)
+		if not reason.is_empty():continue
 		var row:Dictionary=_score(game,actor,a,roster)
-		row["reason"]=_available(game,a,difficulty,dungeon_id,stage)
+		row["reason"]="Не улажены повторные споры в составе." if float(row["acceptance"])<=0.0 else ""
 		row["eligible"]=str(row["reason"]).is_empty()
 		if row["eligible"]:rows.append(row)
 	rows.sort_custom(func(x,y):return float(x["score"])>float(y["score"]))
@@ -166,7 +194,7 @@ static func create(game,actor:Dictionary,name:String,open_party:bool=true,target
 	var goal:Dictionary=_goal(game,actor)
 	var p:Dictionary={"id":id,"name":clean,"leader_id":str(actor["id"]),"members":[str(actor["id"])],"open":open_party,"target_size":clampi(target_size,2,5),
 		"difficulty":goal["difficulty"],"dungeon_id":goal["dungeon_id"],"stage":goal["stage"],"applications":[],"invitations":[],"pending_battle":"",
-		"next_action":float(game.time_min)+game.rng.randf_range(1.5,4.0),"next_dungeon_at":float(game.time_min),"last_result":{},"log":[],"created_min":float(game.time_min),"last_active":float(game.time_min),"fights":0,"wins":0}
+		"next_action":float(game.time_min)+game.rng.randf_range(1.5,4.0),"next_dungeon_at":float(game.time_min),"last_result":{},"log":[],"created_min":float(game.time_min),"last_active":float(game.time_min),"fights":0,"wins":0,"member_since":{str(actor["id"]):float(game.time_min)}}
 	game.parties.append(p);actor["party_id"]=id;_clear_requests(game,str(actor["id"]))
 	_log(game,p,"Состав","%s создал группу «%s»." % [_nick(actor),p["name"]])
 	return _ok({"party":p,"message":"Группа создана."})
@@ -181,15 +209,41 @@ static func set_goal(game,actor:Dictionary,dungeon_id:int,stage:int,difficulty:S
 	if not reason.is_empty():return _bad(reason)
 	p["difficulty"]=difficulty;p["dungeon_id"]=dungeon_id;p["stage"]=stage;p["target_size"]=clampi(target_size,2,5);p["open"]=open_party
 	p["last_active"]=float(game.time_min)
-	return _ok({"message":"Цель группы обновлена."})
+	_log(game,p,"Цель","%s обновил цель: %s, этап %d."%[_nick(actor),str(Combat.stage_info(dungeon_id,stage,difficulty).get("name","Подземелье")),stage])
+	return _ok({"message":"Цель группы обновлена.","player_group_changed":"player" in p["members"]})
+static func _member_since(game,p:Dictionary)->Dictionary:
+	if not p.has("member_since"):
+		var since:Dictionary={}
+		# Previous v4 records did not remember exact join times. Start the new
+		# retention observation now rather than assigning imagined old tenure.
+		for id in p["members"]:since[id]=float(game.time_min)
+		p["member_since"]=since
+	return p["member_since"]
+
+static func _group_goal(game,p:Dictionary,leader:Dictionary)->Dictionary:
+	var roster:Array=members(game,str(p["id"]))
+	var best:Dictionary={};var high:float=-INF;var widest:int=0
+	for helper in roster:
+		if helper["id"]==leader["id"]:continue
+		var goal:Dictionary=_goal(game,leader,helper)
+		var coverage:int=0
+		for member in roster:
+			if _gate(member,str(goal["difficulty"]),int(goal["dungeon_id"]),int(goal["stage"])).is_empty():coverage+=1
+		if coverage<2 or not _gate(leader,str(goal["difficulty"]),int(goal["dungeon_id"]),int(goal["stage"])).is_empty():continue
+		var info:Dictionary=Combat.stage_info(int(goal["dungeon_id"]),int(goal["stage"]),str(goal["difficulty"]))
+		var value:float=float(info.get("xp",0))*float(coverage)
+		if coverage>widest or (coverage==widest and value>high):best=goal;high=value;widest=coverage
+	return best
+
 static func _join(game,a:Dictionary,p:Dictionary,jid:String="")->Dictionary:
 	if not _free_member(game,a,jid) or p["members"].size()>=int(p["target_size"]) or not str(p["pending_battle"]).is_empty():return _bad("Группа недоступна.")
 	var reason:String=_gate(a,str(p["difficulty"]),int(p["dungeon_id"]),int(p["stage"]))
 	if not reason.is_empty():return _bad(reason)
-	p["members"].append(str(a["id"]));a["party_id"]=str(p["id"]);p["last_active"]=float(game.time_min)
+	var since:Dictionary=_member_since(game,p)
+	p["members"].append(str(a["id"]));since[str(a["id"])]=float(game.time_min);a["party_id"]=str(p["id"]);p["last_active"]=float(game.time_min)
 	_clear_requests(game,str(a["id"]))
 	_log(game,p,"Состав","%s вступил в группу." % _nick(a))
-	return _ok({"party":p,"joined":true,"message":"Участник вступил в группу."})
+	return _ok({"party":p,"joined":true,"message":"Участник вступил в группу.","player_group_changed":"player" in p["members"]})
 static func join(game,actor:Dictionary,party_id:String,jid:String="")->Dictionary:
 	if jid.is_empty() and Locks.enabled(game):return Locks.request(game,actor,"party_join",{"party_id":party_id})
 	if not jid.is_empty() and not Locks.authorized_action(game,str(actor.get("id","")),jid,"party_join",{"party_id":party_id}):return _bad("Действие группы не подтверждено.")
@@ -201,7 +255,7 @@ static func join(game,actor:Dictionary,party_id:String,jid:String="")->Dictionar
 	var reason:String=_gate(actor,str(p["difficulty"]),int(p["dungeon_id"]),int(p["stage"]))
 	if not reason.is_empty():return _bad(reason)
 	p["applications"].append({"actor_id":str(actor["id"]),"time":float(game.time_min)})
-	return _ok({"pending":true,"message":"Заявка отправлена."})
+	return _ok({"pending":true,"message":"Заявка отправлена.","player_group_changed":"player" in p["members"]})
 static func invite(game,actor:Dictionary,target_id:String,jid:String="")->Dictionary:
 	if jid.is_empty() and Locks.enabled(game):return Locks.request(game,actor,"party_invite",{"target_id":target_id})
 	if not jid.is_empty() and not Locks.authorized_action(game,str(actor.get("id","")),jid,"party_invite",{"target_id":target_id}):return _bad("Действие группы не подтверждено.")
@@ -216,7 +270,7 @@ static func invite(game,actor:Dictionary,target_id:String,jid:String="")->Dictio
 	_log(game,p,"Приглашения","%s пригласил %s." % [_nick(actor),_nick(target)])
 	if target_id=="player":
 		game.add_event("Пати","%s предлагает пати «%s»%s." % [_nick(actor),p["name"]," и готов помочь" if friendship(actor,target)>=FRIEND_THRESHOLD else ""])
-	return _ok({"pending":true,"message":"Приглашение отправлено. Решение принимает герой."})
+	return _ok({"pending":true,"message":"Приглашение отправлено. Решение принимает герой.","player_group_changed":target_id=="player" or "player" in p["members"]})
 static func respond_invite(game,actor:Dictionary,party_id:String,accept:bool,jid:String="")->Dictionary:
 	if jid.is_empty() and Locks.enabled(game):return Locks.request(game,actor,"party_respond_invite",{"party_id":party_id,"accept":accept})
 	if not jid.is_empty() and not Locks.authorized_action(game,str(actor.get("id","")),jid,"party_respond_invite",{"party_id":party_id,"accept":accept}):return _bad("Действие группы не подтверждено.")
@@ -228,7 +282,7 @@ static func respond_invite(game,actor:Dictionary,party_id:String,accept:bool,jid
 	if accept:return _join(game,actor,p,jid)
 	p["invitations"].remove_at(i)
 	_log(game,p,"Приглашения","%s отклонил приглашение." % _nick(actor))
-	return _ok({"message":"Приглашение отклонено."})
+	return _ok({"message":"Приглашение отклонено.","player_group_changed":"player" in p["members"]})
 static func decide_application(game,actor:Dictionary,applicant_id:String,accept:bool,jid:String="")->Dictionary:
 	if jid.is_empty() and Locks.enabled(game):return Locks.request(game,actor,"party_decide_application",{"applicant_id":applicant_id,"accept":accept})
 	if not jid.is_empty() and not Locks.authorized_action(game,str(actor.get("id","")),jid,"party_decide_application",{"applicant_id":applicant_id,"accept":accept}):return _bad("Действие группы не подтверждено.")
@@ -240,7 +294,7 @@ static func decide_application(game,actor:Dictionary,applicant_id:String,accept:
 	var a:Dictionary=_actor(game,applicant_id)
 	if accept and not a.is_empty():return _join(game,a,p,jid)
 	p["applications"].remove_at(i)
-	return _ok({"message":"Заявка отклонена."})
+	return _ok({"message":"Заявка отклонена.","player_group_changed":applicant_id=="player" or "player" in p["members"]})
 static func _dissolve(game,p:Dictionary)->void:
 	for a in members(game,str(p["id"])):a["party_id"]=""
 	game.parties.erase(p)
@@ -251,8 +305,9 @@ static func disband(game,actor:Dictionary,jid:String="")->Dictionary:
 	if not p.is_empty() and Locks.occupied(game,Locks.party_key(str(p["id"])),jid):return _bad("Другая групповая операция ещё выполняется.")
 	if not _leader(p,actor):return _bad("Распускает лидер.")
 	if not str(p["pending_battle"]).is_empty():return _bad("Групповой бой ещё идёт.")
+	var player_changed:bool="player" in p["members"]
 	_dissolve(game,p)
-	return _ok({"message":"Группа распущена."})
+	return _ok({"message":"Группа распущена.","player_group_changed":player_changed})
 static func leave(game,actor:Dictionary,jid:String="")->Dictionary:
 	if jid.is_empty() and Locks.enabled(game):return Locks.request(game,actor,"party_leave",{})
 	if not jid.is_empty() and not Locks.authorized_action(game,str(actor.get("id","")),jid,"party_leave",{}):return _bad("Действие группы не подтверждено.")
@@ -260,10 +315,19 @@ static func leave(game,actor:Dictionary,jid:String="")->Dictionary:
 	if not p.is_empty() and Locks.occupied(game,Locks.party_key(str(p["id"])),jid):return _bad("Другая групповая операция ещё выполняется.")
 	if p.is_empty():return _bad("Вы не в группе.")
 	if not str(p["pending_battle"]).is_empty():return _bad("Групповой бой ещё идёт.")
-	p["members"].erase(str(actor["id"]));actor["party_id"]=""
+	var player_changed:bool="player" in p["members"]
+	var disagreement:Dictionary=_roster_grievance(actor,members(game,str(p["id"])))
+	_member_since(game,p).erase(str(actor["id"]))
+	p["members"].erase(str(actor["id"]));actor["party_id"]="";p["last_active"]=float(game.time_min)
+	var reason:String="; остаётся неулаженный спор о казне" if disagreement["kind"]=="treasury" else "; остаётся неулаженный спор о добыче"
+	_log(game,p,"Состав","%s покинул группу%s."%[_nick(actor),reason if float(disagreement["severity"])>=0.60 else ""])
 	if p["members"].is_empty():game.parties.erase(p)
-	elif _leader(p,actor):p["leader_id"]=str(p["members"][0])
-	return _ok({"message":"Вы вышли из группы."})
+	elif _leader(p,actor):
+		p["leader_id"]=str(p["members"][0])
+		for id in p["members"]:
+			if str(id)!="player":p["leader_id"]=str(id);break
+		_log(game,p,"Состав","%s продолжает вести реальный оставшийся состав."%_nick(_actor(game,str(p["leader_id"]))))
+	return _ok({"message":"Вы вышли из группы.","player_group_changed":player_changed})
 static func kick(game,actor:Dictionary,target_id:String,jid:String="")->Dictionary:
 	if jid.is_empty() and Locks.enabled(game):return Locks.request(game,actor,"party_kick",{"target_id":target_id})
 	if not jid.is_empty() and not Locks.authorized_action(game,str(actor.get("id","")),jid,"party_kick",{"target_id":target_id}):return _bad("Действие группы не подтверждено.")
@@ -271,10 +335,13 @@ static func kick(game,actor:Dictionary,target_id:String,jid:String="")->Dictiona
 	if not p.is_empty() and Locks.occupied(game,Locks.party_key(str(p["id"])),jid):return _bad("Другая групповая операция ещё выполняется.")
 	if not _leader(p,actor) or target_id==str(actor["id"]) or not target_id in p["members"]:return _bad("Нельзя исключить этого героя.")
 	if not str(p["pending_battle"]).is_empty():return _bad("Групповой бой ещё идёт.")
+	var player_changed:bool="player" in p["members"]
 	var target:Dictionary=_actor(game,target_id)
-	p["members"].erase(target_id)
+	_member_since(game,p).erase(target_id)
+	p["members"].erase(target_id);p["last_active"]=float(game.time_min)
 	if not target.is_empty():target["party_id"]=""
-	return _ok({"message":"Участник исключён."})
+	_log(game,p,"Состав","%s исключил %s из группы."%[_nick(actor),_nick(target)])
+	return _ok({"message":"Участник исключён.","player_group_changed":player_changed})
 
 static func _plan(game,actor:Dictionary,dungeon_id:int,stage:int,difficulty:String,preferred:Array)->Dictionary:
 	var p:Dictionary=party_of(game,actor)
@@ -469,14 +536,9 @@ static func _settle_party(game,context:Dictionary,result:Dictionary,job_id:Strin
 	result["title"]=context["title"];result["kind"]="party_dungeon";result["summary"]=text
 	result["participants"]=context["left_ids"];result["receipt"]=str(context["nonce"]);result["reward"]=rewards.get(str(context["actor_id"]),{});result["individual_rewards"]=rewards
 	if game.has_method("record_battle_stats"):game.record_battle_stats(result,"party_dungeon",str(context["nonce"]))
-	if not job_id.is_empty() and not "player" in p["members"] and won and not bool(result.get("forfeit",false)):
-		# Autonomous party goals change from actual completed wins, not an
-		# unknown/pending fighter result. A job-local seed prevents worker-order RNG.
-		var r=RandomNumberGenerator.new();r.seed=hash(str(reward_seed)+":party_goal")
-		if r.randf()<0.40:
-			var leader=_actor(game,str(p["leader_id"]))
-			if not leader.is_empty():
-				var goal=_goal(game,leader);set_goal(game,leader,int(goal["dungeon_id"]),int(goal["stage"]),str(goal["difficulty"]),int(p["target_size"]),bool(p["open"]))
+	# Scheduled goal advancement runs later, after participant and party locks
+	# release. The previous nested set_goal request during settlement could
+	# never reserve its actual action while the leader was still occupied.
 	return result
 
 static func offer_help(game,npc:Dictionary,player:Dictionary,jid:String="")->Dictionary:
@@ -568,7 +630,8 @@ static func _candidate_sample(game,leader:Dictionary,p:Dictionary)->Array:
 		var a:Dictionary=_actor(game,id)
 		if not _free_member(game,a) or id==str(leader["id"]) or not _available(game,a,str(p["difficulty"]),int(p["dungeon_id"]),int(p["stage"])).is_empty():continue
 		if _find(p["invitations"],id)>=0:continue
-		rows.append(_score(game,leader,a,roster))
+		var row:Dictionary=_score(game,leader,a,roster)
+		if float(row["acceptance"])>0.0:rows.append(row)
 	rows.sort_custom(func(x,y):return float(x["score"])>float(y["score"]))
 	return rows
 static func actor_action(game,a:Dictionary)->bool:
@@ -597,7 +660,7 @@ static func actor_action(game,a:Dictionary)->bool:
 				var chief:Dictionary=_actor(game,str(target["leader_id"]))
 				if chief.is_empty():continue
 				var row:Dictionary=_score(game,chief,a,members(game,str(target["id"])))
-				if float(row["score"])>score:best=target;score=float(row["score"])
+				if float(row["acceptance"])>0.0 and float(row["score"])>score:best=target;score=float(row["score"])
 			if not best.is_empty() and game.rng.randf()<clampf(score-0.18,0.10,0.88):
 				if join(game,a,str(best["id"]))["ok"]:a["activity"]="Ищет союзников в пати";return true
 		var profile:Dictionary=a.get("profile",{})
@@ -610,6 +673,40 @@ static func actor_action(game,a:Dictionary)->bool:
 		if not options.is_empty() and invite(game,a,str(options[0]["actor"]["id"]))["ok"]:
 			a["activity"]="Приглашает союзника";return true
 	return false
+# Rare and only after multiple settled offenses from the SAME real party
+# companion. Never expel the human or dissolve a real long-standing roster
+# simply because its captain is asleep or the members lost one fight.
+static func _review_disputes(game,p:Dictionary)->bool:
+	var day:int=floori(float(game.calendar_minutes())/1440.0)
+	if int(p.get("last_social_review_day",-1))==day or p["members"].size()<2:return false
+	var since:Dictionary=_member_since(game,p);var roster:Array=members(game,str(p["id"]))
+	var candidate:Dictionary={};var score:float=0.0
+	for a in roster:
+		var id:String=str(a["id"])
+		if id=="player" or not _online(game,a) or float(game.time_min)-float(since.get(id,game.time_min))<1440.0:continue
+		if _leader(p,a) and p["members"].size()==2 and "player" in p["members"]:continue
+		var evidence:Dictionary=_roster_grievance(a,roster)
+		if float(evidence["severity"])<0.60:continue
+		var stability:float=clampf(float(a.get("identity",{}).get("stability",0.5)),0.0,1.0)
+		var aggression:float=clampf(float(a.get("profile",{}).get("aggression",0.5)),0.0,1.0)
+		var chance:float=0.06+0.07*(1.0-stability)+0.06*aggression
+		if chance>score:candidate=a;score=chance
+	if candidate.is_empty():return false
+	p["last_social_review_day"]=day
+	if game.rng.randf()>=score:return false
+	return bool(leave(game,candidate).get("ok",false))
+
+static func _review_goal(game,p:Dictionary,leader:Dictionary)->bool:
+	var receipt:String=str(p.get("last_receipt",""))
+	if receipt.is_empty() or receipt==str(p.get("goal_review_receipt","")) or not bool(p.get("last_result",{}).get("won",false)):return false
+	if "player" in p["members"] or p["members"].size()<2:return false
+	var goal:Dictionary=_group_goal(game,p,leader)
+	if goal.is_empty() or (goal["difficulty"]==p["difficulty"] and goal["dungeon_id"]==p["dungeon_id"] and goal["stage"]==p["stage"]):
+		p["goal_review_receipt"]=receipt;return false
+	var booked:Dictionary=set_goal(game,leader,int(goal["dungeon_id"]),int(goal["stage"]),str(goal["difficulty"]),int(p["target_size"]),bool(p["open"]))
+	if booked.get("ok",false):p["goal_review_receipt"]=receipt;return true
+	return false
+
 static func tick(game,minutes:float)->void:
 	if minutes<=0.0:return
 	for p in game.parties.duplicate():
@@ -622,21 +719,25 @@ static func tick(game,minutes:float)->void:
 				if float(game.time_min)-float(p[key][i]["time"])>100.0:p[key].remove_at(i)
 		var leader:Dictionary=_actor(game,str(p["leader_id"]))
 		if leader.is_empty():_dissolve(game,p);continue
+		if _review_disputes(game,p):continue
 		if str(leader["id"])=="player":continue
 		if not _online(game,leader):
-			if not "player" in p["members"] and float(game.time_min)-float(p["last_active"])>240.0:_dissolve(game,p)
+			# Only truly abandoned empty recruitment can age out. A real roster
+			# remains across nights and work schedules; no forced human action.
+			if p["members"].size()==1 and int(p.get("fights",0))==0 and p["applications"].is_empty() and p["invitations"].is_empty() and float(game.time_min)-float(p["last_active"])>1440.0 and not Locks.occupied(game,Locks.party_member(str(leader["id"]))):_dissolve(game,p)
 			continue
 		p["last_active"]=float(game.time_min)
+		if _review_goal(game,p,leader):continue
 		if not p["applications"].is_empty() and p["members"].size()<int(p["target_size"]):
 			var id:String=str(p["applications"][0]["actor_id"])
 			var applicant:Dictionary=_actor(game,id)
 			if applicant.is_empty():p["applications"].pop_front()
 			else:
 				var row:Dictionary=_score(game,leader,applicant,members(game,str(p["id"])))
-				decide_application(game,leader,id,game.rng.randf()<float(row["acceptance"]))
+				if decide_application(game,leader,id,game.rng.randf()<float(row["acceptance"])).get("ok",false):continue
 		if p["members"].size()<int(p["target_size"]):
 			var options:Array=_candidate_sample(game,leader,p)
-			if not options.is_empty():invite(game,leader,str(options[0]["actor"]["id"]))
+			if not options.is_empty() and invite(game,leader,str(options[0]["actor"]["id"])).get("ok",false):continue
 		if "player" in p["members"] or p["members"].size()<2 or float(game.time_min)<float(p["next_dungeon_at"]):continue
 		var ready:int=0
 		for a in members(game,str(p["id"])):
@@ -645,9 +746,6 @@ static func tick(game,minutes:float)->void:
 			var result:Dictionary=run_dungeon(game,leader,int(p["dungeon_id"]),int(p["stage"]),str(p["difficulty"]))
 			if result.get("ok",false):
 				leader["activity"]="Групповое подземелье"
-				if not bool(result.get("scheduled",false)) and bool(result.get("won",false)) and game.rng.randf()<0.40:
-					var goal:Dictionary=_goal(game,leader)
-					set_goal(game,leader,int(goal["dungeon_id"]),int(goal["stage"]),str(goal["difficulty"]),int(p["target_size"]),bool(p["open"]))
 
 # Read-only cross-validation for Game's v4 payload before actor restoration.
 # Old manual journals can be adopted by a legacy scheduler job, while every
@@ -670,13 +768,24 @@ static func _job_matches_party(j:Variant,ctx:Dictionary,legacy:bool)->bool:
 	for id in j["real_ids"]:
 		if j["costs"].get(id)!=ENERGY:return false
 	return true
+static func _valid_social_state(p:Dictionary)->bool:
+	if p.has("member_since"):
+		var book:Variant=p["member_since"]
+		if not book is Dictionary or book.size()!=p.get("members",[]).size():return false
+		for id in p["members"]:
+			var value:Variant=book.get(id)
+			if not (value is int or value is float) or not is_finite(float(value)) or float(value)<0.0:return false
+	if p.has("last_social_review_day") and (not p["last_social_review_day"] is int or int(p["last_social_review_day"])<0):return false
+	if p.has("goal_review_receipt") and (not p["goal_review_receipt"] is String or not str(p["goal_review_receipt"]).begins_with(str(p.get("id",""))+":")):return false
+	return true
+
 static func validate_scheduled(parties:Array,activity_data:Dictionary,actor_ids:Dictionary,manual:Dictionary={}) ->bool:
 	if not activity_data.get("jobs",{}) is Dictionary:return false
 	var jobs:Dictionary=activity_data.get("jobs",{});var matched:Dictionary={}
 	var manual_context:Dictionary=manual.get("context",{}) if manual.get("context",{}) is Dictionary else {}
 	var legacy_seen:bool=false
 	for p in parties:
-		if not p is Dictionary:return false
+		if not p is Dictionary or not _valid_social_state(p):return false
 		var pending:String=str(p.get("pending_battle",""));var id:String=str(p.get("pending_activity",""))
 		if pending.is_empty():
 			if not id.is_empty():return false

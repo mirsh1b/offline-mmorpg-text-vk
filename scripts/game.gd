@@ -1452,7 +1452,11 @@ func _activity_after_complete(completion: Dictionary) -> void:
 		elif action.get("kind")=="guild_allocate_loot":
 			var awarded:Variant=result.get("item")
 			player_guild_transfer=awarded is Dictionary and awarded.get("id")==guild_args.get("item_id") and awarded.get("owner_id")=="player"
-	var external_due:bool=positive_npc or deputy_change or player_guild_transfer or guest_completion or market_completion
+	# NPC group actions may change the player's actual roster, incoming
+	# invitation or application without making the player a job participant.
+	# Only the authoritative completed GroupTiming action supplies this marker.
+	var player_group_change:bool=not human and category=="action" and result.get("ok",false) and GroupTiming.handles(action_kind) and result.get("player_group_changed",false)==true
+	var external_due:bool=positive_npc or deputy_change or player_guild_transfer or player_group_change or guest_completion or market_completion
 	if external_due and save_enabled and not offline_catchup_active and not _activity_unsaved.is_empty():
 		# Another real award, peer receipt or market event belongs in the
 		# newest frozen generation. Never let an older async write clear it.

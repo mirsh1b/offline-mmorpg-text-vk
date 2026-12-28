@@ -199,7 +199,11 @@ static func _merit(game,_data:Dictionary,_size:int,a:Dictionary,cache:Dictionary
 	if cache.has(key):return float(cache[key])
 	var evidence:Dictionary=Career.evidence(a,_now(game))
 	var value:float=clampf(0.44*float(evidence["skill"])+0.26*float(evidence["reliability"])+0.30*float(evidence["team"]),0.0,1.0)
-	cache[key]=value;return value
+	# Default empty argument is intentionally never populated. Only a caller
+	# providing the active recruitment pass cache (already holding powers)
+	# may reuse evidence; no cross-tick or cross-world stale merit.
+	if not cache.is_empty():cache[key]=value
+	return value
 static func _reliability(data:Dictionary,size:int,a:Dictionary)->float:
 	var book:Dictionary=data["career"][_mode(size)].get(_actor_id(a),{})
 	var attended:int=int(book.get("attended",0));var missed:int=int(book.get("missed",0))

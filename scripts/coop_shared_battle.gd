@@ -2,6 +2,7 @@ extends RefCounted
 ## Ephemeral ordinary auto-combat offer. Every required real human explicitly
 ## accepts the exact prepared digest before the existing domain books once.
 const C=preload("res://scripts/coop_battle_contract.gd")
+const Accounts=preload("res://scripts/coop_accounts.gd")
 const Party=preload("res://scripts/parties.gd")
 const Guild=preload("res://scripts/guilds.gd")
 const Scheduler=preload("res://scripts/activity_scheduler.gd")
@@ -103,11 +104,26 @@ func view(aid:String)->Dictionary:
 		for id in core["humans"]:
 			answers.append({"own":id==aid,"nick":str(_game.get_actor(id).get("nick","")),"accepted":_offer["decisions"].has(id)})
 		return {"state":"waiting","offer_id":core["offer_id"],"digest":core["offer_digest"],"kind":core["kind"],"title":str(plan["context"].get("title","")),"initiator":str(_game.get_actor(core["actor"]).get("nick","")),"expires_ms":core["expires_ms"],"left":_public_rows(plan["left"],0,0),"right":_public_rows(plan["right"],1,plan["left"].size()),"own_energy_cost":int(plan["costs"].get(aid,0)),"answers":answers,"own_accepted":_offer["decisions"].has(aid)}
-	if not _booked.is_empty() and aid in _booked.get("humans",[]):
+	if not _booked.is_empty() and aid in _booked.get("humans",[]) and not _session._custody_blocked():
 		var id:String=_booked["job_id"];var j:Dictionary=Scheduler.job(_game,id)
-		if not j.is_empty() and aid in j.get("real_ids",[]):return {"state":"booked","job_id":id,"kind":_booked["kind"],"durable":true}
-		for row in _game.activity_data.get("receipts",[]):
-			if row.get("id")==id and row.get("kind")==_booked["kind"] and row.get(C.KEY)==_booked["link"]:return {"state":"completed","job_id":id,"kind":_booked["kind"],"durable":true}
+		var proof:Dictionary=_session._committed_proof
+		var peer_id:String=_session._guest_actor_id
+		var account:Dictionary=_game.coop_account(peer_id)
+		# A live job/ring row is never evidence by itself. Both recipients see
+		# the shared reservation only after the actual guest binding and the
+		# raw Scheduler row are proven in the same committed host generation.
+		if not _session._durable_guest_account(peer_id,account):return {}
+		var frozen:Dictionary=proof.get("jobs",{}).get(id,{})
+		if not j.is_empty() and not frozen.is_empty() and aid in frozen.get("real_ids",[]):
+			var binding:Dictionary=C.binding(frozen,peer_id)
+			if not binding.is_empty() and binding==account.get("jobs",{}).get(id) and binding==C.binding(j,peer_id) and C.completed_link(frozen.get("context",{}).get(C.KEY,{}),str(frozen.get("kind","")))==_booked["link"]:
+				return {"state":"booked","job_id":id,"kind":_booked["kind"],"durable":true}
+		var receipt:Dictionary=account.get("receipt",{})
+		if receipt.get("id")!=id or receipt.get("durable")!=true or receipt.get("battle")!=_booked["link"] or account.get("jobs",{}).has(id) or not frozen.is_empty():return {}
+		var expected:Dictionary=Accounts.row(receipt)
+		var matches:Array=proof.get("receipts",[]).filter(func(r):return r.get("id")==id)
+		if matches==[expected] and expected.get(C.KEY)==_booked["link"]:
+			return {"state":"completed","job_id":id,"kind":_booked["kind"],"durable":true}
 	return {}
 func _offer_new(aid:String,kind:String,p:Dictionary)->Dictionary:
 	_expire()
@@ -160,7 +176,7 @@ func _book()->Dictionary:
 		if not _rollback(id,kind):_game._activity_clock_error="Не удалось вернуть совместный резерв."
 		return _bad("Не удалось записать резерв совместного боя.")
 	var proof:Dictionary=_session._committed_proof
-	if _session._committed_generation!=expected or int(_game._save_committed_generation)!=expected or proof.get("world_nonce")!=str(_game.world_nonce) or proof.get("accounts",{}).get(peer_id,{}).get("jobs",{}).get(id)!=binding or proof.get("jobs",{}).get(id)!=job:
+	if _session._committed_generation!=expected or int(_game._save_committed_generation)!=expected or proof.get("world_nonce")!=str(_game.world_nonce) or not _session._durable_guest_account(peer_id,account) or proof.get("accounts",{}).get(peer_id,{}).get("jobs",{}).get(id)!=binding or proof.get("jobs",{}).get(id)!=job:
 		_game._activity_clock_error="Не подтверждён сохранённый совместный резерв.";return _bad(_game._activity_clock_error)
 	_booked={"job_id":id,"kind":kind,"humans":core["humans"].duplicate(),"link":C.completed_link(seal,kind)}
 	_game.changed.emit()

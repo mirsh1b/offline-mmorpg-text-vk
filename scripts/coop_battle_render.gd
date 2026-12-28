@@ -8,7 +8,7 @@ extends RefCounted
 ## history is unavailable, not reconstructed or partially played.
 const Worker=preload("res://scripts/activity_combat_worker.gd")
 const Scheduler=preload("res://scripts/activity_scheduler.gd")
-const VERSION:=1
+const VERSION:=2 # v6 packet / explicit exact contribution counters; v1 draft never shipped
 const ART_REVISION:="09b43242a3fc480ef8f43c69781d875450579485" # exact beta.3 painted asset tree; update only with reviewed compatible art
 const MAX_UNITS:=60
 const MAX_EVENTS:=10000
@@ -35,8 +35,9 @@ const ROSTER:=["index","side","nick","class_id","level","avatar","art_variant","
 const STATE:=["index","side","formation_row","formation_col","hp","max_hp","shield","alive","alive_count","effects"]
 const STATE_EXTRA:=["rage","rage_max","exposed","aim_active","aim_actions_left","aim_target_index"]
 const TOTALS:=["a_start_hp","b_start_hp","a_max_hp","b_max_hp","a_hp","b_hp","a_shield","b_shield","a_damage","b_damage","a_healing","b_healing","left_size","right_size","left_remaining","right_remaining"]
+const SCORE_FIELDS:=["damage","healing","damage_taken","shield_absorbed","shield_damage","shield_granted","armor_prevented","overkill","lifesteal_healed","heals","attacks","hits","misses","dodges","crits","crit_damage","cc_applied","cc_turns","cc_received","bleeds","burns","withers","turns","turns_skipped","kills","deaths","tanking"]
 const EVENT:=["round","time","actor","target","actor_side","target_side","kind","skill","amount","damage","absorbed","crit","a_hp","b_hp","a_shield","b_shield","a_effects","b_effects","a_alive","b_alive","full_snapshot","compact","units"]
-const PACKET:=["version","art_revision","receipt_id","seq","request_seq","kind","source_digest","start_ms","end_ms","duration_ms","manual_wait_ms","initiative_duration","recipient_index","team_mode","mass_mode","formation_enabled","winner","forfeit","rounds","totals","initial_units","units","events","event_count","events_digest"]
+const PACKET:=["version","art_revision","receipt_id","seq","request_seq","kind","source_digest","start_ms","end_ms","duration_ms","manual_wait_ms","initiative_duration","recipient_index","team_mode","mass_mode","formation_enabled","winner","forfeit","rounds","totals","initial_units","units","scoreboard","events","event_count","events_digest"]
 
 static func _bad(reason:String)->Dictionary:return {"ok":false,"unavailable":true,"error":reason}
 static func _keys(value:Variant,required:Array,optional:Array=[])->bool:
@@ -164,15 +165,28 @@ static func _account_binding(game,recipient:String,id:String,kind:String)->Dicti
 # control. Missing authority or any denied unit => no full replay.
 static func _public_scope(game,job:Dictionary,recipient:String,held:Dictionary,initial:Array)->Array:
 	var permissions:Array=[]
-	if job.get("kind") in ["dungeon","tower"] and job.get("real_ids")==[recipient] and job.get("passive_ids",[]).is_empty():
-		for row in initial:
-			if not row is Dictionary or not row.get("is_enemy") is bool:return []
-			if row.get("id")==recipient:
-				if row["is_enemy"]:return []
-				permissions.append({"gear_score":true,"frame":true})
-			elif row["is_enemy"]:permissions.append({"gear_score":false,"frame":true})
-			else:return [] # never accidentally disclose a host/other player
-		return permissions
+	# Individual PvE / NPC duel: exact own active job and immutable stored
+	# lane order, not a reconstruction from current actor/world data. Boss
+	# or arena may include actual NPC participants/defenders, never a human.
+	var context:Variant=job.get("context")
+	if job.get("kind") in ["dungeon","tower","boss","arena"] and context is Dictionary and not context.has("coop_battle") and context.get("actor_id")==recipient:
+		if job.get("legacy")!=false or not job.get("left") is Array or not job.get("right") is Array or not job.get("real_ids") is Array or not job.get("passive_ids") is Array:return []
+		for aid in job["real_ids"]+job["passive_ids"]:
+			if aid!=recipient and (aid=="player" or _guest_id(aid) or game.coop_real_human(aid)):return []
+		var i:int=0;var seen_own:bool=false
+		for side in [0,1]:
+			for actor in (job["left"] if side==0 else job["right"]):
+				if not actor is Dictionary or i>=initial.size():return []
+				var row:Variant=initial[i]
+				var aid:Variant=actor.get("id")
+				if not aid is String or not row is Dictionary or row.get("id")!=aid or row.get("side")!=side or row.get("index")!=i or not row.get("is_enemy") is bool:return []
+				if aid==recipient:
+					if seen_own or row["is_enemy"]:return []
+					seen_own=true;permissions.append({"gear_score":true,"frame":true})
+				elif aid=="player" or _guest_id(aid) or game.coop_real_human(aid):return []
+				else:permissions.append({"gear_score":false,"frame":false})
+				i+=1
+		return permissions if seen_own and i==initial.size() else []
 	if not game.has_method("coop_battle_render_authority"):return []
 	var proof:Variant=game.call("coop_battle_render_authority",job["id"],recipient)
 	if not _keys(proof,["ok","job_id","recipient_id","request_seq","source_digest","ordered_public_roster"]) or proof["ok"]!=true or proof["job_id"]!=job["id"] or proof["recipient_id"]!=recipient or proof["request_seq"]!=held["request_seq"] or proof["source_digest"]!=job["digest"]:return []
@@ -232,6 +246,34 @@ static func _project_events(raw:Array,roster:Array,ids:Dictionary,names:Dictiona
 		if bytes>MAX_BYTES:return []
 		out.append(ev)
 	return out
+# Only exact, public in-battle contribution counters, from the canonical
+# finished fighter report. No raw ID, trait, skill profile, equipment or
+# private report. Nick/class/GS remain governed by the roster projection.
+static func _project_scoreboard(raw:Variant,roster:Array,ids:Dictionary)->Array:
+	if not raw is Array or raw.size()!=roster.size():return []
+	var out:Array=[]
+	for i in roster.size():
+		var r:Variant=raw[i]
+		if not r is Dictionary or r.get("index")!=i or r.get("side")!=roster[i]["side"] or not ids.has(r.get("id")) or ids[r["id"]]!=i or r.get("nick")!=roster[i]["nick"] or r.get("class_id")!=roster[i]["class_id"]:return []
+		var row:Dictionary={"index":i}
+		for key in SCORE_FIELDS:
+			if not _count(r.get(key)):return []
+			row[key]=r[key]
+		out.append(row)
+	return out
+static func _scoreboard_valid(raw:Variant,roster:Array,totals:Dictionary)->bool:
+	if not raw is Array or raw.size()!=roster.size():return false
+	var dmg:Array=[0,0];var heals:Array=[0,0]
+	for i in roster.size():
+		var r:Variant=raw[i]
+		if not _keys(r,["index"]+SCORE_FIELDS) or r.get("index")!=i:return false
+		for key in SCORE_FIELDS:
+			if not _count(r.get(key)):return false
+		if r["tanking"]!=int(r["damage_taken"])+int(r["shield_absorbed"]):return false
+		var side:int=int(roster[i]["side"])
+		dmg[side]+=int(r["damage"]);heals[side]+=int(r["healing"])
+	return dmg==[totals["a_damage"],totals["b_damage"]] and heals==[totals["a_healing"],totals["b_healing"]]
+
 static func _sums(rows:Array)->Array:
 	var out:Array=[{"hp":0,"max_hp":0,"shield":0,"alive":0,"remaining":0,"size":0},{"hp":0,"max_hp":0,"shield":0,"alive":0,"remaining":0,"size":0}]
 	for row in rows:
@@ -283,6 +325,7 @@ static func _packet_valid(p:Variant)->bool:
 		var prefix:String="a" if side==0 else "b";var lane:String="left" if side==0 else "right"
 		if initial[side]["size"]<1 or initial[side]["size"]>30 or initial[side]["size"]!=totals[lane+"_size"] or final[side]["remaining"]!=totals[lane+"_remaining"]:return false
 		if initial[side]["hp"]!=totals[prefix+"_start_hp"] or initial[side]["max_hp"]!=totals[prefix+"_max_hp"] or final[side]["hp"]!=totals[prefix+"_hp"] or final[side]["shield"]!=totals[prefix+"_shield"]:return false
+	if not _scoreboard_valid(p["scoreboard"],roster,totals):return false
 	if not p["events"] is Array or not _count(p["event_count"],MAX_EVENTS) or p["event_count"]<1 or p["events"].size()!=p["event_count"] or not _hex(p["events_digest"],64):return false
 	var last_round:int=-1;var last_time:float=-1.0;var bytes:int=0
 	for ev in p["events"]:
@@ -321,11 +364,13 @@ static func capture_pending(game,packet:Dictionary,recipient_id:String)->Diction
 		final.append(row)
 	var events:Array=_project_events(raw["events"],initial,projection["ids"],projection["names"])
 	if events.is_empty() or events.size()!=raw["events"].size():return _bad("Полная запись недоступна или превышает предел.")
+	var scoreboard:Array=_project_scoreboard(raw.get("scoreboard"),initial,projection["ids"])
+	if scoreboard.is_empty():return _bad("Нет точной таблицы вклада бойцов.")
 	var totals:Dictionary={}
 	for key in TOTALS:
 		if not raw.has(key):return _bad("Нет фактического итогового значения.")
 		totals[key]=raw[key]
-	var p:Dictionary={"version":VERSION,"art_revision":ART_REVISION,"receipt_id":id,"seq":job["seq"],"request_seq":held["request_seq"],"kind":job["kind"],"source_digest":job["digest"],"start_ms":packet["start_ms"],"end_ms":packet["ended_ms"],"duration_ms":packet["duration_ms"],"manual_wait_ms":packet["manual_wait_ms"],"initiative_duration":raw.get("canonical_duration"),"recipient_index":projection["ids"][recipient_id],"team_mode":raw.get("team_mode"),"mass_mode":raw.get("mass_mode"),"formation_enabled":raw.get("formation_enabled"),"winner":raw.get("winner"),"forfeit":raw.get("forfeit"),"rounds":raw.get("rounds"),"totals":totals,"initial_units":initial,"units":final,"events":events,"event_count":events.size(),"events_digest":_digest(events)}
+	var p:Dictionary={"version":VERSION,"art_revision":ART_REVISION,"receipt_id":id,"seq":job["seq"],"request_seq":held["request_seq"],"kind":job["kind"],"source_digest":job["digest"],"start_ms":packet["start_ms"],"end_ms":packet["ended_ms"],"duration_ms":packet["duration_ms"],"manual_wait_ms":packet["manual_wait_ms"],"initiative_duration":raw.get("canonical_duration"),"recipient_index":projection["ids"][recipient_id],"team_mode":raw.get("team_mode"),"mass_mode":raw.get("mass_mode"),"formation_enabled":raw.get("formation_enabled"),"winner":raw.get("winner"),"forfeit":raw.get("forfeit"),"rounds":raw.get("rounds"),"totals":totals,"initial_units":initial,"units":final,"scoreboard":scoreboard,"events":events,"event_count":events.size(),"events_digest":_digest(events)}
 	if not _packet_valid(p):return _bad("Безопасная полная запись боя не подтверждена.")
 	var attachment:Dictionary={"recipient_id":recipient_id,"packet":p};attachment["digest"]=_digest(attachment)
 	if var_to_bytes(_ordered(attachment)).size()>MAX_BYTES:return _bad("Запись превышает безопасный размер.")
@@ -359,9 +404,12 @@ static func bind_completed(game,pending:Dictionary,receipt:Dictionary,recipient_
 ## NOT a mutable in-progress receipt merely bearing a `durable` boolean.
 ## The transport owns sender/session/epoch, frozen account equality, current
 ## historical-visibility/revocation permission, and bounded byte/chunk limits.
+static func valid_manifest(v:Variant)->bool:
+	return _keys(v,["version","art_revision","receipt_id","digest","event_count","bytes"]) and v.get("version")==VERSION and v.get("art_revision")==ART_REVISION and v.get("receipt_id") is String and v["receipt_id"].begins_with("activity_job:") and v["receipt_id"].trim_prefix("activity_job:").is_valid_int() and int(v["receipt_id"].trim_prefix("activity_job:"))>0 and _hex(v.get("digest"),64) and _count(v.get("event_count"),MAX_EVENTS) and v["event_count"]>0 and _count(v.get("bytes"),MAX_BYTES) and v["bytes"]>0
+
 static func validate_attachment(attachment:Variant,confirmed_receipt:Dictionary,recipient_id:String)->bool:
 	if confirmed_receipt.get("durable")!=true or confirmed_receipt.get("actor_id")!=recipient_id or not _count(confirmed_receipt.get("request_seq"),1000000000) or int(confirmed_receipt["request_seq"])<1 or not confirmed_receipt.get("result") is Dictionary:return false
-	return _attachment_valid(attachment,confirmed_receipt,recipient_id) and confirmed_receipt["result"].get("render_ref")==_manifest(attachment)
+	return valid_manifest(confirmed_receipt["result"].get("render_ref")) and _attachment_valid(attachment,confirmed_receipt,recipient_id) and confirmed_receipt["result"].get("render_ref")==_manifest(attachment)
 
 ## Read-only TeamBattleView input even for 1x1 (the presentation-only wrapper
 ## also delegates here). No fake `a`/`b` actors, local
@@ -380,7 +428,13 @@ static func open_confirmed(attachment:Variant,confirmed_receipt:Dictionary,recip
 		row.erase("weapon_glow")
 	for ev in events:
 		ev["text"]="%s · %s → %s"%[initial[int(ev["actor"])]["nick"],ev["skill"],initial[int(ev["target"])]["nick"]]
+	var scoreboard:Array=[]
+	for source in p["scoreboard"]:
+		var row:Dictionary=source.duplicate(true);var identity:Dictionary=initial[int(row["index"])]
+		row["nick"]=identity["nick"];row["side"]=identity["side"];row["class_id"]=identity["class_id"]
+		if identity.has("gear_score"):row["gear_score"]=identity["gear_score"]
+		scoreboard.append(row)
 	var viewer_side:int=int(initial[int(p["recipient_index"])]["side"])
-	var view:Dictionary={"ok":true,"viewer_side":viewer_side,"viewer_won":viewer_side==int(p["winner"]),"initial_units":initial,"units":p["units"].duplicate(true),"events":events,"team_mode":p["team_mode"],"mass_mode":p["mass_mode"],"formation_enabled":p["formation_enabled"],"winner":p["winner"],"forfeit":p["forfeit"],"rounds":p["rounds"],"presentation_only":true,"canonical_job_id":p["receipt_id"],"canonical_duration_ms":p["duration_ms"],"ended_ms":p["end_ms"],"recipient_index":p["recipient_index"]}
+	var view:Dictionary={"ok":true,"viewer_side":viewer_side,"viewer_won":viewer_side==int(p["winner"]),"initial_units":initial,"units":p["units"].duplicate(true),"scoreboard":scoreboard,"events":events,"team_mode":p["team_mode"],"mass_mode":p["mass_mode"],"formation_enabled":p["formation_enabled"],"winner":p["winner"],"forfeit":p["forfeit"],"rounds":p["rounds"],"presentation_only":true,"canonical_job_id":p["receipt_id"],"canonical_duration_ms":p["duration_ms"],"ended_ms":p["end_ms"],"recipient_index":p["recipient_index"]}
 	view.merge(p["totals"],true)
 	return {"ok":true,"renderer":"team_battle_view","view":view}

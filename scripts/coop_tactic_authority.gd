@@ -96,7 +96,7 @@ static func prospective(game,guild:Dictionary,manager:Dictionary,context:Diction
 		auth["source"]="coop_deputy_confirmation";auth["deputy"]=Authority.state(guild)
 	return auth if valid_shape(auth,left_ids,right_ids,issuer,false) else {}
 
-static func valid_booked_link(plan:Dictionary,ctx:Dictionary,registered_peers:Dictionary)->bool:
+static func valid_structural_booked_link(plan:Dictionary,ctx:Dictionary)->bool:
 	# REQUIRED in addition to the actual StageD valid_job/offer digest and
 	# scheduler/domain validators. The command plan is inside C.plan_digest;
 	# never include the C seal inside the plan (would be a circular digest).
@@ -112,7 +112,6 @@ static func valid_booked_link(plan:Dictionary,ctx:Dictionary,registered_peers:Di
 	for id in left:
 		if not consents.get(id) is bool:return false
 	for id in auth["shared_humans"]:
-		if id!="player" and not registered_peers.has(id):return false
 		var decision:Variant=shared["decisions"].get(id)
 		if not decision is Dictionary or decision.size()!=2 or decision.get("accept")!=true or not decision.get("request_seq") is int or (int(decision["request_seq"])!=0 if id=="player" else int(decision["request_seq"])<1):return false
 		if not shared["scopes"].get(id) is Dictionary:return false
@@ -120,3 +119,9 @@ static func valid_booked_link(plan:Dictionary,ctx:Dictionary,registered_peers:Di
 		# fighter follows the command. Opposition retains its ordinary AI.
 		if id in left and consents.get(id)!=true:return false
 	return true
+
+static func valid_booked_link(plan:Dictionary,ctx:Dictionary,registered_peers:Dictionary)->bool:
+	if not valid_structural_booked_link(plan,ctx):return false
+	for aid in plan["authorization"]["shared_humans"]:
+		if aid!="player" and not registered_peers.has(aid):return false
+	return not registered_peers.has(plan["issuer_id"])

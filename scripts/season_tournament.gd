@@ -10,6 +10,7 @@ const LIMIT=24
 const TERMINAL=["settled","void"]
 const Worker=preload("res://scripts/activity_combat_worker.gd")
 const Tactics=preload("res://scripts/tactics_experience.gd")
+const CoopBattle=preload("res://scripts/coop_battle_contract.gd")
 const Scheduler=preload("res://scripts/activity_scheduler.gd")
 const MAX_RAW_BYTES=131072
 const MAX_TOTAL_RAW_BYTES=2*1024*1024
@@ -227,6 +228,13 @@ static func _valid_context(row:Dictionary,c:Dictionary,kind:String,actor_ids:Dic
 	var started:int=roundi(float(ctx["started_at"])*60000.0)
 	if started<int(row["open_ms"]) or started>=int(row["close_ms"]):return false
 	if ctx.get("tournament")!={"epoch":c["id"],"match_id":row["id"]} or ctx.get("kind")!=kind or ctx.get("guild_id")!=row["guild_ids"][0] or ctx.get("enemy_guild_id")!=row["guild_ids"][1]:return false
+	if ctx.has(CoopBattle.KEY):
+		var shared:Variant=ctx[CoopBattle.KEY]
+		if not shared is Dictionary or shared.get("tournament")!=ctx["tournament"] or shared.get("actor")!=ctx.get("actor_id"):return false
+		var link:Dictionary=CoopBattle.completed_link(shared,kind)
+		if not CoopBattle.valid_completed_link(link,kind) or link.get("tournament")!=ctx["tournament"] or link["humans"]!=CoopBattle.human_ids(ctx.get("left_ids",[])+ctx.get("right_ids",[])):return false
+		for aid in link["humans"]:
+			if not actor_ids.has(aid):return false
 	var size:int=MODES[kind]
 	if not _valid_roster(ctx.get("left_ids"),size,actor_ids) or not _valid_roster(ctx.get("right_ids"),size,actor_ids):return false
 	if not ctx.get("actor_id") in ctx["left_ids"] or ctx.get("participants")!=ctx["left_ids"]:return false
@@ -279,7 +287,12 @@ static func _valid_match(row:Variant,expected:Dictionary,c:Dictionary,kind:Strin
 		if not canonical is Dictionary or Tactics.has_mode_metadata(canonical) or not bool(canonical.get("ok",false)) or combat_summary(canonical)!=summary or Worker.digest(canonical)!=e["digest"] or var_to_bytes(canonical).size()>MAX_RAW_BYTES:return false
 	for receipt in activity.get("receipts",[]):
 		if receipt["id"]==e["id"]:
-			return receipt.size()==5 and not receipt.has("tactics") and receipt["kind"]==kind and receipt["seq"]==e["seq"] and receipt["end_ms"]==e["end_ms"] and receipt["digest"]==e["digest"]
+			if receipt.has("tactics") or receipt["kind"]!=kind or receipt["seq"]!=e["seq"] or receipt["end_ms"]!=e["end_ms"] or receipt["digest"]!=e["digest"]:return false
+			var shared:Variant=row["context"].get(CoopBattle.KEY)
+			if shared==null:return receipt.size()==5 and not receipt.has(CoopBattle.KEY)
+			if not shared is Dictionary:return false
+			var link:Dictionary=CoopBattle.completed_link(shared,kind)
+			return receipt.size()==6 and receipt.get(CoopBattle.KEY)==link and CoopBattle.valid_completed_link(link,kind) and link.get("tournament")==row["context"]["tournament"]
 	# Long-running worlds compact the global journal; retain old canonical
 	# receipt evidence in the bracket but never allow a missing recent receipt.
 	var receipts:Array=activity.get("receipts",[])

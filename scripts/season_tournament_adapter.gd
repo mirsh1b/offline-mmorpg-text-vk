@@ -141,13 +141,22 @@ static func _npc_rsvp(game,row:Dictionary,g:Dictionary,kind:String)->void:
 		var roll:float=float((str(row["id"])+":"+aid+":"+str(_joined_ms(a))).sha256_text().substr(0,7).hex_to_int())/268435455.0
 		rsvp_actor(game,row,kind,str(g["id"]),a,roll<chance)
 
-static func _ready(game,row:Dictionary,g:Dictionary,kind:String)->Array:
+static func _fixture_available(game,a:Dictionary,level:int,energy:int,allow_peer:bool)->bool:
+	if not game.has_method("coop_real_human") or not game.coop_real_human(str(a.get("id",""))):
+		return Guild._available(game,a,level,energy,true)
+	# This is a read of actual readiness, never a battle-candidate scope.
+	# Domain reservation still goes through Guild and Scheduler.
+	if not allow_peer or not _human_ready(game,a,false) or int(a.get("level",0))<level or game.energy_of(a)-Guild._team_energy(game,a)<energy:return false
+	if game.activity_physiology_enabled() and not Scheduler.physiology_view(game,str(a["id"])).get("can_active",true):return false
+	return not game.actor_in_manual_battle(str(a["id"]))
+
+static func _ready(game,row:Dictionary,g:Dictionary,kind:String,allow_peer:bool=false)->Array:
 	var roster:Array=[]
 	var managers:Array=[]
 	var energy:int=25 if kind=="guild_mass_war" else 15
 	var level:int=20 if kind=="guild_mass_war" else 1
 	for a in Guild.members(game,str(g["id"])):
-		if not Bracket.consented(row,str(g["id"]),str(a["id"]),_joined_ms(a)) or not _eligible(a,g,kind) or not Guild._available(game,a,level,energy,true):continue
+		if not Bracket.consented(row,str(g["id"]),str(a["id"]),_joined_ms(a)) or not _eligible(a,g,kind) or not _fixture_available(game,a,level,energy,allow_peer):continue
 		if Guild._can_manage(g,a):managers.append(str(a["id"]))
 		else:roster.append(str(a["id"]))
 	managers.sort();roster.sort()
@@ -155,6 +164,27 @@ static func _ready(game,row:Dictionary,g:Dictionary,kind:String)->Array:
 	managers.append_array(roster)
 	var needed:int=Bracket.MODES[kind]
 	return managers.slice(0,needed) if managers.size()>=needed else []
+
+static func _has_peer(game,ids:Array)->bool:
+	for id in ids:
+		if game.has_method("coop_real_human") and game.coop_real_human(str(id)):return true
+	return false
+
+static func shared_fixture(game,viewer:Dictionary,kind:String,epoch_id:String,match_id:String)->Dictionary:
+	# Exact real bracket roster, not caller-supplied arbitrary teams.
+	# The selected participant may be on either side; the initiating manager
+	# is the current genuine first manager of the left roster, even an NPC.
+	if not _human_ready(game,viewer,false) or not Bracket.MODES.has(kind) or epoch_id.is_empty() or match_id.is_empty() or not game.get("_coop_v5"):return _bad("Нет разрешённого совместного матча.")
+	var c:=Bracket.find_cycle(game.season_tournaments,epoch_id)
+	var now:int=Scheduler.now_ms(game)
+	if c.is_empty() or now<int(c["start_ms"]) or now>=int(c["end_ms"]):return _bad("Сезон изменился.")
+	var row:=Bracket.match_by_id(c,kind,match_id)
+	if row.is_empty() or row.get("status")!="waiting" or now<int(row["open_ms"]) or now>=int(row["close_ms"]):return _bad("Матч не открыт.")
+	var left_g:=Guild.get_guild(game,str(row["guild_ids"][0]));var right_g:=Guild.get_guild(game,str(row["guild_ids"][1]))
+	if left_g.is_empty() or right_g.is_empty():return _bad("Нет участников матча.")
+	var left:=_ready(game,row,left_g,kind,true);var right:=_ready(game,row,right_g,kind,true)
+	if left.is_empty() or right.is_empty() or not viewer["id"] in left+right or not _has_peer(game,left+right):return _bad("Нет двух готовых составов с вашим актуальным согласием.")
+	return {"ok":true,"actor_id":left[0],"parameters":{"target_guild_id":right_g["id"],"member_ids":left,"tournament_enemy_ids":right,"tournament":{"epoch":epoch_id,"match_id":match_id},"attend_human":true}}
 
 static func _start(game,c:Dictionary,kind:String,row:Dictionary,left:Array,right:Array)->bool:
 	# Guild still validates roles, membership, cooldown, energy and lock state.
@@ -203,8 +233,11 @@ static func tick(game)->void:
 			var b:=Guild.get_guild(game,str(row["guild_ids"][1]))
 			if a.is_empty() or b.is_empty():continue
 			_npc_rsvp(game,row,a,kind);_npc_rsvp(game,row,b,kind)
-			var left:=_ready(game,row,a,kind)
-			var right:=_ready(game,row,b,kind)
+			var left:=_ready(game,row,a,kind,true)
+			var right:=_ready(game,row,b,kind,true)
+			# A registered guest is never silently removed or booked by NPC tick.
+			# Exact official roster must be proposed and jointly acknowledged.
+			if _has_peer(game,left+right):continue
 			if not left.is_empty() and not right.is_empty():
 				# At most one newly reserved match per service boundary.
 				_start(game,c,kind,row,left,right)
@@ -232,8 +265,10 @@ static func authorize(game,actor:Dictionary,kind:String,parameters:Dictionary)->
 	var a:=Guild.get_guild(game,str(row["guild_ids"][0]))
 	var b:=Guild.get_guild(game,str(row["guild_ids"][1]))
 	if a.is_empty() or b.is_empty() or parameters.get("target_guild_id")!=b["id"]:return _bad("Соперник не соответствует сетке.")
-	var left:=_ready(game,row,a,kind);var right:=_ready(game,row,b,kind)
-	if left.is_empty() or right.is_empty() or actor.get("id")!=left[0] or left!=parameters.get("member_ids") or right!=parameters.get("tournament_enemy_ids") or bool(parameters.get("attend_human",false))!=("player" in left or "player" in right):return _bad("Отсутствуют два точных состава с актуальным согласием.")
+	var shared:bool=game.has_method("coop_battle_preparing") and game.coop_battle_preparing(kind,str(actor.get("id","")))
+	var left:=_ready(game,row,a,kind,shared);var right:=_ready(game,row,b,kind,shared)
+	var actual_peer:bool=_has_peer(game,left+right)
+	if actual_peer!=shared or left.is_empty() or right.is_empty() or actor.get("id")!=left[0] or left!=parameters.get("member_ids") or right!=parameters.get("tournament_enemy_ids") or bool(parameters.get("attend_human",false))!=("player" in left or "player" in right or actual_peer):return _bad("Отсутствуют два точных состава с актуальным согласием.")
 	var joins:Dictionary={}
 	for id in left+right:joins[id]=_joined_ms(game.get_actor(id))
 	return {"ok":true,"joined_ms":joins}
@@ -303,7 +338,7 @@ static func _ready_count(game,row:Dictionary,gid:String,kind:String)->Dictionary
 	var count:=0;var manager:=false
 	if not g.is_empty():
 		for a in Guild.members(game,gid):
-			if Bracket.consented(row,gid,str(a["id"]),_joined_ms(a)) and _eligible(a,g,kind) and Guild._available(game,a,20 if kind=="guild_mass_war" else 1,25 if kind=="guild_mass_war" else 15,true):
+			if Bracket.consented(row,gid,str(a["id"]),_joined_ms(a)) and _eligible(a,g,kind) and _fixture_available(game,a,20 if kind=="guild_mass_war" else 1,25 if kind=="guild_mass_war" else 15,true):
 				count+=1
 				if Guild._can_manage(g,a):manager=true
 	return {"count":count,"manager":manager}
@@ -362,10 +397,13 @@ static func status_for_actor(game,viewer:Dictionary,kind:String,epoch_id:String=
 				if is_current and row["status"]=="waiting" and now>=int(row["open_ms"]) and now<int(row["close_ms"]):
 					var available:=_ready_count(game,row,gids[side],kind)
 					ui_row["ready"][side]=available["count"];ui_row["manager_ready"][side]=available["manager"]
+			ui_row["can_offer_shared"]=false
 			if ui_row["own"]:
 				var reply:Dictionary=row["rsvp"].get(own_id,{}).get(str(viewer["id"]),{})
 				ui_row["rsvp"]=("yes" if reply.get("yes")==true else ("no" if reply.get("yes")==false else "")) if reply.get("joined_ms")==_joined_ms(viewer) else ""
 				ui_row["can_rsvp"]=active_allowed and row["status"]=="waiting" and now<int(row["close_ms"]) and _eligible(viewer,own,kind)
+				if active_allowed and row["status"]=="waiting" and now>=int(row["open_ms"]) and now<int(row["close_ms"]):
+					ui_row["can_offer_shared"]=shared_fixture(game,viewer,kind,str(c["id"]),str(row["id"])).get("ok",false)
 			if row["status"]=="running":
 				var job:=Scheduler.job(game,str(row["job_id"]))
 				ui_row["started_ms"]=int(job.get("start_ms",-1));ui_row["ended_ms"]=int(job.get("end_ms",-1))
@@ -401,5 +439,5 @@ static func peer_status(game,viewer:Dictionary,kind:String,epoch_id:String="")->
 		result["actor_id"]=str(viewer["id"])
 		# Actor decisions exist; current StageD explicitly does not book
 		# tournament+shared hybrid. Do not promise a guest battle here.
-		result["shared_booking_available"]=false
+		result["shared_booking_available"]=true
 	return result

@@ -4,6 +4,7 @@ extends RefCounted
 const Experience=preload("res://scripts/tactics_experience.gd")
 const Combat=preload("res://scripts/combat.gd")
 const Authority=preload("res://scripts/guild_authority.gd")
+const SharedAuthority=preload("res://scripts/coop_tactic_authority.gd")
 const HUMAN_ACTIONS=["tactic_offer_human","tactic_offer_npc","tactic_respond_human","tactic_revoke","tactic_resign_human"]
 
 static func _bad(message:String)->Dictionary:return {"ok":false,"error":message}
@@ -289,6 +290,45 @@ static func preview(game,g:Dictionary,leader:Dictionary,prepared:Dictionary,manu
 		auth["deputy"]=Authority.state(g)
 	var plan:Dictionary=Experience.seal(context,left,right,manual,issuer,"npc",int(appointment["revision"]),answers,Combat.tactical_profile(npc),auth)
 	if not Experience.valid_bound(plan,context,left,right,manual):return _bad("Не удалось запечатать точный план.")
+	if answers.values().count(true)<2:return _bad("Нужен хотя бы ещё один согласившийся боец; обычный бой доступен.")
+	return _ok({"plan":plan,"title":context["title"],"commander":str(npc.get("nick",issuer))})
+
+static func preview_shared(game,g:Dictionary,leader:Dictionary,prepared:Dictionary)->Dictionary:
+	if not _manager(game,g,leader):return _bad("Командование передаёт глава или заместитель, не обычный офицер.")
+	var appointment:Dictionary=active(game,g)
+	if appointment.is_empty():return _bad("Нет принятого назначения командира.")
+	if _human_record(appointment):return _bad("Реальный командир должен сам отдавать команды; обычный автобой не даёт ему опыт командования.")
+	var context:Dictionary=prepared["context"];var left:Array=prepared["left"];var right:Array=prepared["right"]
+	var auth:Dictionary=SharedAuthority.prospective(game,g,leader,context,left,right)
+	if auth.is_empty():return _bad("Не подтверждены настоящий состав и полномочия командира.")
+	if Experience.has_tournament_metadata(context):return _bad("Турнир нельзя использовать для нового командования.")
+	var issuer:String=str(appointment["npc_id"])
+	if not issuer in context["left_ids"]:return _bad("Назначенный командир должен быть в точном готовом составе.")
+	var npc:Dictionary=game.get_actor(issuer)
+	if not bool(npc.get("online",false)):return _bad("Командир не в сети.")
+	var answers:Dictionary={}
+	for id in context["left_ids"]:
+		var a:Dictionary=game.get_actor(str(id))
+		if not _member(game,g,a):return _bad("Изменился состав.")
+		if _real_human(game,a):
+			# Prospective plan: true is the exact proposed command mode, not a received response.
+			# Every actual human must explicitly assent to the digest before booking.
+			answers[id]=true
+		elif id==issuer:
+			# Appointment grants the right to decide, not consent to every
+			# target. The NPC separately considers this prepared battle.
+			var p:Dictionary=a.get("profile",{})
+			var interest:Dictionary=a.get("identity",{})
+			answers[id]=float(p.get("sociability",0.5))*0.45+float(p.get("builds",0.5))*0.25+float(interest.get("ambition",0.5))*0.30>=0.35
+		else:
+			var p:Dictionary=a.get("profile",{});var relation:Dictionary=a.get("relations",{}).get(issuer,{})
+			# Per-fighter, per-prepared-battle assent. No payment, power or RNG
+			# influence. A declining fighter still plays their normal legal AI.
+			var willingness:float=float(p.get("sociability",0.5))*0.60+float(relation.get("trust",0.0))*0.20+float(p.get("builds",0.5))*0.20
+			answers[id]=willingness>=0.32
+	if answers.get(issuer)!=true:return _bad("Командир отказался от этой конкретной битвы.")
+	var plan:Dictionary=Experience.seal(context,left,right,false,issuer,"npc",int(appointment["revision"]),answers,Combat.tactical_profile(npc),auth)
+	if not Experience.valid(plan,left,right) or plan["binding"]!=Experience.binding(context,left,right,false):return _bad("Не удалось запечатать точный план.")
 	if answers.values().count(true)<2:return _bad("Нужен хотя бы ещё один согласившийся боец; обычный бой доступен.")
 	return _ok({"plan":plan,"title":context["title"],"commander":str(npc.get("nick",issuer))})
 

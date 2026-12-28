@@ -3,6 +3,7 @@ extends RefCounted
 ## Economy items, and raid/war results are real gauntlets through Combat.
 const Combat = preload("res://scripts/combat.gd")
 const Tactics=preload("res://scripts/guild_tactics.gd")
+const CoopTacticAuthority=preload("res://scripts/coop_tactic_authority.gd")
 const Authority=preload("res://scripts/guild_authority.gd")
 const TacticExperience=preload("res://scripts/tactics_experience.gd")
 const Economy = preload("res://scripts/economy.gd")
@@ -1921,6 +1922,8 @@ static func prepare_scheduled(game,actor:Dictionary,kind:String,parameters:Dicti
 		if not game.has_method("coop_battle_preparing") or not game.coop_battle_preparing(kind,str(actor["id"])) or not parameters["coop_enemy_ids"] is Array or manual or kind=="guild_raid" or TacticExperience.has_mode_metadata(parameters):return _bad("Нет разрешённого совместного состава.")
 		coop_enemy=parameters["coop_enemy_ids"]
 	var is_tournament:bool=TacticExperience.has_tournament_metadata(parameters)
+	var coop_tactical:bool=parameters.has("coop_tactical")
+	if coop_tactical and (parameters["coop_tactical"]!=true or manual or is_tournament or TacticExperience.has_tactical_metadata(parameters) or not game.has_method("coop_battle_preparing") or not game.coop_battle_preparing(kind,str(actor["id"]))):return _bad("Нет разрешённого совместного тактического предложения.")
 	if is_tournament:
 		if kind=="guild_raid" or manual or parameters.has("manual") or parameters.has("controlled_ids") or parameters.has("tournament_joined_ms") or TacticExperience.has_tactical_metadata(parameters) or not parameters.has("tournament") or not parameters.has("tournament_enemy_ids") or not tournament is Dictionary or not tournament.get("epoch") is String or not tournament.get("match_id") is String or not exact_enemy is Array:return _bad("Турнир доступен только в обычном автоматическом режиме с двумя точными составами.")
 		var size:int=30 if kind=="guild_mass_war" else 5
@@ -1951,7 +1954,11 @@ static func prepare_scheduled(game,actor:Dictionary,kind:String,parameters:Dicti
 	plan["right"]=plan["right"].map(func(a):return Worker.project_actor(a))
 	plan["costs"]=costs
 	plan["options"]={"controlled_ids":[str(actor["id"])] if manual else [],"detailed":human,"rule":"raid" if kind=="guild_raid" else "normal","starting_hp":[]}
-	if not is_tournament and parameters.has("tactic_seal"):
+	if coop_tactical:
+		var shared_quote:Dictionary=Tactics.preview_shared(game,guild_of(game,actor),actor,plan)
+		if not shared_quote.get("ok",false):return shared_quote
+		ctx["tactic_plan"]=shared_quote["plan"].duplicate(true)
+	elif not is_tournament and parameters.has("tactic_seal"):
 		var quoted:Dictionary=Tactics.preview(game,guild_of(game,actor),actor,plan,manual)
 		if not quoted.get("ok",false):return quoted
 		if not parameters["tactic_seal"] is String or parameters["tactic_seal"]!=quoted["plan"]["seal"]:return _bad("Состав, цель, согласия или подготовка изменились. Запросите новый план.")
@@ -2024,6 +2031,7 @@ static func settle_scheduled(game,packet:Dictionary)->Dictionary:
 	var legacy:bool=bool(j.get("legacy",false))
 	if not TacticExperience.valid_result_metadata(plan,original):return _bad("Неверные поля происхождения боевого результата.")
 	if not legacy and (not TacticExperience.valid_bound(plan,ctx,j["left"],j["right"],bool(j["manual"])) or original.get("tactic_seal","")!=plan.get("seal","") or not TacticExperience.valid_evidence(plan,original.get("tactic_events",[]))):return _bad("Неверное происхождение тактических решений.")
+	if not legacy and not plan.is_empty() and plan["authorization"].get("source") in CoopTacticAuthority.SOURCES and not CoopTacticAuthority.valid_booked_link(plan,ctx,game.coop_accounts):return _bad("Не подтверждены реальные согласия и владение героем.")
 	var settled:Dictionary=_settle_combat(game,ctx,original.duplicate(true),id,int(j["reward_seed"]),legacy)
 	if settled.get("ok",false) and not legacy and not plan.is_empty():
 		var issuer:Dictionary=_actor(game,str(plan["issuer_id"]))
@@ -2302,10 +2310,12 @@ static func _valid_combat_context(by_id:Dictionary,ctx:Variant,actor_ids:Diction
 	var plan:Variant=ctx.get("tactic_plan",{})
 	if not legacy and not TacticExperience.valid_bound(plan,ctx,job.get("left",[]),job.get("right",[]),bool(job.get("manual",false))):return false
 	if not legacy and not plan.is_empty():
-		# Current tactical seals are the original host/NPC authority only.
-		# A real peer cannot be treated as an NPC consent or commander.
-		for aid in ctx["left_ids"]+ctx["right_ids"]:
-			if peer_ids.has(aid):return false
+		if plan["authorization"].get("source") in CoopTacticAuthority.SOURCES:
+			if not CoopTacticAuthority.valid_booked_link(plan,ctx,peer_ids):return false
+		else:
+			# Original host/NPC provenance cannot claim actual guest consent.
+			for aid in ctx["left_ids"]+ctx["right_ids"]:
+				if peer_ids.has(aid):return false
 	if not legacy and not plan.is_empty() and plan["mode"]=="npc":
 		# Loaded custody must not assert a future/nonexistent appointment.
 		# Later revocation or replacement is legal; retain frozen authority.
@@ -2319,7 +2329,7 @@ static func _valid_combat_context(by_id:Dictionary,ctx:Variant,actor_ids:Diction
 		if int(state.get("revision",0))==int(plan["revision"]) and active!=plan["authorization"]["appointment"]:return false
 		if active.get("revision")==plan["revision"] and active!=plan["authorization"]["appointment"]:return false
 		var last:Dictionary=state.get("last",{})
-		if last.get("kind") in ["revoked","resigned"] and last.get("npc_id") in [plan["issuer_id"],ctx["actor_id"]] and float(last.get("time",0.0))<float(ctx.get("started_at",0.0)) and int(state.get("revision",0))>int(plan["revision"]):return false
+		if last.get("kind") in ["revoked","resigned"] and Tactics.commander_id(last) in [plan["issuer_id"],ctx["actor_id"]] and float(last.get("time",0.0))<float(ctx.get("started_at",0.0)) and int(state.get("revision",0))>int(plan["revision"]):return false
 	return true
 
 static func _valid_action_job(by_id:Dictionary,job:Dictionary,actor_ids:Dictionary,actors_by_id:Dictionary,peer_ids:Dictionary={})->bool:

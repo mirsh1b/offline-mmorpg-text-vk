@@ -1,0 +1,187 @@
+name: Beta8 isolated paired sleep and worker proof
+
+# One maintainer-created QA branch. Read-only, artifact only, no release.
+on:
+  create:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: beta8-06-paired-sleep-ci-4b104607
+  cancel-in-progress: false
+
+env:
+  BASELINE: f1222c827e2c37d4a11f6b5fa7ca9a4ac2134b0e
+  CANDIDATE: db579defebf0ba5576b3cf7de43f44ee0ccc60fe
+  HARNESS: 4b1046079d5f192e8ee48a5a1b8a3648371e7079
+  HARNESS_BLOB: 0b4771157f24961a6bb1022b37c3363f3bfc23ef
+  PROBE: tests/beta8_06_sleep_dispatch_probe.gd
+
+jobs:
+  paired:
+    if: github.repository == 'mirsh1b/offline-mmorpg-text-vk' && github.event.ref_type == 'branch' && github.ref == 'refs/heads/qa/beta8-06-paired-sleep-ci-4b104607'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - name: Checkout exact published baseline
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.BASELINE }}
+          path: baseline
+          persist-credentials: false
+      - name: Checkout exact pure optimization candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.CANDIDATE }}
+          path: candidate
+          persist-credentials: false
+      - name: Pin both sources and identical test-only harness
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/rubezh-paired-proof"
+          proof="$RUNNER_TEMP/rubezh-paired-proof"
+          test "$(git -C baseline rev-parse HEAD)" = "$BASELINE"
+          test "$(git -C candidate rev-parse HEAD)" = "$CANDIDATE"
+          git -C candidate fetch --no-tags --depth=1 origin "$HARNESS"
+          git -C candidate show "$HARNESS:$PROBE" > "$proof/harness.gd"
+          test "$(git hash-object "$proof/harness.gd")" = "$HARNESS_BLOB"
+          cp "$proof/harness.gd" "baseline/$PROBE"
+          cp "$proof/harness.gd" "candidate/$PROBE"
+          cmp "baseline/$PROBE" "candidate/$PROBE"
+          git -C baseline diff --exit-code --
+          git -C candidate diff --exit-code --
+          {
+            echo "baseline=$BASELINE"
+            echo "candidate=$CANDIDATE"
+            echo "harness_commit=$HARNESS"
+            echo "harness_blob=$HARNESS_BLOB"
+            echo "workflow_sha=$GITHUB_SHA"
+            uname -a
+            nproc
+            lscpu
+          } > "$proof/source_and_runner.txt"
+      - name: Verify the official Godot 4.8 CLI and isolate all writable profiles
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/rubezh-paired-engine"
+          mkdir -p "$root/bin" "$root/home" "$root/data" "$root/config" "$root/cache" "$root/tmp"
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --retry 3 'https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip' -o "$root/godot.zip"
+          printf '%s  %s\n' 'df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893' "$root/godot.zip" | sha256sum --check --
+          unzip -p "$root/godot.zip" Godot_v4.8-stable_linux.x86_64 > "$root/bin/godot"
+          chmod 755 "$root/bin/godot"
+          test "$("$root/bin/godot" --version)" = 4.8.stable.official.6b1d9928d
+          {
+            echo "GODOT=$root/bin/godot"
+            echo "HOME=$root/home"
+            echo "XDG_DATA_HOME=$root/data"
+            echo "XDG_CONFIG_HOME=$root/config"
+            echo "XDG_CACHE_HOME=$root/cache"
+            echo "TMPDIR=$root/tmp"
+            echo "PROOF=$RUNNER_TEMP/rubezh-paired-proof"
+          } >> "$GITHUB_ENV"
+          "$root/bin/godot" --version >> "$RUNNER_TEMP/rubezh-paired-proof/source_and_runner.txt"
+      - name: Import both pinned projects once, outside measured runs
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in baseline candidate; do
+            timeout --kill-after=15s 240s "$GODOT" --headless --path "$GITHUB_WORKSPACE/$name" --editor --import --quit > "$PROOF/$name-import.log" 2>&1 || { tail -n 50 "$PROOF/$name-import.log"; exit 1; }
+            if grep -E 'SCRIPT ERROR:|Parse Error:' "$PROOF/$name-import.log"; then exit 1; fi
+            test "$(git -C "$name" rev-parse HEAD)" = "$(test "$name" = baseline && echo "$BASELINE" || echo "$CANDIDATE")"
+            git -C "$name" diff --exit-code --
+          done
+      - name: Run both actual six-hour workloads sequentially on the same host
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C baseline rev-parse HEAD)" = "$BASELINE"
+          test "$(git -C candidate rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git hash-object "baseline/$PROBE")" = "$HARNESS_BLOB"
+          test "$(git hash-object "candidate/$PROBE")" = "$HARNESS_BLOB"
+          test -z "$(find "$XDG_DATA_HOME" -type f -name 'beta8_06_paired_sleep_baseline.save' -print)"
+          set +e
+          timeout --kill-after=15s 360s "$GODOT" --headless --path "$GITHUB_WORKSPACE/baseline" --script "res://$PROBE" -- --create-baseline --source-sha="$BASELINE" > "$PROOF/baseline.log" 2>&1
+          baseline_rc=$?
+          set -e
+          echo "baseline_rc=$baseline_rc" | tee "$PROOF/exit_codes.txt"
+          tail -n 14 "$PROOF/baseline.log"
+          mapfile -t synthetic < <(find "$XDG_DATA_HOME" -type f -name 'beta8_06_paired_sleep_baseline.save')
+          if [ "${#synthetic[@]}" -ne 1 ]; then
+            echo "candidate_rc=125" | tee -a "$PROOF/exit_codes.txt"
+            echo 'Candidate not run: exact isolated baseline save unavailable.' > "$PROOF/candidate.log"
+            exit 0
+          fi
+          sha256sum "${synthetic[0]}" | cut -d' ' -f1 > "$PROOF/baseline-file-before-candidate.sha256"
+          cp "${synthetic[0]}" "$PROOF/synthetic-baseline.save"
+          set +e
+          timeout --kill-after=15s 360s "$GODOT" --headless --path "$GITHUB_WORKSPACE/candidate" --script "res://$PROBE" -- --source-sha="$CANDIDATE" > "$PROOF/candidate.log" 2>&1
+          candidate_rc=$?
+          set -e
+          echo "candidate_rc=$candidate_rc" | tee -a "$PROOF/exit_codes.txt"
+          tail -n 14 "$PROOF/candidate.log"
+          if [ -f "${synthetic[0]}" ]; then sha256sum "${synthetic[0]}" | cut -d' ' -f1 > "$PROOF/baseline-file-after-candidate.sha256"; fi
+      - name: Verify complete exact state/receipt parity and report measured time
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, sys
+          p=pathlib.Path(os.environ.get("PROOF", pathlib.Path(os.environ["RUNNER_TEMP"])/"rubezh-paired-proof"))
+          p.mkdir(parents=True,exist_ok=True)
+          errors=[]
+          def read(name):
+              f=p/name
+              return f.read_text(errors="replace") if f.exists() else ""
+          def unique_line(lines, prefix):
+              found=[x[len(prefix):] for x in lines if x.startswith(prefix)]
+              if len(found)!=1:
+                  errors.append(f"{prefix!r}: expected one actual output, got {len(found)}")
+                  return None
+              return found[0]
+          def extract(lines,prefix):
+              v=unique_line(lines,prefix)
+              if v is None: return {}
+              try:return json.loads(v)
+              except Exception:errors.append(f"{prefix} malformed JSON");return {}
+          b=read("baseline.log").splitlines();c=read("candidate.log").splitlines()
+          if read("exit_codes.txt").strip()!="baseline_rc=0\ncandidate_rc=0":errors.append("One or both actual engine processes did not pass; see raw partial logs.")
+          sb=unique_line(b,"BASELINE_FILE ");sc=unique_line(c,"BASELINE_FILE ")
+          before=read("baseline-file-before-candidate.sha256").strip();after=read("baseline-file-after-candidate.sha256").strip()
+          if not sb or not sc or sb.split()[0]!=sc.split()[0] or len(before)!=64 or before!=after or sb.split()[0]!=before:errors.append("Baseline save identity not proven equal and unchanged.")
+          if not any(x.startswith("BETA8_BASELINE_UNCHANGED true") for x in b) or not any(x.startswith("BETA8_BASELINE_UNCHANGED true") for x in c):errors.append("Save/journal/generation custody not proven.")
+          sections={}
+          for phase in ("SLEEP_STATE","WORKER_STATE"):
+              a=extract(b,phase+" ");d=extract(c,phase+" ")
+              different=[k for k in sorted(set(a)|set(d)) if a.get(k)!=d.get(k)]
+              ha=unique_line(b,phase+"_ALL ");hd=unique_line(c,phase+"_ALL ")
+              sections[phase]={"baseline_sections":len(a),"candidate_sections":len(d),"different":different,"baseline_hash":ha,"candidate_hash":hd}
+              if not a or not d or different or not ha or ha!=hd:errors.append(f"{phase} changed canonical sections or full digest.")
+          r1=extract(b,"SLEEP_RECEIPT ");r2=extract(c,"SLEEP_RECEIPT ")
+          if not r1 or r1!=r2 or r1.get("elapsed_ms")!=21600000:errors.append("Actual six-hour sleep receipt/time/physiology mismatch.")
+          w1=extract(b,"WORKER_CANONICAL ");w2=extract(c,"WORKER_CANONICAL ")
+          for k in ("actual_disjoint_jobs","actors","jobs","receipts","start_ms","end_ms"):
+              if not w1 or not w2 or w1.get(k)!=w2.get(k):errors.append(f"Controlled canonical worker mismatch: {k}")
+          m1=extract(b,"BETA8_SLEEP_PERF ");m2=extract(c,"BETA8_SLEEP_PERF ")
+          for k in ("npc","online","start_ms","end_ms","seq_before","seq_after","receipts","game_minutes"):
+              if not m1 or not m2 or m1.get(k)!=m2.get(k):errors.append(f"Actual sleep world workload mismatch: {k}")
+          if m1.get("npc")!=1000 or m1.get("game_minutes")!=360:errors.append("Expected actual 1000-NPC six-hour workload not proven.")
+          if m1.get("source")!=os.environ["BASELINE"] or m2.get("source")!=os.environ["CANDIDATE"]:errors.append("Source pin mismatch.")
+          if m2.get("scope_reuses",0)<=0 or m2.get("actual_source_visits",0)<=0:errors.append("Candidate scoped optimization not actually engaged.")
+          a=m1.get("elapsed_ms",0);d=m2.get("elapsed_ms",0)
+          improvement=100.0*(a-d)/a if a>0 and d>0 else None
+          summary={"passed":not errors,"baseline":os.environ["BASELINE"],"candidate":os.environ["CANDIDATE"],"harness":os.environ["HARNESS"],"baseline_file_sha256":before,"sections":sections,"sleep_receipt_baseline":r1,"sleep_receipt_candidate":r2,"baseline_perf":m1,"candidate_perf":m2,"elapsed_reduction_percent_measured":improvement,"baseline_worker":w1,"candidate_worker":w2,"errors":errors,"partial_baseline":[x for x in b if x.startswith("BETA8_SLEEP_PARTIAL ")],"partial_candidate":[x for x in c if x.startswith("BETA8_SLEEP_PARTIAL ")]}
+          (p/"summary.json").write_text(json.dumps(summary,ensure_ascii=False,indent=2)+"\n")
+          print(json.dumps(summary,ensure_ascii=False,indent=2))
+          sys.exit(0 if not errors else 1)
+          PY
+      - name: Retain raw paired evidence and the exact synthetic baseline
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rubezh-beta8-06-paired-sleep-4b104607
+          path: ${{ runner.temp }}/rubezh-paired-proof/
+          if-no-files-found: warn
+          retention-days: 7

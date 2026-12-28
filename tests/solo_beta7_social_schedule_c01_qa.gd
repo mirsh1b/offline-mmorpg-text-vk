@@ -88,7 +88,12 @@ func _run()->void:
 	if not ck(team["schedule"]["approved"] and team["schedule"]["approved_by"].size()==5,"five real actor schedule approvals"):stop();return
 	var helper:Variant=load("res://tests/beta7_rsvp_decision_c06_helper.gd")
 	if not ck(helper!=null,"combined 06 decision-ledger helper available"):stop();return
-	if not helper.run(game,game.get_actor(str(ids[2])),ck):stop();return
+	# 06 checks exact RNG/job transitions without writing intermediate files.
+	# Restore normal isolated save after its actual cancellation/receipt.
+	game.save_enabled=false
+	var ledger_ok:bool=helper.run(game,game.get_actor(str(ids[2])),ck)
+	game.save_enabled=true
+	if not ledger_ok:stop();return
 	var rows:Array=A.attendance_windows(game,first_id,90.0)
 	if not ck(rows.size()==2 and rows[0]["start_slot"]==36 and rows[1]["start_slot"]==38,"actual two distinct current absolute windows"):stop();return
 	var impossible:String=str(rows[0]["window_key"]);var valid:String=str(rows[1]["window_key"])

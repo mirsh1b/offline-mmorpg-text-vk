@@ -345,8 +345,10 @@ func _flat_box(bg:Color,edge:Color,pad_x:int=9,pad_y:int=4,bottom_accent:bool=fa
 	return st
 
 func _apply_premium_theme(t:Theme)->void:
+	# One readable hierarchy for all menus. Wrapped descriptive text uses
+	# the regular face; only headings and controls use display weight.
 	t.default_font_size=17
-	var panel=_flat_box(SURFACE,Color("3a4146"),10,7)
+	var panel=_flat_box(SURFACE,Color("4b5559"),10,7)
 	var normal=_flat_box(Color("202c35"),Color("43515b"),9,4)
 	var hover=_flat_box(Color("34414a"),Color("9b8766"),9,4)
 	var selected=_flat_box(Color("39424a"),GOLD,9,4)
@@ -364,7 +366,7 @@ func _apply_premium_theme(t:Theme)->void:
 		t.set_color("font_color",node_type,IVORY)
 		t.set_color("font_hover_color",node_type,GOLD)
 		t.set_color("font_pressed_color",node_type,GOLD)
-		t.set_color("font_disabled_color",node_type,Color("7e8d95"))
+		t.set_color("font_disabled_color",node_type,Color("98a6ac"))
 		t.set_constant("outline_size",node_type,0)
 	for node_type in ["LineEdit","TextEdit"]:
 		t.set_stylebox("normal",node_type,edit)
@@ -376,9 +378,11 @@ func _apply_premium_theme(t:Theme)->void:
 	t.set_color("font_color","Label",IVORY)
 	t.set_constant("outline_size","Label",0)
 	t.set_color("default_color","RichTextLabel",IVORY)
+	t.set_constant("line_separation","RichTextLabel",3)
 	t.set_stylebox("normal","RichTextLabel",StyleBoxEmpty.new())
 	t.set_stylebox("panel","TooltipPanel",_flat_box(Color("202833"),BRONZE,9,5))
 	t.set_color("font_color","TooltipLabel",IVORY)
+	t.set_font_size("font_size","TooltipLabel",16)
 	t.set_stylebox("background","ProgressBar",_flat_box(Color("0b121a"),Color("414a50"),0,0))
 	t.set_stylebox("fill","ProgressBar",_flat_box(Color("937247"),Color("b59768"),0,0))
 	t.set_color("font_color","ProgressBar",IVORY)
@@ -529,13 +533,16 @@ func _h(parent: Control, separation: int = 8) -> HBoxContainer:
 func _label(s: String, sz: int = 18, color: Color = IVORY, wrap: bool = false) -> Label:
 	var l = Label.new()
 	l.text = s
-	l.add_theme_font_size_override("font_size",maxi(12,sz))
+	l.add_theme_font_size_override("font_size",maxi(13,sz))
 	if sz>=27 and title_font!=null:l.add_theme_font_override("font",title_font)
-	elif sz>=18 and display_font!=null:l.add_theme_font_override("font",display_font)
+	elif not wrap and sz>=18 and display_font!=null:l.add_theme_font_override("font",display_font)
+	elif wrap and sz>=22 and display_font!=null:l.add_theme_font_override("font",display_font)
 	if sz>=23:
 		l.add_theme_color_override("font_shadow_color",Color("081822"));l.add_theme_constant_override("shadow_offset_x",1);l.add_theme_constant_override("shadow_offset_y",2)
 	l.add_theme_color_override("font_color",color)
-	if wrap: l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	if wrap:
+		l.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+		l.add_theme_constant_override("line_spacing",3)
 	return l
 
 func _text(parent: Control, s: String, sz: int = 18, color: Color = IVORY, wrap: bool = false) -> Label:
@@ -1468,7 +1475,8 @@ func _rich(parent: Control, h: int, sz: int = 16) -> RichTextLabel:
 	var r = RichTextLabel.new()
 	r.bbcode_enabled = true
 	r.custom_minimum_size.y = h
-	r.add_theme_font_size_override("normal_font_size",sz)
+	r.add_theme_font_size_override("normal_font_size",maxi(14,sz))
+	r.add_theme_constant_override("line_separation",3)
 	r.add_theme_color_override("default_color",IVORY)
 	r.scroll_active = true
 	parent.add_child(r)
@@ -1721,12 +1729,14 @@ func _base_view_signature() -> String:
 		"wardrobe": return str([p.get("cosmetic_equipped",{}),p.get("cosmetic_unlocks",{}),p.get("vip",0),p.get("tower",0),p.get("progress",{}),p.get("titles",[]),p.get("cosmetic_achievements",{}),_visual_tier(p)])
 		"guilds":
 			if guild_ui!=null and not guild_ui.public_guild_id.is_empty():return guild_ui.public_signature()
-			if guild_ui!=null and not guild_ui.browse_mode and not str(p.get("guild_id","")).is_empty() and guild_ui.section in ["members","raid","war","log","career","calendar"]:
+			if guild_ui!=null and not guild_ui.browse_mode and not str(p.get("guild_id","")).is_empty() and guild_ui.section in ["members","raid","war","log","career","calendar","tactics","recruit","treasury"]:
 				var module=load("res://scripts/guilds.gd")
 				var guild=module.guild_of(game,p)
 				var members=module.members(game,str(guild.get("id","")))
-				var live=members.map(func(a):return [a.get("id",""),a.get("guild_rank",""),a.get("online",false),_energy(a),a.get("level",1)])
-				return str([guild.get("level",1),guild.get("xp",0),guild.get("treasury",0),guild.get("rating",1000),guild.get("recruit_target",0),hash(guild.get("log",[])),live,int(game.time_min) if guild_ui.section in ["raid","war","calendar"] else -1])
+				var live=members.map(func(a):return [a.get("id",""),a.get("guild_rank",""),a.get("online",false),_energy(a),a.get("level",1),a.get("rating",1000),a.get("guild_contrib",0),hash(a.get("equipment",{}))])
+				var title_offer:Dictionary=module.deputy_offer_status(game,p) if module.has_method("deputy_offer_status") else {}
+				var tactic_status:Dictionary=module.tactics_status(game,p) if module.has_method("tactics_status") else {}
+				return str([guild.get("level",1),guild.get("xp",0),guild.get("treasury",0),guild.get("rating",1000),guild.get("recruit_target",0),hash(guild.get("log",[])),guild.get("deputy_revision",0),hash(title_offer),hash(tactic_status),live,int(game.time_min) if guild_ui.section in ["raid","war","calendar"] else -1])
 		"party":
 			if party_ui!=null and party_ui.has_method("signature"):return str(party_ui.signature())
 			return str([p.get("party_id",""),hash(game.parties)])
@@ -1752,6 +1762,9 @@ func _refresh_current_tab() -> void:
 	var focused_control=get_viewport().gui_get_focus_owner()
 	if focused_control is LineEdit or focused_control is TextEdit:return
 	if focused_control is OptionButton and focused_control.get_popup().visible:return
+	# A world tick must not remove a pressed row/button just before release.
+	# Backend validators still reject a choice which became unavailable.
+	if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):return
 	var signature = _view_signature()
 	if signature.is_empty() or signature==last_view_signature: return
 	if Time.get_ticks_msec()-last_view_refresh<1400: return
@@ -2005,6 +2018,11 @@ func _upgrade_hint(it:Dictionary)->String:
 	var text="+%d · %s зол."%[rank+1,_fmt(price)]
 	if Economy!=null and Economy.has_method("upgrade_chance"):
 		text+=" · шанс "+str(snappedf(chance*100.0,.1))+"%"
+		if Economy.has_method("upgrade_preview"):
+			var preview:Dictionary=Economy.upgrade_preview(it)
+			if not preview.is_empty():
+				text+=" · ГС предмета +%s при успехе"%_fmt(preview["gear_score_gain"])
+				if chance<1.0:text+=" · в среднем %s зол. до этого ранга (не гарантия)"%_fmt(preview["expected_gold"])
 		if chance<1.0:text+=". Неудача расходует золото; предмет и прежняя заточка сохраняются."
 	return text
 

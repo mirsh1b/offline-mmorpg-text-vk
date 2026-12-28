@@ -93,6 +93,9 @@ var _sleep_fast_forward := false
 var _sleep_restore_speed := 1
 var _auction_module: Variant = null
 var save_load_error := ""
+# A generated world is not playable until its first verified checkpoint.
+var _initial_save_pending := false
+var _initial_save_retrying := false
 var rng := RandomNumberGenerator.new()
 var server_name := "Рубеж"
 var time_min := 0.0
@@ -251,7 +254,7 @@ func _process(_delta: float) -> void:
 	var now_ms := Time.get_ticks_msec()
 	var real_seconds := maxf(0.0, float(now_ms - _last_tick_ms) / 1000.0)
 	_last_tick_ms = now_ms
-	if player.is_empty():
+	if player.is_empty() or _initial_save_pending:
 		return
 	if offline_catchup_active:
 		_process_offline()
@@ -292,6 +295,7 @@ func _exit_tree() -> void:
 	_save_lease.release()
 
 func _advance_world(minutes: float, allow_farm: bool) -> void:
+	if _initial_save_pending:return
 	if activity_scheduler_enabled():
 		if not _activity_clock_error.is_empty():return
 		var advanced := ActivityGameClock.advance_world(self,minutes,allow_farm)
@@ -416,6 +420,7 @@ func make_actor(nick: String, class_id: String, avatar: int, mode: String, id: S
 	return actor
 
 func create_character(nick: String, avatar: int, class_id: String, server: String, mode: String = "f2p", requested_seed: int = 0) -> Dictionary:
+	if _initial_save_pending:return {"ok":false,"saved":false,"pending":true,"error":initial_save_message()}
 	var coop:Node=get_node_or_null("/root/CoopSession")
 	if coop!=null and coop.has_method("local_world_actions_allowed") and not coop.local_world_actions_allowed():return _reject("Сначала выберите локальный мир. Гость использует мир хоста.")
 	if not player.is_empty():
@@ -483,10 +488,34 @@ func create_character(nick: String, avatar: int, class_id: String, server: Strin
 	_boss_clock()
 	var saved := save_game() if save_enabled else false
 	if save_enabled and not saved:
-		notice.emit("Мир создан, но не удалось записать сохранение. Проверьте доступ к диску.")
+		_initial_save_pending=true
+		return {"ok":false,"saved":false,"pending":true,"error":initial_save_message()}
 	session_created.emit()
 	changed.emit()
 	return {"ok": true, "saved": saved}
+
+func initial_save_pending() -> bool:
+	return _initial_save_pending
+
+func initial_save_message() -> String:
+	var detail:=save_load_error.strip_edges()
+	return ("Первое сохранение не записано. Проверьте доступ к диску и повторите запись того же мира." if detail.is_empty() else detail+" Повторите запись того же мира после устранения причины.")
+
+func retry_initial_save() -> Dictionary:
+	if not _initial_save_pending or _initial_save_retrying or player.is_empty() or not save_enabled:
+		return {"ok":false,"error":"Нет ожидающего первого сохранения."}
+	# Do not recreate, reset RNG, release the existing lease, or bypass the
+	# expected base/journal identity. An external file appearing is a conflict.
+	_initial_save_retrying=true
+	var saved:=save_game()
+	_initial_save_retrying=false
+	if not saved:return {"ok":false,"saved":false,"pending":true,"error":initial_save_message()}
+	_initial_save_pending=false
+	_last_tick_ms=Time.get_ticks_msec()
+	_save_elapsed=0.0
+	session_created.emit()
+	changed.emit()
+	return {"ok":true,"saved":true}
 
 func add_event(category: String, message: String, details: Dictionary = {}) -> void:
 	var record: Dictionary = {"time": time_min, "category": category, "text": message}
@@ -1077,7 +1106,7 @@ func activity_status(actor_id:String="player") -> Dictionary:
 	var data:=ActivityScheduler.ensure_data(self)
 	var active:=_activity_job_summary(data,str(data.get("busy",{}).get(actor_id,"")))
 	var defense:=_activity_job_summary(data,str(data.get("defense_busy",{}).get(actor_id,"")))
-	var pending_save:=actor_id=="player" and not _activity_unsaved.is_empty()
+	var pending_save:=actor_id=="player" and (_initial_save_pending or not _activity_unsaved.is_empty())
 	return {"ok":true,"busy":not active.is_empty() or not defense.is_empty() or pending_save,"active":active,"defense":defense,"pending_save":pending_save,"fast_forward":actor_id=="player" and _sleep_fast_forward,"now_ms":ActivityScheduler.now_ms(self),"clock_error":_activity_clock_error}
 
 func activity_group_status(group_key:String) -> Dictionary:
@@ -2103,12 +2132,20 @@ func sell(item_id: String) -> Dictionary:
 	var before := _economy_checkpoint()
 	return _finish_durable_economy(Economy.sell(player, item_id), before, "Предмет продан.")
 
-func sell_rarity(rarity: int) -> Dictionary:
-	if activity_scheduler_enabled(): return activity_start_economy(player,"sell_rarity",{"rarity":rarity})
+func sell_rarity(rarity: int, expected_prices: Variant = null) -> Dictionary:
+	var quote: Dictionary = {}
+	if expected_prices != null:
+		quote = Economy.rarity_sale_quote(player,rarity,expected_prices)
+		if not quote.get("ok",false): return _reject(str(quote.get("error","Подтверждённый список изменился.")))
+	if activity_scheduler_enabled():
+		var args: Dictionary = {"rarity":rarity}
+		if not quote.is_empty(): args["item_ids"] = quote["item_ids"]
+		return activity_start_economy(player,"sell_rarity",args)
 	if offline_catchup_active or player.is_empty() or not manual_pending.is_empty():
 		return _reject("Действие недоступно во время загрузки или ручного боя.")
 	var before := _economy_checkpoint()
-	return _finish_durable_economy(Economy.sell_rarity(player, rarity), before, "Продажа завершена.")
+	var result: Dictionary = Economy.sell_rarity(player,rarity) if quote.is_empty() else Economy.sell_ids(player,quote["item_ids"])
+	return _finish_durable_economy(result, before, "Продажа завершена.")
 
 func upgrade(item_id: String) -> Dictionary:
 	if activity_scheduler_enabled(): return activity_start_economy(player,"upgrade",{"item_id":item_id})
@@ -2754,6 +2791,7 @@ func _commit_save_blob(temp_absolute: String, destination_absolute: String, gene
 	return true
 
 func save_game(timestamp_override: float = -1.0) -> bool:
+	if _initial_save_pending and not _initial_save_retrying:return false
 	# Explicit saves, combat decisions/settlement, escrow and all irreversible
 	# economy operations are synchronous transactions. Background autosave
 	# cannot supersede their generations.
@@ -2775,6 +2813,7 @@ func save_game(timestamp_override: float = -1.0) -> bool:
 	return _commit_save_blob(temp, destination, generation, manual_pending.is_empty(), str(result.get("sha256","")), captured["battle_reports"],captured["provenance"],coop_proof)
 
 func request_save() -> bool:
+	if _initial_save_pending:return false
 	# Coalesced, non-critical autosave: one immutable snapshot per worker;
 	# all file compression/IO occurs off the UI/render thread.
 	if not save_enabled or player.is_empty() or offline_catchup_active:

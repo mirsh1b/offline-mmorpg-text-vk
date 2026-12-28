@@ -17,6 +17,7 @@ const HUD=preload("res://scripts/battle_hud_skin.gd")
 const MassPresentation=preload("res://scripts/mass_actor_presentation.gd")
 const ArenaFloor=preload("res://scripts/arena_floor_projection.gd")
 const AbilityPresentation=preload("res://scripts/ability_event_presentation.gd")
+const ChoicePresentation=preload("res://scripts/manual_choice_presentation.gd")
 const AbilityFX=preload("res://scripts/ability_fx.gd")
 const Grounded=preload("res://scripts/grounded_actor_visual.gd")
 const Footwork=preload("res://scripts/battle_footwork.gd")
@@ -822,8 +823,9 @@ func show_snapshot(snapshot:Dictionary,presentation_start:int=-1)->void:
 	complete=false
 	_manual=true
 	_valid_targets.clear()
-	for target in snapshot.get("choice",{}).get("targets",[]):
-		_valid_targets.append(int(target.get("index",-1)))
+	var choice:Dictionary=snapshot.get("choice",{})
+	for id in ChoicePresentation.legal_by_target(choice):_valid_targets.append(int(id))
+	target_index=ChoicePresentation.selected_target(choice,-1)
 	_fit()
 	# New actual suffix only, never repeat a redraw. Standalone views may
 	# display their newest genuine round once without a persisted session.
@@ -886,6 +888,7 @@ func _gui_input(event:InputEvent)->void:
 			if row.has("gear_score"):tooltip_text+="\nГС: %s"%row.gear_score
 			if row.has("power"):tooltip_text+=" · Сила: %s"%row.power
 			if int(row.get("shield",0))>0:tooltip_text+="\nЩит: %d"%int(row["shield"])
+			if _manual and active_index>=0 and int(row.get("side",0))!=int(rows.get(active_index,{}).get("side",0)) and int(row.get("hp",0))>0 and hover_index not in _valid_targets:tooltip_text+="\nЗащищён линией: нет доступной способности."
 			for line in MassPresentation.tooltip_lines(actor_presentation(hover_index)):tooltip_text+="\n"+line
 		else:tooltip_text="Колесо: зум · СКМ: панорама · ПКМ: вся арена" if mass_mode else ""
 		return

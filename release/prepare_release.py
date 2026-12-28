@@ -358,6 +358,21 @@ def current_solo_journey_gate(godot: Path, project: Path, scratch: Path,
                     env={**env, "XDG_DATA_HOME": str(social_data),
                          "RUBEZH_SOLO_QA_XDG": str(social_data)},
                     log=logs / (version + "-social-c01.log"), timeout=240)
+    if version == "beta9":
+        # Current user-entry regressions only: one real first-save retry, one
+        # manual-choice presentation journey, and one frozen market quote.
+        for script, timeout in (
+            ("beta9_first_save_qa.gd", 180),
+            ("beta9_manual_choice_c02_qa.gd", 300),
+            ("solo_beta9_market_workshop_c05_qa.gd", 300),
+        ):
+            data = scratch / ("beta9-" + script.replace(".gd", "") + "-data")
+            data.mkdir()
+            checked_run([str(godot), "--headless", "--path", str(project), "--script",
+                         "res://tests/" + script], cwd=project,
+                        env={**env, "XDG_DATA_HOME": str(data),
+                             "RUBEZH_SOLO_QA_XDG": str(data)},
+                        log=logs / (script.replace(".gd", "") + ".log"), timeout=timeout)
     if version == "beta8":
         # Actual current guild social/receipt and full temporary save readback.
         run_script(godot, project, "tests/beta8_save_worker_readback_qa.gd",
@@ -402,6 +417,9 @@ def game_qa(godot: Path, source: Path, project: Path, scratch: Path, env: dict, 
     checked_run([str(godot), "--headless", "--path", str(project), "--check-only", "--script", "res://scripts/game.gd"],
                 cwd=project, env=env, log=logs / "game-parse.log")
     versions, _ = rel.read_config(source, channel)
+    if channel == "beta" and versions == {"game": "0.2.0-beta.9", "launcher": "1.0.0-beta.3"}:
+        current_solo_journey_gate(godot, project, scratch, env, logs, "beta9")
+        return
     if channel == "beta" and versions == {"game": "0.2.0-beta.8", "launcher": "1.0.0-beta.2"}:
         current_solo_journey_gate(godot, project, scratch, env, logs, "beta8")
         return

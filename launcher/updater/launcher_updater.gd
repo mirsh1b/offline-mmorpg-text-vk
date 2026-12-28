@@ -38,6 +38,9 @@ var _game_query_known:bool=true
 var _game_pid:int=-1
 var _scan_at:int=0
 var _play_pending:bool=false
+# Failure or cancellation stops the chain. Only an explicit Retry can
+# restore its original update-and-play intent, starting with a fresh check.
+var _retry_play_pending:bool=false
 
 static func handle_helper_startup()->bool:
 	# Called at root scene startup BEFORE showing UI. The helper is an ordinary
@@ -94,6 +97,7 @@ func get_state()->Dictionary:
 		"installed_path":path,"install_dir":_root,"game_running":_game_running,"game_installed":not _installed.is_empty(),
 		"game_version":installed_version,"game_available":available,"launcher_available":next_launcher,
 		"can_play":can_play,"can_update_and_play":can_update_and_play,"play_pending":_play_pending,"can_check":_locked and not _active and not _play_pending,"can_install":can_install,"can_install_game":can_install,"can_update_launcher":can_update_launcher,
+		"retry_update_and_play":_retry_play_pending,
 		"can_cancel":_active and _state in ["checking","downloading"],"can_retry":_locked and not _active and not _play_pending and not _last_action.is_empty() and _state in ["canceled","error"],
 		"downloaded":_downloaded,"total":_total,"downloaded_bytes":_downloaded,"total_bytes":_total,"speed_bps":_speed,"phase":_phase,"news":_manifest.get("news",[]).duplicate(true)}
 
@@ -190,6 +194,7 @@ func _refresh_installed()->void:
 	_installed=Storage.verified_install(_root,"game")
 
 func _set_operation(kind:String,phase:String,status:String)->void:
+	if not _play_pending:_retry_play_pending=false
 	_active=true;_last_action=kind;_cancel_requested=false;_state=phase;_phase=phase;_status=status;_error=""
 	_downloaded=0;_total=0;_speed=0;_progress_at=Time.get_ticks_msec();_progress_bytes=0
 	_emit_state()
@@ -213,7 +218,9 @@ func _transfer(url:String,kind:String,expected:int)->Dictionary:
 
 func _finish(result:Dictionary,status:String="")->void:
 	_active=false;_cancel_requested=false;_speed=0;_phase=""
-	if not result.get("ok",false):_play_pending=false
+	if not result.get("ok",false):
+		_retry_play_pending=_play_pending
+		_play_pending=false
 	if result.get("network_error",false):_network="offline"
 	if bool(result.get("ok",false)):
 		_error="";_state="running" if _game_running else "ready";_status=status
@@ -261,10 +268,12 @@ func _do_check()->void:
 
 func install_game()->void:
 	if _play_pending or not _can_game_install():return
+	_retry_play_pending=false
 	_begin_install("game")
 
 func update_launcher()->void:
 	if _play_pending or not _can_launcher_install():return
+	_retry_play_pending=false
 	_begin_install("launcher")
 
 func _begin_install(kind:String)->void:
@@ -315,6 +324,9 @@ func cancel()->void:
 
 func retry()->void:
 	if not _locked or _active or _play_pending:return
+	if _retry_play_pending:
+		update_and_play()
+		return
 	match _last_action:
 		"game":
 			if _can_game_install():install_game();return
@@ -328,6 +340,7 @@ func _spawn_executable(path:String,args:PackedStringArray)->int:
 
 func launch_game()->bool:
 	if not _locked or _play_pending or (_active and _state!="checking"):return false
+	_retry_play_pending=false
 	_scan_game(true);_refresh_installed()
 	if _game_running or not _game_query_known or _installed.is_empty():
 		_status="Игра уже запущена." if _game_running else ("Нет подтверждённой локальной версии игры." if _installed.is_empty() else "Не удалось проверить процессы игры.")
@@ -349,6 +362,7 @@ func launch_game()->bool:
 # install or restart never silently starts the previous executable.
 func update_and_play()->void:
 	if not bool(get_state()["can_update_and_play"]):return
+	_retry_play_pending=false
 	_play_pending=true
 	check_updates()
 
@@ -376,7 +390,9 @@ func _continue_update_and_play()->void:
 			_finish(Security.bad("Доступна новая версия лаунчера, но безопасное самообновление сейчас невозможно."))
 		return
 	_play_pending=false
-	launch_game()
+	if not launch_game():
+		_retry_play_pending=true
+		_emit_state()
 
 func play()->bool:return launch_game()
 

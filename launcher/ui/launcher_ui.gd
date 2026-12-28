@@ -494,7 +494,7 @@ func _render_state(data:Dictionary)->void:
 	game_button.tooltip_text="Скачать и проверить игровой пакет."
 	launcher_button.tooltip_text="Скачать проверенное обновление лаунчера."
 	cancel_button.tooltip_text="Остановить текущую передачу файлов."
-	retry_button.tooltip_text="Повторить доступную операцию."
+	retry_button.tooltip_text="Снова проверить релиз, установить известные обновления и запустить проверенную игру." if bool(snapshot.get("retry_update_and_play",false)) else "Повторить доступную операцию."
 	var folder=_version_text(snapshot.get("install_dir"),"")
 	var installed_path=_version_text(snapshot.get("installed_path"),"")
 	install_path_label.text="Папка: "+folder if not folder.is_empty() else ("Файл игры: "+installed_path if not installed_path.is_empty() else "Папка игры определяется лаунчером.")

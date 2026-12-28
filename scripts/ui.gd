@@ -254,7 +254,9 @@ func _refresh_scene() -> void:
 	shell.offset_bottom=-10
 	shell.add_theme_constant_override("separation", 6)
 	add_child(shell)
-	if _actor().is_empty():
+	if game.has_method("initial_save_pending") and game.initial_save_pending():
+		_build_creation_save_pending()
+	elif _actor().is_empty():
 		_build_creation()
 	else:
 		_build_shell()
@@ -1375,8 +1377,41 @@ func _create_character() -> void:
 	if nick.is_empty() or world.is_empty():
 		banner.text = "Укажите имя героя и название мира."
 		return
-	game.create_character(nick,selected_avatar,selected_class,world,selected_mode)
+	var result:Dictionary=game.create_character(nick,selected_avatar,selected_class,world,selected_mode)
+	if bool(result.get("pending",false)):
+		_refresh_scene()
+		return
+	if not bool(result.get("ok",false)):
+		banner.text=str(result.get("error","Не удалось создать мир."))
+		return
 	if not _actor().is_empty() and not is_instance_valid(center): _session_created()
+
+func _build_creation_save_pending()->void:
+	var stage:=Control.new()
+	stage.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	shell.add_child(stage)
+	_background(stage,"city")
+	_gradient_scrim(stage,true)
+	var cent:=CenterContainer.new()
+	cent.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	stage.add_child(cent)
+	var plate=_panel(cent,Color(0.055,0.06,0.082,0.97),Color("9b8258"),30)
+	plate.custom_minimum_size.x=700
+	var body=_v(plate,16)
+	_text(body,"МИР СОЗДАН · СОХРАНЕНИЕ НЕ ГОТОВО",30,GOLD,true)
+	_text(body,"%s  ·  %s" % [game.server_name,str(_actor().get("nick","Герой"))],21,IVORY,true)
+	_line(body)
+	banner=_text(body,game.initial_save_message(),18,RED,true)
+	_text(body,"Время и действия остановлены. Повторная запись сохранит этого же героя и мир, без новой генерации. До успешной записи не закрывайте игру: этот мир пока не записан на диск.",17,MUTED,true)
+	var path_label=_text(body,"Файл: "+ProjectSettings.globalize_path(str(game.get("save_path"))),15,TEAL,true)
+	path_label.tooltip_text=path_label.text
+	var retry_button=_button(body,"ПОВТОРИТЬ СОХРАНЕНИЕ",_retry_creation_save,0,58,GOLD)
+	_button_skin(retry_button,GOLD,true)
+
+func _retry_creation_save()->void:
+	var result:Dictionary=game.retry_initial_save()
+	if not bool(result.get("ok",false)) and is_instance_valid(banner):
+		banner.text=str(result.get("error",game.initial_save_message()))
 
 # Persistent shell ----------------------------------------------------------
 func _build_shell() -> void:

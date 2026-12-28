@@ -1505,6 +1505,29 @@ static func sell_ids(p: Dictionary, item_ids: Array) -> Dictionary:
 	price=_credit(p,"gold",price)
 	return _success({"gold":price,"count":sold.size(),"items":sold})
 
+# Pure confirmation quote: an explicit price map is the reviewed subset, not
+# another scan for all matching loot. Late arrivals must stay in the bag.
+static func rarity_sale_quote(p: Dictionary, rarity: int, expected_prices: Variant = null) -> Dictionary:
+	if rarity < 0 or rarity >= RARITY_NAMES.size() or not p.get("inventory") is Array:
+		return _failure("Неизвестная редкость или инвентарь.")
+	if expected_prices != null and (not expected_prices is Dictionary or expected_prices.is_empty()):
+		return _failure("Подтверждённый список изменился. Откройте продажу заново.")
+	var prices: Dictionary = {}
+	var ids: Array = []
+	var total: int = 0
+	for item in p["inventory"]:
+		if not item is Dictionary or int(item.get("rarity",0)) != rarity: continue
+		var id: String = str(item.get("id",""))
+		if expected_prices != null and not expected_prices.has(id): continue
+		var price: int = clampi(int(item.get("sell_price",0)),0,MAX_BALANCE)
+		if id.is_empty() or prices.has(id) or (expected_prices != null and (not expected_prices[id] is int or int(expected_prices[id]) != price)):
+			return _failure("Предмет или цена изменились. Откройте продажу заново.")
+		if total > MAX_BALANCE - price: return _failure("Достигнут лимит игрового кошелька.")
+		prices[id] = price; ids.append(id); total += price
+	if expected_prices != null and prices.size() != expected_prices.size():
+		return _failure("Не все подтверждённые предметы доступны. Откройте продажу заново.")
+	return _success({"gold":total,"count":ids.size(),"item_ids":ids,"prices":prices})
+
 static func sell_rarity(p: Dictionary, rarity: int) -> Dictionary:
 	_ensure_actor(p)
 	if rarity < 0 or rarity >= RARITY_NAMES.size():

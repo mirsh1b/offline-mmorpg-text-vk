@@ -220,6 +220,27 @@ func _check_update_and_play()->void:
 		if not updater.get_state()["play_pending"]:break
 		await process_frame
 	check(updater.get_state()["state"]=="error" and updater.get_state()["can_play"] and updater.spawned_path.is_empty() and Security.same_bytes(Storage.live_path(root_dir,"game"),_asset("game","2.1.0",next)),"invalid update preserves verified local bytes and never launches them silently")
+	var third:PackedByteArray=_bytes(43)
+	updater.mock_mode="slow";updater.mock_payload=third;updater.mock_manifest=_serialized(_manifest("2.2.0","1.0.0",third))
+	updater.update_and_play()
+	for i in 120:
+		if updater.get_state()["state"]=="downloading":break
+		await process_frame
+	check(updater.get_state()["state"]=="downloading","chain reached actual game download before cancellation")
+	updater.cancel()
+	for i in 120:
+		if not updater.get_state()["play_pending"]:break
+		await process_frame
+	check(updater.get_state()["state"]=="canceled" and updater.spawned_path.is_empty() and Storage.verified_install(root_dir,"game").get("version")=="2.1.0","chain cancellation leaves existing verified game and never launches")
+	# Both components known: the distinct game fixture is valid, while the
+	# launcher fixture intentionally fails the expected launcher hash. The
+	# chain must install the game first and then fail without launching it.
+	updater.mock_mode="ok";updater.mock_manifest=_serialized(_manifest("2.2.0","1.1.0",third))
+	updater.update_and_play()
+	for i in 120:
+		if not updater.get_state()["play_pending"]:break
+		await process_frame
+	check(updater.get_state()["state"]=="error" and updater._last_action=="launcher" and updater.spawned_path.is_empty() and Storage.verified_install(root_dir,"game").get("version")=="2.2.0","known both-component update installs game, then rejects invalid launcher, without starting either executable")
 	# Launcher continuation flag is optional for old helper compatibility and
 	# strictly typed. This checks actual persisted intent semantics, not Windows
 	# helper subprocess/relaunch execution.

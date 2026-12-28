@@ -65,7 +65,7 @@ func find_button(n:Node,caption:String,action:String="")->Button:
 		if hit!=null:return hit
 	return null
 func find_meta(n:Node,key:String,value:Variant)->Node:
-	if n.get_meta(key,null)==value and (not n is CanvasItem or n.is_visible_in_tree()):return n
+	if n.has_meta(key) and n.get_meta(key)==value and (not n is CanvasItem or n.is_visible_in_tree()):return n
 	for c in n.get_children():
 		var hit:Node=find_meta(c,key,value)
 		if hit!=null:return hit
@@ -215,6 +215,8 @@ func _run()->void:
 		if not check(ticket.get("ok",false) and ticket.get("job_id","")!="","canonical dungeon reservation "+str(spec[2]),ticket.get("error","")):finish();return
 		var result:Dictionary=qa._qa_finish(ticket)
 		if not await inspect_replay(result,spec[2],spec[3],spec[6],actor.id):finish();return
+	# The navigation shell is deliberately hidden during an actual replay.
+	if not await press(find_button(ui.center,"‹ Вернуться"),"actual replay Back"):finish();return
 	if not await press(ui.nav_buttons.get("tower"),"actual tower catalog"):finish();return
 	check(ui.current_tab=="tower" and has_tex(ui.center,Art.background("tower")),"actual tower painting in Main catalog")
 	var tower_enemy:Dictionary=C.tower_enemy(1);var ticket:Dictionary=game.player_tower(1,false)

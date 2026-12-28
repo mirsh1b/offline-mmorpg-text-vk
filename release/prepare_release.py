@@ -248,9 +248,45 @@ def current_beta3_solo_smoke(godot: Path, project: Path, scratch: Path,
                 cwd=project, env=solo_env, log=logs / "beta3-current-fresh-solo.log", timeout=120)
 
 
+def current_beta4_solo_gate(godot: Path, project: Path, scratch: Path,
+                            env: dict, logs: Path) -> None:
+    # Newly reviewed solo-only release: current actual entry, save/restart,
+    # canonical combat/economy/group activity, and affected replay/UI.
+    # This runs against the exact candidate. No inherited QA claim and no
+    # co-op or pre-beta historical migration suite.
+    settings = (project / "project.godot").read_text(encoding="utf-8")
+    presets = (project / "export_presets.cfg").read_text(encoding="utf-8")
+    rel.require('CoopSession=' not in settings, "Solo beta still exposes network autoload")
+    rel.require(presets.count('scripts/coop_session.gd*') == 2 and
+                presets.count('scripts/ui_coop_*.gd*') == 2,
+                "Solo beta export must exclude network and mode-menu scripts")
+    data = scratch / "beta4-solo-entry-data"
+    data.mkdir()
+    solo_env = {**env, "XDG_DATA_HOME": str(data),
+                "RUBEZH_SOLO_QA_XDG": str(data)}
+    for phase in ("create", "restart"):
+        checked_run([str(godot), "--headless", "--path", str(project), "--script",
+                     "res://tests/solo_beta4_entry_qa.gd", "--", "--phase=" + phase],
+                    cwd=project, env=solo_env,
+                    log=logs / ("beta4-solo-entry-" + phase + ".log"), timeout=180)
+    for script in (
+        "tests/activity_game_solo_qa.gd",
+        "tests/activity_game_economy_rest_qa.gd",
+        "tests/activity_game_groups_qa.gd",
+        "tests/activity_game_guild_qa.gd",
+        "tests/art_archer_pose_replay.gd",
+        "scripts/ui_smoke_activity_economy.gd",
+    ):
+        run_script(godot, project, script, env, logs)
+
+
 def game_qa(godot: Path, source: Path, project: Path, scratch: Path, env: dict, logs: Path, channel: str) -> None:
     checked_run([str(godot), "--headless", "--path", str(project), "--check-only", "--script", "res://scripts/game.gd"],
                 cwd=project, env=env, log=logs / "game-parse.log")
+    versions, _ = rel.read_config(source, channel)
+    if channel == "beta" and versions == {"game": "0.2.0-beta.4", "launcher": "1.0.0-beta.1"}:
+        current_beta4_solo_gate(godot, project, scratch, env, logs)
+        return
     if reviewed_beta3_continuation(source, channel):
         print(f"Early beta.3 policy continuation of official current-source QA run {BETA3_REVIEWED_CURRENT_RUN}; "
               "historical beta.1 exact-domain comparison failed and is not required for this early beta. "

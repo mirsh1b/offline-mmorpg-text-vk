@@ -4,6 +4,68 @@ extends RefCounted
 # Inventory selection, theme, item helpers and durable actions stay on the
 # shell. This controller only builds the existing controls.
 var ui
+var inventory_surface_shader:Shader
+var inventory_surface_cache:Dictionary={}
+
+# Original satin metal inset. The transparent, static CanvasItem layer is
+# behind native labels/controls; it does not change content margins or hits.
+# A bounded cache shares shader/materials across the visible page's cards.
+func _inventory_surface(parent:Control,rarity:int,selected:bool)->void:
+	if inventory_surface_shader==null:
+		inventory_surface_shader=Shader.new()
+		inventory_surface_shader.code="""shader_type canvas_item;
+render_mode unshaded;
+uniform vec4 rim : source_color = vec4(0.55,0.49,0.39,1.0);
+uniform float tier = 0.0;
+uniform float chosen = 0.0;
+void fragment(){
+ vec2 uv=UV;
+ vec2 e=min(uv,vec2(1.0)-uv);
+ float inset=min(e.x,e.y);
+ // The face is a quiet charcoal-blue satin, not a coloured fog.
+ float grain=fract(sin(dot(floor(FRAGCOORD.xy),vec2(12.9898,78.233)))*43758.5453);
+ float brush=0.5+0.5*sin(FRAGCOORD.y*1.41+0.35*sin(FRAGCOORD.x*0.087));
+ float sheen=(1.0-uv.y)*0.07+grain*0.012+brush*0.008;
+ vec3 silver=vec3(0.43,0.48,0.51);
+ float shadow=smoothstep(0.38,1.0,uv.y)*0.18;
+ vec3 col=mix(silver,vec3(0.045,0.069,0.09),shadow*4.2);
+ float alpha=sheen+shadow;
+ // A narrow inner bevel and warm corner inlay leave the rarity rim legible.
+ float lip=smoothstep(0.012,0.021,inset)*(1.0-smoothstep(0.021,0.032,inset));
+ float near_end=1.0-smoothstep(0.10,0.15,max(e.x,e.y));
+ vec3 warm=vec3(0.69,0.57,0.37);
+ float corner=lip*near_end*(0.30+0.28*tier+0.16*chosen);
+ float metal=lip*(0.09+0.09*(1.0-uv.y));
+ col=mix(col,mix(warm,rim.rgb,0.58),clamp(corner*2.0+metal,0.0,0.86));
+ alpha+=corner+metal;
+ // Rare items receive a soft local glint behind the existing artwork.
+ // No pulsation, bloom, text washout or expanded geometry.
+ float halo=(1.0-smoothstep(0.05,0.36,length((uv-vec2(0.5,0.36))*vec2(1.2,1.7))))*step(0.6,tier)*0.105;
+ col=mix(col,rim.rgb,halo*2.8);
+ alpha+=halo;
+ COLOR=vec4(col,clamp(alpha,0.0,0.72));
+}"""
+	var key:String="%d:%s"%[rarity,selected]
+	if not inventory_surface_cache.has(key):
+		var mat=ShaderMaterial.new();mat.shader=inventory_surface_shader
+		mat.set_shader_parameter("rim",ui._rarity_color(rarity))
+		mat.set_shader_parameter("tier",float(rarity)/5.0)
+		mat.set_shader_parameter("chosen",1.0 if selected else 0.0)
+		inventory_surface_cache[key]=mat
+	var face=ColorRect.new();face.color=Color.WHITE;face.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	face.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	face.offset_left=2;face.offset_right=-2;face.offset_top=2;face.offset_bottom=-3
+	face.material=inventory_surface_cache[key];face.set_meta("inventory_surface",true)
+	parent.add_child(face)
+
+func _inventory_frame(card:PanelContainer,bg:Color,edge:Color,pad:int)->void:
+	var style:StyleBoxFlat=ui._style(bg,edge,1,pad)
+	style.set_corner_radius_all(3);style.set_border_width_all(1)
+	style.border_width_bottom=2;style.shadow_size=2;style.shadow_color=Color(0,0,0,0.28);style.shadow_offset=Vector2(0,1)
+	# Content margins explicitly preserve the original panel allocation.
+	style.content_margin_left=pad;style.content_margin_right=pad
+	style.content_margin_top=pad;style.content_margin_bottom=pad
+	card.add_theme_stylebox_override("panel",style)
 
 func _init(owner)->void:
 	ui=owner
@@ -193,6 +255,7 @@ func _screen_inventory() -> void:
 	var p = ui._actor()
 	ui._heading(ui.center,"Инвентарь","%d предметов в сумке. Улучшайте экипировку, сравнивайте находки и продавайте лишнее." % p.get("inventory",[]).size())
 	var tools_panel=ui._panel(ui.center,Color("1a2731"),Color("495c60"),6)
+	_inventory_frame(tools_panel,Color("1b2832"),Color("6c634e"),6)
 	var tools = ui._h(tools_panel,6)
 	var filter = OptionButton.new()
 	filter.add_item("Все редкости")
@@ -257,15 +320,18 @@ func _screen_inventory() -> void:
 		cell.tooltip_text=ui._item_details(it)
 		var rejection=ui._equip_error(p,it)
 		if not rejection.is_empty():cell.tooltip_text+="\nНе подходит: "+rejection
-		var cell_fill=Color("18252f").lerp(color,.045 if not selected else .10)
-		var cell_style=ui._style(cell_fill,ui.GOLD if selected else color.darkened(.38),1,0)
+		var cell_fill=Color("15222d").lerp(color,.035 if not selected else .075)
+		var cell_style=ui._style(cell_fill,ui.GOLD if selected else color.darkened(.25 if rarity>=3 else .38),1,0)
 		cell_style.border_width_bottom=3
 		if selected:cell_style.border_width_top=2
+		cell_style.set_corner_radius_all(4)
+		cell_style.shadow_size=2;cell_style.shadow_color=Color(0,0,0,.32);cell_style.shadow_offset=Vector2(0,1)
 		cell.add_theme_stylebox_override("normal",cell_style)
 		cell.add_theme_stylebox_override("hover",ui._style(cell_fill.lightened(.13),color.lightened(.28),2,0))
 		cell.add_theme_stylebox_override("pressed",ui._style(cell_fill.lightened(.09),ui.GOLD,2,0))
 		cell.add_theme_stylebox_override("focus",ui._style(Color(0,0,0,0),ui.GOLD,2,0))
 		grid.add_child(cell)
+		_inventory_surface(cell,rarity,selected)
 		var content=MarginContainer.new()
 		content.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		content.add_theme_constant_override("margin_left",7);content.add_theme_constant_override("margin_right",7)
@@ -300,6 +366,10 @@ func _screen_inventory() -> void:
 		ui._button(links,"Сундуки",func():ui._go("packs"),130,44,ui.GOLD)
 		return
 	var sidebar = ui._panel(body,Color("17242e"),Color("7c6a4b"),10)
+	_inventory_frame(sidebar,Color("15222c"),Color("756447"),8)
+	# Match original horizontal margin (10) and vertical margin (8).
+	var sidebar_style:StyleBoxFlat=sidebar.get_theme_stylebox("panel")
+	sidebar_style.content_margin_left=10;sidebar_style.content_margin_right=10
 	sidebar.custom_minimum_size.x = 475
 	var detail = ui._v(sidebar,7)
 	detail.set_meta("inventory_inspector",true)
@@ -351,6 +421,7 @@ func _metric(parent:Control,caption:String,value:String,accent:Color,hint:String
 func _item_summary(parent:Control,it:Dictionary,caption:String,slot:String)->void:
 	var color:Color=ui._rarity_color(ui._rarity(it)) if not it.is_empty() else ui.MUTED
 	var card=ui._panel(parent,Color("192631").lerp(color,.04),color.darkened(.30),6)
+	_inventory_frame(card,Color("182630").lerp(color,.05),color.darkened(.28),6)
 	card.custom_minimum_size.x=204
 	card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var col=ui._v(card,3)

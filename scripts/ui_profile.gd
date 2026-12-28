@@ -2,6 +2,7 @@ extends RefCounted
 
 # Public hero profile and history presentation. The shell retains its shared
 # theme, navigation and selection state; actions still enter through Game.
+const VisualInspector=preload("res://scripts/visual_inspector.gd")
 var ui
 
 func _init(owner)->void:
@@ -44,6 +45,7 @@ func _profile_overview(a:Dictionary)->void:
 	var split=ui._h(ui.center,10)
 	var portrait_card=ui._panel(split,Color("19262f"),Color("6d5f48"),7);portrait_card.custom_minimum_size.x=455
 	var art=ui._v(portrait_card,6);ui._hero_stage(art,a,438,415)
+	VisualInspector.add_current_button(ui,art,str(a.get("id","")))
 	ui._text(art,"Облик %d/6 · %s" % [ui._visual_tier(a),ui._visual_tier_name(ui._visual_tier(a))],17,ui.GOLD,true)
 	var outfit_caption:String=ui._outfit_caption(a)
 	if not outfit_caption.is_empty():ui._text(art,outfit_caption,17,ui.GOLD,true)

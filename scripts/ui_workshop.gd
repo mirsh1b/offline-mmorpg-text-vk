@@ -3,6 +3,7 @@ extends RefCounted
 # Hero loadout, visual-tier gallery, item bag and sale confirmation.
 # Inventory selection, theme, item helpers and durable actions stay on the
 # shell. This controller only builds the existing controls.
+const VisualInspector=preload("res://scripts/visual_inspector.gd")
 var ui
 var inventory_surface_shader:Shader
 var inventory_surface_cache:Dictionary={}
@@ -78,6 +79,7 @@ func _screen_hero() -> void:
 	hero_card.custom_minimum_size.x=430
 	var hv=ui._v(hero_card,4)
 	ui._hero_stage(hv,p,410,402)
+	VisualInspector.add_current_button(ui,hv,str(p.get("id","")))
 	var xp=ProgressBar.new();xp.max_value=maxi(1,int(ui.Economy.xp_needed(int(p.get("level",1)))) if ui.Economy!=null else 100);xp.value=p.get("xp",0);xp.show_percentage=false;xp.custom_minimum_size.y=13;hv.add_child(xp)
 	ui._text(hv,"Опыт: %s / %s" % [ui._fmt(p.get("xp",0)),ui._fmt(xp.max_value)],15,ui.MUTED)
 	if ui._has_gear_score():ui._text(hv,"ГС — надетые вещи · Мощь — итоговая сила",15,ui.TEAL,true)
@@ -462,6 +464,7 @@ func _compare_equipment(detail:Control,p:Dictionary,found:Dictionary)->void:
 	var glow:Dictionary=preload("res://scripts/weapon_upgrade_visual.gd").replacement_preview(p,found)
 	if not glow.is_empty():
 		ui._text(detail,"Оружие: +%d · %s → +%d · %s"%[glow["rank_before"],glow["caption_before"],glow["rank_after"],glow["caption_after"]],15,ui.TEAL,true)
+	VisualInspector.add_comparison_button(ui,detail,p,str(found.get("id","")))
 	var delta:Dictionary=compare.get("delta",{})
 	var set_change:Dictionary=compare.get("set_delta",{})
 	ui._text(detail,"Изменения характеристик",17,ui.GOLD)

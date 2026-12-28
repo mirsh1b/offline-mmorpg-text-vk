@@ -191,6 +191,46 @@ func _check_api()->void:
 	check(fresh.get_state()["network"]=="offline" and not fresh.get_state()["can_play"] and fresh.get_state()["manifest_url"]==Security.BETA_MANIFEST_URL,"offline fresh beta cannot fake installed game")
 	fresh.queue_free();await process_frame
 
+func _check_update_and_play()->void:
+	var root_dir:String=_folder("Primary verified update and play")
+	var updater=FakeUpdater.new();updater.test_root=root_dir
+	var first:PackedByteArray=_bytes(41);var next:PackedByteArray=_bytes(42)
+	updater.mock_payload=first;updater.mock_manifest=_serialized(_manifest("2.0.0","1.0.0",first))
+	root.add_child(updater);updater.initialize()
+	await updater.operation_finished
+	updater.update_and_play()
+	check(updater.get_state()["play_pending"] and not updater.get_state()["can_play"] and not updater.get_state()["can_install"],"chain owns pending operation, no competing launch")
+	for i in 120:
+		if not updater.get_state()["play_pending"]:break
+		await process_frame
+	check(updater.get_state()["game_running"] and Security.same_bytes(Storage.live_path(root_dir,"game"),_asset("game","2.0.0",first)) and updater.spawned_path==Storage.live_path(root_dir,"game") and updater.spawned_args.is_empty(),"fresh manifest verified, actual adjacent install finalized, only then process double launched")
+	updater.mock_running=false;updater._scan_game(true);updater.spawned_path=""
+	updater.mock_payload=next;updater.mock_manifest=_serialized(_manifest("2.1.0","1.0.0",next))
+	updater.update_and_play()
+	for i in 120:
+		if not updater.get_state()["play_pending"]:break
+		await process_frame
+	check(updater.get_state()["game_running"] and Security.same_bytes(Storage.live_path(root_dir,"game"),_asset("game","2.1.0",next)),"verified newer release installed before launch")
+	updater.mock_running=false;updater._scan_game(true);updater.spawned_path=""
+	updater.mock_mode="offline";updater.update_and_play();await updater.operation_finished
+	check(not updater.get_state()["play_pending"] and updater.get_state()["can_play"] and updater.spawned_path.is_empty(),"failed fresh check never silently launches old game; explicit offline remains available")
+	updater.mock_mode="ok";updater.mock_manifest=_serialized(_manifest("2.2.0","1.0.0",_bytes(43)));updater.mock_payload=_bytes(99)
+	updater.update_and_play()
+	for i in 120:
+		if not updater.get_state()["play_pending"]:break
+		await process_frame
+	check(updater.get_state()["state"]=="error" and updater.get_state()["can_play"] and updater.spawned_path.is_empty() and Security.same_bytes(Storage.live_path(root_dir,"game"),_asset("game","2.1.0",next)),"invalid update preserves verified local bytes and never launches them silently")
+	# Launcher continuation flag is optional for old helper compatibility and
+	# strictly typed. This checks actual persisted intent semantics, not Windows
+	# helper subprocess/relaunch execution.
+	var intent={"nonce":"0123456789abcdef0123456789abcdef","new":Storage._spec(_asset("launcher","1.1.0",_bytes(88))),"original":Security.file_fingerprint(Storage.live_path(root_dir,"game")),"parent_pid":OS.get_process_id(),"channel":"stable"}
+	check(Storage.write_json(root_dir,"self-intent.json",intent) and updater._intent(root_dir).get("play_after")==false,"legacy manual updater intent never requests a resumed play")
+	intent["play_after"]=true
+	check(Storage.write_json(root_dir,"self-intent.json",intent) and updater._intent(root_dir).get("play_after")==true,"actual typed self-update intent retains requested continuation")
+	intent["play_after"]="true"
+	check(Storage.write_json(root_dir,"self-intent.json",intent) and updater._intent(root_dir).is_empty(),"malformed continuation flag fails closed")
+	updater.queue_free();await process_frame
+
 func _initialize()->void:
 	base=OS.get_user_data_dir().path_join("launcher-qa-%d-%d"%[OS.get_process_id(),Time.get_ticks_msec()])
 	DirAccess.make_dir_recursive_absolute(base)
@@ -199,5 +239,6 @@ func _initialize()->void:
 
 func _run_async()->void:
 	await _check_api()
+	await _check_update_and_play()
 	print("LAUNCHER UPDATER QA ","PASS" if failures==0 else "FAIL"," checks=",checks," failures=",failures," (Windows subprocess behavior is not executed by Linux doubles)")
 	quit(0 if failures==0 else 1)

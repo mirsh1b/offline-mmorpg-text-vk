@@ -36,6 +36,7 @@ var bytes_label:Label
 var speed_label:Label
 var progress_state_label:Label
 var play_button:Button
+var old_play_button:Button
 var game_button:Button
 var launcher_button:Button
 var retry_button:Button
@@ -316,7 +317,11 @@ func _build_controls(parent:Node)->void:
 	stack.add_child(progress)
 	bytes_label=_text(stack,"—",15,LauncherStyle.MUTED)
 	bytes_label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
-	play_button=_button(stack,"ИГРАТЬ",58,"primary","launch_game")
+	var play_row=_row(stack,8)
+	play_button=_button(play_row,"ИГРАТЬ",58,"primary","update_and_play")
+	play_button.size_flags_stretch_ratio=1.6
+	old_play_button=_button(play_row,"Без обновления",58,"secondary","launch_game")
+	old_play_button.visible=false
 	var update_row=_row(stack,8)
 	game_button=_button(update_row,"Обновить игру",47,"secondary","install_game")
 	launcher_button=_button(update_row,"Обновить лаунчер",47,"secondary","update_launcher")
@@ -466,15 +471,26 @@ func _render_state(data:Dictionary)->void:
 	_set_version(installed_launcher,snapshot.get("launcher_version"),_local_version())
 	_set_version(available_launcher,snapshot.get("latest_launcher_version",snapshot.get("launcher_available")))
 	_render_progress()
-	play_button.disabled=not can_play
-	play_button.text="ИГРАТЬ БЕЗ СЕТИ" if can_play and network=="offline" else "ИГРАТЬ"
-	game_button.disabled=not (_capable("install_game","can_install") or _capable("install_game","can_install_game"))
+	var game_update=_capable("install_game","can_install") or _capable("install_game","can_install_game")
+	var launcher_update=_capable("update_launcher","can_update_launcher")
+	var pending=bool(snapshot.get("play_pending",false))
+	play_button.disabled=not _capable("update_and_play","can_update_and_play")
+	if pending:play_button.text="ОБНОВЛЕНИЕ…"
+	elif not installed:play_button.text="УСТАНОВИТЬ И ИГРАТЬ"
+	elif game_update or launcher_update:play_button.text="ОБНОВИТЬ И ИГРАТЬ"
+	elif network!="online":play_button.text="ПРОВЕРИТЬ И ИГРАТЬ"
+	else:play_button.text="ИГРАТЬ"
+	old_play_button.visible=installed and (pending or game_update or launcher_update or network!="online" or state_key in ["error","canceled","cancelled"])
+	old_play_button.disabled=not can_play
+	old_play_button.text="Без сети" if network=="offline" else "Без обновления"
+	game_button.disabled=not game_update
 	game_button.text="Обновить игру" if installed else "Установить игру"
-	launcher_button.disabled=not _capable("update_launcher","can_update_launcher")
+	launcher_button.disabled=not launcher_update
 	cancel_button.disabled=not _capable("cancel","can_cancel")
 	retry_button.disabled=not (_capable("retry","can_retry") or _capable("check_updates","can_check"))
 	retry_button.text="Повторить" if bool(snapshot.get("can_retry",false)) or state_key in ["error","offline","canceled","cancelled"] else "Проверить"
-	play_button.tooltip_text="Запустить проверенную локальную игру" if can_play else "Доступно после проверки локальной установки."
+	play_button.tooltip_text="Проверить релиз, установить известные обновления игры и лаунчера, затем запустить проверенную игру."
+	old_play_button.tooltip_text="Явно запустить установленную проверенную версию без проверки нового релиза."
 	game_button.tooltip_text="Скачать и проверить игровой пакет."
 	launcher_button.tooltip_text="Скачать проверенное обновление лаунчера."
 	cancel_button.tooltip_text="Остановить текущую передачу файлов."

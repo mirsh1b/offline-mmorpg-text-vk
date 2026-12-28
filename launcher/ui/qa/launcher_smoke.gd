@@ -6,6 +6,7 @@ var failures:Array[String]=[]
 
 class ActionProbe extends Node:
 	var called:Array[String]=[]
+	func update_and_play()->void:called.append("update_and_play")
 	func launch_game()->bool:
 		called.append("launch_game")
 		return true
@@ -29,6 +30,7 @@ func inside(control:Control,bounds:Rect2)->bool:
 func check_layout(ui,bounds:Rect2,case_name:String)->void:
 	for control in [ui.main_stack,ui.body,ui.hero_panel,ui.news_panel,ui.control_panel,ui.footer_panel,ui.play_button,ui.game_button,ui.launcher_button,ui.cancel_button,ui.retry_button]:
 		check(inside(control,bounds),"layout "+case_name+" contains "+str(control.name))
+	if ui.old_play_button.visible:check(inside(ui.old_play_button,bounds),"layout "+case_name+" contains explicit old play")
 	print("LAYOUT ",case_name," viewport=",bounds," main=",ui.main_stack.get_global_rect()," sidebar=",ui.control_panel.get_global_rect()," play=",ui.play_button.get_global_rect()," footer=",ui.footer_panel.get_global_rect())
 
 func run()->void:
@@ -78,23 +80,27 @@ func run()->void:
 	ui.cancel_button.pressed.emit()
 	check(probe.called==["cancel"],"cancel calls actual binding")
 	check_layout(ui,bounds,"download_fixture")
-	fixture.merge({"state":"offline","network":"offline","status":"Без сети","error":"","can_play":true,"can_install":false,"can_cancel":false,"can_retry":true,"downloaded":0,"total":0,"speed_bps":0,"phase":""},true)
+	fixture.merge({"state":"offline","network":"offline","status":"Без сети","error":"","can_play":true,"can_update_and_play":true,"can_install":false,"can_cancel":false,"can_retry":true,"downloaded":0,"total":0,"speed_bps":0,"phase":""},true)
 	ui._render_state(fixture)
-	check(not ui.play_button.disabled and ui.play_button.text.contains("БЕЗ СЕТИ") and not ui.retry_button.disabled,"verified installed game permits offline launch")
-	ui.play_button.pressed.emit()
+	check(not ui.play_button.disabled and ui.old_play_button.visible and not ui.old_play_button.disabled and ui.old_play_button.text=="Без сети" and not ui.retry_button.disabled,"explicit verified offline launch remains separately available")
+	ui.old_play_button.pressed.emit()
 	ui.retry_button.pressed.emit()
 	check(probe.called==["cancel","launch_game","retry"],"offline play and retry route to updater")
 	fixture.merge({"state":"ready","network":"online","can_play":true,"can_install":true,"can_update_launcher":true,"can_retry":false,"can_check":true},true)
 	ui._render_state(fixture)
+	check(ui.play_button.text.contains("ОБНОВИТЬ") and ui.old_play_button.visible and not ui.old_play_button.disabled,"known updates use primary chain, old local game explicit")
+	ui.play_button.pressed.emit()
 	ui.game_button.pressed.emit()
 	ui.launcher_button.pressed.emit()
 	ui.retry_button.pressed.emit()
-	check(probe.called==["cancel","launch_game","retry","install_game","update_launcher","check_updates"],"install, self update and manual refresh action bindings")
-	fixture.merge({"state":"error","network":"offline","status":"Ошибка","error":"Тестовая ошибка QA: недоступен файл "+("длинное уточнение ".repeat(20)),"game_installed":false,"can_play":true,"can_install":false,"can_update_launcher":false,"can_retry":true,"can_check":false},true)
+	check(probe.called==["cancel","launch_game","retry","update_and_play","install_game","update_launcher","check_updates"],"primary chain, manual install, self update and refresh bindings")
+	await process_frame
+	check_layout(ui,bounds,"update_available")
+	fixture.merge({"state":"error","network":"offline","status":"Ошибка","error":"Тестовая ошибка QA: недоступен файл "+("длинное уточнение ".repeat(20)),"game_installed":false,"can_play":true,"can_update_and_play":false,"can_install":false,"can_update_launcher":false,"can_retry":true,"can_check":false},true)
 	ui._render_state(fixture)
 	await process_frame
 	await process_frame
-	check(ui.play_button.disabled,"never play unverified installation even if inconsistent action capability")
+	check(ui.play_button.disabled and not ui.old_play_button.visible and ui.old_play_button.disabled,"never play unverified installation even if inconsistent action capability")
 	check(ui.status_detail.text.contains("Тестовая ошибка QA") and ui.status_detail.tooltip_text==ui.status_detail.text,"detailed errors not lost")
 	check_layout(ui,bounds,"long_error_fixture")
 	ui.updater=actual

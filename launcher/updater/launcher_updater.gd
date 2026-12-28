@@ -37,6 +37,7 @@ var _game_running:bool=false
 var _game_query_known:bool=true
 var _game_pid:int=-1
 var _scan_at:int=0
+var _play_pending:bool=false
 
 static func handle_helper_startup()->bool:
 	# Called at root scene startup BEFORE showing UI. The helper is an ordinary
@@ -80,18 +81,20 @@ func _can_launcher_install()->bool:
 	return _locked and not _active and not _game_running and _game_query_known and _self_supported() and not _launcher_version.is_empty() and not _manifest.is_empty() and Security.compare_versions(str(_manifest.get("launcher",{}).get("version","")),_launcher_version)>0
 
 func get_state()->Dictionary:
-	var can_play:bool=_locked and (not _active or _state=="checking") and not _game_running and _game_query_known and not _installed.is_empty()
+	var can_play:bool=_locked and not _play_pending and (not _active or _state=="checking") and not _game_running and _game_query_known and not _installed.is_empty()
 	var available:String=str(_manifest.get("game",{}).get("version",""))
 	var next_launcher:String=str(_manifest.get("launcher",{}).get("version",""))
 	var installed_version:String=str(_installed.get("version",""))
 	var path:String=Storage.live_path(_root,"game") if not _root.is_empty() else ""
-	var can_install:bool=_can_game_install()
+	var can_install:bool=_can_game_install() and not _play_pending
+	var can_update_launcher:bool=_can_launcher_install() and not _play_pending
+	var can_update_and_play:bool=_locked and not _active and not _play_pending and not _game_running and _game_query_known
 	return {"state":_state,"network":_network,"status":_status,"error":_error,"channel":_channel,"manifest_url":_manifest_url(),
 		"installed_version":installed_version,"latest_version":available,"launcher_version":_launcher_version,"latest_launcher_version":next_launcher,
 		"installed_path":path,"install_dir":_root,"game_running":_game_running,"game_installed":not _installed.is_empty(),
 		"game_version":installed_version,"game_available":available,"launcher_available":next_launcher,
-		"can_play":can_play,"can_check":_locked and not _active,"can_install":can_install,"can_install_game":can_install,"can_update_launcher":_can_launcher_install(),
-		"can_cancel":_active and _state in ["checking","downloading"],"can_retry":_locked and not _active and not _last_action.is_empty() and _state in ["canceled","error"],
+		"can_play":can_play,"can_update_and_play":can_update_and_play,"play_pending":_play_pending,"can_check":_locked and not _active and not _play_pending,"can_install":can_install,"can_install_game":can_install,"can_update_launcher":can_update_launcher,
+		"can_cancel":_active and _state in ["checking","downloading"],"can_retry":_locked and not _active and not _play_pending and not _last_action.is_empty() and _state in ["canceled","error"],
 		"downloaded":_downloaded,"total":_total,"downloaded_bytes":_downloaded,"total_bytes":_total,"speed_bps":_speed,"phase":_phase,"news":_manifest.get("news",[]).duplicate(true)}
 
 func initialize()->void:
@@ -120,6 +123,7 @@ func initialize()->void:
 	var launcher_recovery:Dictionary=_complete_self_startup()
 	_refresh_installed()
 	if not game_recovery["ok"] or not launcher_recovery["ok"]:
+		_play_pending=false
 		_error=str(game_recovery.get("error",launcher_recovery.get("error","")))
 		_status=_error;_state="error"
 	else:
@@ -207,6 +211,7 @@ func _transfer(url:String,kind:String,expected:int)->Dictionary:
 
 func _finish(result:Dictionary,status:String="")->void:
 	_active=false;_cancel_requested=false;_speed=0;_phase=""
+	if not result.get("ok",false):_play_pending=false
 	if result.get("network_error",false):_network="offline"
 	if bool(result.get("ok",false)):
 		_error="";_state="running" if _game_running else "ready";_status=status
@@ -216,6 +221,7 @@ func _finish(result:Dictionary,status:String="")->void:
 		_error=str(result.get("error","Операция не выполнена."));_state="error";_status=_error
 	_emit_state()
 	operation_finished.emit(bool(result.get("ok",false)),_error)
+	if _play_pending:call_deferred("_continue_update_and_play")
 
 func check_updates()->void:
 	if not _locked or _active:return
@@ -252,11 +258,11 @@ func _do_check()->void:
 	_finish(Storage.ok(),status)
 
 func install_game()->void:
-	if not _can_game_install():return
+	if _play_pending or not _can_game_install():return
 	_begin_install("game")
 
 func update_launcher()->void:
-	if not _can_launcher_install():return
+	if _play_pending or not _can_launcher_install():return
 	_begin_install("launcher")
 
 func _begin_install(kind:String)->void:
@@ -306,7 +312,7 @@ func cancel()->void:
 	_cancel_requested=true;_status="Отмена загрузки…";_emit_state()
 
 func retry()->void:
-	if not _locked or _active:return
+	if not _locked or _active or _play_pending:return
 	match _last_action:
 		"game":
 			if _can_game_install():install_game();return
@@ -319,7 +325,7 @@ func _spawn_executable(path:String,args:PackedStringArray)->int:
 	return OS.create_process(path,args,false)
 
 func launch_game()->bool:
-	if not _locked or (_active and _state!="checking"):return false
+	if not _locked or _play_pending or (_active and _state!="checking"):return false
 	_scan_game(true);_refresh_installed()
 	if _game_running or not _game_query_known or _installed.is_empty():
 		_status="Игра уже запущена." if _game_running else ("Нет подтверждённой локальной версии игры." if _installed.is_empty() else "Не удалось проверить процессы игры.")
@@ -337,6 +343,39 @@ func launch_game()->bool:
 	if not _active:_state="running"
 	_emit_state();return true
 
+# User-initiated chain. A fresh trusted manifest is required; a failed check,
+# install or restart never silently starts the previous executable.
+func update_and_play()->void:
+	if not bool(get_state()["can_update_and_play"]):return
+	_play_pending=true
+	check_updates()
+
+func _continue_update_and_play()->void:
+	if not _play_pending or _active:return
+	_scan_game(true)
+	_refresh_installed()
+	if not _locked or _game_running or not _game_query_known or _manifest.is_empty():
+		_finish(Security.bad("Не удалось подтвердить обновления перед запуском."))
+		return
+	if _can_game_install():
+		_begin_install("game")
+		return
+	var current:Dictionary=_manifest.get("game",{})
+	if _installed.is_empty() or current.is_empty() or Security.compare_versions(str(_installed.get("version","")),str(current.get("version","")))<0:
+		_finish(Security.bad("Проверенная актуальная игра недоступна."))
+		return
+	if Security.compare_versions(str(_installed["version"]),str(current["version"]))==0 and not Storage._meta_same(_installed,current):
+		_finish(Security.bad("Установленный файл не совпадает с текущим релизом."))
+		return
+	if Security.compare_versions(str(_manifest.get("launcher",{}).get("version","")),_launcher_version)>0:
+		if _can_launcher_install():
+			_begin_install("launcher")
+		else:
+			_finish(Security.bad("Доступна новая версия лаунчера, но безопасное самообновление сейчас невозможно."))
+		return
+	_play_pending=false
+	launch_game()
+
 func play()->bool:return launch_game()
 
 static func _intent(root:String)->Dictionary:
@@ -345,7 +384,8 @@ static func _intent(root:String)->Dictionary:
 	var previous:Variant=data.get("original")
 	var pid:int=Storage._pid_value(data.get("parent_pid"))
 	if not Security.valid_hex(data.get("nonce"),32) or spec.is_empty() or not Security.valid_fingerprint(previous) or pid<1 or not data.get("channel") in ["stable","beta"]:return {}
-	return {"nonce":data["nonce"],"new":spec,"original":previous,"parent_pid":pid,"channel":data["channel"]}
+	if data.has("play_after") and not data["play_after"] is bool:return {}
+	return {"nonce":data["nonce"],"new":spec,"original":previous,"parent_pid":pid,"channel":data["channel"],"play_after":data.get("play_after",false)}
 
 static func _matches_ready(root:String,nonce:String,phase:String,pid:int)->bool:
 	var ready:Dictionary=Storage.read_json(root,"self-ready.json")
@@ -364,6 +404,9 @@ func _complete_self_startup()->Dictionary:
 		# A cleanup failure must not make it quit after reporting readiness;
 		# leave the transaction/backup for the next ordinary startup instead.
 		var cleaned:Dictionary=Storage.recover(_root,"launcher")
+		# Resume only this nonce-bound, verified, successfully recovered
+		# self-update. A manual update / ordinary start never auto-launches.
+		if cleaned["ok"]:_play_pending=bool(intent.get("play_after",false))
 		return cleaned if cleaned["ok"] else Storage.ok({"cleanup_warning":cleaned.get("error","")})
 	return Storage.recover(_root,"launcher")
 
@@ -375,7 +418,7 @@ func _handoff_launcher(value:Dictionary)->void:
 	if not copied["ok"]:Storage.discard_stage(_root,"launcher");_finish(copied);return
 	var nonce:String=Crypto.new().generate_random_bytes(16).hex_encode()
 	var spec:Dictionary=Storage._spec(value)
-	var intent:Dictionary={"nonce":nonce,"new":spec,"original":copied["fingerprint"],"parent_pid":OS.get_process_id(),"channel":_channel}
+	var intent:Dictionary={"nonce":nonce,"new":spec,"original":copied["fingerprint"],"parent_pid":OS.get_process_id(),"channel":_channel,"play_after":_play_pending}
 	if not Security.valid_hex(nonce,32) or not Storage.remove_json(_root,"self-ready.json") or not Storage.write_json(_root,"self-intent.json",intent):
 		Storage.discard_stage(_root,"launcher");_finish(Security.bad("Не удалось подготовить журнал перезапуска."));return
 	var helper_pid:int=_spawn_executable(Storage.helper_path(_root),PackedStringArray(["--",HELPER_ARG,nonce,str(spec["sha256"]),str(spec["size_bytes"]),str(OS.get_process_id())]))

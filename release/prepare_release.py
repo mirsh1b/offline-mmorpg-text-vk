@@ -283,6 +283,17 @@ def current_solo_journey_gate(godot: Path, project: Path, scratch: Path,
                     env={**env, "XDG_DATA_HOME": str(social_data),
                          "RUBEZH_SOLO_QA_XDG": str(social_data)},
                     log=logs / (version + "-social-c01.log"), timeout=240)
+    if version == "beta8":
+        # Actual current guild social/receipt and full temporary save readback.
+        run_script(godot, project, "tests/beta8_save_worker_readback_qa.gd",
+                   env, logs, timeout=120)
+        social_data = scratch / "beta8-guild-social-data"
+        social_data.mkdir()
+        checked_run([str(godot), "--headless", "--path", str(project), "--script",
+                     "res://tests/solo_beta8_guild_social_c01_qa.gd"], cwd=project,
+                    env={**env, "XDG_DATA_HOME": str(social_data),
+                         "RUBEZH_SOLO_QA_XDG": str(social_data)},
+                    log=logs / "beta8-guild-social-c01.log", timeout=300)
     if version == "beta7":
         # One current combined canonical group schedule, guild entry,
         # actual endgame farm receipt and fatal-clock custody journey.
@@ -314,6 +325,9 @@ def game_qa(godot: Path, source: Path, project: Path, scratch: Path, env: dict, 
     checked_run([str(godot), "--headless", "--path", str(project), "--check-only", "--script", "res://scripts/game.gd"],
                 cwd=project, env=env, log=logs / "game-parse.log")
     versions, _ = rel.read_config(source, channel)
+    if channel == "beta" and versions == {"game": "0.2.0-beta.8", "launcher": "1.0.0-beta.2"}:
+        current_solo_journey_gate(godot, project, scratch, env, logs, "beta8")
+        return
     if channel == "beta" and versions.get("launcher") == "1.0.0-beta.1" and versions.get("game") in {"0.2.0-beta.4", "0.2.0-beta.5", "0.2.0-beta.6", "0.2.0-beta.7"}:
         stage = {"0.2.0-beta.4": "beta4", "0.2.0-beta.5": "beta5",
                  "0.2.0-beta.6": "beta6", "0.2.0-beta.7": "beta7"}[versions["game"]]

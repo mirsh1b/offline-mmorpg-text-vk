@@ -732,6 +732,13 @@ func _portrait_texture(actor:Dictionary,size_px:int)->Texture2D:
 	if Art==null or _hero_art_missing(actor):return null
 	return Art.portrait(actor,clampi(size_px*2,64,256),int(actor.get("avatar",0)))
 
+# Use the actual portrait renderer inputs, not only the broad outfit tier.
+# Only the already visible top five / donor three actors are inspected.
+func _portrait_render_signature(actor:Dictionary)->Array:
+	var worn:int=Art.WornSlotProof.proof(actor) if Art!=null else 0
+	var cosmetics:String=Art._cosmetic_signature(_real_visuals(actor)) if Art!=null else ""
+	return [_hero_art_key(actor),int(actor.get("avatar",0)),_visual_tier(actor),worn,cosmetics]
+
 func _item_icon(parent: Control, it: Dictionary, size_px: int) -> TextureRect:
 	var icon:Texture2D=UIArtwork.equipment_icon(it,_rarity(it))
 	var illustrated=icon!=null
@@ -1639,7 +1646,7 @@ func _refresh_live() -> void:
 		last_feed_key = feed_key
 		_refresh_feed(feed)
 	var top = game.leaderboard("rating",5)
-	var top_key = str(top.map(func(a): return [a.get("id",""),a.get("rating",0),a.get("vip",0),a.get("nick",""),_visual_tier(a),hash(a.get("cosmetic_equipped",{}))]))
+	var top_key = str(top.map(func(a): return [a.get("id",""),a.get("rating",0),a.get("vip",0),a.get("nick",""),_portrait_render_signature(a)]))
 	if top_key != last_top_key:
 		last_top_key = top_key
 		_clear(right_top)
@@ -1837,7 +1844,10 @@ func _base_view_signature() -> String:
 		"shop": return str([p.get("gold",0),p.get("budget",0),p.get("donated",0),p.get("vip",0),p.get("level",1)])
 		"vip": return str([p.get("vip",0),p.get("donated",0),p.get("last_daily",0),int(_calendar()/1440)])
 		"collection": return str([hash(p.get("collections",{})),hash(p.get("inventory",[])),hash(p.get("equipment",{})),p.get("titles",[]),p.get("active_title","")])
-		"wardrobe": return str([p.get("cosmetic_equipped",{}),p.get("cosmetic_unlocks",{}),p.get("vip",0),p.get("tower",0),p.get("progress",{}),p.get("titles",[]),p.get("cosmetic_achievements",{}),_visual_tier(p),Art.WornSlotProof.proof(p)])
+		"wardrobe":
+			# Actual stage/telemetry and the same achievement proofs used by the
+			# catalogue, even before a derived unlock cache is refreshed by Game.
+			return str([_portrait_render_signature(p),Art.EnchantStyle.level(p),_gear_score(p),_stat_power(p),p.get("nick",""),p.get("level",1),p.get("active_title",""),p.get("cosmetic_equipped",{}),p.get("cosmetic_unlocks",{}),p.get("vip",0),p.get("donated",0),p.get("tower",0),p.get("progress",{}),p.get("titles",[]),p.get("cosmetic_achievements",{}),p.get("collection_claimed",{}),hash(p.get("collections",{})),p.get("metrics",{}).get("raid_wins",0),hash(p.get("season_history",[]))])
 		"guilds":
 			if guild_ui!=null and not guild_ui.public_guild_id.is_empty():return guild_ui.public_signature()
 			if guild_ui!=null and not guild_ui.browse_mode and not str(p.get("guild_id","")).is_empty() and guild_ui.section in ["members","raid","war","log","career","calendar","tactics","recruit","treasury"]:
@@ -2089,7 +2099,7 @@ func _refresh_city() -> void:
 		return int(a.get("budget",0))>int(b.get("budget",0))
 	)
 	board=board.slice(0,3)
-	var key = str(board.map(func(a):return [a.get("id",""),a.get("donated",0),a.get("budget",0),a.get("vip",0),_mythic_equipped(a),a.get("level",1),_visual_tier(a),hash(a.get("cosmetic_equipped",{}))]))
+	var key = str(board.map(func(a):return [a.get("id",""),a.get("nick",""),a.get("donated",0),a.get("budget",0),a.get("vip",0),_mythic_equipped(a),a.get("level",1),_portrait_render_signature(a)]))
 	if key==city_donor_key: return
 	city_donor_key=key
 	_clear(city_donors)
@@ -2634,6 +2644,16 @@ func _screen_collection()->void:
 			var active=tier in status.get("active_tiers",[])
 			_text(v,"%d части · %s%s" % [tier,"Активно: " if active else "",", ".join(words)],15,GREEN if active else MUTED,true)
 
+# A catalog sample / saved cosmetic selection is not always visible on
+# the actual rendered body. Respect exactly Art's existing precedence.
+func _wardrobe_hidden_reason(actor:Dictionary,item:Dictionary)->String:
+	if str(item.get("style","none"))=="none":return ""
+	match str(item.get("slot","")):
+		"weapon_skin":return "Только сохранённый образец: свет настоящего оружия определяется заточкой."
+		"wing":
+			if Art!=null and Art._baked_wings(actor):return "У этого комплекта встроенные крылья. Дополнительные крылья сохраняются, но не рисуются."
+	return ""
+
 func _screen_wardrobe()->void:
 	_heading(center,"Облик героя","Крылья, ауры, оружие и рамки заслужены настоящими достижениями или виртуальным VIP. Косметика не изменяет характеристики.")
 	if not _has_cosmetics():return
@@ -2670,12 +2690,16 @@ func _screen_wardrobe()->void:
 		b.add_theme_font_size_override("font_size",15)
 		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL;b.toggle_mode=true;b.set_pressed_no_signal(slot==wardrobe_slot)
 	var grid=GridContainer.new();grid.columns=3;grid.add_theme_constant_override("h_separation",7);grid.add_theme_constant_override("v_separation",7);controls.add_child(grid)
-	var catalog=Economy.cosmetics_catalog(p)
+	# The catalogue hydrates an unlock cache and legacy defaults. View it on
+	# a deep copy; the canonical equip action still checks and saves itself.
+	var catalog=Economy.cosmetics_catalog(p.duplicate(true))
 	if wardrobe_slot=="weapon_skin":_text(controls,"Образцы эффектов. Свет реального оружия определяется заточкой; второй клинок не добавляется.",14,MUTED,true)
 	for item in catalog:
 		if str(item.get("slot",""))!=wardrobe_slot:continue
 		var unlocked=bool(item.get("unlocked",false))
 		var equipped=bool(item.get("equipped",false))
+		var hidden_reason:String=_wardrobe_hidden_reason(p,item)
+		var hidden:bool=not hidden_reason.is_empty()
 		var color=Color.from_string(str(item.get("color","#5ce4ed")),TEAL)
 		# Neutral «Без …» catalog entries have a transparent/black accent; the
 		# native UI title must remain legible on its dark backing.
@@ -2708,13 +2732,23 @@ func _screen_wardrobe()->void:
 			thumb.add_child(neutral)
 		var sample_caption=_text(art,"ОБРАЗЕЦ",13,MUTED);sample_caption.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 		var info=_v(row,4);info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		var cosmetic_title=_text(info,str(item.get("name","Облик")),19,color if unlocked else IVORY,true)
+		var display_name:String=str(item.get("name","Облик"))
+		var builtin_neutral:bool=wardrobe_slot=="wing" and str(item.get("style","none"))=="none" and Art!=null and Art._baked_wings(p)
+		if builtin_neutral:display_name="Без дополнительных крыльев"
+		var cosmetic_title=_text(info,display_name,19,color if unlocked else IVORY,true)
 		cosmetic_title.set_meta("wardrobe_title",str(item.get("id","")))
-		var state=_text(info,"ВЫБРАНО" if equipped else "ДОСТУПНО" if unlocked else "НЕ ОТКРЫТО",13,TEAL if equipped else GREEN if unlocked else MUTED)
+		var actual_status:String="ВЫБРАНО" if equipped else "ДОСТУПНО" if unlocked else "НЕ ОТКРЫТО"
+		if hidden and unlocked:actual_status="ВЫБРАНО · НЕ ОТОБРАЖАЕТСЯ" if equipped else "ДОСТУПНО · НЕ ОТОБРАЖАЕТСЯ"
+		var state=_text(info,actual_status,13,TEAL if equipped else GREEN if unlocked and not hidden else MUTED,true)
 		state.set_meta("wardrobe_actual_status",str(item.get("id","")))
 		if int(item.get("prestige",0))>0:_text(info,"Престиж: %d" % item.get("prestige",0),15,GOLD)
 		_text(v,str(item.get("requirement","")),14,GREEN if unlocked else MUTED,true)
-		var select=_timed_button("equip_cosmetic",v,"Выбрано" if equipped else ("Надеть" if unlocked else "Не получено"),func():_action("equip_cosmetic",[str(item.get("slot","")),str(item.get("id",""))]),0,38,TEAL)
+		if hidden:
+			_text(v,hidden_reason,13,MUTED,true).set_meta("wardrobe_hidden_reason",str(item.get("id","")))
+		elif builtin_neutral:
+			_text(v,"Встроенные крылья комплекта остаются.",13,MUTED,true)
+		var select_title:String="Выбрано" if equipped else ("Сохранить выбор" if hidden else "Надеть") if unlocked else "Не получено"
+		var select=_timed_button("equip_cosmetic",v,select_title,func():_action("equip_cosmetic",[str(item.get("slot","")),str(item.get("id",""))]),0,38,TEAL)
 		select.set_meta("wardrobe_select_id",str(item.get("id","")))
 		select.disabled=not unlocked or equipped
 

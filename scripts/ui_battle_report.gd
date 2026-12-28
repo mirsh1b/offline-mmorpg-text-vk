@@ -4,6 +4,7 @@ extends PanelContainer
 ## UI never synthesizes missing stats or reruns a battle.
 signal close_requested
 const Report=preload("res://scripts/battle_report.gd")
+const Present=preload("res://scripts/battle_stats_presenter.gd")
 const GOLD=Color("e4c28a")
 const IVORY=Color("eee9df")
 const MUTED=Color("a7b5bc")
@@ -21,8 +22,10 @@ const ROLE_NAMES={"active":"Активно","passive":"Защита","encounter"
 const STATUS_NAMES={"recorded":"Подробная запись","silent":"Без записи событий","unavailable":"События недоступны","not_retained":"Запись не сохранялась","storage_limit":"Запись превышала лимит","archive_retention":"Сохранена только сводка"}
 const METRIC_NAMES={"damage":"Урон по HP","damage_taken":"Получено урона","shield_absorbed":"Поглощено щитом","shield_damage":"Урон по щиту","shield_granted":"Создано щитов","armor_prevented":"Предотвращено бронёй","overkill":"Избыточный урон","healing":"Восстановлено HP","lifesteal_healed":"Вампиризм","heals":"Восстановлений","attacks":"Попыток атак","hits":"Попаданий","misses":"Промахов","dodges":"Уклонений","crits":"Критических атак","crit_damage":"Критический урон","cc_applied":"Контроль наложен","cc_turns":"Ходов контроля","cc_received":"Получено контроля","bleeds":"Кровотечений","burns":"Горений","withers":"Ослаблений","turns":"Ходов","turns_skipped":"Пропущено ходов","actions":"Действий","kills":"Добиваний","deaths":"Смертей","rage_gained":"Ярость накоплена","rage_spent":"Ярость потрачена","cleave_hits":"Попаданий рассечения","cleave_damage":"Урон рассечения","marks_applied":"Прицелов установлено","marks_consumed":"Прицелов израсходовано","volley_hits":"Попаданий града стрел","volley_damage":"Урон града стрел"}
 const METRIC_SECTIONS=[["НАНЕСЕНИЕ УРОНА",["damage","shield_damage","attacks","hits","misses","crits","crit_damage","overkill","kills"]],["ЗАЩИТА И ВОССТАНОВЛЕНИЕ",["damage_taken","shield_absorbed","shield_granted","armor_prevented","healing","lifesteal_healed","heals","dodges","deaths"]],["КОНТРОЛЬ И ТЕМП",["cc_applied","cc_turns","cc_received","turns","turns_skipped","actions","bleeds","burns","withers"]],["КЛАССОВЫЕ ДЕЙСТВИЯ",["rage_gained","rage_spent","cleave_hits","cleave_damage","marks_applied","marks_consumed","volley_hits","volley_damage"]]]
-const SORT_KEYS=["damage","damage_taken","shield_absorbed","armor_prevented","lifesteal_healed","cc_turns","turns","kills","hits","crit_damage"]
-const TABLE_METRICS=["damage","damage_taken","shield_absorbed","lifesteal_healed","cc_turns","turns"]
+const EXTRA_NAMES={"dps":"DPS по HP","tanking":"Принято HP + щит","share":"Доля урона стороны","gear_score":"GS в начале","level":"Уровень в начале"}
+const SORT_KEYS=["damage","dps","tanking","shield_absorbed","damage_taken","armor_prevented","lifesteal_healed","cc_turns","turns","kills","hits","crit_damage","share"]
+const TABLE_METRICS=["damage","dps","tanking","shield_absorbed","cc_turns","share"]
+const SHORT_NAMES={"damage":"Урон HP","dps":"DPS","tanking":"Принято","shield_absorbed":"Щит","cc_turns":"Контр.","share":"Доля","damage_taken":"Урон получ.","armor_prevented":"Броня","lifesteal_healed":"Вамп.","turns":"Ходы","kills":"Добив.","hits":"Попад.","crit_damage":"Крит. урон"}
 const ROLE_KEYS=["all","active","passive"]
 
 var _archive:Dictionary={}
@@ -39,6 +42,8 @@ var _sort_key:String="damage"
 var _query:String=""
 var _visible_roster:Array=[]
 var _selected_actor:Dictionary={}
+var _compare_id:String=""
+var _compare_ids:Array=[]
 var _last_replay:Dictionary={}
 var _replay_index:int=-1
 var _slider_dragging:bool=false
@@ -73,6 +78,8 @@ var detail_title:Label
 var detail_meta:Label
 var detail_sections:VBoxContainer
 var detail_scroll:ScrollContainer
+var compare_option:OptionButton
+var only_actor_events:CheckButton
 var replay_notice:Label
 var replay_nav:HBoxContainer
 var seek_slider:HSlider
@@ -82,6 +89,7 @@ var first_button:Button
 var final_button:Button
 var event_label:Label
 var event_text:Label
+var event_evidence:Label
 var replay_team:Label
 var replay_tree:Tree
 var replay_observation:Label
@@ -185,14 +193,14 @@ func _build()->void:
 	for name_text in ["Все стороны","Сторона I","Сторона II"]:side_option.add_item(name_text)
 	side_option.item_selected.connect(func(i):set_side_filter(i-1))
 	sort_option=_option(filters,153);sort_option.name="MetricFilter"
-	for k in SORT_KEYS:sort_option.add_item(str(METRIC_NAMES[k]))
+	for k in SORT_KEYS:sort_option.add_item(_metric_name(k))
 	sort_option.item_selected.connect(func(i):
 		if i in range(SORT_KEYS.size()):set_sort_metric(str(SORT_KEYS[i])))
 	search_box=LineEdit.new();search_box.name="ActorSearch";search_box.placeholder_text="Поиск бойца";search_box.custom_minimum_size=Vector2(90,36);search_box.size_flags_horizontal=Control.SIZE_EXPAND_FILL;filters.add_child(search_box)
 	search_box.text_changed.connect(func(value):set_query(value))
 	inspector_button=_button(filters,"Показатели ›",func():detail_tabs.current_tab=1,130)
 	roster_count=_label(summary,"",13,MUTED)
-	roster_tree=_tree(summary,["Боец","Стор.","Роль","Урон","Получ.","Щит","Вамп.","Контр.","Ходы"],[155,43,82,83,83,76,76,65,58],[0,3,4,5,6,7,8]);roster_tree.name="RosterTable"
+	roster_tree=_tree(summary,["Боец","Стор.","Роль","Урон HP","DPS","Принято","Щит","Контр.","Доля"],[150,43,70,78,67,78,70,62,66],[0,3,4,5,6,7,8]);roster_tree.name="RosterTable"
 	roster_tree.item_selected.connect(func():
 		if _suppress:return
 		var item:=roster_tree.get_selected()
@@ -202,13 +210,18 @@ func _build()->void:
 	var detail:=VBoxContainer.new();detail.name="Показатели бойца";detail.add_theme_constant_override("separation",7);detail_tabs.add_child(detail)
 	detail_title=_label(detail,"Выберите бойца в составе.",22,GOLD)
 	detail_meta=_label(detail,"",15,MUTED,true)
+	var choice:=_h(detail,7)
+	_label(choice,"Сравнить с бойцом из этого боя",14,TEAL)
+	compare_option=_option(choice,200);compare_option.name="CompareFighter";compare_option.size_flags_horizontal=Control.SIZE_EXPAND_FILL;compare_option.clip_text=true
+	compare_option.item_selected.connect(func(i):
+		if i in range(_compare_ids.size()):set_comparison(str(_compare_ids[i])))
 	detail_scroll=ScrollContainer.new();detail_scroll.name="DetailScroll";detail_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;detail_scroll.size_flags_horizontal=Control.SIZE_EXPAND_FILL;detail_scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL;detail.add_child(detail_scroll)
 	detail_sections=_v(detail_scroll,8)
 	var replay:=VBoxContainer.new();replay.name="Повтор боя";replay.add_theme_constant_override("separation",7);detail_tabs.add_child(replay)
 	replay_notice=_label(replay,"Подробная запись недоступна.",15,MUTED,true)
 	replay_nav=_h(replay,5);replay_nav.name="ReplaySeek"
 	first_button=_button(replay_nav,"Начало",func():seek_event(-1),75)
-	previous_button=_button(replay_nav,"‹",func():seek_event(_replay_index-1),40)
+	previous_button=_button(replay_nav,"‹",func():_step_replay(-1),40)
 	seek_slider=HSlider.new();seek_slider.name="TimelineSlider";seek_slider.min_value=-1;seek_slider.max_value=0;seek_slider.step=1;seek_slider.custom_minimum_size=Vector2(120,35);seek_slider.size_flags_horizontal=Control.SIZE_EXPAND_FILL;seek_slider.size_flags_vertical=Control.SIZE_SHRINK_CENTER;replay_nav.add_child(seek_slider)
 	seek_slider.drag_started.connect(func():_slider_dragging=true)
 	seek_slider.drag_ended.connect(func(changed):
@@ -217,10 +230,12 @@ func _build()->void:
 	seek_slider.value_changed.connect(func(value):
 		if _suppress or _slider_dragging:return
 		_seek_generation+=1;_deferred_seek.call_deferred(roundi(value),_seek_generation))
-	next_button=_button(replay_nav,"›",func():seek_event(_replay_index+1),40)
+	next_button=_button(replay_nav,"›",func():_step_replay(1),40)
 	final_button=_button(replay_nav,"Итог",func():seek_event(_event_count()),75)
+	only_actor_events=CheckButton.new();only_actor_events.name="ActorEventFilter";only_actor_events.text="Листать события выбранного бойца";replay.add_child(only_actor_events)
 	event_label=_label(replay,"",17,GOLD)
 	event_text=_label(replay,"",16,IVORY,true)
+	event_evidence=_label(replay,"",14,GOLD,true)
 	replay_team=_label(replay,"",14,TEAL,true)
 	replay_observation=_label(replay,"",13,MUTED,true)
 	replay_tree=_tree(replay,["Боец","Стор.","HP","Щит","Эффекты","Наблюдение"],[150,45,105,68,170,135],[0,2,4,5]);replay_tree.name="ReplayRoster"
@@ -258,8 +273,13 @@ func configure(archive:Dictionary,actor_id:String,preferred_receipt:String="")->
 func _receipt_seq(id:String)->int:return Report._receipt_id(id)
 func _mode_name(k:String)->String:return str(MODE_NAMES.get(k,k))
 func _role_name(k:String)->String:return str(ROLE_NAMES.get(k,"—"))
-func _metric(metrics:Dictionary,key:String)->String:
-	return _fmt(int(metrics[key])) if metrics.has(key) else "—"
+func _metric_name(key:String)->String:return str(EXTRA_NAMES.get(key,METRIC_NAMES.get(key,key)))
+func _value(row:Dictionary,key:String)->Variant:
+	var total:Variant=null
+	if _report.has("aggregate") and row.get("side") in [0,1]:total=Present.counter(_report["aggregate"]["teams"][int(row["side"])],"damage")
+	return Present.metric(row,key,int(_report.get("duration_ms",-1)),total)
+func _metric(metrics:Dictionary,key:String)->String:return Present.formatted(Present.metric(metrics,key),key)
+func _display_metric(row:Dictionary,key:String)->String:return Present.formatted(_value(row,key),key)
 func _fmt(n:int)->String:
 	var s:String=str(n);var out:String=""
 	for i in s.length():
@@ -303,7 +323,7 @@ func select_receipt(id:String)->bool:
 	if not _can_select(id):return false
 	var result:Dictionary=Report.report_for_receipt(_archive,id)
 	if not result.get("ok",false):_render_empty("Этот отчёт недоступен.");return false
-	_report=result["report"];_selected_id=id;_selected_actor={}
+	_report=result["report"];_selected_id=id;_selected_actor={};_compare_id=""
 	_suppress=true
 	for i in _visible_history.size():
 		if _visible_history[i]["receipt"]==id:history_list.select(i);break
@@ -316,7 +336,7 @@ func _render_empty(message:String)->void:
 	result_title.text="Нет выбранного боя";result_meta.text=message;result_badge.text="";result_stamp.text=""
 	for i in team_texts.size():team_texts[i].text="Нет данных."
 	roster_tree.clear();roster_count.text=message;inspector_button.disabled=true
-	detail_title.text="Нет данных бойца";detail_meta.text=message;_clear(detail_sections)
+	detail_title.text="Нет данных бойца";detail_meta.text=message;compare_option.clear();compare_option.disabled=true;_compare_ids=[];_compare_id="";_clear(detail_sections)
 	detail_tabs.current_tab=0;_reset_replay("Ни одного сохранённого события.",false)
 func _viewer_row()->Dictionary:
 	for row in _report.get("aggregate",{}).get("actors",[]):
@@ -333,7 +353,8 @@ func _render_selection()->void:
 	for i in 2:
 		var team:Dictionary=a["teams"][i];var m:Dictionary=team["metrics"];var hp:Dictionary=team["final"]
 		team_labels[i].text=("Сторона I" if i==0 else "Сторона II")+("  ·  победа" if team["won"] else "  ·  поражение")
-		team_texts[i].text="%d бойцов  •  HP %s / %s  •  щит %s\nУрон %s  ·  вампиризм %s  ·  контроль %s"%[team["units"],_fmt(hp["hp"]),_fmt(hp["max_hp"]),_fmt(hp["shield"]),_metric(m,"damage"),_metric(m,"lifesteal_healed"),_metric(m,"cc_turns")]
+		team_texts[i].text="%d бойцов  ·  HP %s / %s  ·  щит %s\nУрон HP %s  ·  DPS %s  ·  принято %s\nВампиризм %s  ·  контроль (ходы) %s"%[team["units"],_fmt(hp["hp"]),_fmt(hp["max_hp"]),_fmt(hp["shield"]),_metric(m,"damage"),_display_metric(team,"dps"),_display_metric(team,"tanking"),_metric(m,"lifesteal_healed"),_metric(m,"cc_turns")]
+		team_texts[i].tooltip_text="DPS = урон по HP за каноническую секунду. Принято = урон по HP + поглощение щитом; броня отдельно."
 	_side_filter=-1;_sort_key="damage";_query="";_suppress=true;side_option.select(0);sort_option.select(0);search_box.text="";_suppress=false
 	_select_actor(_actor_id);_render_roster()
 	detail_tabs.current_tab=0
@@ -358,10 +379,13 @@ func _render_roster()->void:
 		if not _query.is_empty() and not _query in (name_text+" "+str(row["id"])+" "+cls).to_lower():continue
 		_visible_roster.append(row)
 	_visible_roster.sort_custom(func(a,b):
-		var am:Dictionary=a["metrics"];var bm:Dictionary=b["metrics"]
-		if am.has(_sort_key)!=bm.has(_sort_key):return am.has(_sort_key)
-		if am.has(_sort_key) and int(am[_sort_key])!=int(bm[_sort_key]):return int(am[_sort_key])>int(bm[_sort_key])
+		var av:Variant=_value(a,_sort_key);var bv:Variant=_value(b,_sort_key)
+		if (av==null)!=(bv==null):return av!=null
+		if av!=null and bv!=null and av!=bv:return av>bv
 		return int(a["index"])<int(b["index"]))
+	var columns:Array=TABLE_METRICS.duplicate()
+	if not _sort_key in columns:columns[-1]=_sort_key
+	for j in columns.size():roster_tree.set_column_title(j+3,str(SHORT_NAMES.get(columns[j],columns[j])))
 	var selected_visible:bool=false
 	for row in _visible_roster:
 		if row["id"]==_selected_actor.get("id",""):selected_visible=true;break
@@ -369,28 +393,33 @@ func _render_roster()->void:
 	for row in _visible_roster:
 		var item:=roster_tree.create_item(parent);var display:String=str(row.get("nick",row["id"]))
 		var cls:String=str(CLASS_NAMES.get(row.get("class_id",""),row.get("class_id","")))
-		item.set_text(0,display+" · "+cls);item.set_tooltip_text(0,display+" · "+cls+" · "+str(row["id"]))
+		item.set_text(0,display+" · "+cls);item.set_tooltip_text(0,display+" · "+cls+" · "+str(row["id"])+" · GS "+_display_metric(row,"gear_score"))
+		if row["id"]==_actor_id:item.set_custom_color(0,GOLD)
 		item.set_metadata(0,row["id"]);item.set_text(1,"I" if row["side"]==0 else "II");item.set_text(2,_role_name(str(row["role"])))
 		item.set_custom_color(1,TEAL if row["side"]==0 else RED)
-		for j in TABLE_METRICS.size():
-			var key:String=TABLE_METRICS[j];item.set_text(j+3,_metric(row["metrics"],key));item.set_text_alignment(j+3,HORIZONTAL_ALIGNMENT_RIGHT)
-			if not row["metrics"].has(key):item.set_custom_color(j+3,MUTED)
-			item.set_tooltip_text(j+3,str(METRIC_NAMES[key]))
+		for j in columns.size():
+			var key:String=columns[j];item.set_text(j+3,_display_metric(row,key));item.set_text_alignment(j+3,HORIZONTAL_ALIGNMENT_RIGHT)
+			if _value(row,key)==null:item.set_custom_color(j+3,MUTED)
+			item.set_tooltip_text(j+3,_metric_name(key))
 		if row["id"]==_selected_actor.get("id",""):item.select(0)
-	roster_count.text="%d из %d бойцов  ·  — нет записанного показателя"%[_visible_roster.size(),_report.get("aggregate",{}).get("actors",[]).size()]
+	roster_count.text="%d из %d бойцов  ·  — нет данных  ·  DPS по HP, принято = HP + щит"%[_visible_roster.size(),_report.get("aggregate",{}).get("actors",[]).size()]
 	inspector_button.disabled=_selected_actor.is_empty();_suppress=false
 func _select_actor(id:String)->void:
 	_selected_actor={}
 	for row in _report.get("aggregate",{}).get("actors",[]):
 		if str(row["id"])==id:_selected_actor=row;break
 	_render_inspector()
+	if is_instance_valid(only_actor_events):
+		only_actor_events.text="Листать события: "+str(_selected_actor.get("nick",_selected_actor.get("id","все")))
+		if _selected_actor.is_empty():only_actor_events.set_pressed_no_signal(false)
 func _render_inspector()->void:
 	_clear(detail_sections)
 	if _selected_actor.is_empty():
-		detail_title.text="Выберите бойца в составе.";detail_meta.text="";inspector_button.disabled=true;return
+		detail_title.text="Выберите бойца в составе.";detail_meta.text="";compare_option.clear();compare_option.disabled=true;_compare_ids=[];inspector_button.disabled=true;return
 	var a:Dictionary=_selected_actor;var m:Dictionary=a["metrics"]
 	detail_title.text=str(a.get("nick",a["id"]))+"  ·  "+str(CLASS_NAMES.get(a.get("class_id",""),"—"))
-	detail_meta.text="%s  ·  %s  ·  HP %s → %s / %s  ·  щит в конце %s"%[_role_name(str(a["role"])),("Победа" if a["won"] else "Поражение"),_fmt(a["initial"]["hp"]),_fmt(a["final"]["hp"]),_fmt(a["final"]["max_hp"]),_fmt(a["final"]["shield"])]
+	detail_meta.text="%s · %s · GS %s · ур. %s · HP %s → %s / %s · щит в конце %s"%[_role_name(str(a["role"])),("Победа" if a["won"] else "Поражение"),_display_metric(a,"gear_score"),_display_metric(a,"level"),_fmt(a["initial"]["hp"]),_fmt(a["final"]["hp"]),_fmt(a["final"]["max_hp"]),_fmt(a["final"]["shield"])]
+	_render_comparison(a)
 	for section in METRIC_SECTIONS:
 		var found:Array=[]
 		for key in section[1]:
@@ -402,14 +431,39 @@ func _render_inspector()->void:
 			var cell:=_v(grid,1);_label(cell,str(METRIC_NAMES[key]),13,MUTED);_label(cell,_metric(m,key),20,IVORY)
 	_label(detail_sections,"Показаны только фактически записанные показатели. Митигированный урон и контроль — итоговые счётчики движка, не расчёт из анимации.",13,MUTED,true)
 	inspector_button.disabled=false
+func set_comparison(id:String)->bool:
+	if not id in _compare_ids:return false
+	_compare_id=id;_render_inspector();return true
+func _render_comparison(a:Dictionary)->void:
+	var candidates:Array=[];_compare_ids=[];compare_option.clear()
+	for row in _report["aggregate"]["actors"]:
+		if row["id"]==a["id"]:continue
+		candidates.append(row);_compare_ids.append(row["id"])
+		compare_option.add_item(("I · " if row["side"]==0 else "II · ")+Present.identity(row))
+	compare_option.disabled=candidates.is_empty()
+	if candidates.is_empty():return
+	if not _compare_id in _compare_ids:
+		_compare_id=_actor_id if _actor_id in _compare_ids else str(_compare_ids[0])
+		if a["id"]==_actor_id:
+			for row in candidates:
+				if row["side"]==a["side"]:_compare_id=row["id"];break
+	var idx:int=_compare_ids.find(_compare_id);compare_option.select(idx)
+	var b:Dictionary=candidates[idx];var panel:=_card(detail_sections,INNER,BRONZE,7);var v:=_v(panel,4)
+	_label(v,"СРАВНЕНИЕ В ОДНОМ БОЮ",14,GOLD)
+	var grid:=GridContainer.new();grid.columns=3;grid.add_theme_constant_override("h_separation",12);grid.add_theme_constant_override("v_separation",3);v.add_child(grid)
+	_label(grid,"Показатель",13,MUTED);_label(grid,str(a.get("nick",a["id"])),15,GOLD);_label(grid,str(b.get("nick",b["id"])),15,TEAL)
+	for key in ["gear_score","damage","dps","share","tanking","shield_absorbed","armor_prevented","cc_turns","lifesteal_healed"]:
+		_label(grid,_metric_name(key),14,MUTED);_label(grid,_display_metric(a,key),16,IVORY);_label(grid,_display_metric(b,key),16,IVORY)
+	_label(v,"Доля = урон HP бойца / полный урон его стороны. Это вклад в этот бой, не общий рейтинг.",13,MUTED,true)
 func _event_count()->int:return int(_report.get("timeline",{}).get("event_count",-1))
 func _reset_replay(message:String,available:bool)->void:
 	_last_replay={};_replay_index=-1;_slider_dragging=false;_seek_generation+=1
+	only_actor_events.set_pressed_no_signal(false);only_actor_events.disabled=not available
 	_suppress=true;seek_slider.min_value=-1;seek_slider.max_value=maxi(0,_event_count());seek_slider.value=-1;seek_slider.editable=available;_suppress=false
 	for b in [first_button,previous_button,next_button,final_button]:b.disabled=not available
 	var status:String=str(_report.get("timeline",{}).get("status","unavailable"))
 	replay_notice.text="Повтор по реальным событиям · время инициативы, не анимации." if available else (message if not message.is_empty() else str(STATUS_NAMES.get(status,"Запись недоступна"))+". Точная сводка доступна во вкладке состава; события не восстанавливаются.")
-	event_label.text="";event_text.text="";replay_team.text="";replay_observation.text="";replay_tree.clear()
+	event_label.text="";event_text.text="";event_evidence.text="";replay_team.text="";replay_observation.text="";replay_tree.clear()
 func _deferred_seek(index:int,generation:int)->void:
 	if generation==_seek_generation and not _slider_dragging:seek_event(index)
 func seek_event(index:int)->bool:
@@ -421,9 +475,18 @@ func seek_event(index:int)->bool:
 	_suppress=true;seek_slider.value=index;_suppress=false
 	first_button.disabled=index==-1;previous_button.disabled=index==-1;next_button.disabled=index==_event_count();final_button.disabled=index==_event_count()
 	_render_frame(frame);return true
+func _step_replay(direction:int)->void:
+	var count:int=_event_count()
+	if not only_actor_events.button_pressed or _selected_actor.is_empty():seek_event(_replay_index+direction);return
+	var ai:int=int(_selected_actor["index"]);var events:Array=_report["timeline"]["frames"]
+	for i in range(_replay_index+direction,count if direction>0 else -1,direction):
+		if i<0 or i>=count:continue
+		if events[i]["actor"]==ai or events[i]["target"]==ai:seek_event(i);return
+	seek_event(count if direction>0 else -1)
 func _render_frame(frame:Dictionary)->void:
 	var rows:Array=_report["aggregate"]["actors"];var index:int=frame["index"];var count:int=_event_count()
 	var e:Dictionary=frame.get("event",{})
+	event_evidence.text=""
 	if index==-1:
 		event_label.text="Начальное состояние"
 		event_text.text="Фактический снимок до первого записанного события."
@@ -435,6 +498,15 @@ func _render_frame(frame:Dictionary)->void:
 		var source:Dictionary=rows[int(e["actor"])];var target:Dictionary=rows[int(e["target"])]
 		event_text.text="%s\nИсточник: %s → цель: %s"%[e["text"],source.get("nick",source["id"]),target.get("nick",target["id"])]
 		event_text.tooltip_text="Источник события не обязательно текущий владелец инициативы. Урон и поглощение — фактические поля события."
+		var parts:Array=[str(e["skill"])] if not str(e["skill"]).is_empty() else []
+		if e["kind"] in ["attack","dot","reflect"]:
+			parts.append("HP −"+_fmt(e["damage"]));parts.append("Поглощено щитом "+_fmt(e["absorbed"]))
+			if e["crit"]:parts.append("Крит")
+		elif e["kind"]=="heal":parts.append("Восстановлено HP "+_fmt(e["amount"]))
+		elif e["kind"]=="shield":parts.append("Записанное значение щита "+_fmt(e["amount"]))
+		elif e["kind"]=="miss":parts.append("Промах")
+		elif e["kind"]=="stun":parts.append("Пропущен ход")
+		event_evidence.text=" · ".join(parts)
 	var teams:Array=_report["aggregate"]["teams"]
 	if e.is_empty():
 		var phase:String="initial" if index==-1 else "final"
@@ -461,4 +533,4 @@ func _render_frame(frame:Dictionary)->void:
 # Compact read-only view for actual UI geometry/selection tests, not a second
 # combat source; physical table/labels are populated from these same values.
 func view_snapshot()->Dictionary:
-	return {"receipt":_selected_id,"role_filter":_role_filter,"mode_filter":_mode_filter,"history_count":_visible_history.size(),"visible_roster_ids":_visible_roster.map(func(a):return a["id"]),"selected_actor":str(_selected_actor.get("id","")),"replay_status":str(_report.get("timeline",{}).get("status","unavailable")),"replay_index":_replay_index,"replay_observed":_last_replay.get("observed",[]).duplicate(),"replay_event":_last_replay.get("event",{}).duplicate(true)}
+	return {"receipt":_selected_id,"role_filter":_role_filter,"mode_filter":_mode_filter,"history_count":_visible_history.size(),"visible_roster_ids":_visible_roster.map(func(a):return a["id"]),"selected_actor":str(_selected_actor.get("id","")),"comparison_actor":_compare_id,"replay_status":str(_report.get("timeline",{}).get("status","unavailable")),"replay_index":_replay_index,"replay_observed":_last_replay.get("observed",[]).duplicate(),"replay_event":_last_replay.get("event",{}).duplicate(true)}

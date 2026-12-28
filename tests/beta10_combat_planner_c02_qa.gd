@@ -100,7 +100,12 @@ func _mixed_v3(req:Dictionary)->void:
 	var result:Dictionary=Combat.battle_result(manual)
 	_ck(bool(manual["finished"]) and not result.is_empty() and choices>0,"real manual 5v5 finished")
 	_ck(Worker.digest(result)==Worker.digest(auto["result"]) and manual["rng_state"]==auto["session"]["rng_state"] and result.get("canonical_duration")==auto["result"].get("canonical_duration"),"same v3 choices manual and automatic exact result, RNG and canonical duration")
-	_ck(auto["session"]["initial_units"][0].has("worn_slot_appearance"),"v2+ actual worn visual proof retained")
+	# Generated gear in the frozen detached baseline has no ownership
+	# receipts. Its proof must remain absent; it must not be manufactured.
+	var absent:bool=true
+	for row in auto["session"]["initial_units"]:
+		if row.has("worn_slot_appearance"):absent=false
+	_ck(absent,"unowned generated fixture correctly has no fabricated physical visual proof")
 	print("BETA10_COMBAT_V3 ",JSON.stringify(_digest_output(auto))," choices=",choices," actual_manual_kits=",kits.keys())
 
 # Engine-supported detached fixture with controlled difficulty stats. The
@@ -181,6 +186,18 @@ func _splash_fixture()->void:
 	_ck(order==[5,6,7,8,9] and secondary_damage==4,"actual legal primary attack emitted same ordered real splash events and four HP")
 	print("BETA10_COMBAT_SPLASH forecast=",value," actual_order=",order," actual_secondary_hp=",secondary_damage)
 
+func _owned_appearance()->void:
+	var Proof=preload("res://scripts/worn_slot_appearance.gd")
+	var owner:Dictionary={"id":"starter_owner","nick":"starter_owner","class_id":"warrior","level":1}
+	Economy.init_player(owner,"f2p",_rng(1180))
+	var actual:int=Proof.capture(owner)
+	if not _ck(actual>0,"actual Economy.init_player assigns owned starter equipment"):return
+	var enemy:Dictionary=_actor("appearance_target","mage",30,1,1000)
+	var legacy:Dictionary=Combat.begin_battle([owner],[enemy],_rng(1018),["starter_owner"],true,"normal",[],{},1)
+	var v2:Dictionary=Combat.begin_battle([owner],[enemy],_rng(1018),["starter_owner"],true,"normal",[],{},2)
+	var v3:Dictionary=Combat.begin_battle([owner],[enemy],_rng(1018),["starter_owner"],true,"normal",[],{},3)
+	_ck(not legacy["initial_units"][0].has("worn_slot_appearance") and v2["initial_units"][0].get("worn_slot_appearance",0)==actual and v3["initial_units"][0].get("worn_slot_appearance",0)==actual,"genuine v2 and v3 frozen owned-proof equal, v1 shape unchanged")
+
 func _run()->void:
 	var req:Dictionary=_request()
 	var baseline:bool="--baseline" in OS.get_cmdline_user_args()
@@ -190,5 +207,6 @@ func _run()->void:
 		_aim_fixture(false)
 		_aim_fixture(true)
 		_splash_fixture()
+		_owned_appearance()
 	print("BETA10_COMBAT checks=",checks," failures=",failures)
 	quit(0 if failures==0 else 1)

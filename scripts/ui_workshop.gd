@@ -24,6 +24,8 @@ func _screen_hero() -> void:
 	if not outfit_caption.is_empty():ui._text(hv,outfit_caption,17,ui.GOLD,true)
 	var enchant_caption:String=ui._enchant_caption(p)
 	if not enchant_caption.is_empty():ui._text(hv,enchant_caption,15,ui.TEAL,true)
+	for visual_caption in [ui._wing_caption(p),ui._weapon_skin_caption(p)]:
+		if not visual_caption.is_empty():ui._text(hv,visual_caption,14,ui.MUTED,true)
 	ui._button(hv,"Сравнить 7 обликов",func():
 		if is_instance_valid(ui.tier_gallery_view):ui.center_scroll.ensure_control_visible(ui.tier_gallery_view)
 	,0,38,ui.TEAL)
@@ -58,7 +60,7 @@ func _screen_hero() -> void:
 		var card=ui._panel(grid,Color("202b34").lerp(ui._rarity_color(ui._rarity(it)),.045),ui._rarity_color(ui._rarity(it)),7)
 		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		var row=ui._h(card,6)
-		ui._item_icon(row,it if not it.is_empty() else {"slot":slot},57)
+		ui._item_icon(row,it if not it.is_empty() else {"slot":slot},64)
 		var desc=ui._v(row,2)
 		desc.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		card.set_meta("hero_loadout_slot",slot)
@@ -143,12 +145,13 @@ func _visual_tier_gallery(parent:Control,a:Dictionary)->Control:
 	ui._text(body,"Текущий облик: %d/6 · %s. Меняется только от фактически надетых вещей и подтверждённых достижений; ниже — образцы, не экипировка." % [current,ui._visual_tier_name(current)],15,ui.MUTED,true)
 	var gallery_textures:Array=[]
 	var cell_width:int=100
+	var nominal_height:float=182.0
 	for tier in range(7):
 		var tex:Texture2D=null
 		if ui._tier_art(a,tier)!=null:
 			var snapshot:Dictionary={"class_id":str(a.get("class_id","warrior")),"gear_visual_tier":tier}
 			tex=ui.Art.normalized_hero(snapshot,420,int(a.get("avatar",0)))
-			if tex!=null:cell_width=maxi(cell_width,ceili(float(tex.get_width())*150.0/420.0))
+			if tex!=null:cell_width=maxi(cell_width,ceili(float(tex.get_width())*nominal_height/420.0))
 		gallery_textures.append(tex)
 	var grid=GridContainer.new()
 	var available:float=maxf(ui.center_scroll.size.x,ui.get_viewport_rect().size.x-64.0)
@@ -163,17 +166,15 @@ func _visual_tier_gallery(parent:Control,a:Dictionary)->Control:
 		card.set_meta("visual_tier",tier)
 		card.set_meta("active_visual_tier",is_current)
 		var content=ui._v(card,3)
-		var name_label=ui._text(content,"%d · %s" % [tier,ui._visual_tier_name(tier)],15,ui.GOLD if is_current else ui.IVORY,true)
+		var state=ui._text(content,"ВАШ УРОВЕНЬ" if is_current else "ОБРАЗЕЦ",13,ui.TEAL if is_current else ui.MUTED)
+		state.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		var name_label=ui._text(content,"%d · %s" % [tier,ui._visual_tier_name(tier)],16,ui.GOLD if is_current else ui.IVORY,true)
 		name_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-		if tier==current:
-			var current_caption:String=ui._outfit_caption(a)
-			if not current_caption.is_empty():
-				var cap=ui._text(content,current_caption,14,ui.TEAL,true);cap.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 		var tex:Texture2D=gallery_textures[tier]
-		var preview=ui._texture(content,tex,cell_width,ceili(float(tex.get_height())*150.0/420.0) if tex!=null else 150)
+		var preview=ui._texture(content,tex,cell_width,ceili(float(tex.get_height())*nominal_height/420.0) if tex!=null else int(nominal_height))
 		preview.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		preview.set_meta("visual_tier_preview",tier)
-		preview.set_meta("visual_nominal_height",150)
+		preview.set_meta("visual_nominal_height",int(nominal_height))
 		preview.tooltip_text=ui._visual_tier_name(tier)
 		if tex==null:
 			# An honest empty state: the slot is not promoted as a finished image.
@@ -181,8 +182,11 @@ func _visual_tier_gallery(parent:Control,a:Dictionary)->Control:
 			var missing_label=ui._text(content,"Графика недоступна",14,ui.MUTED,true)
 			missing_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 		card.set_meta("visual_art_available",tex!=null)
-		var status=ui._text(content,"ТЕКУЩИЙ" if is_current else "Образец",13,ui.TEAL if is_current else ui.MUTED)
-		status.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		var snapshot:Dictionary={"class_id":str(a.get("class_id","warrior")),"gear_visual_tier":tier}
+		var caption:String=ui._outfit_caption(snapshot)
+		if not caption.is_empty():
+			var note=ui._text(content,caption,14,ui.TEAL if is_current else ui.MUTED,true)
+			note.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	return box
 
 func _screen_inventory() -> void:
@@ -253,9 +257,10 @@ func _screen_inventory() -> void:
 		cell.tooltip_text=ui._item_details(it)
 		var rejection=ui._equip_error(p,it)
 		if not rejection.is_empty():cell.tooltip_text+="\nНе подходит: "+rejection
-		var cell_fill=Color("222c32").lerp(color,.08 if not selected else .16)
-		var cell_style=ui._style(cell_fill,ui.GOLD if selected else color.darkened(.22),1,0)
+		var cell_fill=Color("18252f").lerp(color,.045 if not selected else .10)
+		var cell_style=ui._style(cell_fill,ui.GOLD if selected else color.darkened(.38),1,0)
 		cell_style.border_width_bottom=3
+		if selected:cell_style.border_width_top=2
 		cell.add_theme_stylebox_override("normal",cell_style)
 		cell.add_theme_stylebox_override("hover",ui._style(cell_fill.lightened(.13),color.lightened(.28),2,0))
 		cell.add_theme_stylebox_override("pressed",ui._style(cell_fill.lightened(.09),ui.GOLD,2,0))
@@ -271,7 +276,7 @@ func _screen_inventory() -> void:
 		var status=ui._text(col,"+%d · %s" % [it.get("upgrade",0),ui._rarity_name(rarity)],13,color)
 		status.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;status.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;status.mouse_filter=Control.MOUSE_FILTER_IGNORE
 		var icon_row=ui._h(col,2);icon_row.alignment=BoxContainer.ALIGNMENT_CENTER;icon_row.mouse_filter=Control.MOUSE_FILTER_IGNORE
-		var icon_art=ui._item_icon(icon_row,it,56);icon_art.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		var icon_art=ui._item_icon(icon_row,it,66);icon_art.mouse_filter=Control.MOUSE_FILTER_IGNORE
 		var name=ui._text(col,str(it.get("name","Предмет")),15,color);name.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;name.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;name.mouse_filter=Control.MOUSE_FILTER_IGNORE
 		var meta=ui._text(col,"Ур. %s · %s" % [it.get("level",1),ui.SLOT_NAMES.get(str(it.get("slot","")),"")],14,ui.MUTED);meta.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;meta.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;meta.mouse_filter=Control.MOUSE_FILTER_IGNORE
 		if ui.Economy.has_method("gear_item_score"):
@@ -353,7 +358,7 @@ func _item_summary(parent:Control,it:Dictionary,caption:String,slot:String)->voi
 	cap.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	var art=ui._h(col,4)
 	art.alignment=BoxContainer.ALIGNMENT_CENTER
-	ui._item_icon(art,it if not it.is_empty() else {"slot":slot},66)
+	ui._item_icon(art,it if not it.is_empty() else {"slot":slot},76)
 	var name=ui._text(col,str(it.get("name","Пустой слот")),16,color,true)
 	name.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	name.tooltip_text=ui._item_details(it)

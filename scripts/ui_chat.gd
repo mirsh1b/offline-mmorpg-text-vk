@@ -21,6 +21,7 @@ var full_tabs:Dictionary={}
 var context_refs:Dictionary={}
 var last_history_key=""
 var last_reply_key=""
+var center_refresh_pending:bool=false
 var last_private_entries:Array=[]
 var last_private_channel:String=""
 # Full history may render independently of compact refresh, including on an
@@ -39,14 +40,14 @@ func build_compact(owner,parent:Control)->void:
 	for key in CHANNELS:
 		var button=ui._button(bar,key,func():_switch(key),0,29,TEAL)
 		button.custom_minimum_size.x=76
-		button.add_theme_font_size_override("font_size",14)
+		button.add_theme_font_size_override("font_size",15)
 		button.toggle_mode=true
 		button.set_pressed_no_signal(key==channel)
 		compact_tabs[key]=button
-	compact_context=ui._text(bar,"",14,MUTED,true)
+	compact_context=ui._text(bar,"",15,MUTED,true)
 	compact_context.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	ui._button(bar,"Полная история",func():ui._go("chat"),130,29)
-	rich=ui._rich(parent,42,15)
+	rich=ui._rich(parent,48,16)
 	rich.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	rich.meta_clicked.connect(func(meta):
 		var key=str(meta)
@@ -99,7 +100,7 @@ func _revalidate_selection(entries:Array)->bool:
 	# A private selected row is a cached display value, not authority. Match
 	# the exact currently visible source (including a receipt-confirmed row),
 	# never just its time, actor, guild string or stable-looking text.
-	if selected_context.is_empty() or not (_private_channel(channel) or _private_channel(str(selected_context.get("channel","")))):return false
+	if selected_context.is_empty():return false
 	for row in entries:
 		if row==selected_context:return false
 	selected_context.clear();selected_target=""
@@ -132,15 +133,69 @@ func _entries_for(requested_channel:String)->Array:
 		return x<y if x!=y else int(a["index"])<int(b["index"]))
 	return ordered.map(func(row):return row["entry"])
 
+func _context_kind(entry:Dictionary)->String:
+	var value:Variant=entry.get("context",{})
+	return str(value.get("kind","")) if value is Dictionary else str(value)
+
 func _options(entries:Variant=null)->Array:
+	# No anonymous replies to a fallback NPC. Only the exact live message
+	# selected by the player may supply an interlocutor and context.
 	if not ui.game.has_method("chat_replies") or channel=="Система":return []
-	if _private_channel(channel):
-		_revalidate_selection(_entries() if entries==null else entries)
-		if selected_context.is_empty():return []
-	return ui.game.chat_replies(channel,selected_target,selected_context)
+	_revalidate_selection(_entries() if entries==null else entries)
+	if selected_context.is_empty() or selected_target.is_empty() or ui._find_actor(selected_target).is_empty():return []
+	var actual:Array=ui.game.chat_replies(channel,selected_target,selected_context)
+	var kind:String=_context_kind(selected_context)
+	var result:Array=[]
+	for option in actual:
+		if not option is Dictionary:continue
+		var id:String=str(option.get("id",""))
+		if id=="none":result.append(option);continue
+		if option.get("target_id")!=selected_target or option.get("channel")!=channel:continue
+		# Keep actual sourced actions first, then actions that affect a party,
+		# guild, loot dispute, or current event. Don't bury them beneath
+		# generic build chatter unrelated to the selected line.
+		if id.begins_with("typed:") or id in ["party_help","apply","loot_reconcile","greet"]:result.append(option)
+		elif id=="raid" and channel=="Гильдия" or id=="trade" and channel=="Торговля":result.append(option)
+		elif id in ["arena","congrats","tease"] and kind in ["arena","defeat","combat_report"]:result.append(option)
+		elif id in ["loot","combat_report","vip"] and kind==id:result.append(option)
+		elif id=="achievement" and kind in ["heroic_completion","league","return"]:result.append(option)
+		elif id=="season" and kind=="plan":result.append(option)
+	result.sort_custom(func(a,b):return _priority(a)<_priority(b))
+	return result
+
+func _priority(option:Dictionary)->int:
+	var id:String=str(option.get("id",""))
+	if id.begins_with("typed:"):return 0
+	if id in ["party_help","apply","loot_reconcile"]:return 1
+	if id in ["combat_report","trade","raid","arena"]:return 2
+	if id in ["loot","achievement","congrats","tease"]:return 3
+	if id=="greet":return 5
+	return 4
+
+func _purpose(option:Dictionary)->String:
+	var id:String=str(option.get("id",""))
+	match id:
+		"typed:ask_lot":return "Точные сведения о действующем лоте"
+		"typed:recognize_loot":return "Подтверждённая находка · общение"
+		"typed:review_battle":return "Статистика сохранённого боя"
+		"typed:ask_guild_plan":return "Текущее окно гильдии"
+		"party_help":return "Друг примет самостоятельное решение о помощи"
+		"apply":return "Настоящая заявка; решает руководство"
+		"loot_reconcile":return "Разбор спора и действительных отношений"
+		"trade":return "Реальные цены / лоты"
+		"raid":return "Доступность рейда и энергия"
+		"arena","combat_report":return "Фактические результаты боёв"
+		"season":return "Текущая цель собеседника"
+		"none":return "Собеседник сейчас недоступен"
+	return "Общение · отношения могут измениться"
+
+func _current_option(chosen:Dictionary)->Dictionary:
+	for option in _options():
+		if option.get("id")==chosen.get("id") and option.get("target_id")==chosen.get("target_id") and option.get("channel")==chosen.get("channel") and option.get("context")==chosen.get("context") and bool(option.get("enabled",false)):return option
+	return {}
 
 func _context_label()->String:
-	if selected_context.is_empty():return "Нажмите реплику, чтобы ответить по контексту"
+	if selected_context.is_empty() or selected_target.is_empty():return "Выберите сообщение NPC, чтобы увидеть действия"
 	return "Ответ: %s" % selected_context.get("nick",str(ui._find_actor(selected_target).get("nick","Событие")))
 
 func refresh(force:bool=false)->void:
@@ -159,7 +214,9 @@ func refresh(force:bool=false)->void:
 		last_private_entries.clear();last_private_channel=""
 	var key=str([channel,entries.size(),entries.back() if not entries.is_empty() else {},selected_target,selected_context.get("time",-1)])
 	var changed:bool=key!=last_history_key or private_changed or invalidated
-	var refresh_center:bool=ui.current_tab=="chat" and not force and (invalidated or private_changed or (changed and history_page==0))
+	if ui.current_tab=="chat" and not force and (invalidated or private_changed or (changed and history_page==0)):center_refresh_pending=true
+	var refresh_center:bool=center_refresh_pending and ui.current_tab=="chat" and not force and (private_changed or invalidated or not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))
+	if refresh_center:center_refresh_pending=false
 	if changed or force:
 		last_history_key=key
 		context_refs.clear()
@@ -190,7 +247,8 @@ func refresh(force:bool=false)->void:
 	if options.is_empty():
 		ui._text(quick,"Выберите реплику" if channel!="Система" else "Системный канал · только сообщения мира",15,MUTED,true)
 	else:
-		for option in options.slice(0,4):_reply_button(quick,option,14)
+		for option in options.slice(0,3):_reply_button(quick,option,15)
+		if options.size()>3:ui._button(quick,"Все действия",func():ui._go("chat"),126,34,TEAL)
 	if refresh_center:_refresh_center_private(invalidated or private_changed)
 
 func _refresh_center_private(privacy_changed:bool)->void:
@@ -241,13 +299,13 @@ func _page_to(page:int)->void:
 	ui._render_center()
 
 func _reply_button(parent:Control,option:Dictionary,font_size:int)->void:
-	var b=ui._button(parent,str(option.get("label","Ответить")),func():_reply(option),0,30,TEAL)
+	var b=ui._button(parent,str(option.get("label","Ответить")),func():_reply(option),0,34,GOLD if str(option.get("id","")).begins_with("typed:") else TEAL)
 	if parent is HBoxContainer:b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	b.add_theme_font_size_override("font_size",font_size)
 	b.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 	b.disabled=not bool(option.get("enabled",true)) or ui._catching_up()
 	var cooldown=float(option.get("cooldown_remaining",0))
-	b.tooltip_text=str(option.get("label",""))
+	b.tooltip_text=str(option.get("label",""))+" · "+_purpose(option)
 	if not str(option.get("error","")).is_empty():b.tooltip_text+=" · "+str(option["error"])
 	if int(option.get("cooldown_remaining_ms",0))>0:b.tooltip_text+=" · %d игровых сек."%ceili(float(option["cooldown_remaining_ms"])/1000.0)
 	elif cooldown>0:b.tooltip_text+=" · доступно через %d мин." % ceili(cooldown)
@@ -255,11 +313,17 @@ func _reply_button(parent:Control,option:Dictionary,font_size:int)->void:
 func _reply(option:Dictionary)->void:
 	if _pending_freeze():return
 	if ui._catching_up():ui._show_notice("Дождитесь восстановления мира.");return
-	if _private_channel(channel) and (_revalidate_selection(_entries()) or selected_context.is_empty() or not option in _options()):
+	if _revalidate_selection(_entries()) or selected_context.is_empty():
 		refresh(true)
 		if ui.current_tab=="chat":_refresh_center_private(true)
 		return
-	var result=ui.game.chat_reply(str(option.get("id","")),str(option.get("target_id",selected_target)),str(option.get("channel",channel)),option.get("context",selected_context))
+	var actual:Dictionary=_current_option(option)
+	if actual.is_empty():
+		ui._show_notice("Доступность или содержание реплики изменились. Выберите актуальное действие.")
+		refresh(true)
+		if ui.current_tab=="chat":_refresh_center_private(_private_channel(channel))
+		return
+	var result=ui.game.chat_reply(str(actual.get("id","")),str(actual.get("target_id",selected_target)),str(actual.get("channel",channel)),actual.get("context",selected_context))
 	if not result is Dictionary:return
 	if not result.get("ok",false):ui._show_notice(str(result.get("error","Ответ недоступен")))
 	else:
@@ -281,10 +345,10 @@ func render(owner)->void:
 		# snapshot until Game clears its newest write barrier.
 		if is_instance_valid(ui.center) and ui.center.get_child_count()==0:ui._text(ui.center,"Сообщения обновятся после сохранения.",18,MUTED,true)
 		return
-	full_tabs.clear();last_full_private_entries.clear();last_full_private_channel=""
+	center_refresh_pending=false;full_tabs.clear();last_full_private_entries.clear();last_full_private_channel=""
 	var entries=_entries()
 	_revalidate_selection(entries)
-	ui._heading(ui.center,"Общение сервера","Контекстные ответы направлены реальным NPC и отражают состоявшиеся события, сделки и отношения.")
+	ui._heading(ui.center,"Общение сервера","Выберите сообщение жителя. Действия связаны с реальными боями, сделками, членством и отношениями.")
 	var tabs=ui._h(ui.center,6)
 	for key in CHANNELS:
 		var b=ui._button(tabs,key,func():_switch(key),0,36,TEAL)
@@ -294,10 +358,10 @@ func render(owner)->void:
 	var body=ui._h(ui.center,10)
 	var timeline=ui._v(body,5);timeline.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var context=ui._panel(body,Color("1c2933"),Color("665b48"),8)
-	context.custom_minimum_size.x=420
+	context.custom_minimum_size.x=clampi(roundi(ui.center.size.x*.34),285,355)
 	context.size_flags_vertical=Control.SIZE_SHRINK_BEGIN
 	var v=ui._v(context,6)
-	ui._text(v,"Ответ собеседнику",23,GOLD)
+	ui._text(v,"Действия собеседника",23,GOLD)
 	ui._text(v,_context_label(),17,TEAL,true)
 	if not selected_context.is_empty():
 		var a=ui._find_actor(selected_target)
@@ -324,9 +388,13 @@ func render(owner)->void:
 					ui._button(v,"Таблица боя",func():ui._show_scoreboard(board),134,34,GOLD);break
 	ui._line(v)
 	var options=_options(entries)
-	if options.is_empty():ui._text(v,"Нет доступных ответов" if channel!="Система" else "Системный канал · только сообщения мира",16,MUTED,true)
-	for option in options:_reply_button(v,option,16)
-	ui._text(v,"Контекстная реплика не принимает заявку и не обещает участие. Личные сообщения видят только собеседники; ответ появляется после сохранения.",14,MUTED,true)
+	if options.is_empty():ui._text(v,"Выберите сообщение живого NPC. Если действие недоступно, игра не создаёт фиктивный ответ." if channel!="Система" else "Системный канал · только сообщения мира",16,MUTED,true)
+	for option in options:
+		var box=ui._panel(v,Color("14232c"),Color("465553"),5);var choice=ui._v(box,2)
+		ui._text(choice,_purpose(option),14,MUTED,true)
+		_reply_button(choice,option,16)
+		if not bool(option.get("enabled",true)) and not str(option.get("error","")).is_empty():ui._text(choice,str(option["error"]),14,RED,true)
+	ui._text(v,"Реплика выполняется и появляется после подтверждения сохранения. Отношения и помощь остаются добровольными.",14,MUTED,true)
 	var pages=maxi(1,ceili(float(entries.size())/HISTORY_PAGE_SIZE));history_page=clampi(history_page,0,pages-1)
 	var nav=ui._h(timeline,6)
 	var newer=ui._button(nav,"‹ Новые",func():_page_to(maxi(0,history_page-1)),104,32);newer.disabled=history_page==0
@@ -347,7 +415,7 @@ func render(owner)->void:
 		var actor=ui._find_actor(actor_id)
 		if not actor.is_empty():ui._portrait(row,actor,31)
 		var info=ui._v(row,1);info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		ui._text(info,"%s · %s" % [msg.get("nick","Мир"),ui._short_time(float(msg.get("time",0)))],14,GOLD)
+		ui._text(info,"%s · %s" % [msg.get("nick","Мир"),ui._short_time(float(msg.get("time",0)))],15,ui._nick_color(actor) if not actor.is_empty() else GOLD)
 		ui._text(info,str(msg.get("text","")),16,IVORY,true)
-		if channel!="Система":ui._button(row,"Ответить",func():select_context(msg);ui._render_center(true),96,30,TEAL)
+		if channel!="Система" and actor_id!="player" and not actor.is_empty():ui._button(row,"Действия",func():select_context(msg);ui._render_center(true),96,34,TEAL)
 		if not actor.is_empty():ui._button(row,"Профиль",func():ui._profile(actor_id),88,30)

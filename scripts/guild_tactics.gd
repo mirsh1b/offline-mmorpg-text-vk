@@ -71,25 +71,27 @@ static func offer(game,g:Dictionary,leader:Dictionary,id:String)->Dictionary:
 static func _offer_player(game,g:Dictionary,leader:Dictionary)->Dictionary:
 	# Only the actual NPC leader makes the offer; no generated player assent.
 	var player:Dictionary=game.player
-	if not _leader(game,g,leader) or not game.npcs.has(leader) or not _player_eligible(game,g,player) or game.offline_catchup_active or game.player_resting or game.activity_busy("player") or not str(g.get("pending_action","")).is_empty() or not game._activity_unsaved.is_empty() or not game._activity_clock_error.is_empty() or not active(game,g).is_empty() or not status(game,g)["offer"].is_empty():return _bad("Нет действительного предложения игроку.")
+	if not _leader(game,g,leader) or not game.npcs.has(leader) or not _player_eligible(game,g,player) or game.offline_catchup_active or game.player_resting or game.activity_busy("player") or not str(g.get("pending_action","")).is_empty() or not game.manual_pending.is_empty() or not game._activity_unsaved.is_empty() or not game._activity_clock_error.is_empty() or not active(game,g).is_empty() or not status(game,g)["offer"].is_empty():return _bad("Нет действительного предложения игроку.")
 	var present:bool=g.has("tactics_appointment");var before:Dictionary=_state(g).duplicate(true)
 	var state:Dictionary=_state(g)
 	state["offer"]={"commander_id":"player","commander_kind":"human","leader_id":leader["id"],"joined_at":player["guild_joined_at"],"revision":int(state.get("revision",0))+1,"time":float(game.time_min),"expires_at":float(game.time_min)+PLAYER_OFFER_MINUTES}
 	_change(g,state,"offered","player",float(game.time_min),true)
 	if game.save_enabled:
-		var prior:int=int(game._save_committed_generation);var hash:String=str(game._save_expected_hash)
+		var prior:int=int(game._save_committed_generation);var hash:String=str(game._save_expected_hash);var expected:int=int(game._save_generation)+1
 		if not game.save_game():
 			if int(game._save_committed_generation)!=prior or str(game._save_expected_hash)!=hash or game._file_identity(game._save_absolute())!=hash:
 				game._activity_clock_error="Не подтверждено сохранение предложения командира.";return _bad(game._activity_clock_error)
 			if present:g["tactics_appointment"]=before
 			else:g.erase("tactics_appointment")
 			return _bad("Не сохранено предложение командира.")
+		if int(game._save_committed_generation)!=expected or str(game._save_expected_hash) in ["","missing"] or game._file_identity(game._save_absolute())!=str(game._save_expected_hash):
+			game._activity_clock_error="Не подтверждено сохранённое предложение командира.";return _bad(game._activity_clock_error)
 	game.add_event("Гильдии","Глава %s предлагает вам роль командира."%str(leader.get("nick","")))
 	game.changed.emit()
 	return _ok()
 
 static func respond_player(game,g:Dictionary,a:Dictionary,accept:bool,revision:int)->Dictionary:
-	if not _player_eligible(game,g,a) or game.offline_catchup_active or game.activity_busy("player") or not game.manual_pending.is_empty():return _bad("Ответ даёт только сам свободный игрок.")
+	if not _player_eligible(game,g,a) or game.offline_catchup_active or game.activity_busy("player") or not game.manual_pending.is_empty() or not str(g.get("pending_action","")).is_empty():return _bad("Ответ даёт только сам свободный игрок.")
 	var state:Dictionary=_state(g);var pending:Dictionary=state.get("offer",{})
 	if not _player_record(pending) or not _matching(game,g,pending) or pending.get("revision")!=revision or state.get("revision")!=revision:return _bad("Предложение не действует.")
 	if accept:
@@ -101,7 +103,7 @@ static func respond_player(game,g:Dictionary,a:Dictionary,accept:bool,revision:i
 	return _ok()
 
 static func resign_player(game,g:Dictionary,a:Dictionary,revision:int)->Dictionary:
-	if not _player_eligible(game,g,a) or game.activity_busy("player") or not game.manual_pending.is_empty():return _bad("Отказаться может сам действующий командир.")
+	if not _player_eligible(game,g,a) or game.activity_busy("player") or not game.manual_pending.is_empty() or not str(g.get("pending_action","")).is_empty():return _bad("Отказаться может сам действующий командир.")
 	var state:Dictionary=_state(g)
 	if not _player_record(active(game,g)) or int(state.get("revision",0))!=revision:return _bad("Назначение изменилось.")
 	state.erase("active");_change(g,state,"resigned","player",float(game.time_min),true)

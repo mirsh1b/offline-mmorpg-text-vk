@@ -247,5 +247,7 @@ func _run()->void:
 	_check(found_release,"actual owner Archer draw followed by exactly one verified released shaft")
 	_check(Worker.digest(actual)==hash_before and Worker.digest(result["initial_units"])==formation_before and not game.save_enabled,"visual playback never rewrites canonical actual events/roster or enables live saves")
 	await _capture_pve_motion(qa,ui,game)
+	var gear_ok:bool=await preload("res://tests/beta5_earned_outfit_capture.gd").run(self,ui,game,full_path.get_base_dir())
+	_check(gear_ok,"actual eight earned mantle poses, actual equipped +0/+10 NPCs and native public profiles")
 	print("SOLO_VISUAL_ACCEPTANCE passed=",errors.is_empty()," errors=",errors.size()," source=",source_sha," total_events=",actual.size())
 	quit(0 if errors.is_empty() else 1)

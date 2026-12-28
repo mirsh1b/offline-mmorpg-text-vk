@@ -11,6 +11,7 @@ var _pending:String=""
 var _formats:Dictionary={}
 var _observed:Dictionary={}
 var _sized:bool=false
+var _action_seen:bool=false
 
 func _initialize()->void:
 	for arg in OS.get_cmdline_user_args():
@@ -21,6 +22,7 @@ func _initialize()->void:
 	if _source.length()!=40 or (_native and (DisplayServer.get_name()=="headless" or _out.is_empty())):
 		printerr("BETA12_MANUAL_LAYOUT requires exact source and native output (or explicit headless structure)");quit(2);return
 	if _native:RenderingServer.frame_post_draw.connect(_native_frame)
+	else:process_frame.connect(_observe_headless_damage)
 	super._initialize()
 
 func boundary(id:String,stop_at_choice:bool=true)->bool:
@@ -79,6 +81,13 @@ func _current_real_damage(field:TeamBattleView,snap:Dictionary)->bool:
 			return true
 	return false
 
+func _observe_headless_damage()->void:
+	if _action_seen or _pending.is_empty() or not is_instance_valid(ui) or ui.current_tab!="manual" or _pending!=active_id() or not _formats.has("team"):return
+	var view:Variant=ui.manual_ui.visual
+	if not is_instance_valid(view) or not is_instance_valid(view.team_view):return
+	var snap:Dictionary=game.manual_state()
+	if snap.get("units",[]).size()==10 and view.team_view.events==snap.events and _current_real_damage(view.team_view,snap):_action_seen=true
+
 func _native_frame()->void:
 	if _pending.is_empty() or not is_instance_valid(ui) or ui.current_tab!="manual" or not is_instance_valid(game) or _pending!=active_id():return
 	var snap:Dictionary=game.manual_state()
@@ -90,6 +99,7 @@ func _native_frame()->void:
 	if not _formats.has(key):return
 	if key=="team" and _observed.has(key):
 		if not _current_real_damage(field,snap):return
+		_action_seen=true
 		key="team-action"
 	if _observed.has(key):return
 	var img:Image=root.get_texture().get_image()
@@ -101,6 +111,7 @@ func _native_frame()->void:
 
 func stop()->void:
 	ck(_formats.has("solo") and _formats.has("team"),"real solo and team expanded arena structure")
+	ck(_action_seen,"actual positive committed label observed clear of its own HP/nameplate")
 	if _native:ck(_observed.has("solo") and _observed.has("team") and _observed.has("team-action") and _observed.size()==3,"three original frames incl actual committed damage clear of target HP")
 	print("BETA12_MANUAL_LAYOUT ","PASS" if failures==0 else "FAIL"," checks=",checks," failures=",failures," originals=",_observed.size()," source=",_source," size=",str(_size)," clicks=",clicks," native=",_native)
 	super.stop()

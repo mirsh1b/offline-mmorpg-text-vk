@@ -191,7 +191,14 @@ func impact(index:int,cue:Dictionary,anchors:Dictionary,scale_factor:float,targe
 	# no extra particles for every one of the six events in a batch.
 	_trim();Brush.prepare()
 	var actual:Dictionary=cue.duplicate(true);actual["visual_facing"]=signf(Vector2(anchors.to).x-Vector2(anchors.from).x)
-	clips.append({"index":index,"cue":actual,"anchors":anchors.duplicate(true),"phase":"impact","age":0.0,"span":.24 if mass else .36,"size":clampf(scale_factor,.36,.60 if mass else 1.0)})
+	var span:float=.24 if mass else .36
+	if not mass:
+		match str(cue.style):
+			"quick_blade","arrow","volley_arrow":span=.29
+			"hidden_blade","aim_arrow":span=.32
+			"shield_bash","arcane_orb","fire_wave":span=.40
+			"great_swing","cleave","blood_rush":span=.43
+	clips.append({"index":index,"cue":actual,"anchors":anchors.duplicate(true),"phase":"impact","age":0.0,"span":span,"size":clampf(scale_factor,.36,.60 if mass else 1.0)})
 	set_process(true);queue_redraw()
 
 func _process(delta:float)->void:

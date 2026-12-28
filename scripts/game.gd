@@ -1249,7 +1249,7 @@ func activity_manual_action(job_id: String, action: String, target_index: int = 
 		# Never roll the in-memory combat behind an already-renamed file.
 		if _save_committed_generation!=old_generation or _save_expected_hash!=old_hash or _file_identity(_save_absolute())!=old_hash or not ActivityScheduler.restore_manual_checkpoint(self,job_id,checkpoint):
 			_activity_clock_error="Не подтверждено атомарное сохранение ручного решения."
-			time_scale=0;changed.emit()
+			_save_conflict_path=_save_absolute();time_scale=0;changed.emit()
 			return _reject(_activity_clock_error)
 		manual_pending = old_manual;manual_sequence = old_sequence
 		manual_updated.emit(manual_state());changed.emit()
@@ -2244,7 +2244,23 @@ func _guild_action(method: String, args: Array, success: String = "") -> Diction
 		if not _activity_clock_error.is_empty():return _reject("Игровые часы остановлены из-за ошибки.")
 		var own:Dictionary=Guild.guild_of(self,player)
 		var before:=_economy_checkpoint([],[own],true)
-		return _finish_durable_economy(module.callv(method,full_args),before,success)
+		var old_generation:int=_save_committed_generation;var old_hash:String=_save_expected_hash;var expected:int=_save_generation+1
+		var role_result:Dictionary=module.callv(method,full_args)
+		if not role_result.get("ok",false):return _finish_economy(role_result)
+		if save_enabled:
+			if not save_game():
+				if _save_committed_generation!=old_generation or _save_expected_hash!=old_hash or _file_identity(_save_absolute())!=old_hash:
+					_activity_clock_error="Не подтверждено атомарное изменение гильдейской должности."
+					_save_conflict_path=_save_absolute();time_scale=0
+					return _reject(_activity_clock_error)
+				_rollback_economy(before);changed.emit()
+				return _reject("Должность не сохранена. Изменения отменены.")
+			if _save_committed_generation!=expected or _save_expected_hash in ["","missing"] or _file_identity(_save_absolute())!=_save_expected_hash:
+				_activity_clock_error="Не подтверждена сохранённая гильдейская должность."
+				_save_conflict_path=_save_absolute();time_scale=0
+				return _reject(_activity_clock_error)
+		if not success.is_empty():notice.emit(success)
+		changed.emit();return role_result
 	var result: Dictionary = module.callv(method, full_args)
 	if activity_scheduler_enabled() and bool(result.get("pending",false)) and result.has("job_id"):
 		if save_enabled and not offline_catchup_active and not save_game():
@@ -2641,7 +2657,7 @@ func _coop_save_proof(snapshot:Dictionary)->Dictionary:
 
 func _commit_save_blob(temp_absolute: String, destination_absolute: String, generation: int, clear_journal: bool = false, verified_hash: String = "", report_snapshot: Dictionary = {}, provenance_snapshot: Dictionary = {}, coop_snapshot:Dictionary={}) -> bool:
 	# Old background snapshots can never overwrite a newer synchronous save.
-	if generation <= _save_committed_generation or destination_absolute != _save_absolute():
+	if generation <= _save_committed_generation or destination_absolute != _save_absolute() or _save_conflict_path==destination_absolute:
 		if FileAccess.file_exists(temp_absolute):DirAccess.remove_absolute(temp_absolute)
 		return false
 	if not _save_identity_matches(destination_absolute):

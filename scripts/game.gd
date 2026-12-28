@@ -995,7 +995,7 @@ func _boss_clock() -> void:
 	var cycle := int(status["cycle"])
 	if bool(status["active"]) and cycle != _last_boss_announced:
 		_last_boss_announced = cycle
-		add_event("Босс","Крагнор пробудился: %s, ур. %d (доступ с ур. %d). До конца охоты %d мин."%[status["tier_name"],status["level"],status["min_level"],status["remaining"]])
+		add_event("Босс","Древний дракон пробудился! Крагнор: %s, ур. %d (доступ с ур. %d). До конца охоты %d мин."%[status["tier_name"],status["level"],status["min_level"],status["remaining"]])
 	elif not bool(status["active"]) and int(status["remaining"]) == 5 and cycle != _last_boss_warning:
 		_last_boss_warning = cycle
 		add_event("Босс","Крагнор пробудится через 5 мин.: %s, ур. %d (доступ с ур. %d)."%[status["next_tier_name"],status["next_level"],status["next_min_level"]])

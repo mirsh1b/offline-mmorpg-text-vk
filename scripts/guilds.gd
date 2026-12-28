@@ -21,6 +21,18 @@ static func _team_conflict(game,a:Dictionary,at:float)->bool:
 	if not _timed(game):return false
 	var module:Variant=load("res://scripts/team_arena.gd")
 	return module!=null and module.has_method("attendance_conflict") and bool(module.attendance_conflict(game,str(a["id"]),at-15.0,at+15.0))
+
+static func _team_window_denied(game,guild:Dictionary,at:float)->Array:
+	var denied:Array=[]
+	if not _timed(game):return denied
+	for a in members(game,str(guild.get("id",""))):
+		if _team_conflict(game,a,at):denied.append(str(a["id"]))
+	return denied
+
+static func _rival_window_conflict(guild:Dictionary,at:float,now:float)->bool:
+	# Same nearby-window rule used when initially scheduling a war,
+	# rechecked immediately before the actual reservation.
+	return _plan_valid(guild,now) and absf(float(guild["activity_plan"]["at"])-at)<25.0
 static func _team_energy(game,a:Dictionary)->int:
 	if not _timed(game):return 0
 	var module:Variant=load("res://scripts/team_arena.gd")
@@ -812,11 +824,13 @@ static func _role_counts(roster:Array)->Dictionary:
 		counts[cls]=int(counts.get(cls,0))+1
 	return counts
 
-static func _team(game, guild: Dictionary, initiator: Dictionary, preferred: Array, minimum: int, maximum: int, min_level: int, energy: int, allow_human: bool) -> Array:
+# deny_ids is evaluated before ranking/truncation, never after creating a
+# potentially incomplete roster. Other callers retain their existing policy.
+static func _team(game, guild: Dictionary, initiator: Dictionary, preferred: Array, minimum: int, maximum: int, min_level: int, energy: int, allow_human: bool, deny_ids:Array=[]) -> Array:
 	var result: Array=[]
 	var ids: Dictionary={}
 	if not initiator.is_empty():
-		if not _available(game,initiator,min_level,energy,allow_human):
+		if str(initiator.get("id","")) in deny_ids or not _available(game,initiator,min_level,energy,allow_human):
 			return []
 		result.append(initiator)
 		ids[str(initiator["id"])]=true
@@ -826,7 +840,7 @@ static func _team(game, guild: Dictionary, initiator: Dictionary, preferred: Arr
 			if ids.has(id):
 				continue
 			var a: Dictionary=_actor(game,id)
-			if a.is_empty() or guild_of(game,a)!=guild or not _available(game,a,min_level,energy,allow_human):
+			if id in deny_ids or a.is_empty() or guild_of(game,a)!=guild or not _available(game,a,min_level,energy,allow_human):
 				return []
 			ids[id]=true
 			result.append(a)
@@ -835,7 +849,7 @@ static func _team(game, guild: Dictionary, initiator: Dictionary, preferred: Arr
 		return result
 	var candidates: Array=[]
 	for a in members(game,str(guild["id"])):
-		if ids.has(str(a["id"])) or not _available(game,a,min_level,energy,allow_human):
+		if ids.has(str(a["id"])) or str(a["id"]) in deny_ids or not _available(game,a,min_level,energy,allow_human):
 			continue
 		var evidence_data:Dictionary=Career.evidence(a,float(game.time_min))
 		var proven:float=0.16*float(evidence_data["skill"])+0.20*float(evidence_data["team"])+0.14*float(evidence_data["reliability"])
@@ -921,7 +935,9 @@ static func _prepare_raid(game, actor: Dictionary, raid_id: int, member_ids: Arr
 	if float(game.time_min)<float(guild["next_raid_at"]):
 		return _bad("Рейдовый отряд отдыхает ещё %d мин." % ceili(float(guild["next_raid_at"])-float(game.time_min)))
 	var human: bool=str(actor["id"])=="player" or attend_human
-	var team: Array=_team(game,guild,actor,member_ids,int(cfg["min_members"]),int(cfg["max_members"]),int(cfg["min_level"]),int(cfg["energy"]),human)
+	var denied:Array=_team_window_denied(game,guild,float(game.time_min))
+	if str(actor["id"]) in denied:return _bad("Сначала завершите подтверждённое окно команды.")
+	var team: Array=_team(game,guild,actor,member_ids,int(cfg["min_members"]),int(cfg["max_members"]),int(cfg["min_level"]),int(cfg["energy"]),human,denied)
 	if team.is_empty():
 		return _bad("Нужны %d–%d онлайн-бойцов от %d уровня с энергией %d." % [cfg["min_members"],cfg["max_members"],cfg["min_level"],cfg["energy"]])
 	# Group members all enter the actual arena simultaneously, so each reserves
@@ -1056,10 +1072,17 @@ static func _prepare_war(game,actor:Dictionary,target_guild_id:String,member_ids
 	var min_level:int=20 if mass else 1
 	var energy:int=25 if mass else 15
 	var exact:bool=tournament_enemy_ids is Array
-	var right:Array=_team(game,enemy,{},tournament_enemy_ids if exact else [],maximum if exact else minimum,maximum,min_level,energy,exact and attend_human)
+	var now:float=float(game.time_min)
+	# A sealed tournament owns its explicit opposing lineup. Otherwise a
+	# new war cannot commandeer a rival's already scheduled nearby event.
+	if not exact and _rival_window_conflict(enemy,now,now):return _bad("У соперника назначено другое ближайшее окно гильдии.")
+	var deny_left:Array=_team_window_denied(game,guild,now)
+	var deny_right:Array=_team_window_denied(game,enemy,now)
+	if str(actor["id"]) in deny_left:return _bad("Сначала завершите подтверждённое окно команды.")
+	var right:Array=_team(game,enemy,{},tournament_enemy_ids if exact else [],maximum if exact else minimum,maximum,min_level,energy,exact and attend_human,deny_right)
 	if right.is_empty():
 		return _bad("У противника нет 30 готовых онлайн-бойцов ур.20+ с энергией 25." if mass else "У противника недостаточно онлайн-бойцов с энергией.")
-	var left:Array=_team(game,guild,actor,member_ids,maximum if exact else minimum,right.size(),min_level,energy,human)
+	var left:Array=_team(game,guild,actor,member_ids,maximum if exact else minimum,right.size(),min_level,energy,human,deny_left)
 	if left.is_empty():
 		return _bad("Нужны ровно 30 готовых онлайн-бойцов ур.20+ с энергией 25." if mass else "Нужны минимум три онлайн-бойца с энергией 15.")
 	right.resize(left.size())
@@ -1716,6 +1739,7 @@ static func set_attendance(game,actor:Dictionary,plan_id:String,attend:bool,sett
 	var id:String=str(actor["id"]);var reserved:Array=plan.get("reserved_ids",[])
 	if attend:
 		if id==str(plan.get("manager_id","")) or int(actor.get("level",1))<int(plan["min_level"]):return _bad("Условия участия пока не выполнены.")
+		if _team_conflict(game,actor,float(plan["at"])):return _bad("Это время уже занято подтверждённым окном команды.")
 		if id in reserved:return _ok({"message":"Участие уже записано."})
 		if reserved.size()>=maxi(1,int(plan["max_members"])-1):return _bad("Все места предварительной записи заняты.")
 		reserved.append(id)
@@ -1816,7 +1840,7 @@ static func _schedule_plan(game,guild:Dictionary,manager:Dictionary)->bool:
 		var chosen:Dictionary={};var best:float=INF;var right_count:int=0
 		for rival in game.guilds:
 			if rival["id"]==guild["id"] or (mass and int(rival["level"])<9) or float(rival.get(key,now))>at:continue
-			if _plan_valid(rival,now) and absf(float(rival["activity_plan"]["at"])-at)<25.0:continue
+			if _rival_window_conflict(rival,at,now):continue
 			if not str(rival.get("pending_war","" )).is_empty() or not str(rival.get("pending_raid","" )).is_empty():continue
 			var right:Array=_future_team(game,rival,{},at,minimum,maximum,level,energy)
 			if right.is_empty():continue
@@ -1838,27 +1862,34 @@ static func _schedule_plan(game,guild:Dictionary,manager:Dictionary)->bool:
 
 static func _plan_team(game,guild:Dictionary,manager:Dictionary,plan:Dictionary,maximum:int)->Array:
 	var min_level:int=int(plan["min_level"]);var energy:int=int(plan["energy"])
-	if not _available(game,manager,min_level,energy,false):return []
+	var denied:Array=_team_window_denied(game,guild,float(game.time_min))
+	# Drop genuine refusals before _team's power/role ranking allocates
+	# limited slots; lower-ranked but eligible online replacements remain.
+	var reserved:Array=plan.get("reserved_ids",[])
+	if _timed(game):
+		for a in members(game,str(guild["id"])):
+			var id:String=str(a["id"])
+			if id!=str(manager["id"]) and str(a.get("last_guild_rsvp_decision",""))==str(plan["id"]) and not id in reserved and not id in denied:denied.append(id)
+	if str(manager["id"]) in denied or not _available(game,manager,min_level,energy,false):return []
 	var chosen:Array=[manager];var chosen_ids:Array=[str(manager["id"])]
 	# Explicit opt-ins fill limited seats; identical rules apply to any member.
 	# Missing/offline reservations never charge energy or penalize career.
 	for id in plan.get("reserved_ids",[]):
 		if chosen.size()>=maximum:break
 		var a:Dictionary=_actor(game,str(id))
-		if str(id) in chosen_ids or a.is_empty() or guild_of(game,a)!=guild or not _available(game,a,min_level,energy,true):continue
+		if str(id) in chosen_ids or str(id) in denied or a.is_empty() or guild_of(game,a)!=guild or not _available(game,a,min_level,energy,true):continue
 		chosen.append(a);chosen_ids.append(str(id))
 	# A ready commander may fill an unreserved automatic slot; never
 	# displace an explicit RSVP or override a refusal.
 	if _timed(game) and leader_operations(guild,manager) and chosen.size()<maximum:
 		var appointed:Dictionary=Tactics.active(game,guild)
 		var commander:Dictionary=_actor(game,str(appointed.get("npc_id","")))
-		if not commander.is_empty() and not commander["id"] in chosen_ids and _available(game,commander,min_level,energy,false) and (str(commander.get("last_guild_rsvp_decision",""))!=str(plan["id"]) or commander["id"] in plan.get("reserved_ids",[])):
+		if not commander.is_empty() and guild_of(game,commander)==guild and not commander["id"] in chosen_ids and not str(commander["id"]) in denied and _available(game,commander,min_level,energy,false):
 			chosen.append(commander);chosen_ids.append(str(commander["id"]))
-	var automatic:Array=_team(game,guild,manager,[],1,maximum,min_level,energy,false)
+	var automatic:Array=_team(game,guild,manager,[],1,maximum,min_level,energy,false,denied)
 	for a in automatic:
 		if chosen.size()>=maximum:break
 		if str(a["id"]) in chosen_ids:continue
-		if _timed(game) and str(a.get("last_guild_rsvp_decision",""))==str(plan["id"]) and not str(a["id"]) in plan.get("reserved_ids",[]):continue
 		chosen.append(a);chosen_ids.append(str(a["id"]))
 	return chosen if chosen.size()>=int(plan["min_members"]) else []
 
@@ -1880,7 +1911,9 @@ static func _execute_plan(game,guild:Dictionary,manager:Dictionary)->bool:
 	if kind!="raid":
 		var rival:Dictionary=get_guild(game,str(plan.get("enemy_id","")))
 		if rival.is_empty():guild["activity_plan"]={};return false
-		var defenders:Array=_team(game,rival,{},[],int(plan["min_members"]),maximum,int(plan["min_level"]),int(plan["energy"]),false)
+		if _rival_window_conflict(rival,now,now):return true # wait or expire; no charges.
+		var denied:Array=_team_window_denied(game,rival,now)
+		var defenders:Array=_team(game,rival,{},[],int(plan["min_members"]),maximum,int(plan["min_level"]),int(plan["energy"]),false,denied)
 		if defenders.is_empty():return true
 		maximum=defenders.size()
 	var chosen:Array=_plan_team(game,guild,manager,plan,maximum)

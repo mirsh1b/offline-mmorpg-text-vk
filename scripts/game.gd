@@ -1426,7 +1426,18 @@ func _activity_after_complete(completion: Dictionary) -> void:
 	var guest_completion:bool=coop!=null and coop.has_method("observe_guest_completion") and bool(coop.observe_guest_completion(completion))
 	var positive_npc:bool=not human and not affects_human and category=="combat" and _activity_positive_npc_tactic_award(completion,action,result)
 	var deputy_change:bool=bool(result.get("deputy_changed",false))
-	var external_due:bool=positive_npc or deputy_change or guest_completion or market_completion
+	# The NPC initiator's one-second job does not lock the actual player
+	# beneficiary. Successful real custody received by the player still
+	# belongs to this exact durable generation, not a future routine save.
+	var player_guild_transfer:bool=false
+	var guild_args:Dictionary=action.get("args",{})
+	if not human and category=="action" and result.get("ok",false) and guild_args.get("target_id")=="player":
+		if action.get("kind")=="guild_grant_treasury":
+			player_guild_transfer=result.get("gold") is int and int(result["gold"])>0 and result["gold"]==guild_args.get("gold")
+		elif action.get("kind")=="guild_allocate_loot":
+			var awarded:Variant=result.get("item")
+			player_guild_transfer=awarded is Dictionary and awarded.get("id")==guild_args.get("item_id") and awarded.get("owner_id")=="player"
+	var external_due:bool=positive_npc or deputy_change or player_guild_transfer or guest_completion or market_completion
 	if external_due and save_enabled and not offline_catchup_active and not _activity_unsaved.is_empty():
 		# Another real award, peer receipt or market event belongs in the
 		# newest frozen generation. Never let an older async write clear it.

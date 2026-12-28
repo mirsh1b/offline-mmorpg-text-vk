@@ -1,4 +1,5 @@
 extends RefCounted
+const GuildAuthority=preload("res://scripts/guild_authority.gd")
 ## Social evidence belongs to the actual persistent actor pair. Repeated
 ## dialogue has diminishing daily returns; co-operative combat has verifiable
 ## receipts and a separate, bounded trust contribution.
@@ -191,7 +192,7 @@ static func _remember_loot_once(entry:Dictionary,receipt:String)->bool:
 	return true
 
 static func record_loot_decision(game,guild:Dictionary,leader:Dictionary,recipient:Dictionary,item:Dictionary,considered:Array)->void:
-	if not _is_real(game,leader) or not _is_real(game,recipient) or str(guild.get("leader_id",""))!=str(leader["id"]) or str(item.get("guild_source",""))!=str(guild.get("id","")) or str(item.get("owner_id",""))!=str(recipient["id"]):return
+	if not _is_real(game,leader) or not _is_real(game,recipient) or not GuildAuthority.operational(guild,leader) or not GuildAuthority.member(guild,recipient) or str(item.get("guild_source",""))!=str(guild.get("id","")) or str(item.get("owner_id",""))!=str(recipient["id"]):return
 	var receipt:String=str(item.get("id",""))
 	if receipt.is_empty():return
 	var c:Dictionary=item.get("guild_contributors",{})
@@ -250,7 +251,7 @@ static func _reduce_treasury_grievance(a:Dictionary,b:Dictionary,e:Dictionary,am
 		a["guild_treasury_dispute"]=dispute
 
 static func record_treasury_abuse(game,guild:Dictionary,leader:Dictionary,member:Dictionary,receipt:String,net_withdrawal:int,before:int)->void:
-	if not _is_real(game,leader) or not _is_real(game,member) or str(leader["id"])==str(member["id"]) or str(guild.get("leader_id",""))!=str(leader["id"]) or str(member.get("guild_id",""))!=str(guild.get("id","")):return
+	if not _is_real(game,leader) or not _is_real(game,member) or str(leader["id"])==str(member["id"]) or not GuildAuthority.operational(guild,leader) or not GuildAuthority.member(guild,member):return
 	var ledger:Array=guild.get("treasury_ledger",[])
 	if ledger.is_empty():return
 	var tx:Dictionary=ledger[-1]
@@ -273,11 +274,11 @@ static func record_treasury_abuse(game,guild:Dictionary,leader:Dictionary,member
 	dispute["severity"]=clampf(float(dispute["severity"])+severity,0.0,1.0);dispute["count"]=int(dispute["count"])+1;dispute["last_at"]=float(game.time_min);member["guild_treasury_dispute"]=dispute
 	if int(dispute["count"])>=2 and float(game.time_min)-float(guild.get("last_treasury_complaint",-10000.0))>=60.0:
 		guild["last_treasury_complaint"]=float(game.time_min)
-		_private_guild_note(game,guild,"Спор о казне","%s недоволен повторным расходом казны главой на себя после своего реального боевого вклада."%str(member["nick"]))
+		_private_guild_note(game,guild,"Спор о казне","%s недоволен повторным расходом казны: %s выдаёт золото себе после реального боевого вклада участника."%[str(member["nick"]),str(leader["nick"])])
 
 static func record_loot_compensation(game,guild:Dictionary,leader:Dictionary,target:Dictionary,amount:int)->void:
 	# Called only by actual treasury settlement after the debit/credit.
-	if amount<=0 or not _is_real(game,leader) or not _is_real(game,target) or str(guild.get("leader_id",""))!=str(leader["id"]) or str(target.get("guild_id",""))!=str(guild.get("id","")) or guild_grievance(target,leader)<=0.0:return
+	if amount<=0 or not _is_real(game,leader) or not _is_real(game,target) or not GuildAuthority.operational(guild,leader) or not GuildAuthority.member(guild,target) or guild_grievance(target,leader)<=0.0:return
 	var e:Dictionary=_link(target,leader,float(game.time_min))
 	var last:float=float(e.get("last_loot_compensation",-10000.0))
 	if float(game.time_min)-last<60.0:return

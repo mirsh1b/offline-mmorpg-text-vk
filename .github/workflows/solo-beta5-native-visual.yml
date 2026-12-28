@@ -1,0 +1,154 @@
+name: Solo beta5 fixture-gated combat visual acceptance
+
+on:
+  push:
+    branches:
+      - qa/solo-beta5-visual-cefbaf477f72
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rubezh-solo-beta5-visual-cefbaf477f72
+  cancel-in-progress: false
+
+env:
+  CANDIDATE_SHA: cefbaf477f7290cfbcb97c659c70cb99853f73c0
+  CANDIDATE_TREE: 530b00056b541cb423f4b20c296b42b342e873db
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  visual_acceptance:
+    if: github.repository == 'mirsh1b/offline-mmorpg-text-vk' && github.ref == 'refs/heads/qa/solo-beta5-visual-cefbaf477f72'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 42
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: cefbaf477f7290cfbcb97c659c70cb99853f73c0
+          path: candidate
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Pin source and prepare disposable paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$CANDIDATE_TREE"
+          test -z "$(git status --porcelain --untracked-files=normal)"
+          out="$RUNNER_TEMP/rubezh-beta5-visual-output"
+          tool="$RUNNER_TEMP/rubezh-beta5-visual-tools"
+          mkdir -p "$out/logs" "$out/combat" "$tool/bin"
+          printf 'OUT=%s\nTOOL=%s\nGODOT=%s\n' "$out" "$tool" "$tool/bin/godot" >> "$GITHUB_ENV"
+          printf 'source=%s\ntree=%s\n' "$CANDIDATE_SHA" "$CANDIDATE_TREE" | tee "$out/logs/exact-source.txt"
+          # The workflow lives only on a QA branch. It cannot publish a
+          # release, modify main/channel refs, or access the owner's saves.
+
+      - name: Verify the official Godot 4.8 CLI and Xvfb
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://github.com/godotengine/godot-builds/releases/download/4.8-stable"
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --retry 3 "$base/Godot_v4.8-stable_linux.x86_64.zip" -o "$TOOL/godot.zip"
+          printf '%s  %s\n' 'df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893' "$TOOL/godot.zip" | sha256sum --check --
+          unzip -p "$TOOL/godot.zip" Godot_v4.8-stable_linux.x86_64 > "$GODOT"
+          chmod 755 "$GODOT"
+          test "$("$GODOT" --version)" = 4.8.stable.official.6b1d9928d
+          "$GODOT" --version | tee "$OUT/logs/godot-version.txt"
+          if ! command -v xvfb-run >/dev/null || ! command -v xauth >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb xauth libgl1-mesa-dri
+          fi
+
+      - name: Import exactly once; detect source parse errors
+        shell: bash
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          export XDG_DATA_HOME="$TOOL/import-data"
+          export XDG_CONFIG_HOME="$TOOL/import-config"
+          export XDG_CACHE_HOME="$TOOL/import-cache"
+          export TMPDIR="$TOOL/import-tmp"
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR"
+          "$GODOT" --headless --path . --editor --import 2>&1 | tee "$OUT/logs/import.log"
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|Shader compilation failed|SHADER ERROR' "$OUT/logs/import.log"; then exit 1; fi
+
+      - name: Prove exact canonical mass fixture without graphics
+        id: fixture
+        continue-on-error: true
+        timeout-minutes: 8
+        shell: bash
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          export XDG_DATA_HOME="$TOOL/fixture-data"
+          export XDG_CONFIG_HOME="$TOOL/fixture-config"
+          export XDG_CACHE_HOME="$TOOL/fixture-cache"
+          export TMPDIR="$TOOL/fixture-tmp"
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR"
+          "$GODOT" --headless --path . --script res://tests/beta5_mass_fixture_preflight.gd -- --source-sha="$CANDIDATE_SHA" 2>&1 | tee "$OUT/logs/fixture.log"
+          grep -E "BETA5_MASS_FIXTURE_PREFLIGHT passed=true actual=60 unique=60 sides=\[30, 30\] events=[1-9][0-9]* source=$CANDIDATE_SHA" "$OUT/logs/fixture.log"
+          grep -F 'QA_MASS_FIXTURE_SCHEDULE existing_npcs=1000' "$OUT/logs/fixture.log"
+          grep -F 'QA_MASS_RECRUIT actual_left=30 actual_right=30 unique=60' "$OUT/logs/fixture.log"
+          test "$(grep -c 'QA_MASS_POLICY .* valid=true' "$OUT/logs/fixture.log")" = 2
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|QA_MASS_DRAIN_INVALID|QA_MASS_DRAIN_LIMIT|complete=false' "$OUT/logs/fixture.log"; then exit 1; fi
+
+      - name: Native Linux Xvfb combat, exact PvE and earned gear
+        id: combat
+        if: steps.fixture.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 15
+        shell: bash
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          export XDG_DATA_HOME="$TOOL/combat-data"
+          export XDG_CONFIG_HOME="$TOOL/combat-config"
+          export XDG_CACHE_HOME="$TOOL/combat-cache"
+          export TMPDIR="$TOOL/combat-tmp"
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR"
+          echo "Actual isolated Linux Xvfb OpenGL viewport; not Windows, King or a user desktop." | tee "$OUT/logs/combat.log"
+          xvfb-run -a -s '-screen 0 1920x1080x24 -nolisten tcp' "$GODOT" --path . --rendering-method gl_compatibility --resolution 1920x1080 --script res://tests/solo_visual_replay_acceptance.gd -- --source-sha="$CANDIDATE_SHA" --full="$OUT/combat/mass-1920-linux.png" --release="$OUT/combat/archer-release-1920-linux.png" --duel="$OUT/combat/pve-1920-linux.png" 2>&1 | tee -a "$OUT/logs/combat.log"
+          grep -F "SOLO_VISUAL_ACCEPTANCE passed=true errors=0 source=$CANDIDATE_SHA" "$OUT/logs/combat.log"
+          grep -F 'SOLO_VISUAL_ARCHER ' "$OUT/logs/combat.log"
+          grep -F 'SOLO_VISUAL_PVE ' "$OUT/logs/combat.log"
+          grep -F 'QA_MASS_RECRUIT actual_left=30 actual_right=30 unique=60' "$OUT/logs/combat.log"
+          test "$(grep -c 'QA_MASS_POLICY .* valid=true' "$OUT/logs/combat.log")" = 2
+          test "$(grep -c 'BETA5_OUTFIT_FIXTURE ' "$OUT/logs/combat.log")" = 4
+          test "$(grep -c 'BETA5_OUTFIT_NATIVE_FRAME ' "$OUT/logs/combat.log")" = 2
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|SOLO_VISUAL_FAIL|Shader compilation failed|SHADER ERROR|QA_MASS_DRAIN_INVALID|QA_MASS_DRAIN_LIMIT|complete=false' "$OUT/logs/combat.log"; then exit 1; fi
+          for name in mass-1920-linux archer-release-1920-linux pve-1920-linux beta5-archer-tier3-plus0 beta5-berserker-tier4-plus10; do
+            test -s "$OUT/combat/$name.png"
+          done
+          sha256sum "$OUT"/combat/*.png | tee "$OUT/logs/combat-sha256.txt"
+
+      - name: Retain raw native combat and gear frames
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rubezh-beta5-cefbaf477f72-native-combat
+          path: |
+            ${{ runner.temp }}/rubezh-beta5-visual-output/combat/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Retain actual exact-source and visual logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rubezh-beta5-cefbaf477f72-native-logs
+          path: ${{ runner.temp }}/rubezh-beta5-visual-output/logs/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Require actual setup and combat outcomes
+        if: always()
+        shell: bash
+        env:
+          COMBAT_OUTCOME: ${{ steps.combat.outcome }}
+          FIXTURE_OUTCOME: ${{ steps.fixture.outcome }}
+        run: |
+          printf 'Canonical fixture=%s Linux combat/gear=%s\n' "$FIXTURE_OUTCOME" "$COMBAT_OUTCOME"
+          test "$FIXTURE_OUTCOME" = success && test "$COMBAT_OUTCOME" = success

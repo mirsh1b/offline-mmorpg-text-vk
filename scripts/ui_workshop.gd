@@ -246,7 +246,7 @@ func _screen_inventory() -> void:
 		var color=ui._rarity_color(rarity)
 		var selected=str(it.get("id",""))==ui.selected_item
 		var cell=Button.new()
-		cell.custom_minimum_size=Vector2(116,142)
+		cell.custom_minimum_size=Vector2(116,164)
 		cell.set_meta("inventory_item_id",str(it.get("id","")))
 		cell.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		cell.clip_contents=true
@@ -277,6 +277,9 @@ func _screen_inventory() -> void:
 		if ui.Economy.has_method("gear_item_score"):
 			var gear_text="ГС "+ui._fmt(ui.Economy.gear_item_score(it))
 			var gear=ui._text(col,gear_text if rejection.is_empty() else "Не подходит",15,ui.TEAL if rejection.is_empty() else ui.RED);gear.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;gear.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;gear.mouse_filter=Control.MOUSE_FILTER_IGNORE
+			gear.set_meta("inventory_card_status",true)
+		# The clipped card must retain its GS/eligibility row at native scale.
+		cell.custom_minimum_size.y=maxf(164.0,content.get_combined_minimum_size().y+4.0)
 		if selected:cell.set_meta("inventory_selected",true)
 		cell.pressed.connect(func():ui.selected_item=str(it.get("id",""));ui._render_center(true))
 	if matching.is_empty():

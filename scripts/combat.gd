@@ -574,12 +574,28 @@ static func _side_stats(ctx: Dictionary, side: int) -> Dictionary:
 			if not result["effects"].has(effect): result["effects"].append(effect)
 	return result
 
+static func _event_side_totals(fighters:Array)->Array:
+	# Only the four actually serialized replay fields. Preserve fighter
+	# order and first-seen effect order on each side exactly.
+	var sides:Array=[{"hp":0,"shield":0,"alive_count":0,"effects":[]},{"hp":0,"shield":0,"alive_count":0,"effects":[]}]
+	for f in fighters:
+		var side:int=int(f.get("side",0))
+		if not side in [0,1]:continue
+		var total:Dictionary=sides[side]
+		total["hp"]+=int(f["hp"])
+		total["shield"]+=int(f["shield"])
+		total["alive_count"]+=_alive_count(f)
+		for effect in _effects(f):
+			if not total["effects"].has(effect):total["effects"].append(effect)
+	return sides
+
 static func _event(ctx: Dictionary, actor: int, target: int, kind: String, skill: String, amount: int, crit: bool, message: String, absorbed: int = 0) -> void:
 	if not bool(ctx["detailed"]):
 		return
 	var fighters: Array=ctx["fighters"]
-	var a: Dictionary=_side_stats(ctx,0)
-	var b: Dictionary=_side_stats(ctx,1)
+	var totals:Array=_event_side_totals(fighters)
+	var a:Dictionary=totals[0]
+	var b:Dictionary=totals[1]
 	var full: bool=not bool(ctx.get("mass_mode",false)) or ctx["events"].size()%30==0
 	var snapshots: Array=[]
 	if bool(ctx.get("mass_mode",false)):
@@ -758,8 +774,10 @@ static func _auto_skill(actor: Dictionary) -> String:
 	if count>=int(actor.get("next_primary",3)):return "primary"
 	return "basic"
 
-static func _legal_targets(ctx:Dictionary,actor_id:int,skill_id:String)->Array:
-	var all:Array=_enemy_indices(ctx,actor_id)
+static func _legal_targets(ctx:Dictionary,actor_id:int,skill_id:String,opponents:Variant=null)->Array:
+	# A caller may supply the already-observed living opponents for this
+	# pure decision only. Never retain this list across actual strikes.
+	var all:Array=opponents if opponents is Array else _enemy_indices(ctx,actor_id)
 	if all.is_empty() or not bool(ctx.get("formation_enabled",ctx.get("mass_mode",false))):return all
 	var actor:Dictionary=ctx["fighters"][actor_id]
 	var cls:String=actor["summary"]["class_id"]
@@ -807,11 +825,11 @@ static func _formation(fighters:Array)->void:
 			f["formation_row"]=row
 			f["formation_col"]=col
 
-static func _ai_target(ctx: Dictionary, actor_id: int,skill_id:String="auto") -> int:
+static func _ai_target(ctx: Dictionary, actor_id: int,skill_id:String="auto",opponents:Variant=null) -> int:
 	if ctx["fighters"].size()==2:
 		var other: int=1-actor_id
 		return other if int(ctx["fighters"][other]["hp"])>0 else -1
-	var possible: Array=_legal_targets(ctx,actor_id,skill_id)
+	var possible: Array=_legal_targets(ctx,actor_id,skill_id,opponents)
 	if possible.is_empty():return -1
 	if possible.size()==1:return int(possible[0])
 	var actor: Dictionary=ctx["fighters"][actor_id]
@@ -1034,21 +1052,22 @@ static func _action_value(ctx:Dictionary,actor_id:int,target_id:int,skill:String
 	elif skill=="basic" and cls!="berserker" and not _aim_matches(f,t,int(f["actions"])+1) and _ready_skill_ids(f).size()>1:reason="Сохранить готовую способность до более выгодного момента."
 	return {"score":score,"reason":reason}
 
-static func _legacy_action(ctx:Dictionary,actor_id:int)->Dictionary:
+static func _legacy_action(ctx:Dictionary,actor_id:int,opponents:Variant=null)->Dictionary:
 	var selected:String=_auto_skill(ctx["fighters"][actor_id])
-	return {"skill":selected,"target":_ai_target(ctx,actor_id,selected),"reason":"Привычный приоритет готовых способностей и доступных целей.","options_count":1}
+	return {"skill":selected,"target":_ai_target(ctx,actor_id,selected,opponents),"reason":"Привычный приоритет готовых способностей и доступных целей.","options_count":1}
 
-static func _choose_action(ctx:Dictionary,actor_id:int,commander_profile:Dictionary={},issuer_id:String="")->Dictionary:
+static func _choose_action(ctx:Dictionary,actor_id:int,commander_profile:Dictionary={},issuer_id:String="",opponents:Variant=null)->Dictionary:
 	var a:Dictionary=ctx["fighters"][actor_id]
-	var legacy:Dictionary=_legacy_action(ctx,actor_id)
 	# Existing pending v4 manual journals have no policy version: completing
 	# their fights retains the exact former decision path. Scripted monster
 	# encounters keep their established AI and difficulty, not donor policy.
-	if int(ctx.get("tactics_version",0))!=TACTICS_VERSION or bool(a["summary"].get("is_enemy",false)):return legacy
+	if int(ctx.get("tactics_version",0))!=TACTICS_VERSION or bool(a["summary"].get("is_enemy",false)):return _legacy_action(ctx,actor_id,opponents)
+	var enemies:Array=opponents if opponents is Array else _enemy_indices(ctx,actor_id)
+	var legacy:Dictionary=_legacy_action(ctx,actor_id,enemies)
 	var profile:Dictionary=a.get("tactics",{}) if commander_profile.is_empty() else commander_profile
 	var decision_identity:String=str(a["summary"]["id"]) if issuer_id.is_empty() else issuer_id+"|"+str(a["summary"]["id"])
 	var quality:float=float(profile.get("skill",0.5));var tempo:float=float(profile.get("decision_speed",0.5))
-	var skills:Array=_ready_skill_ids(a);var enemies:Array=_enemy_indices(ctx,actor_id)
+	var skills:Array=_ready_skill_ids(a)
 	if enemies.is_empty():return legacy
 	if skills.size()==1 and enemies.size()==1:return legacy
 	# Pure turn-key variate, never consumes the shared combat RNG or depends
@@ -1068,14 +1087,14 @@ static func _choose_action(ctx:Dictionary,actor_id:int,commander_profile:Diction
 		skills=["basic",str(legacy["skill"])]
 	var incoming:=_incoming_estimate(ctx,actor_id,enemies) if "utility" in skills else Vector2.ZERO
 	var best:Dictionary=legacy;var best_score:float=-INF;var second:Dictionary={};var second_score:float=-INF;var count:int=0
-	var ordinary_legal:Array=_legal_targets(ctx,actor_id,"basic")
+	var ordinary_legal:Array=_legal_targets(ctx,actor_id,"basic",enemies)
 	var ordinary_shortlist:Array=_shortlist(ctx,actor_id,ordinary_legal,limit,int(legacy["target"]))
 	for skill in skills:
 		# Assassin and archer primary reach protected rows; archer volley
 		# never inherits one-target basic follow-through. Reuse otherwise.
 		var cls:String=str(a["summary"]["class_id"])
 		var different_reach:bool=(cls in ["assassin","archer"] and skill=="primary") or (cls=="archer" and skill=="utility" and not str(a.get("aim_target_id","")).is_empty())
-		var legal:Array=_legal_targets(ctx,actor_id,str(skill)) if different_reach else ordinary_legal
+		var legal:Array=_legal_targets(ctx,actor_id,str(skill),enemies) if different_reach else ordinary_legal
 		var shortlist:Array=_shortlist(ctx,actor_id,legal,limit,int(legacy["target"])) if different_reach else ordinary_shortlist
 		for target_id in shortlist:
 			var value:Dictionary=_action_value(ctx,actor_id,int(target_id),str(skill),legal.size(),enemies.size(),incoming,str(a["summary"]["class_id"])!="archer" or int(target_id) in ordinary_legal)
@@ -1484,11 +1503,15 @@ static func battle_choice(session: Dictionary) -> Dictionary:
 	var actor_id: int=int(session["pending_actor"])
 	var actor: Dictionary=session["fighters"][actor_id]
 	var targets: Array=[]
-	for i in _enemy_indices(session,actor_id):
+	var opponents:Array=_enemy_indices(session,actor_id)
+	for i in opponents:
 		targets.append(_unit_row(session["fighters"][i],int(i)))
 	var skills:Array=_legal_skills(actor)
-	for skill in skills:skill["target_indices"]=_legal_targets(session,actor_id,str(skill["id"]))
-	var decision:Dictionary=_choose_action(session,actor_id)
+	for skill in skills:
+		var legal:Array=_legal_targets(session,actor_id,str(skill["id"]),opponents)
+		# Maintain independent public arrays; the internal shared list is read-only.
+		skill["target_indices"]=legal.duplicate() if is_same(legal,opponents) else legal
+	var decision:Dictionary=_choose_action(session,actor_id,{},"",opponents)
 	var choice:Dictionary={
 		"waiting":true,"actor_index":actor_id,"actor_id":str(actor["summary"]["id"]),
 		"actor_name":_nick(actor),"targets":targets,"skills":skills,
@@ -1514,12 +1537,13 @@ static func battle_step(session: Dictionary, target_index: int, skill_id: String
 	if not target_index in _enemy_indices(session,actor_id):
 		return {"ok":false,"error":"Эта цель недоступна.","finished":false}
 	var legal: bool=false
+	var legal_targets:Array=[]
 	for skill in choice["skills"]:
 		if str(skill["id"])==skill_id:
-			legal=true
+			legal=true;legal_targets=skill["target_indices"]
 			break
 	if not legal:return {"ok":false,"error":"Способность ещё восстанавливается.","finished":false}
-	if not target_index in _legal_targets(session,actor_id,skill_id):
+	if not target_index in legal_targets:
 		return {"ok":false,"error":"Эта цель за защищённой линией. Выберите доступную цель или дальний навык.","finished":false}
 	var rng: RandomNumberGenerator=_restore_battle_rng(session)
 	session["pending_actor"]=-1

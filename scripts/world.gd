@@ -1399,7 +1399,7 @@ static func _try_special_pve(game, a: Dictionary) -> bool:
 	var own_power = maxf(1.0, float(Combat.power(a)))
 	var status: Dictionary = game.boss_status()
 	var level = int(a.get("level", 1))
-	if level >= 3 and int(game.energy_of(a)) >= 20 and bool(status.get("active", false)) and int(a.get("boss_cycle_attempted", -1)) != int(status.get("cycle", -1)):
+	if level >= int(status.get("min_level",3)) and int(game.energy_of(a)) >= 20 and bool(status.get("active", false)) and int(a.get("boss_cycle_attempted", -1)) != int(status.get("cycle", -1)):
 		var boss = Combat.world_boss(int(status.get("level", 5)))
 		if own_power / maxf(1.0, float(Combat.power(boss))) > lerpf(1.3, 0.8, float(profile["risk"])) and game.rng.randf() < 0.38:
 			if _timed(game):return _start_solo(game,a,"boss",{},"Охота на древнего дракона")

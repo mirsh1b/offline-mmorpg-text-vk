@@ -984,17 +984,21 @@ func boss_status() -> Dictionary:
 	# Boss available for 25 minutes in each two-hour world cycle.
 	var cycle := floori(time_min / float(BOSS_INTERVAL))
 	var phase := int(time_min) % BOSS_INTERVAL
-	return {"cycle": cycle, "active": phase < BOSS_OPEN, "remaining": BOSS_OPEN - phase if phase < BOSS_OPEN else BOSS_INTERVAL - phase, "level": 5}
+	var tier:Dictionary=Combat.world_boss_tier(cycle)
+	var next:Dictionary=Combat.world_boss_tier(cycle+1)
+	return {"cycle":cycle,"active":phase<BOSS_OPEN,"remaining":BOSS_OPEN-phase if phase<BOSS_OPEN else BOSS_INTERVAL-phase,
+		"level":int(tier.level),"min_level":int(tier.min_level),"tier_name":str(tier.tier_name),"traits":tier.traits,
+		"next_cycle":cycle+1,"next_level":int(next.level),"next_min_level":int(next.min_level),"next_tier_name":str(next.tier_name),"next_at":float((cycle+1)*BOSS_INTERVAL)}
 
 func _boss_clock() -> void:
 	var status := boss_status()
 	var cycle := int(status["cycle"])
 	if bool(status["active"]) and cycle != _last_boss_announced:
 		_last_boss_announced = cycle
-		add_event("Босс", "Древний дракон пробудился! До конца охоты 25 минут.")
+		add_event("Босс","Крагнор пробудился: %s, ур. %d (доступ с ур. %d). До конца охоты %d мин."%[status["tier_name"],status["level"],status["min_level"],status["remaining"]])
 	elif not bool(status["active"]) and int(status["remaining"]) == 5 and cycle != _last_boss_warning:
 		_last_boss_warning = cycle
-		add_event("Босс", "Древний дракон пробудится через 5 минут.")
+		add_event("Босс","Крагнор пробудится через 5 мин.: %s, ур. %d (доступ с ур. %d)."%[status["next_tier_name"],status["next_level"],status["next_min_level"]])
 
 func _boss_context(actor: Dictionary) -> Dictionary:
 	var status := boss_status()
@@ -1002,9 +1006,12 @@ func _boss_context(actor: Dictionary) -> Dictionary:
 		return _actor_error(actor, "Мировой босс спит. Следующее пробуждение через %d мин." % int(status["remaining"]))
 	if int(actor.get("boss_cycle_attempted", -1)) == int(status["cycle"]):
 		return _actor_error(actor, "Охота уже завершена для вас в этом цикле.")
-	if int(actor.get("level", 1)) < 3:
-		return _actor_error(actor, "Для охоты на босса нужен 3 уровень.")
-	return {"ok": true, "kind": "boss", "cycle": int(status["cycle"]), "title": "Мировой босс · Древний дракон", "enemy": Combat.world_boss(int(status["level"]))}
+	var minimum:int=int(status["min_level"])
+	if int(actor.get("level",1))<minimum:
+		return _actor_error(actor,"Для этой охоты на Крагнора нужен %d уровень."%minimum)
+	var boss:Dictionary=Combat.world_boss(int(status["level"]))
+	return {"ok":true,"kind":"boss","cycle":int(status["cycle"]),"title":"Мировой босс · Древний дракон · ур. %d"%int(boss["level"]),
+		"enemy":boss,"boss_level":int(boss["level"]),"boss_tier":str(status["tier_name"])}
 
 func _complete_boss(actor: Dictionary, ctx: Dictionary, result: Dictionary) -> Dictionary:
 	var won := int(result.get("winner", 1)) == 0
@@ -1013,7 +1020,12 @@ func _complete_boss(actor: Dictionary, ctx: Dictionary, result: Dictionary) -> D
 	result["title"] = ctx["title"]
 	var reward: Dictionary = {}
 	if won:
-		reward = _reward(actor, 500, 140, {"chance": 1.0, "tier": maxi(5, int(actor.get("level", 1))), "weights": [10, 35, 42, 11.5, 1.45, 0.05], "source": "Древний дракон"}, ctx.get("reward_seed", null))
+		# The exact reserved enemy owns the loot level even after the global
+		# cycle changes, and for existing v4 in-flight contexts without
+		# newer descriptive fields. Never grant actor-level loot for a
+		# starter-level boss. Original weights/gold/XP remain unchanged.
+		var boss_level:int=clampi(int(ctx.get("enemy",{}).get("level",5)),1,100)
+		reward = _reward(actor, 500, 140, {"chance": 1.0, "tier": boss_level, "weights": [10, 35, 42, 11.5, 1.45, 0.05], "source": "Древний дракон"}, ctx.get("reward_seed", null))
 		_grant_activity_bonus(actor, "boss", ctx, reward)
 		add_event("Босс", "%s одолел Древнего дракона!" % actor.get("nick", ""))
 	_record_pve(actor, "boss", str(ctx["enemy"].get("nick", "Дракон")), won)

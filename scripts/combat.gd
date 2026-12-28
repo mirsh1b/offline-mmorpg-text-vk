@@ -378,11 +378,33 @@ static func tower_reward(floor: int) -> Dictionary:
 		"loot_weights": [35, 40, 22, 2.85, 0.145, 0.005] if elite else [65, 27, 7.5, 0.45, 0.049, 0.001],
 	}
 
+# One global rotating encounter, not an opponent secretly scaled to the
+# requesting actor. Fixed levels and existing combat traits parallel the
+# existing raid bands. Two starter slots retain reasonable early access.
+const WORLD_BOSS_ROTATION=[5,20,50,5,75,95]
+const WORLD_BOSS_TIERS={
+	5:{"min_level":3,"tier_name":"Начальная охота","traits":[]},
+	20:{"min_level":16,"tier_name":"Пепельная охота","traits":["tenacity"]},
+	50:{"min_level":40,"tier_name":"Железная охота","traits":["tenacity","phase"]},
+	75:{"min_level":65,"tier_name":"Звёздная охота","traits":["withering","phase","precision"]},
+	95:{"min_level":85,"tier_name":"Последняя охота","traits":["phase","fury","tenacity","precision"]},
+}
+
+static func world_boss_tier(cycle:int)->Dictionary:
+	var level:int=WORLD_BOSS_ROTATION[posmod(cycle,WORLD_BOSS_ROTATION.size())]
+	var tier:Dictionary=WORLD_BOSS_TIERS[level].duplicate(true)
+	tier["level"]=level
+	return tier
+
 static func world_boss(level: int = 12) -> Dictionary:
 	level = clampi(level, 1, 100)
+	# Historical/directed non-rotation callers retain the same base stats.
+	# Saved in-flight encounters already own their exact enemy dictionary.
+	var tier:Dictionary=WORLD_BOSS_TIERS.get(level,{})
 	return _make_enemy("world_boss", {
 		"enemy": "Крагнор, Древний дракон", "class_id": "mage", "level": level,
 		"art_variant": "world_boss", "boss": true, "hp_scale": 3.3, "attack_scale": 1.04, "group_size": 1,
+		"traits":tier.get("traits",[]),
 	})
 
 static func _make_enemy(actor_id: String, data: Dictionary) -> Dictionary:

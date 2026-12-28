@@ -138,7 +138,16 @@ func _run()->void:
 	var persisted:Dictionary=game._read_save_data(game._save_absolute())
 	if not check(_receipt(persisted.get("activity_data",{}),grant_receipt,"guild_grant_treasury") and _receipt(persisted.get("activity_data",{}),invest_receipt,"guild_invest") and _receipt(persisted.get("activity_data",{}),loot_receipt,"guild_allocate_loot") and game.load_game(false),"three exact durable receipts on disk and reload"):_finish();return
 	if not check(E.find_item(game.get_actor(deputy_id),item_id).get("owner_id")==deputy_id and G._find_bank_item(_guild(),item_id).is_empty(),"exact custody after reload"):_finish();return
-	if not await _profile_role(deputy_id,"Заместитель · звание: "+G.rank_name("officer")) or not await _profile_role(target_id,G.rank_name("officer")) or not await _profile_role("player",G.rank_name("leader")):_finish();return
+	# Self-profile routes to Hero by design. Inspect a genuine leader of
+	# another seeded guild through the same actual public profile screen.
+	var other_chief:String=""
+	for other in game.guilds:
+		if other.get("id")==gid:continue
+		var candidate:Dictionary=game.get_actor(str(other.get("leader_id","")))
+		if candidate.get("id")!="player" and G.member_role(other,candidate)=="leader":
+			other_chief=str(candidate["id"]);break
+	if not check(not other_chief.is_empty(),"real independent NPC chief for public profile route"):_finish();return
+	if not await _profile_role(deputy_id,"Заместитель · звание: "+G.rank_name("officer")) or not await _profile_role(target_id,G.rank_name("officer")) or not await _profile_role(other_chief,G.rank_name("leader")):_finish();return
 	ui._go("guilds");await frames(3)
 	ui.guild_ui.section="treasury";ui._render_center();await frames(3)
 	if not _select("grant_target",target_id):_finish();return

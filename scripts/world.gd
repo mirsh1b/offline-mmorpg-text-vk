@@ -1366,7 +1366,7 @@ static func _try_equipment_upgrade(game,a:Dictionary,late_build:bool,stable_only
 	for it in a.get("equipment",{}).values():
 		if not it is Dictionary or it.is_empty() or not Economy.can_equip_item(a,it):continue
 		var cost:int=Economy.upgrade_cost(it)
-		if cost<=0 or (late_build and cost>gold):continue
+		if cost<=0 or cost>gold:continue
 		if stable_only and (int(it.get("level",0))<70 or int(it.get("rarity",0))<3):continue
 		if int(it.get("upgrade",0))>=3 and not Economy.npc_upgrade_willing(a,it):continue
 		choices.append(it)

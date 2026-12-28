@@ -2068,6 +2068,11 @@ func _upgrade_hint(it:Dictionary)->String:
 	var text="+%d · %s зол."%[rank+1,_fmt(price)]
 	if Economy!=null and Economy.has_method("upgrade_chance"):
 		text+=" · шанс "+str(snappedf(chance*100.0,.1))+"%"
+		if Economy.has_method("upgrade_preview"):
+			var preview:Dictionary=Economy.upgrade_preview(it)
+			if not preview.is_empty():
+				text+=" · ГС предмета +%s при успехе"%_fmt(preview["gear_score_gain"])
+				if chance<1.0:text+=" · в среднем %s зол. до этого ранга (не гарантия)"%_fmt(preview["expected_gold"])
 		if chance<1.0:text+=". Неудача расходует золото; предмет и прежняя заточка сохраняются."
 	return text
 

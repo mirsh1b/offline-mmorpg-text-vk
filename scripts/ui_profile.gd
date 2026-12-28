@@ -24,8 +24,11 @@ func _screen_profile() -> void:
 	var metrics=ui._h(strip,7)
 	for pair in [["КЛАСС",ui._class(a)],["УРОВЕНЬ",str(a.get("level",1))],["ГС",ui._fmt(ui._gear_score(a))],["МОЩЬ",ui._fmt(ui._stat_power(a))],["ELO",ui._fmt(a.get("rating",1000))],["VIP",str(a.get("vip",0))],["ЭНЕРГИЯ","%d/100"%ui._energy(a)],["СВЯЗЬ","В сети" if a.get("online",false) else "Офлайн"]]:
 		var info=ui._v(metrics,1);info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		ui._text(info,pair[0],13,ui.MUTED)
-		ui._text(info,pair[1],19,ui.TEAL if pair[0]=="ГС" else (ui.GREEN if pair[0]=="СВЯЗЬ" and a.get("online",false) else ui.GOLD if pair[0] in ["МОЩЬ","ELO","VIP"] else ui.IVORY))
+		var cap=ui._text(info,pair[0],13,ui.MUTED)
+		var value=ui._text(info,pair[1],19,ui.TEAL if pair[0]=="ГС" else (ui.GREEN if pair[0]=="СВЯЗЬ" and a.get("online",false) else ui.GOLD if pair[0] in ["МОЩЬ","ELO","VIP"] else ui.IVORY))
+		if pair[0] in ["ГС","МОЩЬ"]:
+			var kind:String="gs" if pair[0]=="ГС" else "power"
+			ui._attach_rating_hint(cap,kind);ui._attach_rating_hint(value,kind)
 	var nav=ui._h(ui.center,5)
 	for pair in [["overview","Обзор"],["gear","Экипировка и сравнение"],["career","Карьера и бюджет"],["identity","Личность и активность"],["history","История боёв"]]:
 		var button=ui._button(nav,pair[1],func():ui.profile_section=pair[0];ui._render_center(),0,38)
@@ -112,7 +115,9 @@ func _profile_gear(a:Dictionary)->void:
 	var power_strip=ui._h(cv,5)
 	ui._metric_panel(power_strip,"ВАША МОЩЬ",ui._fmt(ui._stat_power(mine_actor)),ui.TEAL)
 	ui._metric_panel(power_strip,"МОЩЬ ГЕРОЯ",ui._fmt(ui._stat_power(a)),ui.GOLD)
-	ui._text(cv,"ГС — качество вещей. Мощь — сила с уровнем и бонусами.",15,ui.MUTED,true)
+	var hint=ui._text(cv,"ГС — оценка вещей · Мощь — оценка боя ⓘ",15,ui.MUTED,true)
+	hint.tooltip_text=ui._rating_hint("gs")+"\n"+ui._rating_hint("power")
+	hint.mouse_filter=Control.MOUSE_FILTER_PASS
 	if ui.Combat!=null:
 		var own=ui.Combat.stats(mine_actor);var their=ui.Combat.stats(a)
 		var heading=ui._h(cv,5)

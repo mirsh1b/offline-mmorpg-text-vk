@@ -683,6 +683,14 @@ func _has_gear_score()->bool:
 func _gear_score(a:Dictionary)->int:
 	return int(Economy.gear_score(a)) if _has_gear_score() else -1
 
+func _rating_hint(kind:String)->String:
+	if kind=="gs":return "ГС — сумма оценок уникальных надетых вещей: уровень предмета, редкость, заточка и свойства. Вещи в сумке не учитываются."
+	return "Мощь — приблизительная боевая оценка ожидаемого урона в секунду и эффективного здоровья, с поправками на вампиризм и боевые свойства. Учитывает класс, уровень, характеристики и бонусы комплектов. Не гарантия победы."
+
+func _attach_rating_hint(control:Control,kind:String)->void:
+	control.tooltip_text=_rating_hint(kind)
+	control.mouse_filter=Control.MOUSE_FILTER_PASS
+
 func _power_line(a:Dictionary)->String:
 	var result="Мощь "+_fmt(_stat_power(a))
 	if _has_gear_score():result="ГС %s · %s" % [_fmt(_gear_score(a)),result]
@@ -1041,9 +1049,9 @@ void fragment(){
 	else:
 		var telemetry=_h(badge,10)
 		if _has_gear_score():
-			var gs=_text(telemetry,"ГС  "+_fmt(_gear_score(a)),20,TEAL);gs.size_flags_horizontal=Control.SIZE_EXPAND_FILL;gs.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;gs.tooltip_text="Качество всех надетых вещей"
+			var gs=_text(telemetry,"ГС  "+_fmt(_gear_score(a)),20,TEAL);gs.size_flags_horizontal=Control.SIZE_EXPAND_FILL;gs.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;_attach_rating_hint(gs,"gs")
 		var power_text=_text(telemetry,"МОЩЬ  "+_fmt(_stat_power(a)),22,GOLD)
-		power_text.size_flags_horizontal=Control.SIZE_EXPAND_FILL;power_text.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;power_text.tooltip_text="Итоговая сила героя с характеристиками и бонусами"
+		power_text.size_flags_horizontal=Control.SIZE_EXPAND_FILL;power_text.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;_attach_rating_hint(power_text,"power")
 	return hero
 
 func _portrait_plate(parent:Control,accent:Color,selected:bool,slanted:bool=true)->ShaderMaterial:
@@ -1571,8 +1579,8 @@ func _refresh_live() -> void:
 	if header_labels.has("power_caption"):
 		header_labels.power_caption.text="ГС "+_fmt(_gear_score(p))
 		header_labels.power.text="Мощь "+_fmt(_stat_power(p))
-		header_labels.power.tooltip_text="ГС = качество надетых вещей. Мощь = итоговая сила героя с уровнем, сборкой и бонусами."
-		header_labels.power_caption.tooltip_text=header_labels.power.tooltip_text
+		_attach_rating_hint(header_labels.power,"power")
+		_attach_rating_hint(header_labels.power_caption,"gs")
 	if header_labels.has("energy"):
 		header_labels["energy"].add_theme_color_override("font_color",GREEN if _energy(p)>=50 else (GOLD if _energy(p)>=20 else RED))
 		header_labels["energy"].tooltip_text="Восстановление 2 энергии за игровую минуту"
@@ -2145,6 +2153,21 @@ func _screen_inventory() -> void:
 func _confirm_bulk_sale(r:int)->void:
 	workshop_ui._confirm_bulk_sale(r)
 
+# The existing stage tables supply the exact base tier, drop chance and
+# normalized rarity weights. This is a per-victory/drop explanation, never
+# a future reward or an estimated win rate.
+func _dungeon_loot_hint(stage:Dictionary)->String:
+	var weights:Array=stage.get("loot_weights",[])
+	var total:float=0.0
+	for rarity in range(mini(6,weights.size())):total+=maxf(0.0,float(weights[rarity]))
+	var lines:PackedStringArray=["Шанс трофея при победе: %.3f%%"%(float(stage.get("loot_chance",0.0))*100.0),"Уровень трофея: %d"%int(stage.get("loot_tier",1))]
+	if total>0:
+		lines.append("Редкость, если трофей выпал:")
+		for rarity in range(mini(6,weights.size())):
+			if float(weights[rarity])>0:lines.append("%s: %s%%"%[_rarity_name(rarity),str(snappedf(100.0*float(weights[rarity])/total,0.000001))])
+	lines.append("Золото и опыт на карточке базовые; фактическая награда зависит от игровых бонусов.")
+	return "\n".join(lines)
+
 func _screen_dungeon() -> void:
 	_scene_banner("dungeon","Подземелья","Пять земель. Поднимайтесь от простых чудовищ до древних владык.",165)
 	if Combat == null: return
@@ -2205,7 +2228,10 @@ func _screen_dungeon() -> void:
 		_text(stage_head,"%02d · %s" % [stage_num,stage.get("name","Этап")],19,GOLD if unlocked else MUTED,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		_action_state(stage_head,"Пройден" if completed else ("Следующий бой" if unlocked else "Закрыт"),stage_color)
 		_text(col,"Требуется ур. %s · мощь врага %s" % [maxi(int(stage.get("min_level",1)),int(dungeon.get("min_level",1))),_fmt(_stat_power(enemy))],15,MUTED,true)
-		_text(col,"%s зол. · %s опыта · трофей %.0f%%" % [_fmt(stage.get("gold",0)),_fmt(stage.get("xp",0)),float(stage.get("loot_chance",0))*100.0],15,IVORY,true)
+		var loot_label=_text(col,"%s зол. · %s опыта · трофей %.0f%% · ур. вещи %d  ⓘ" % [_fmt(stage.get("gold",0)),_fmt(stage.get("xp",0)),float(stage.get("loot_chance",0))*100.0,int(stage.get("loot_tier",1))],15,IVORY,true)
+		loot_label.tooltip_text=_dungeon_loot_hint(stage)
+		loot_label.mouse_filter=Control.MOUSE_FILTER_PASS
+		loot_label.set_meta("dungeon_loot_hint",stage_num)
 		if not str(stage.get("trait_description","")).is_empty():_text(col,"Особенность: "+str(stage.get("trait_description","")),14,TEAL,true)
 		if stage.has("set_chance") and float(stage.get("set_chance",0))>0:
 			var set_label=str(stage.get("set_description",stage.get("set_family","Комплект")))

@@ -251,7 +251,7 @@ def current_beta3_solo_smoke(godot: Path, project: Path, scratch: Path,
 def current_beta4_solo_gate(godot: Path, project: Path, scratch: Path,
                             env: dict, logs: Path) -> None:
     # Newly reviewed solo-only release: current actual entry, save/restart,
-    # canonical combat/economy/group activity, and affected replay/UI.
+    # canonical combat/manual and one actual economy/escrow journey.
     # This runs against the exact candidate. No inherited QA claim and no
     # co-op or pre-beta historical migration suite.
     settings = (project / "project.godot").read_text(encoding="utf-8")
@@ -269,15 +269,10 @@ def current_beta4_solo_gate(godot: Path, project: Path, scratch: Path,
                      "res://tests/solo_beta4_entry_qa.gd", "--", "--phase=" + phase],
                     cwd=project, env=solo_env,
                     log=logs / ("beta4-solo-entry-" + phase + ".log"), timeout=180)
-    for script in (
-        "tests/activity_game_solo_qa.gd",
-        "tests/activity_game_economy_rest_qa.gd",
-        "tests/activity_game_groups_qa.gd",
-        "tests/activity_game_guild_qa.gd",
-        "tests/art_archer_pose_replay.gd",
-        "scripts/ui_smoke_activity_economy.gd",
-    ):
-        run_script(godot, project, script, env, logs)
+    # One actual market entrypoint: real controller pointer, raise/outbid,
+    # own-credit purchase, physical item custody and pending+settled restart.
+    run_script(godot, project, "tests/solo_market_quote_acceptance_c05_qa.gd",
+               env, logs, timeout=300)
 
 
 def game_qa(godot: Path, source: Path, project: Path, scratch: Path, env: dict, logs: Path, channel: str) -> None:

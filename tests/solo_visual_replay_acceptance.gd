@@ -11,6 +11,7 @@ const TeamArcher=preload("res://scripts/team_archer_release.gd")
 var full_path:String=""
 var release_path:String=""
 var source_sha:String=""
+var offscreen_window:bool=false
 var errors:Array[String]=[]
 
 func _initialize()->void:_run.call_deferred()
@@ -40,7 +41,8 @@ func _inspect_field(arena:TeamBattleView)->void:
 		rects.append(rect)
 		var p:Vector2=arena.positions[id]
 		var sprite:Sprite2D=arena.bodies[id].get_node("BaseSprite")
-		if not arena.ground_contains(p) or Grounded.planted_error(sprite)>.05:misses+=1
+		var shadow:Node2D=arena.bodies[id].get_node_or_null("GroundContactShadow") as Node2D
+		if not arena.ground_contains(p) or Grounded.planted_error(sprite)>.05 or float(sprite.get_meta("foot_alpha",0.0))<.42 or not is_instance_valid(shadow) or shadow.get_parent()!=arena.bodies[id] or shadow.position.distance_to(sprite.transform*Vector2(sprite.get_meta("foot_offset",Vector2.ZERO))+Vector2(0,.8))>.08:misses+=1
 		var text:Dictionary=arena.mass_stats_layout(id)
 		var fields:Dictionary=arena.mass_nameplate_fields(id)
 		if fields.get("nick")!=r.get("nick") or fields.get("detail")!="ур. %s · ГС %s"%[r["level"],r["gear_score"]] or fields.get("hp")!="%s/%s HP"%[r["hp"],r["max_hp"]] or float(text.get("render_width",9999.0))>rect.size.x-4 or not str(text.get("text","")).contains("%s/%s"%[r["hp"],r["max_hp"]]):clipped+=1
@@ -78,9 +80,25 @@ func _run()->void:
 		if arg.begins_with("--full="):full_path=arg.trim_prefix("--full=")
 		if arg.begins_with("--release="):release_path=arg.trim_prefix("--release=")
 		if arg.begins_with("--source-sha="):source_sha=arg.trim_prefix("--source-sha=")
+		if arg=="--offscreen-window":offscreen_window=true
 	if DisplayServer.get_name()=="headless" or full_path.is_empty() or release_path.is_empty() or source_sha.length()!=40:
 		printerr("SOLO_VISUAL: live renderer, exact source SHA and two raw PNG paths required");quit(2);return
-	root.borderless=true;root.size=Vector2i(1920,1080);root.position=Vector2i.ZERO
+	# Native GPU viewport only; never screenshot the user's desktop. Optional
+	# non-focus offscreen position affects this QA window exclusively, not
+	# display resolution or foreground applications. Fail rather than forcing
+	# a clamped fullscreen/foreground window onto the user's active desktop.
+	root.unfocusable=true;root.borderless=true;root.size=Vector2i(1920,1080)
+	if offscreen_window:
+		var right_edge:int=0
+		for i in DisplayServer.get_screen_count():
+			right_edge=maxi(right_edge,DisplayServer.screen_get_position(i).x+DisplayServer.screen_get_size(i).x)
+		root.position=Vector2i(right_edge+64,0)
+		await _frames(2)
+		if root.position.x<right_edge or root.size!=Vector2i(1920,1080):
+			printerr("SOLO_VISUAL: window manager did not preserve requested offscreen 1920x1080 QA window")
+			quit(3);return
+	else:root.position=Vector2i.ZERO
+	print("SOLO_VISUAL_QA_WINDOW unfocusable=",root.unfocusable," offscreen=",offscreen_window," pos=",root.position," size=",root.size)
 	var game:Node=root.get_node("Game")
 	game.save_enabled=false;game.activity_worker_count=1;game.save_path="user://solo_visual_acceptance_only.save"
 	if change_scene_to_file("res://scenes/main.tscn")!=OK:

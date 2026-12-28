@@ -585,10 +585,12 @@ func _deputy_controls(guild:Dictionary,actor:Dictionary)->void:
 	var col=ui._v(row,2);col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	ui._text(col,"Заместитель: "+str(deputy.get("nick","")) if current else "Заместитель не назначен",17,GOLD,true)
 	ui._text(col,"Единственная роль · рабочие права главы; назначение не меняет карьерное звание.",14,MUTED,true)
-	if current and deputy.get("id")==actor.get("id") and ui.game.has_method("guild_resign_deputy"):
-		var revision:int=int(guild.get("deputy_revision",-1))
-		var resign=ui._button(row,"Сложить полномочия",func():_confirm_deputy_resignation(revision),180,34,RED)
-		resign.set_meta("guild_deputy_resign",true);resign.disabled=revision<0 or not _available()
+	if _role(guild,actor)=="deputy" and ui.game.has_method("guild_resign_deputy"):
+		var revision:int=int(guild.get("deputy_revision",0))
+		ui._button(row,"Сложить полномочия",func():
+			var live:Dictionary=Guild.guild_of(ui.game,ui._actor())
+			if _role(live,ui._actor())=="deputy" and int(live.get("deputy_revision",0))==revision and _available():ui._action("guild_resign_deputy",[revision])
+		,174,34,RED).disabled=not _available()
 	if not _chief(actor) or not ui.game.has_method("guild_set_deputy"):return
 	var authority:Variant=load("res://scripts/guild_authority.gd") if ResourceLoader.exists("res://scripts/guild_authority.gd") else null
 	var candidates:Array=Guild.members(ui.game,str(guild.get("id",""))).filter(func(a):return authority.eligible(guild,a,float(ui.game.time_min)) if authority!=null else a.get("id")!=actor.get("id"))
@@ -605,14 +607,6 @@ func _deputy_controls(guild:Dictionary,actor:Dictionary)->void:
 	if current:
 		var revoke=ui._button(row,"Отозвать",func():_confirm_deputy(str(deputy["id"]),str(deputy.get("nick","Герой")),false),100,34,RED)
 		revoke.set_meta("guild_deputy_revoke",true);revoke.disabled=not _available()
-
-func _confirm_deputy_resignation(revision:int)->void:
-	var dialog=ConfirmationDialog.new()
-	dialog.title="Сложить полномочия заместителя?"
-	dialog.dialog_text="Вы сохраняете членство и карьерное звание, но больше не управляете гильдией как заместитель."
-	dialog.ok_button_text="Подтвердить";dialog.cancel_button_text="Назад"
-	dialog.confirmed.connect(func():ui._action("guild_resign_deputy",[revision]);dialog.queue_free())
-	dialog.canceled.connect(dialog.queue_free);ui.add_child(dialog);dialog.popup_centered(Vector2i(540,230))
 
 func _confirm_deputy(id:String,nick:String,appoint:bool)->void:
 	var dialog=ConfirmationDialog.new()
@@ -891,7 +885,7 @@ func _render_tactics(guild:Dictionary,actor:Dictionary)->void:
 			var now:Dictionary=Guild.tactics_status(ui.game,ui._actor())
 			if now.get("active",{})==active and now.get("revision")==status.get("revision"):ui._action("guild_tactics_resign",[int(status.get("revision",-1))])
 		,0,36,RED).disabled=not _available()
-	if _chief(actor) and ui.game.has_method("guild_tactics_revoke") and (not active.is_empty() or not offer.is_empty()):
+	if _is_leader(actor) and ui.game.has_method("guild_tactics_revoke") and (not active.is_empty() or not offer.is_empty()):
 		ui._button(col,"Отозвать назначение для будущих боёв",func():ui._action("guild_tactics_revoke"),0,36,RED).disabled=not _available()
 	if not last.is_empty():
 		var state:String=str({"offered":"Предложение отправлено","accepted":"Назначение принято","declined":"Отказ","resigned":"Полномочия сложены","revoked":"Назначение отозвано"}.get(last.get("kind"),"Изменение роли"))
@@ -908,7 +902,7 @@ func _render_tactics(guild:Dictionary,actor:Dictionary)->void:
 		var links=ui._h(your_body,6)
 		ui._button(links,"Боссы и рейды",func():section="raid";ui._render_center(),0,34,TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		ui._button(links,"Войны",func():section="war";ui._render_center(),0,34,TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	if not _chief(actor) or not Guild.has_method("tactics_candidates") or not ui.game.has_method("guild_tactics_offer"):return
+	if not _is_leader(actor) or not Guild.has_method("tactics_candidates") or not ui.game.has_method("guild_tactics_offer"):return
 	var candidates:Array=Guild.tactics_candidates(ui.game,actor)
 	ui._text(ui.center,"Кандидаты из действительного состава",21,GOLD)
 	if candidates.is_empty():ui._text(ui.center,"Нет доступных кандидатов.",16,MUTED,true);return
@@ -930,7 +924,7 @@ func _render_tactics(guild:Dictionary,actor:Dictionary)->void:
 	picker.item_selected.connect(sync);sync.call(picker.selected)
 
 func _tactical_available(actor:Dictionary)->bool:
-	if not _chief(actor) or not Guild.has_method("tactics_status") or not ui.game.has_method("guild_tactics_preview") or not ui.game.has_method("guild_tactics_book"):return false
+	if not _is_leader(actor) or not Guild.has_method("tactics_status") or not ui.game.has_method("guild_tactics_preview") or not ui.game.has_method("guild_tactics_book"):return false
 	var active:Dictionary=Guild.tactics_status(ui.game,actor).get("active",{})
 	return not _command_id(active).is_empty() and _command_id(active)!="player"
 

@@ -268,15 +268,15 @@ func _render_catalog(actor:Dictionary)->void:
 	ui._button(filters,"Найти",func():catalog_query=q.text.strip_edges();catalog_page=0;ui._render_center(),82,32,TEAL)
 	if not catalog_query.is_empty():ui._button(filters,"Сброс",func():catalog_query="";catalog_page=0;ui._render_center(),76,32,MUTED)
 	var filters2=ui._h(ui.center,8)
-	var admission=OptionButton.new()
-	for text in ["Все гильдии","Открытые","Закрытые","Доступен набор","Мои заявки"]:admission.add_item(text)
-	admission.select(catalog_filter);admission.custom_minimum_size.x=155
-	admission.item_selected.connect(func(idx):catalog_filter=idx;catalog_page=0;ui._render_center());filters2.add_child(admission)
+	var admission_filter=OptionButton.new()
+	for text in ["Все гильдии","Открытые","Закрытые","Доступен набор","Мои заявки"]:admission_filter.add_item(text)
+	admission_filter.select(catalog_filter);admission_filter.custom_minimum_size.x=155
+	admission_filter.item_selected.connect(func(idx):catalog_filter=idx;catalog_page=0;ui._render_center());filters2.add_child(admission_filter)
 	var sort=OptionButton.new()
 	for text in ["По рейтингу","По уровню гильдии","По составу","По названию","По уровню главы","По среднему ГС","По среднему уровню","По среднему Elo"]:sort.add_item(text)
 	sort.select(catalog_sort);sort.custom_minimum_size.x=210
 	sort.item_selected.connect(func(idx):catalog_sort=idx;catalog_page=0;ui._render_center());filters2.add_child(sort)
-	admission.size_flags_horizontal=Control.SIZE_EXPAND_FILL;sort.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	admission_filter.size_flags_horizontal=Control.SIZE_EXPAND_FILL;sort.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	ui._button(filters2,"Обновить",ui._render_center,104,32)
 	var guilds:Array=[]
 	var admissions:Dictionary={}

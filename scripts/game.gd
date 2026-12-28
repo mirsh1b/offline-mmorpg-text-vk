@@ -1122,7 +1122,9 @@ func sleep_player(minutes: int = 420, advance_until_wake: bool = false) -> Dicti
 
 func activity_advance_until_wake() -> Dictionary:
 	if _coop_v5:return _reject("В совместном мире сон идёт по общим часам хоста.")
-	if not _activity_clock_error.is_empty():return _reject("Мир приостановлен. Требуется восстановить сохранение.")
+	if not _activity_clock_error.is_empty():
+		_sleep_fast_forward=false;time_scale=0;changed.emit()
+		return _reject("Мир приостановлен. Требуется восстановить сохранение.")
 	var active:Dictionary=activity_status().get("active",{})
 	if str(active.get("kind",""))!="sleep" or offline_catchup_active or not _activity_unsaved.is_empty():return _reject("Нет начатого сна, который можно промотать.")
 	if not _sleep_fast_forward:

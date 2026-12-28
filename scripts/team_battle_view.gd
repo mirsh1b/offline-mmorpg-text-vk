@@ -210,13 +210,10 @@ class Overlay extends Node2D:
 		# fighter gets an unobtrusive leader line under all the text.
 		if host.mass_mode:
 			for id in host.rows:
-				var home:Vector2=host.positions[id]
-				var live:Vector2=host.actor_render_position(int(id))
-				if home.distance_to(live)<15.0:continue
-				var box:Rect2=host.mass_nameplate_rect(id)
-				if not host.mass_label_visible(box):continue
-				var end:Vector2=live-Vector2(0,float(host.sizes[id])+2.0)
-				var start:Vector2=Vector2(box.get_center().x,box.end.y+2.0)
+				var tether:Dictionary=host.mass_nameplate_tether(int(id))
+				if tether.is_empty():continue
+				var end:Vector2=tether.to
+				var start:Vector2=tether.from
 				var side:Color=ALLY if int(host.rows[id].get("side",0))==0 else FOE
 				draw_line(start,end,Color(side,.46),1.25,true)
 				draw_circle(end,2.1,Color(side,.78))
@@ -316,7 +313,8 @@ class Overlay extends Node2D:
 			var w:float=clampf(s*.72,70.0,128.0)
 			# Follow the live actor horizontally; lift only the moving
 			# attacker if two small-mode headers would otherwise collide.
-			var y:float=pos.y-s-9.0-host.small_plate_lift(int(id),w)
+			var anchor:Vector2=host.small_nameplate_anchor(int(id))
+			var y:float=anchor.y
 			var active:bool=id in [host.active_index,host.target_index,host.hover_index]
 			var edge:Color=GOLD if active else col.darkened(.24)
 			var visuals:Dictionary=r.get("cosmetic_visuals",{})
@@ -425,6 +423,20 @@ func small_plate_lift(index:int,width:float)->float:
 		var by:float=b.y-float(sizes[other])-9.0
 		if absf(p.x-b.x)<(width+ow)*.5+3.0 and absf(y-by)<30.0:return 33.0
 	return 0.0
+
+func small_nameplate_anchor(index:int)->Vector2:
+	if not sizes.has(index):return Vector2.ZERO
+	var p:Vector2=actor_render_position(index)
+	var s:float=float(sizes[index])
+	return Vector2(p.x,p.y-s-9.0-small_plate_lift(index,clampf(s*.72,70.0,128.0)))
+
+func mass_nameplate_tether(index:int)->Dictionary:
+	if not mass_mode or not positions.has(index):return {}
+	var live:Vector2=actor_render_position(index)
+	if Vector2(positions[index]).distance_to(live)<15.0:return {}
+	var box:Rect2=mass_nameplate_rect(index)
+	if not mass_label_visible(box):return {}
+	return {"from":Vector2(box.get_center().x,box.end.y+2.0),"to":live-Vector2(0,float(sizes[index])+2.0)}
 
 func mass_nameplate_rect(index:int)->Rect2:
 	if not mass_mode or not positions.has(index):return Rect2()
@@ -1582,10 +1594,15 @@ func _impact(ev:Dictionary,archer_visual:Dictionary={},direct_visual:Dictionary=
 		var recoil:float=-weight if int(rows[target].get("side",0))==0 else weight
 		var dest:Vector2=_safe_step(target,start,start+Vector2(recoil,0))
 		var reaction:float=signf(recoil)*Footwork.recoil(str(cue.style))
+		var raw_index:int=event_ndx-1
+		target_body.set_meta("recoil_event",raw_index)
 		t.tween_property(target_body,"position",dest,.045).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 		t.parallel().tween_method(func(v:float):_lean_actor(target,v),0.0,reaction,.045)
 		t.tween_property(target_body,"position",start,.12).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 		t.parallel().tween_method(func(v:float):_lean_actor(target,v),reaction,0.0,.12)
+		t.tween_callback(func():
+			if is_instance_valid(target_body) and target_body.get_meta("recoil_event",-1)==raw_index:target_body.remove_meta("recoil_event")
+		)
 
 func _damage(value:String,at:Vector2,col:Color,critical:bool)->void:
 	_effects=_effects.filter(func(n):return is_instance_valid(n) and not n.is_queued_for_deletion())
@@ -1718,6 +1735,7 @@ func _finish()->void:
 		var body:Node2D=bodies[id]
 		if body.has_meta("motion_event"):body.remove_meta("motion_event")
 		if body.has_meta("motion_phase"):body.remove_meta("motion_phase")
+		if body.has_meta("recoil_event"):body.remove_meta("recoil_event")
 	if is_instance_valid(_ability_layer):_ability_layer.clear()
 	if is_instance_valid(_team_visual_layer):_team_visual_layer.clear()
 	running=false

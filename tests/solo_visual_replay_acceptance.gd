@@ -10,6 +10,8 @@ const Worker=preload("res://scripts/activity_combat_worker.gd")
 const TeamArcher=preload("res://scripts/team_archer_release.gd")
 const ArenaFloor=preload("res://scripts/arena_floor_projection.gd")
 const Presentation=preload("res://scripts/ability_event_presentation.gd")
+const MeterObserver=preload("res://tests/beta6_meter_impact_observer.gd")
+const SmallReplay=preload("res://tests/beta6_choreography_acceptance.gd")
 var full_path:String=""
 var release_path:String=""
 var duel_path:String=""
@@ -110,6 +112,8 @@ func _capture_pve_motion(qa:Variant,ui:Control,game:Node)->void:
 	var phase_by_event:Dictionary={}
 	var moved:float=0.0;var floor_error:float=0.0;var position_count:bool=false
 	var captured:bool=false;var recovered:bool=false;var seen_event:int=-1;var slowed:bool=false
+	var live_label:bool=false;var recoil:bool=false;var recoil_valid:bool=true
+	var meter=MeterObserver.new();var meter_attached:bool=false;var motion_phases:Dictionary={}
 	while Time.get_ticks_msec()<deadline:
 		await process_frame
 		var view:Variant=ui.get("active_battle")
@@ -118,6 +122,7 @@ func _capture_pve_motion(qa:Variant,ui:Control,game:Node)->void:
 		if not is_instance_valid(field) or not field._is_duel() or field._ground_scene!="forest":continue
 		if not slowed:
 			view.set_speed(.50);slowed=true
+			meter_attached=meter.attach(view,ui.get("active_battle_meter"),actual)
 		var pack:Array[Sprite2D]=field._pack_sprites(1)
 		position_count=pack.size()==pack_count and field.bodies.size()==2
 		for id in field.bodies:
@@ -125,6 +130,21 @@ func _capture_pve_motion(qa:Variant,ui:Control,game:Node)->void:
 				floor_error=maxf(floor_error,Grounded.planted_error(sp))
 				if int(id)==0:floor_error=maxf(floor_error,0.0 if ArenaFloor.duel_corridor(field.bodies[id].position,field.arena_dimensions(),field._ground_scene) else 999.0)
 		moved=maxf(moved,field.bodies[0].position.distance_to(field.positions[0]))
+		var player_body:Node2D=field.bodies[0]
+		var mi:int=int(player_body.get_meta("motion_event",-1))
+		if mi>=0 and named_player.has(mi):
+			if not motion_phases.has(mi):motion_phases[mi]=[]
+			var phase:String=str(player_body.get_meta("motion_phase",""))
+			if phase not in motion_phases[mi]:motion_phases[mi].append(phase)
+			if player_body.position.distance_to(field.positions[0])>4:
+				var anchor:Vector2=field.small_nameplate_anchor(0)
+				live_label=live_label or (absf(anchor.x-player_body.position.x)<.01 and field._unit_at(player_body.position-Vector2(0,float(field.sizes[0])*.42))==0)
+		for id in field.bodies:
+			var body:Node2D=field.bodies[id]
+			var raw:int=int(body.get_meta("recoil_event",-1))
+			if raw<0:continue
+			if raw>=field._preview_meter.consumed or raw>=recorded.size() or int(recorded[raw].target)!=int(id) or int(recorded[raw].get("damage",0))<=0:recoil_valid=false
+			else:recoil=true
 		if captured and not field._named_motion_actors.has(0) and field.bodies[0].position.distance_to(field.positions[0])<.05:recovered=true
 		if is_instance_valid(field._team_visual_layer):
 			for clip in field._team_visual_layer.clips:
@@ -140,13 +160,16 @@ func _capture_pve_motion(qa:Variant,ui:Control,game:Node)->void:
 				if is_instance_valid(field) and not field.complete and field._preview_meter.consumed>index:
 					captured=_snapshot(duel_path);seen_event=index
 				break
-		if captured and recovered:break
+		if captured and recovered and live_label and recoil and (not meter_attached or meter._checked>=2):break
 		if field.complete:break
 	_check(position_count,"canonical pack figure count and only two real indexed bodies")
 	_check(captured and seen_event>=0,"actual PvE anticipation → strike → committed impact raw native frame")
 	_check(recovered and moved>4.0 and floor_error<=.05,"actual planar advance and grounded soles through recovery")
 	_check(Worker.digest(actual)==raw_digest and not game.save_enabled,"duel playback leaves canonical result and save isolation unchanged")
+	_check(live_label and recoil and recoil_valid,"moving PvE plate/hit test and recoil only for actual positive committed damage")
+	_check(meter_attached and meter.finish("pve"),"same-boundary real PvE compact meter")
 	print("SOLO_VISUAL_PVE event=",seen_event," phases=",phase_by_event.get(seen_event,[])," pack=",pack_count," distance=",moved," floor_error=",floor_error," recovery=",recovered)
+	print("BETA6_PVE_MOTION phases=",motion_phases.get(seen_event,[])," live_name_and_hit=",live_label," damage_only_recoil=",recoil and recoil_valid)
 func _run()->void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--full="):full_path=arg.trim_prefix("--full=")
@@ -194,7 +217,9 @@ func _run()->void:
 	var deadline:int=Time.get_ticks_msec()+120000
 	var found_full:bool=false;var found_release:bool=false
 	var drawn:Dictionary={};var arena:TeamBattleView
-	var slowed:bool=false
+	var slowed:bool=false;var found_cast:bool=false;var found_tether:bool=false;var max_shafts:int=0
+	var motion_floor:float=0.0;var motion_ground:bool=true;var plate_homes:Dictionary={}
+	var mass_meter=MeterObserver.new();var mass_meter_attached:bool=false
 	while Time.get_ticks_msec()<deadline:
 		await process_frame
 		var view:Variant=ui.get("active_battle")
@@ -206,7 +231,29 @@ func _run()->void:
 			# Test-only local slow replay makes the exact real draw/release
 			# observable on software renderer; never changes game/world time.
 			view.set_speed(.50);slowed=true
-		if not found_full and arena.event_ndx>=mini(24,maxi(3,actual.size()/5)) and _inspect_prefix(arena,actual):
+			mass_meter_attached=mass_meter.attach(view,ui.get("active_battle_meter"),result)
+			for id in arena.rows:plate_homes[id]=arena.mass_nameplate_rect(id)
+		var shafts:int=0;var live_tether:bool=false
+		for node in arena._effects:
+			if is_instance_valid(node) and not node.is_queued_for_deletion() and node.has_meta("team_archer_event") and node.visible:shafts+=1
+		max_shafts=maxi(max_shafts,shafts)
+		for id in arena.rows:
+			var body:Node2D=arena.bodies[id];var sp:Sprite2D=body.get_node("BaseSprite")
+			motion_floor=maxf(motion_floor,Grounded.planted_error(sp))
+			motion_ground=motion_ground and arena.ground_contains(body.position)
+			var tether:Dictionary=arena.mass_nameplate_tether(int(id))
+			if not tether.is_empty():
+				live_tether=live_tether or (arena.mass_nameplate_rect(id)==plate_homes[id] and Vector2(tether.to).distance_to(body.position-Vector2(0,float(arena.sizes[id])+2))<.05)
+		found_tether=found_tether or live_tether
+		if not found_cast and is_instance_valid(arena._team_visual_layer):
+			for clip in arena._team_visual_layer.clips:
+				var ix:int=int(clip.index)
+				if clip.phase!="windup" or not str(clip.cue.style) in ["arcane_orb","arcane_bolt","fire_wave"] or bool(clip.arrow) or ix<0 or ix>=arena._preview_meter.consumed or ix>=actual.size() or actual[ix].skill!=clip.cue.skill:continue
+				await RenderingServer.frame_post_draw
+				if not arena.complete and is_instance_valid(arena._team_visual_layer) and arena._team_visual_layer.clips.any(func(c):return int(c.index)==ix and c.phase=="windup"):
+					found_cast=_snapshot(full_path.get_base_dir().path_join("beta6-mass-caster.png"))
+				break
+		if not found_full and live_tether and arena.event_ndx>=mini(24,maxi(3,actual.size()/5)) and _inspect_prefix(arena,actual):
 			_inspect_field(arena)
 			await RenderingServer.frame_post_draw
 			_check(_inspect_prefix(arena,actual),"exact shown mass DPS/damage/heal/absorption prefix")
@@ -242,12 +289,20 @@ func _run()->void:
 			# The live shot dictionary may change during the rendered frame.
 			# Re-enumerate on the next loop rather than reuse an old iterator.
 			break
-		if found_full and found_release:break
+		if found_full and found_release and found_cast and found_tether and arena.event_ndx>=54:break
 	_check(found_full,"real native mass full frame with positive canonical prefix")
 	_check(found_release,"actual owner Archer draw followed by exactly one verified released shaft")
+	_check(found_cast and found_tether and max_shafts==1 and motion_floor<=.05 and motion_ground,"selected real mass caster, fixed readable plate/live tether, single shaft and planted floors")
+	_check(mass_meter_attached and mass_meter.finish("mass"),"same-boundary real mass compact meter")
+	_check(mass_meter.check_transaction_and_tree(result),"same recorded mass meter transaction/tree identity")
+	print("BETA6_MASS_MOTION caster=",found_cast," tether=",found_tether," max_shafts=",max_shafts," floor_error=",motion_floor," painted_floor=",motion_ground)
 	_check(Worker.digest(actual)==hash_before and Worker.digest(result["initial_units"])==formation_before and not game.save_enabled,"visual playback never rewrites canonical actual events/roster or enables live saves")
 	await _capture_pve_motion(qa,ui,game)
-	var gear_ok:bool=await preload("res://tests/beta5_earned_outfit_capture.gd").run(self,ui,game,full_path.get_base_dir())
-	_check(gear_ok,"actual eight earned mantle poses, actual equipped +0/+10 NPCs and native public profiles")
+	var old_view:Variant=ui.get("active_battle")
+	if is_instance_valid(old_view):old_view.skip()
+	var sized_ok:bool=await SmallReplay.run(self,game,result["initial_units"],full_path.get_base_dir())
+	_check(sized_ok,"real persistent actors, actual detailed Combat results and current native 1v1/2v2/5v5 renderer")
+	var gear_ok:bool=await preload("res://tests/beta6_earned_outfit_capture.gd").run(self,ui,game,full_path.get_base_dir())
+	_check(gear_ok,"actual earned outfit native profiles and authoritative precedence")
 	print("SOLO_VISUAL_ACCEPTANCE passed=",errors.is_empty()," errors=",errors.size()," source=",source_sha," total_events=",actual.size())
 	quit(0 if errors.is_empty() else 1)

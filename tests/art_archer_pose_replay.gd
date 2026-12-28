@@ -73,14 +73,11 @@ func _run()->void:
 	check(first>=0,"actual Archer attack event from shared Combat")
 	var view:=View.new();root.add_child(view);await process_frame;view.play(duel)
 	if first>=0:
-		if is_instance_valid(view.event_tween):view.event_tween.kill()
-		view.index=first;view._step()
-		var sp:Sprite2D=view.group_sprites[0][0];var size:int=int(sp.get_meta("pose_size",290))
-		check(_hash(sp.texture)==_hash(Art.sprite_pose(duel["a"],"attack",size,0)),"actual duel swaps to Archer attack")
-		await process_frame;await process_frame
-		check(view.fighters[0].position==Vector2(305,358),"ranged actor stays in original row, no melee dash")
-		check(view._impact_nodes.any(func(n):return is_instance_valid(n) and str(n.name).begins_with("RealArcherProjectile")),"actual arrow VFX not mage orb")
-		view.skip();check(_hash(sp.texture)==_hash(Art.base_sprite(duel["a"],size,0)),"skip restores exact idle")
+		var tv:TeamBattleView=view.team_view as TeamBattleView
+		await _verify_team_release(tv,duel,first,"duel")
+		var sp:Sprite2D=tv.bodies[0].get_node("BaseSprite");var size:int=roundi(float(tv.sizes[0])*2)
+		view.skip();check(_hash(sp.texture)==_hash(Art.base_sprite(tv.rows[0],size,0)),"duel skip restores exact idle")
+
 	var left:Array=[archer];var right:Array=[]
 	for i in range(4):left.append(game.make_actor("L%d"%i,"warrior",0,"f2p","l%d"%i))
 	for i in range(5):right.append(game.make_actor("R%d"%i,"warrior",0,"f2p","r%d"%i))

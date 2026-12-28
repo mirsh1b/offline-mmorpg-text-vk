@@ -7,6 +7,7 @@ const Art=preload("res://scripts/art.gd")
 const Grounded=preload("res://scripts/grounded_actor_visual.gd")
 const Geometry=preload("res://scripts/team_archer_release.gd")
 const Brush=preload("res://scripts/team_ability_brushes.gd")
+const Shape=preload("res://scripts/ability_motion_shapes.gd")
 const Presentation=preload("res://scripts/ability_event_presentation.gd")
 # anticipation, strike, hold, recovery, rest, back-step, backward lean,
 # forward lean, contact gap, FX scale.
@@ -77,7 +78,15 @@ static func source(stage:Node2D,sprite:Sprite2D,row:Dictionary,size:int,style:St
 			point=Brush.silhouette_contact(stage,sprite,torso,-face);origin_kind="body_contour"
 	var p:Vector2=point.get("point",fallback)
 	if float(point.get("alpha",0.0))<.44 or Geometry._alpha_at(stage,sprite,p)<.44:return {}
-	return {"point":p,"alpha":float(point.alpha),"kind":origin_kind,"pose":pose,"face":face}
+	var result:Dictionary={"point":p,"alpha":float(point.alpha),"kind":origin_kind,"pose":pose,"face":face}
+	if origin_kind=="weapon_mask" and str(row.get("class_id",""))=="assassin":
+		var rear:Dictionary=Brush.weapon_anchor(stage,sprite,row,size,pose,"rear_blade",fallback)
+		var rear_at:Vector2=rear.get("point",p)
+		# A second wake only when the two actual mask locations are
+		# separated across the visible torso and the actual raster is opaque.
+		if float(rear.get("alpha",0.0))>=.44 and absf(p.x-rear_at.x)>=18.0 and Geometry._alpha_at(stage,sprite,rear_at)>=.44:
+			result["secondary"]=rear_at
+	return result
 
 static func landing(stage:Node2D,target_sprite:Sprite2D,target_body:Node2D,target_size:float,source_info:Dictionary,cue:Dictionary,margin:float=0.0)->Dictionary:
 	if source_info.is_empty() or not is_instance_valid(target_sprite) or not is_instance_valid(target_body) or Grounded.planted_error(target_sprite)>.05:return {}
@@ -90,6 +99,7 @@ static func landing(stage:Node2D,target_sprite:Sprite2D,target_body:Node2D,targe
 	var hit:Dictionary=Geometry.landing(stage,target_sprite,a,desired,str(cue.kind)=="miss",margin)
 	if hit.is_empty():return {}
 	hit["from"]=a;hit["source_alpha"]=float(source_info.alpha);hit["source_kind"]=source_info.kind
+	if source_info.has("secondary"):hit["secondary"]=source_info.secondary
 	return hit
 
 static func melee_reaches(anchors:Dictionary,scale_factor:float)->bool:
@@ -110,11 +120,24 @@ func clear()->void:
 
 func retire(index:int)->void:
 	for i in range(clips.size()-1,-1,-1):
-		if int(clips[i].index)==index and str(clips[i].phase)=="windup":clips.remove_at(i)
+		if int(clips[i].index)==index and str(clips[i].phase) in ["windup","anticipation"]:clips.remove_at(i)
 	queue_redraw()
 
 # No future crit/damage color in windup. One arrow tail is tied to the
 # already launched true BowVFX and cannot instantiate another shaft.
+func anticipate(index:int,cue:Dictionary,source_info:Dictionary,source_sprite:Sprite2D,scale_factor:float)->bool:
+	if mass or index<0 or source_info.is_empty() or float(source_info.get("alpha",0.0))<.44 or not is_instance_valid(source_sprite):return false
+	var stage:Node2D=get_parent() as Node2D
+	var p:Vector2=source_info.point
+	if Geometry._alpha_at(stage,source_sprite,p)<.44:return false
+	retire(index);_trim();Brush.prepare()
+	var clean:Dictionary=cue.duplicate(true)
+	clean.merge({"crit":false,"damage":0,"absorbed":0,"contact":false,"passives":[]},true)
+	var c:Dictionary={"index":index,"cue":clean,"phase":"anticipation","progress":0.0,"size":clampf(scale_factor,.42,1.0),"source":weakref(source_sprite),"texture":source_sprite.texture,"local":source_sprite.to_local(stage.to_global(p)),"face":-1.0 if source_sprite.flip_h else 1.0}
+	if source_info.has("secondary"):c["secondary_local"]=source_sprite.to_local(stage.to_global(Vector2(source_info.secondary)))
+	clips.append(c);queue_redraw()
+	return true
+
 func begin(index:int,cue:Dictionary,anchors:Dictionary,scale_factor:float,source_sprite:Sprite2D=null,target_sprite:Sprite2D=null,arrow:bool=false)->bool:
 	if mass or not _matching(index,cue,anchors) or not is_instance_valid(target_sprite):return false
 	if float(anchors.get("source_alpha",0.0))<.44 or not Geometry.impact_verified(get_parent() as Node2D,target_sprite,anchors):return false
@@ -127,6 +150,7 @@ func begin(index:int,cue:Dictionary,anchors:Dictionary,scale_factor:float,source
 	var clip:Dictionary={"index":index,"cue":clean,"anchors":anchors.duplicate(true),"phase":"windup","progress":0.0,"size":clampf(scale_factor,.42,1.0),"arrow":arrow,"target":weakref(target_sprite),"valid":true}
 	if not arrow and not str(clean.style) in Brush.RANGED:
 		clip["source"]=weakref(source_sprite);clip["texture"]=source_sprite.texture;clip["local"]=source_sprite.to_local(to_global(Vector2(anchors.from)))
+		if anchors.has("secondary"):clip["secondary_local"]=source_sprite.to_local(to_global(Vector2(anchors.secondary)))
 	clips.append(clip);queue_redraw()
 	return true
 
@@ -137,8 +161,9 @@ func flight_valid(index:int)->bool:
 
 func progress(index:int,u:float)->void:
 	for c in clips:
-		if int(c.index)!=index or c.phase!="windup":continue
+		if int(c.index)!=index or not c.phase in ["windup","anticipation"]:continue
 		c.progress=clampf(u,0.0,1.0)
+		if c.phase=="anticipation":continue
 		if str(c.cue.kind)=="miss" and str(c.cue.style) in Brush.RANGED:
 			var target:Sprite2D=c.target.get_ref() as Sprite2D
 			var center:Vector2=_ranged_center(str(c.cue.style),c.anchors.from,c.anchors.to,float(c.progress),float(c.size))
@@ -185,16 +210,26 @@ func _draw()->void:
 	var stage:Node2D=get_parent() as Node2D
 	if not is_instance_valid(stage):return
 	for c in clips:
-		var cue:Dictionary=c.cue;var a:Vector2=c.anchors.from;var b:Vector2=c.anchors.to;var s:float=c.size
+		var cue:Dictionary=c.cue;var s:float=c.size
+		if c.phase=="anticipation":
+			var actor_sprite:Sprite2D=c.source.get_ref() as Sprite2D
+			if not is_instance_valid(actor_sprite) or actor_sprite.texture!=c.texture:continue
+			var point:Vector2=to_local(actor_sprite.to_global(c.local))
+			var second:Variant=to_local(actor_sprite.to_global(c.secondary_local)) if c.has("secondary_local") else null
+			Shape.charge(self,str(cue.style),point,float(c.face),float(c.progress),s,second)
+			continue
+		var a:Vector2=c.anchors.from;var b:Vector2=c.anchors.to
 		if c.phase=="windup":
 			var target:Sprite2D=c.target.get_ref() as Sprite2D
 			if not is_instance_valid(target) or not bool(c.valid):continue
 			var t:float=float(c.progress)
 			var ranged:bool=str(cue.style) in Brush.RANGED
+			var secondary:Variant=null
 			if c.has("source"):
 				var source_sprite:Sprite2D=c.source.get_ref() as Sprite2D
 				if not is_instance_valid(source_sprite) or source_sprite.texture!=c.texture:continue
 				a=to_local(source_sprite.to_global(c.local))
+				if c.has("secondary_local"):secondary=to_local(source_sprite.to_global(c.secondary_local))
 			if str(cue.kind)=="miss":
 				var center:Vector2=_ranged_center(str(cue.style),a,b,t,s) if ranged else a
 				# Full moving flame envelope or weapon pigment, not only
@@ -202,7 +237,11 @@ func _draw()->void:
 				var clearance:float=Geometry.clearance(stage,target,center,Vector2(c.anchors.direction))
 				var required:float=44.0 if ranged else maxf(44.0,85.0*s)
 				if clearance<required:c.valid=false;continue
-			Brush.windup(self,cue,a,b,t,s)
+			# New continuous ribbon from a verified real blade. Unverified
+			# shield/body contours and ranged projectiles retain known shape.
+			var painted:bool=false
+			if str(c.anchors.get("source_kind",""))=="weapon_mask":painted=Shape.sweep(self,str(cue.style),a,float(cue.visual_facing),t,s,secondary)
+			if not painted:Brush.windup(self,cue,a,b,t,s)
 		else:
 			var t:float=clampf(float(c.age)/float(c.span),0.0,1.0)
 			if mass:
@@ -212,4 +251,4 @@ func _draw()->void:
 				continue
 			for passive in cue.get("passives",[]):
 				if passive is Dictionary:Brush.passive(self,passive,a if passive.get("at")=="actor" else b,t,s)
-			Brush.impact(self,cue,a,b,t,s)
+			if not Shape.contact(self,cue,b,Vector2(c.anchors.direction),t,s):Brush.impact(self,cue,a,b,t,s)

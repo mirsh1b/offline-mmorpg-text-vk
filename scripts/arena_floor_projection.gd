@@ -25,6 +25,19 @@ static func source_uv(at:Vector2,extent:Vector2,scene:String,mass:bool)->Vector2
 static func contains(at:Vector2,extent:Vector2,scene:String,mass:bool)->bool:
 	return scene=="arena" and source_floor(scene).has_point(source_uv(at,extent,scene,mass))
 
+# Reviewed central horizontal floor strips on the existing painted
+# forest/crypt/mine/volcano/dragon canvases. They apply ONLY to a 1v1
+# attack advance on the near row, not to any unvalidated team placement.
+# The viewport y is 365/476 (source ~.767). These conservative interior
+# bands exclude foreground rocks, far walls, portal stairs and lava edges.
+static func duel_corridor(at:Vector2,extent:Vector2,scene:String)->bool:
+	if scene=="arena":return contains(at,extent,scene,false)
+	var u:Vector2=at/extent
+	var corridor:Rect2=Rect2(.24,.69,.52,.11)
+	if scene=="volcano":corridor=Rect2(.28,.70,.44,.10)
+	if not scene in ["forest","mine","crypt","volcano","boss","tower"]:return false
+	return corridor.has_point(u)
+
 static func reframe(texture:Texture2D,scene:String,mass:bool)->Texture2D:
 	if texture==null:return null
 	var crop:Rect2=source_crop(scene,mass)

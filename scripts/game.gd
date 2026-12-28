@@ -2241,7 +2241,7 @@ func _guild_action(method: String, args: Array, success: String = "") -> Diction
 		var actor_ids: Array = own.get("members", []) if method in ["leave", "grant_treasury", "allocate_loot"] else []
 		var before := _economy_checkpoint(actor_ids, affected, true)
 		return _finish_durable_economy(module.callv(method, full_args), before, success)
-	if method in ["tactics_offer","tactics_revoke","tactics_respond","tactics_resign","respond_deputy"]:
+	if method in ["tactics_offer","tactics_revoke","tactics_respond","tactics_resign","respond_deputy","resign_deputy"]:
 		if not _activity_clock_error.is_empty():return _reject("Игровые часы остановлены из-за ошибки.")
 		var own:Dictionary=Guild.guild_of(self,player)
 		var before:=_economy_checkpoint([],[own],true)
@@ -2298,6 +2298,9 @@ func guild_set_deputy(target_id:String,appoint:bool)->Dictionary:
 
 func guild_respond_deputy(offer_id:String,accept:bool)->Dictionary:
 	return _guild_action("respond_deputy",[offer_id,accept],"Вы стали заместителем." if accept else "Предложение отклонено.")
+
+func guild_resign_deputy(expected_revision:int)->Dictionary:
+	return _guild_action("resign_deputy",[expected_revision],"Вы сложили полномочия заместителя.")
 
 func guild_contribute(gold: int) -> Dictionary:
 	return _guild_action("contribute", [gold], "Золото внесено в казну.")

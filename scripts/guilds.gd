@@ -277,6 +277,13 @@ static func respond_deputy(game,actor:Dictionary,offer_id:String,accept:bool)->D
 	_log(game,guild,"Ранги","%s %s предложение должности заместителя."%[_nick(actor),"принимает" if accept else "отклоняет"])
 	return _ok({"deputy_changed":true,"message":"Вы стали заместителем." if accept else "Предложение отклонено."})
 
+static func resign_deputy(game,actor:Dictionary,expected_revision:int)->Dictionary:
+	if not _real_actor(game,actor) or actor.get("id")!="player" or game.offline_catchup_active or _actor_busy(game,actor) or not game.manual_pending.is_empty():return _bad("Отказаться от должности может сам свободный заместитель.")
+	var guild:Dictionary=guild_of(game,actor)
+	if not Authority.is_deputy(guild,actor) or Authority.state(guild)["revision"]!=expected_revision or not str(guild.get("pending_action","")).is_empty():return _bad("Полномочия изменились или заняты.")
+	if not _clear_deputy(game,guild):return _bad("Нет действующей должности.")
+	return _ok({"deputy_changed":true,"message":"Вы сложили полномочия заместителя, сохранив гильдию и свой карьерный ранг."})
+
 static func _log(game, guild: Dictionary, category: String, message: String, public_event: bool = false) -> void:
 	guild["log"].append({"time":float(game.time_min),"category":category,"text":message})
 	while guild["log"].size()>60:

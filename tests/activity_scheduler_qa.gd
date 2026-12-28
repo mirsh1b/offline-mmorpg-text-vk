@@ -185,7 +185,7 @@ func _manual()->void:
 func _legacy()->void:
 	var g=Fixture.new(82021,4);g.get_actor("player")["energy"]=88.0 # test fixture: old manual journal already paid 12
 	var rng=RandomNumberGenerator.new();rng.seed=70819
-	var session=Combat.begin_battle(_side(g,0,1),[Combat.enemy(0,1)],rng,["player"],true)
+	var session=Combat.begin_battle(_side(g,0,1),[Combat.enemy(0,1)],rng,["player"],true,"normal",[],{},1)
 	var copied=session.duplicate(true);var actual=Combat.battle_auto(copied)
 	g.stamp(90000)
 	var r=Scheduler.adopt_legacy_manual(g,"dungeon",{"kind":"dungeon","old_receipt":"old:1"},session,{"player":12})

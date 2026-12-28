@@ -1,0 +1,346 @@
+name: Solo Beta10 final exact native visual and durable-exit acceptance
+
+on:
+  push:
+    branches:
+      - qa/solo-beta10-native-final-08d9b9280609
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rubezh-solo-beta10-native-final-08d9b9280609
+  cancel-in-progress: false
+
+env:
+  CANDIDATE_SHA: 08d9b92806097138ac512cc6a0e8fe2a6ecd9076
+  CANDIDATE_TREE: a08f068124e752ba30c64196e281cb7db494cec3
+
+jobs:
+  native_acceptance:
+    if: github.repository == 'mirsh1b/offline-mmorpg-text-vk' && github.ref == 'refs/heads/qa/solo-beta10-native-final-08d9b9280609'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 08d9b92806097138ac512cc6a0e8fe2a6ecd9076
+          path: candidate
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Pin reviewed source and disposable paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$CANDIDATE_TREE"
+          test -z "$(git status --porcelain --untracked-files=normal)"
+          out="$RUNNER_TEMP/rubezh-beta10-final-output"
+          tool="$RUNNER_TEMP/rubezh-beta10-final-tools"
+          mkdir -p "$out/logs" "$out/ui-frames" "$out/art-frames" "$tool/bin"
+          printf 'OUT=%s\nTOOL=%s\nGODOT=%s\n' "$out" "$tool" "$tool/bin/godot" >> "$GITHUB_ENV"
+          printf 'source=%s\ntree=%s\n' "$CANDIDATE_SHA" "$CANDIDATE_TREE" | tee "$out/logs/exact-source.txt"
+
+      - name: Verify the official Godot 4.8 CLI and Xvfb
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://github.com/godotengine/godot-builds/releases/download/4.8-stable"
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --retry 3 "$base/Godot_v4.8-stable_linux.x86_64.zip" -o "$TOOL/godot.zip"
+          printf '%s  %s\n' 'df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893' "$TOOL/godot.zip" | sha256sum --check --
+          unzip -p "$TOOL/godot.zip" Godot_v4.8-stable_linux.x86_64 > "$GODOT"
+          chmod 755 "$GODOT"
+          test "$("$GODOT" --version)" = 4.8.stable.official.6b1d9928d
+          "$GODOT" --version | tee "$OUT/logs/godot-version.txt"
+          if ! command -v xvfb-run >/dev/null || ! command -v xauth >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb xauth libgl1-mesa-dri
+          fi
+
+      - name: Import exactly once; detect source parse errors
+        shell: bash
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          export XDG_DATA_HOME="$TOOL/import-data"
+          export XDG_CONFIG_HOME="$TOOL/import-config"
+          export XDG_CACHE_HOME="$TOOL/import-cache"
+          export TMPDIR="$TOOL/import-tmp"
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR"
+          "$GODOT" --headless --path . --editor --import 2>&1 | tee "$OUT/logs/import.log"
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|Shader compilation failed|SHADER ERROR' "$OUT/logs/import.log"; then exit 1; fi
+          "$GODOT" --headless --path . --check-only --script res://scripts/game.gd 2>&1 | tee "$OUT/logs/game-parse.log"
+          for qa in beta10_save_exit_c03_qa beta10_visual_c05_native beta10_original_art_c04_qa; do
+            "$GODOT" --headless --path . --check-only --script "res://tests/$qa.gd" 2>&1 | tee "$OUT/logs/$qa-parse.log"
+            if grep -Eq 'SCRIPT ERROR:|Parse Error:' "$OUT/logs/$qa-parse.log"; then exit 1; fi
+          done
+
+      - name: Actual native solo close and restart with visible dialog
+        id: close
+        continue-on-error: true
+        timeout-minutes: 12
+        shell: bash
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          export XDG_DATA_HOME="$TOOL/focus-data"
+          export XDG_CONFIG_HOME="$TOOL/focus-config"
+          export XDG_CACHE_HOME="$TOOL/focus-cache"
+          export TMPDIR="$TOOL/focus-tmp"
+          export RUBEZH_SOLO_QA_XDG="$XDG_DATA_HOME"
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR"
+          for phase in create restart; do
+            echo "Native Linux phase=$phase; no owner's files and no Windows runtime claim."
+            xvfb-run -a -s '-screen 0 1920x1080x24 -nolisten tcp' "$GODOT" --path . --rendering-method gl_compatibility --audio-driver Dummy --resolution 1920x1080 --script res://tests/beta10_save_exit_c03_qa.gd -- --phase="$phase" 2>&1 | tee "$OUT/logs/$phase.log"
+            if grep -Eq 'SCRIPT ERROR:|Parse Error:|Shader compilation failed|SHADER ERROR|FAIL ' "$OUT/logs/$phase.log"; then exit 1; fi
+          done
+          grep -E '^BETA10_SAVE_EXIT phase=close checks=[0-9]+ failures=0 actual_pointer_clicks=5$' "$OUT/logs/create.log"
+          grep -E '^BETA10_SAVE_EXIT phase=restart checks=[0-9]+ failures=0 actual_pointer_clicks=0$' "$OUT/logs/restart.log"
+          git diff --exit-code -- .
+
+      - name: Actual native full interface sweep at 1920 and 1600
+        id: ui
+        continue-on-error: true
+        timeout-minutes: 20
+        shell: bash
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          export XDG_DATA_HOME="$TOOL/ui-data"
+          export XDG_CONFIG_HOME="$TOOL/ui-config"
+          export XDG_CACHE_HOME="$TOOL/ui-cache"
+          export TMPDIR="$TOOL/ui-tmp"
+          export RUBEZH_SOLO_QA_XDG="$XDG_DATA_HOME"
+          export RUBEZH_UI_QA_XDG="$XDG_DATA_HOME"
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR"
+          xvfb-run -a -s '-screen 0 1920x1080x24 -nolisten tcp' "$GODOT" --path . --rendering-method gl_compatibility --audio-driver Dummy --script res://tests/beta10_visual_c05_native.gd -- --capture-dir="$OUT/ui-frames" 2>&1 | tee "$OUT/logs/ui-native.log"
+          grep -E '^VISUAL_C05 PASS checks=[0-9]+ clicks=[0-9]+ failures=0 originals=74
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|Shader compilation failed|SHADER ERROR|FAIL ' "$OUT/logs/ui-native.log"; then exit 1; fi
+          python3 - "$OUT/ui-frames" <<'PY'
+          import pathlib, struct, sys
+          files = sorted(pathlib.Path(sys.argv[1]).glob("*.png"))
+          assert len(files) == 75, len(files)
+          counts = {}
+          for p in files:
+              dims = tuple(map(int,p.name.split("_",1)[0].split("x")))
+              assert dims in ((1920,1080),(1600,900)), p
+              with p.open("rb") as f: head=f.read(24)
+              assert head[:8] == b"\x89PNG\r\n\x1a\n" and struct.unpack(">II",head[16:24])==dims, p
+              counts[dims] = counts.get(dims,0)+1
+          assert counts == {(1920,1080):38, (1600,900):37}, counts
+          print("Actual UI original frame sizes:",counts)
+          PY
+          sha256sum "$OUT"/ui-frames/*.png > "$OUT/logs/ui-frames-sha256.txt"
+          git diff --exit-code -- .
+
+      - name: Actual focused native original art, real reward and combat replay
+        id: art
+        continue-on-error: true
+        timeout-minutes: 12
+        shell: bash
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          export XDG_DATA_HOME="$TOOL/art-data"
+          export XDG_CONFIG_HOME="$TOOL/art-config"
+          export XDG_CACHE_HOME="$TOOL/art-cache"
+          export TMPDIR="$TOOL/art-tmp"
+          export RUBEZH_SOLO_QA_XDG="$XDG_DATA_HOME"
+          export RUBEZH_UI_QA_XDG="$XDG_DATA_HOME"
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR"
+          xvfb-run -a -s '-screen 0 1920x1080x24 -nolisten tcp' "$GODOT" --path . --rendering-method gl_compatibility --audio-driver Dummy --resolution 1920x1080 --script res://tests/beta10_original_art_c04_qa.gd -- --source-sha="$CANDIDATE_SHA" --out="$OUT/art-frames" 2>&1 | tee "$OUT/logs/art-native.log"
+          grep -E "^BETA10_ORIGINAL_ART checks=[0-9]+ failures=0 actual_gui_clicks=[0-9]+ native_pngs=8 source=$CANDIDATE_SHA$" "$OUT/logs/art-native.log"
+          python3 - "$OUT/logs/art-native.log" <<'PY'
+          import pathlib,re,sys
+          txt=pathlib.Path(sys.argv[1]).read_text(errors="replace")
+          m=re.search(r"BETA10_ORIGINAL_ART checks=(\d+) failures=0 actual_gui_clicks=(\d+) native_pngs=8",txt)
+          assert m and int(m[1])>=110 and int(m[2])>=10, m.groups() if m else "missing"
+          PY
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|Shader compilation failed|SHADER ERROR|CHECK FAIL' "$OUT/logs/art-native.log"; then exit 1; fi
+          python3 - "$OUT/art-frames" <<'PY'
+          import pathlib, struct, sys
+          expected = {"art_shop.png", "art_chest_closed.png", "art_chest_opened.png", "art_battle_goblin_archer.png", "art_battle_goblin_shaman.png", "art_battle_dragon_guard.png", "art_battle_dragon_mage.png", "art_battle_tower_guard.png"}
+          paths = sorted(pathlib.Path(sys.argv[1]).glob("*.png"))
+          assert {p.name for p in paths} == expected, [p.name for p in paths]
+          for p in paths:
+              with p.open("rb") as f: head=f.read(24)
+              assert head[:8] == b"\x89PNG\r\n\x1a\n" and struct.unpack(">II",head[16:24])==(1920,1080), p
+          PY
+          sha256sum "$OUT"/art-frames/*.png > "$OUT/logs/art-frames-sha256.txt"
+          git diff --exit-code -- .
+
+
+      - name: Retain all original full interface frames
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rubezh-beta10-08d9b9280609-native-ui-originals
+          path: ${{ runner.temp }}/rubezh-beta10-final-output/ui-frames/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Retain exact key UI originals for review, no re-render or compositing
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rubezh-beta10-08d9b9280609-native-ui-key-originals
+          path: |
+            ${{ runner.temp }}/rubezh-beta10-final-output/ui-frames/1920x1080_creation.png
+            ${{ runner.temp }}/rubezh-beta10-final-output/ui-frames/1920x1080_hero.png
+            ${{ runner.temp }}/rubezh-beta10-final-output/ui-frames/1920x1080_guilds.png
+            ${{ runner.temp }}/rubezh-beta10-final-output/ui-frames/1920x1080_guild_public.png
+            ${{ runner.temp }}/rubezh-beta10-final-output/ui-frames/1920x1080_shop.png
+            ${{ runner.temp }}/rubezh-beta10-final-output/ui-frames/1920x1080_packs.png
+            ${{ runner.temp }}/rubezh-beta10-final-output/ui-frames/1600x900_guilds.png
+            ${{ runner.temp }}/rubezh-beta10-final-output/ui-frames/1600x900_guild_public.png
+            ${{ runner.temp }}/rubezh-beta10-final-output/ui-frames/1600x900_shop.png
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Retain all original focused art frames
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rubezh-beta10-08d9b9280609-native-art-originals
+          path: ${{ runner.temp }}/rubezh-beta10-final-output/art-frames/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Retain exact source and native logs including failures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rubezh-beta10-08d9b9280609-native-final-logs
+          path: ${{ runner.temp }}/rubezh-beta10-final-output/logs/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Require actual close/restart, full UI and focused art outcomes
+        if: always()
+        shell: bash
+        env:
+          CLOSE_OUTCOME: ${{ steps.close.outcome }}
+          UI_OUTCOME: ${{ steps.ui.outcome }}
+          ART_OUTCOME: ${{ steps.art.outcome }}
+        run: |
+          set -euo pipefail
+          printf 'Native actual outcomes: close=%s ui=%s art=%s\n' "$CLOSE_OUTCOME" "$UI_OUTCOME" "$ART_OUTCOME"
+          test "$CLOSE_OUTCOME" = success
+          test "$UI_OUTCOME" = success
+          test "$ART_OUTCOME" = success
+ "$OUT/logs/ui-native.log"
+          python3 - "$OUT/logs/ui-native.log" <<'PY'
+          import pathlib,re,sys
+          txt=pathlib.Path(sys.argv[1]).read_text(errors="replace")
+          m=re.search(r"VISUAL_C05 PASS checks=(\d+) clicks=(\d+) failures=0 originals=74",txt)
+          assert m and int(m[1])>=737 and int(m[2])>=72, m.groups() if m else "missing"
+          PY
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|Shader compilation failed|SHADER ERROR|FAIL ' "$OUT/logs/ui-native.log"; then exit 1; fi
+          python3 - "$OUT/ui-frames" <<'PY'
+          import pathlib, struct, sys
+          files = sorted(pathlib.Path(sys.argv[1]).glob("*.png"))
+          assert len(files) == 75, len(files)
+          counts = {}
+          for p in files:
+              dims = tuple(map(int,p.name.split("_",1)[0].split("x")))
+              assert dims in ((1920,1080),(1600,900)), p
+              with p.open("rb") as f: head=f.read(24)
+              assert head[:8] == b"\x89PNG\r\n\x1a\n" and struct.unpack(">II",head[16:24])==dims, p
+              counts[dims] = counts.get(dims,0)+1
+          assert counts == {(1920,1080):38, (1600,900):37}, counts
+          print("Actual UI original frame sizes:",counts)
+          PY
+          sha256sum "$OUT"/ui-frames/*.png > "$OUT/logs/ui-frames-sha256.txt"
+          git diff --exit-code -- .
+
+      - name: Actual focused native original art, real reward and combat replay
+        id: art
+        continue-on-error: true
+        timeout-minutes: 12
+        shell: bash
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          export XDG_DATA_HOME="$TOOL/art-data"
+          export XDG_CONFIG_HOME="$TOOL/art-config"
+          export XDG_CACHE_HOME="$TOOL/art-cache"
+          export TMPDIR="$TOOL/art-tmp"
+          export RUBEZH_SOLO_QA_XDG="$XDG_DATA_HOME"
+          export RUBEZH_UI_QA_XDG="$XDG_DATA_HOME"
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR"
+          xvfb-run -a -s '-screen 0 1920x1080x24 -nolisten tcp' "$GODOT" --path . --rendering-method gl_compatibility --audio-driver Dummy --resolution 1920x1080 --script res://tests/beta10_original_art_c04_qa.gd -- --source-sha="$CANDIDATE_SHA" --out="$OUT/art-frames" 2>&1 | tee "$OUT/logs/art-native.log"
+          grep -E "^BETA10_ORIGINAL_ART checks=[0-9]+ failures=0 actual_gui_clicks=[0-9]+ native_pngs=8 source=$CANDIDATE_SHA$" "$OUT/logs/art-native.log"
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|Shader compilation failed|SHADER ERROR|CHECK FAIL' "$OUT/logs/art-native.log"; then exit 1; fi
+          python3 - "$OUT/art-frames" <<'PY'
+          import pathlib, struct, sys
+          expected = {"art_shop.png", "art_chest_closed.png", "art_chest_opened.png", "art_battle_goblin_archer.png", "art_battle_goblin_shaman.png", "art_battle_dragon_guard.png", "art_battle_dragon_mage.png", "art_battle_tower_guard.png"}
+          paths = sorted(pathlib.Path(sys.argv[1]).glob("*.png"))
+          assert {p.name for p in paths} == expected, [p.name for p in paths]
+          for p in paths:
+              with p.open("rb") as f: head=f.read(24)
+              assert head[:8] == b"\x89PNG\r\n\x1a\n" and struct.unpack(">II",head[16:24])==(1920,1080), p
+          PY
+          sha256sum "$OUT"/art-frames/*.png > "$OUT/logs/art-frames-sha256.txt"
+          git diff --exit-code -- .
+
+
+      - name: Retain all original full interface frames
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rubezh-beta10-08d9b9280609-native-ui-originals
+          path: ${{ runner.temp }}/rubezh-beta10-final-output/ui-frames/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Retain exact key UI originals for review, no re-render or compositing
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rubezh-beta10-08d9b9280609-native-ui-key-originals
+          path: |
+            ${{ runner.temp }}/rubezh-beta10-final-output/ui-frames/1920x1080_creation.png
+            ${{ runner.temp }}/rubezh-beta10-final-output/ui-frames/1920x1080_hero.png
+            ${{ runner.temp }}/rubezh-beta10-final-output/ui-frames/1920x1080_guilds.png
+            ${{ runner.temp }}/rubezh-beta10-final-output/ui-frames/1920x1080_guild_public.png
+            ${{ runner.temp }}/rubezh-beta10-final-output/ui-frames/1920x1080_shop.png
+            ${{ runner.temp }}/rubezh-beta10-final-output/ui-frames/1920x1080_packs.png
+            ${{ runner.temp }}/rubezh-beta10-final-output/ui-frames/1600x900_guilds.png
+            ${{ runner.temp }}/rubezh-beta10-final-output/ui-frames/1600x900_guild_public.png
+            ${{ runner.temp }}/rubezh-beta10-final-output/ui-frames/1600x900_shop.png
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Retain all original focused art frames
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rubezh-beta10-08d9b9280609-native-art-originals
+          path: ${{ runner.temp }}/rubezh-beta10-final-output/art-frames/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Retain exact source and native logs including failures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rubezh-beta10-08d9b9280609-native-final-logs
+          path: ${{ runner.temp }}/rubezh-beta10-final-output/logs/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Require actual close/restart, full UI and focused art outcomes
+        if: always()
+        shell: bash
+        env:
+          CLOSE_OUTCOME: ${{ steps.close.outcome }}
+          UI_OUTCOME: ${{ steps.ui.outcome }}
+          ART_OUTCOME: ${{ steps.art.outcome }}
+        run: |
+          set -euo pipefail
+          printf 'Native actual outcomes: close=%s ui=%s art=%s\n' "$CLOSE_OUTCOME" "$UI_OUTCOME" "$ART_OUTCOME"
+          test "$CLOSE_OUTCOME" = success
+          test "$UI_OUTCOME" = success
+          test "$ART_OUTCOME" = success

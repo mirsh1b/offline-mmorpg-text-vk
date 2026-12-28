@@ -1790,12 +1790,14 @@ func _base_view_signature() -> String:
 		"wardrobe": return str([p.get("cosmetic_equipped",{}),p.get("cosmetic_unlocks",{}),p.get("vip",0),p.get("tower",0),p.get("progress",{}),p.get("titles",[]),p.get("cosmetic_achievements",{}),_visual_tier(p)])
 		"guilds":
 			if guild_ui!=null and not guild_ui.public_guild_id.is_empty():return guild_ui.public_signature()
-			if guild_ui!=null and not guild_ui.browse_mode and not str(p.get("guild_id","")).is_empty() and guild_ui.section in ["members","raid","war","log","career","calendar"]:
+			if guild_ui!=null and not guild_ui.browse_mode and not str(p.get("guild_id","")).is_empty() and guild_ui.section in ["members","raid","war","log","career","calendar","tactics","recruit","treasury"]:
 				var module=load("res://scripts/guilds.gd")
 				var guild=module.guild_of(game,p)
 				var members=module.members(game,str(guild.get("id","")))
-				var live=members.map(func(a):return [a.get("id",""),a.get("guild_rank",""),a.get("online",false),_energy(a),a.get("level",1)])
-				return str([guild.get("level",1),guild.get("xp",0),guild.get("treasury",0),guild.get("rating",1000),guild.get("recruit_target",0),hash(guild.get("log",[])),live,int(game.time_min) if guild_ui.section in ["raid","war","calendar"] else -1])
+				var live=members.map(func(a):return [a.get("id",""),a.get("guild_rank",""),a.get("online",false),_energy(a),a.get("level",1),a.get("rating",1000),a.get("guild_contrib",0),hash(a.get("equipment",{}))])
+				var title_offer:Dictionary=module.deputy_offer_status(game,p) if module.has_method("deputy_offer_status") else {}
+				var tactic_status:Dictionary=module.tactics_status(game,p) if module.has_method("tactics_status") else {}
+				return str([guild.get("level",1),guild.get("xp",0),guild.get("treasury",0),guild.get("rating",1000),guild.get("recruit_target",0),hash(guild.get("log",[])),guild.get("deputy_revision",0),hash(title_offer),hash(tactic_status),live,int(game.time_min) if guild_ui.section in ["raid","war","calendar"] else -1])
 		"party":
 			if party_ui!=null and party_ui.has_method("signature"):return str(party_ui.signature())
 			return str([p.get("party_id",""),hash(game.parties)])
@@ -1821,6 +1823,9 @@ func _refresh_current_tab() -> void:
 	var focused_control=get_viewport().gui_get_focus_owner()
 	if focused_control is LineEdit or focused_control is TextEdit:return
 	if focused_control is OptionButton and focused_control.get_popup().visible:return
+	# A world tick must not remove a pressed row/button just before release.
+	# Backend validators still reject a choice which became unavailable.
+	if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):return
 	var signature = _view_signature()
 	if signature.is_empty() or signature==last_view_signature: return
 	if Time.get_ticks_msec()-last_view_refresh<1400: return

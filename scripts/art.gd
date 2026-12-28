@@ -463,15 +463,53 @@ static func _base_actor(actor:Variant)->Dictionary:
 	var key:String=_class_key(actor)
 	return {"class_id":key,"art_variant":key,"gear_visual_tier":_appearance_tier(actor)}
 
+static func _has_worn_wardrobe_wing(actor:Variant)->bool:
+	var row:Variant=_cosmetic_visuals(actor).get("wing",{})
+	return row is Dictionary and str(row.get("style","none")) not in ["none",""]
+
+static func _baked_wings(actor:Variant)->bool:
+	return _class_key(actor) in HERO_CLASSES and _appearance_tier(actor)>=5
+
+static func _gear_wing_variant(actor:Variant,source_name:String)->String:
+	if _appearance_tier(actor)!=4 or _has_worn_wardrobe_wing(actor):return ""
+	return EarnedOutfit.wing_key(source_name,EnchantStyle.level(actor))
+
+## Same precedence in the hero/profile, wardrobe, gallery and replay.
+## An equipped cosmetic is not destroyed or silently claimed as displayed
+## if the original higher-tier outfit already contains a full wing pair.
+static func wing_caption(actor:Dictionary)->String:
+	var selected:Dictionary=_cosmetic_visuals(actor).get("wing",{})
+	var worn:bool=_has_worn_wardrobe_wing(actor)
+	if _baked_wings(actor):
+		return "Встроенные крылья комплекта. Выбранные крылья шкафа сохранены, но не накладываются." if worn else "Встроенные крылья комплекта"
+	if worn:return str(selected.get("name","Крылья шкафа"))
+	var name:String=_hero_source_name(_class_key(actor),_appearance_tier(actor),int(actor.get("avatar",0)),"idle")
+	return EarnedOutfit.wing_title(_gear_wing_variant(actor,name))
+
+static func weapon_skin_caption(actor:Dictionary)->String:
+	var selected:Variant=_cosmetic_visuals(actor).get("weapon_skin",{})
+	if not selected is Dictionary or str(selected.get("style","none")) in ["none",""]:return ""
+	return "Облик «%s» сохранён. Дополнительное лезвие не рисуется."%str(selected.get("name","Оружие"))
+
+static func _visible_cosmetics(actor:Variant)->Dictionary:
+	var result:Dictionary=_cosmetic_visuals(actor).duplicate()
+	# No generic second weapon; the sole physical weapon uses its genuine
+	# class/pose-specific mask and actual equipped enhancement. The preview
+	# catalog may still show samples independently, clearly marked as such.
+	result.erase("weapon_skin")
+	if _baked_wings(actor):result.erase("wing")
+	return result
+
 static func sprite(class_id: Variant, size: int=144, skin: int=0) -> Texture2D:
 	var key: String = _class_key(class_id)
 	var tier:int=_appearance_tier(class_id)
-	var visuals:Dictionary=_cosmetic_visuals(class_id)
+	var visuals:Dictionary=_visible_cosmetics(class_id)
 	var signature:String=_cosmetic_signature(visuals)
+	var wing:String=_gear_wing_variant(class_id,_hero_source_name(key,tier,skin,"idle"))
 	if not signature.is_empty():
-		var ck:String="cosmetic_sprite_%s_%d_%d_%d_%s"%[key,size,skin,tier,signature]
+		var ck:String="cosmetic_sprite_%s_%d_%d_%d_%s_%s"%[key,size,skin,tier,wing,signature]
 		if _cache.has(ck):return _cache[ck]
-		var base:Texture2D=sprite(_base_actor(class_id),size,skin)
+		var base:Texture2D=_base_sprite_render(class_id,size,skin)
 		# Wide original feathers remain at true body scale even with equipped
 		# cosmetics. Center nominal square layers at that same world anchor;
 		# never squeeze a rectangular body into a cosmetic's square atlas.
@@ -480,17 +518,22 @@ static func sprite(class_id: Variant, size: int=144, skin: int=0) -> Texture2D:
 			var tex:Texture2D=_cosmetic_layer(visuals,slot,size)
 			if tex!=null:_blend_texture_centered(merged,tex)
 		_blend_texture_centered(merged,base)
-		var weapon:Texture2D=_cosmetic_layer(visuals,"weapon_skin",size)
-		if weapon!=null:_blend_texture_centered(merged,weapon)
 		var rendered:Texture2D=ImageTexture.create_from_image(merged)
 		_put_dynamic(ck,rendered)
 		return rendered
-	var k: String = "sprite_%s_%d_%d_%d" % [key,size,skin,tier]
+	return _base_sprite_render(class_id,size,skin)
+
+static func _base_sprite_render(actor:Variant,size:int,skin:int)->Texture2D:
+	var key:String=_class_key(actor)
+	var tier:int=_appearance_tier(actor)
+	var source_name:String=_hero_source_name(key,tier,skin,"idle")
+	var wing:String=_gear_wing_variant(actor,source_name)
+	var k: String = "sprite_%s_%d_%d_%d_%s" % [key,size,skin,tier,wing]
 	if _cache.has(k):
 		return _cache[k]
 	var generated:Texture2D=_generated_unit(key,skin,"idle",tier)
 	if generated!=null:
-		var texture:Texture2D=_fit_generated(generated,size,skin,_hero_source_name(key,tier,skin,"idle"))
+		var texture:Texture2D=_fit_generated(generated,size,skin,source_name,wing)
 		_put_dynamic(k,texture)
 		return texture
 	var i: Image
@@ -2397,30 +2440,45 @@ static func _hero_layout(name:String,source_size:Vector2,size:int)->Dictionary:
 	var nominal_baseline:int=size-maxi(2,roundi(float(size)*.025))
 	var left:float=(float(a.body_x)-crop.position.x)*k
 	var right:float=(crop.end.x-float(a.body_x))*k
-	var expandable:bool=name.begins_with("hero_berserker") or name.begins_with("hero_archer")
+	var garment:Rect2i=EarnedOutfit.placement(name)
+	var wing:Rect2i=EarnedOutfit.wing_placement(name)
+	var expandable:bool=name.begins_with("hero_berserker") or name.begins_with("hero_archer") or garment.has_area() or wing.has_area()
 	var padx:int=0
+	var nominal_py:int=roundi(nominal_baseline-(float(a.feet)-crop.position.y)*k)
+	var pady:int=0
 	if expandable:
-		# The original source crop stays identical so the body and its weapon
-		# mask still share an exact transform. Reserve symmetric space only
-		# when the silhouette actually grows left/right of the original atlas.
+		# All possible earned/wardrobe variants share one exact atlas,
+		# anatomical ground pivot and weapon-mask scale. Neither the source
+		# body nor the mask is cropped to the changing garment/wing width.
 		var span:float=maxf(left,right)
-		var garment:Rect2i=EarnedOutfit.placement(name)
-		if garment.has_area():
-			span=maxf(span,maxf(float(a.body_x)-garment.position.x,garment.end.x-float(a.body_x))*k+1.0)
+		var vpad:float=maxf(-nominal_py,nominal_py+wh.y-size)
+		for layer in [garment,wing]:
+			var r:Rect2i=layer
+			if not r.has_area():continue
+			span=maxf(span,maxf(float(a.body_x)-r.position.x,r.end.x-float(a.body_x))*k+1.0)
+			var top:float=nominal_py+float(r.position.y-crop.position.y)*k
+			var bottom:float=nominal_py+float(r.end.y-crop.position.y)*k
+			vpad=maxf(vpad,maxf(-top,bottom-size)+1.0)
 		padx=maxi(0,ceili(span-float(size)*.5))
+		pady=maxi(0,ceili(vpad))
 	var cw:int=size+2*padx
 	var px:int=roundi(float(cw)*.5-left)
 	if wh.x<=cw:px=clampi(px,0,cw-wh.x)
-	var nominal_py:int=roundi(nominal_baseline-(float(a.feet)-crop.position.y)*k)
-	var pady:int=maxi(0,maxi(-nominal_py,nominal_py+wh.y-size)) if expandable else 0
 	var ch:int=size+2*pady
 	var py:int=nominal_py+pady
 	var baseline:int=nominal_baseline+pady
+	var clipped:bool=px<0 or py<0 or px+wh.x>cw or py+wh.y>ch
+	for layer in [garment,wing]:
+		var r:Rect2i=layer
+		if not r.has_area():continue
+		var origin:=Vector2i(px,py)+Vector2i((Vector2(r.position-crop.position)*k).round())
+		var extent:=Vector2i((Vector2(r.size)*k).round()).max(Vector2i.ONE)
+		clipped=clipped or origin.x<0 or origin.y<0 or origin.x+extent.x>cw or origin.y+extent.y>ch
 	return {"crop":crop,"wh":wh,"position":Vector2i(px,py),"scale":k,"baseline":baseline,
 		"nominal_baseline":nominal_baseline,"canvas_padding":Vector2i(padx,pady),"nominal_size":size,"body_h":body_h,
 		"reference_height":reference,"visible_body_h":(float(a.feet)-float(a.head_top))*k,"canvas_size":Vector2i(cw,ch),
 		"body_x_canvas":px+left,"head_y":py+(float(a.head_top)-crop.position.y)*k,"feet_y":py+(float(a.feet)-crop.position.y)*k,
-		"clips":px<0 or py<0 or px+wh.x>cw or py+wh.y>ch}
+		"clips":clipped}
 
 static func hero_render_layout(actor:Variant,size:int=144,skin:int=0,pose:String="idle")->Dictionary:
 	var key:String=_class_key(actor)
@@ -2456,7 +2514,7 @@ static func _recolor_avatar(img:Image,skin:int)->void:
 			if c.a>.025 and c.s>.26 and c.h>.38 and c.h<.85:
 				img.set_pixel(x,y,Color.from_hsv(fposmod(c.h+hue_add,1.0),c.s,c.v,c.a))
 
-static func _fit_generated(tex:Texture2D,size:int,skin:int,source_name:String="")->Texture2D:
+static func _fit_generated(tex:Texture2D,size:int,skin:int,source_name:String="",wing_key:String="")->Texture2D:
 	var image:Image=tex.get_image()
 	if image==null or image.is_empty():return tex
 	if image.is_compressed():image.decompress()
@@ -2478,6 +2536,9 @@ static func _fit_generated(tex:Texture2D,size:int,skin:int,source_name:String=""
 	_recolor_avatar(image,skin)
 	var canvas:Vector2i=layout.get("canvas_size",Vector2i(size,size))
 	var dest:Image=_img(canvas.x,canvas.y)
+	# A single earned wing pair sits behind the original garment and body.
+	# Actual wardrobe wings are composed by the caller instead, never both.
+	if not wing_key.is_empty():EarnedOutfit.draw_layer(dest,_asset(wing_key),EarnedOutfit.wing_placement(source_name),layout)
 	var layer_key:String=EarnedOutfit.asset_key(source_name)
 	if not layer_key.is_empty():EarnedOutfit.draw_behind(dest,_asset(layer_key),source_name,layout)
 	dest.blend_rect(image,Rect2i(Vector2i.ZERO,wh),pos)
@@ -2592,11 +2653,13 @@ static func weapon_mask(actor:Variant,size:int=144,skin:int=0,pose:String="idle"
 static func sprite_pose(class_id:Variant,pose:String,size:int=144,skin:int=0)->Texture2D:
 	var key:String=_class_key(class_id)
 	var tier:int=_appearance_tier(class_id)
-	var k:String="pose_%s_%s_%d_%d_%d"%[key,pose,size,skin,tier]
+	var source_name:String=_hero_source_name(key,tier,skin,pose)
+	var wing:String=_gear_wing_variant(class_id,source_name)
+	var k:String="pose_%s_%s_%d_%d_%d_%s"%[key,pose,size,skin,tier,wing]
 	if _cache.has(k):return _cache[k]
 	var t:Texture2D=_generated_unit(key,skin,pose,tier)
-	if t==null:return sprite(_base_actor(class_id),size,skin)
-	var fitted:Texture2D=_fit_generated(t,size,skin,_hero_source_name(key,tier,skin,pose))
+	if t==null:return _base_sprite_render(class_id,size,skin)
+	var fitted:Texture2D=_fit_generated(t,size,skin,source_name,wing)
 	_put_dynamic(k,fitted)
 	return fitted
 
@@ -2964,13 +3027,17 @@ static func status_icon(status:String,size:int=24)->Texture2D:
 ## Battle receives the actual visual snapshot, never appearance guessed from VIP or gear rarity.
 static func _cosmetic_visuals(actor:Variant)->Dictionary:
 	if not actor is Dictionary:return {}
-	if actor.has("cosmetic_visuals") and actor["cosmetic_visuals"] is Dictionary:
-		return actor["cosmetic_visuals"]
-	if actor.has("cosmetic_equipped"):
+	# Live selected items always require the actual achievement proof;
+	# a cached compact replay visual cannot override real equipped data.
+	if actor.has("equipment") or actor.has("equipped") or actor.has("cosmetic_equipped"):
+		if not actor.get("cosmetic_equipped",{}) is Dictionary:return {}
 		var econ=load("res://scripts/economy.gd")
 		if econ!=null and econ.has_method("cosmetic_visuals"):
 			var result=econ.cosmetic_visuals(actor)
 			if result is Dictionary:return result
+		return {}
+	if actor.has("cosmetic_visuals") and actor["cosmetic_visuals"] is Dictionary:
+		return actor["cosmetic_visuals"]
 	return {}
 
 static func _cosmetic_signature(visuals:Dictionary)->String:
@@ -2999,10 +3066,10 @@ static func _blend_texture_centered(dest:Image,tex:Texture2D)->void:
 	dest.blend_rect(i,Rect2i(Vector2i.ZERO,i.get_size()),pos)
 
 static func base_sprite(actor:Variant,size:int=144,skin:int=0)->Texture2D:
-	return sprite(_base_actor(actor),size,skin)
+	return _base_sprite_render(actor,size,skin)
 
 static func cosmetic_layers(actor:Variant,size:int=180)->Dictionary:
-	var visuals:Dictionary=_cosmetic_visuals(actor)
+	var visuals:Dictionary=_visible_cosmetics(actor)
 	var layers:Dictionary={}
 	for slot in ["wing","aura","weapon_skin","frame"]:
 		var t:Texture2D=_cosmetic_layer(visuals,slot,size)

@@ -867,6 +867,14 @@ func _visual_tier_name(tier:int)->String:
 	if Economy!=null and Economy.has_method("gear_visual_name"):return str(Economy.gear_visual_name(tier))
 	return VISUAL_TIER_NAMES[clampi(tier,0,6)]
 
+# Art may expose more specific presentation captions without altering the
+# actor, its real equipment, or the progression rules.
+func _outfit_caption(a:Dictionary)->String:
+	return str(Art.outfit_caption(a)) if Art!=null and Art.has_method("outfit_caption") else ""
+
+func _enchant_caption(a:Dictionary)->String:
+	return str(Art.enchant_caption(a)) if Art!=null and Art.has_method("enchant_caption") else ""
+
 func _hero_art_key(a:Dictionary)->String:
 	var variant=str(a.get("art_variant",""))
 	return str(a.get("class_id","")) if variant.is_empty() else variant
@@ -2159,7 +2167,7 @@ func _screen_dungeon() -> void:
 		var stage_head=_h(col,8)
 		_text(stage_head,"%02d · %s" % [stage_num,stage.get("name","Этап")],19,GOLD if unlocked else MUTED,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		_action_state(stage_head,"Пройден" if completed else ("Следующий бой" if unlocked else "Закрыт"),stage_color)
-		_text(col,"Требуется ур. %s · мощь врага %s" % [stage.get("min_level",1),_fmt(_stat_power(enemy))],15,MUTED,true)
+		_text(col,"Требуется ур. %s · мощь врага %s" % [maxi(int(stage.get("min_level",1)),int(dungeon.get("min_level",1))),_fmt(_stat_power(enemy))],15,MUTED,true)
 		_text(col,"%s зол. · %s опыта · трофей %.0f%%" % [_fmt(stage.get("gold",0)),_fmt(stage.get("xp",0)),float(stage.get("loot_chance",0))*100.0],15,IVORY,true)
 		if not str(stage.get("trait_description","")).is_empty():_text(col,"Особенность: "+str(stage.get("trait_description","")),14,TEAL,true)
 		if stage.has("set_chance") and float(stage.get("set_chance",0))>0:
@@ -2289,7 +2297,7 @@ func _screen_boss() -> void:
 	_text(v,"Условия охоты",20,GOLD)
 	_text(v,"Герой 3+ уровня · 20 энергии · одна попытка на цикл. Дракон доступен 25 минут каждые два игровых часа.",16,IVORY,true)
 	_text(v,"За победу: 500 базового золота, 140 базового опыта и гарантированный трофей (с учётом обычных игровых бонусов).",16,TEAL,true)
-	boss_challenge=_timed_button("player_boss",v,"Бросить вызов мировому боссу",func():_battle_action("player_boss",[]),0,49,GREEN)
+	boss_challenge=_button(v,"Бросить вызов мировому боссу",func():_battle_action("player_boss",[]),0,49,GREEN)
 	_refresh_boss()
 
 func _refresh_boss() -> void:
@@ -2523,6 +2531,10 @@ func _screen_wardrobe()->void:
 	_text(showcase,str(p.get("nick","Герой")),25,_nick_color(p),true)
 	_text(showcase,"%s · VIP %d" % [_power_line(p),p.get("vip",0)],18,GOLD,true)
 	_text(showcase,"Облик снаряжения %d/6 · %s" % [_visual_tier(p),_visual_tier_name(_visual_tier(p))],16,TEAL,true)
+	var outfit_caption=_outfit_caption(p)
+	if not outfit_caption.is_empty():_text(showcase,outfit_caption,17,GOLD,true)
+	var enchant_caption=_enchant_caption(p)
+	if not enchant_caption.is_empty():_text(showcase,enchant_caption,15,TEAL,true)
 	var names=_cosmetic_names(p)
 	_text(showcase,"Надето: "+(names if not names.is_empty() else "Без особых обликов"),16,TEAL,true)
 	if game.has_method("select_title"):

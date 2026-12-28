@@ -1219,10 +1219,11 @@ static func _maybe_equip(game, a: Dictionary, force: bool = false) -> bool:
 	var candidates:Dictionary={}
 	var equipped:Dictionary=a.get("equipment",{})
 	var set_slots:Dictionary={}
+	var set_choices:Dictionary=Economy.npc_set_choices(a)
 	for item in equipped.values()+a.get("inventory",[]):
 		var set_id=str(item.get("set_id",""))
 		if set_id.is_empty() or not Economy.can_equip_item(a,item):continue
-		if not is_same(equipped.get(str(item.get("slot","")),{}),item) and Economy.npc_loot_intent(a,item)!="equip":continue
+		if not is_same(equipped.get(str(item.get("slot","")),{}),item) and Economy.npc_loot_intent(a,item,set_choices)!="equip":continue
 		if not set_slots.has(set_id):set_slots[set_id]={}
 		set_slots[set_id][str(item.get("slot",""))]=true
 	for slots in set_slots.values():
@@ -1234,7 +1235,7 @@ static func _maybe_equip(game, a: Dictionary, force: bool = false) -> bool:
 			return true
 	for item in a.get("inventory",[]):
 		if not Economy.can_equip_item(a,item):continue
-		if Economy.npc_protected_loot(item) and Economy.npc_loot_intent(a,item)!="equip":continue
+		if Economy.npc_protected_loot(item) and Economy.npc_loot_intent(a,item,set_choices)!="equip":continue
 		var slot=str(item.get("slot",""))
 		var best:Dictionary=candidates.get(slot,equipped.get(slot,{}))
 		if _build_score(a,item)>_build_score(a,best)*1.002:

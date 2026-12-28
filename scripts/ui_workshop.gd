@@ -383,6 +383,9 @@ func _compare_equipment(detail:Control,p:Dictionary,found:Dictionary)->void:
 	ui._text(detail,"Оценка сборки: %s%s" % ["+" if score>0 else "",str(snappedf(score,.01))],15,_delta_color(score))
 	var next_tier=ui._visual_tier(hypothetical)
 	if next_tier!=ui._visual_tier(p):ui._text(detail,"Облик после замены: %d/6 · %s" % [next_tier,ui._visual_tier_name(next_tier)],15,ui.TEAL,true)
+	var glow:Dictionary=preload("res://scripts/weapon_upgrade_visual.gd").replacement_preview(p,found)
+	if not glow.is_empty():
+		ui._text(detail,"Оружие: +%d · %s → +%d · %s"%[glow["rank_before"],glow["caption_before"],glow["rank_after"],glow["caption_after"]],15,ui.TEAL,true)
 	var delta:Dictionary=compare.get("delta",{})
 	var set_change:Dictionary=compare.get("set_delta",{})
 	ui._text(detail,"Изменения характеристик",17,ui.GOLD)

@@ -87,6 +87,47 @@ func _sample_donors(version:int,full:bool)->void:
 			var plain:Dictionary=Combat.battle_result(basic)
 			wins+=int(chosen["won"]);basic_wins+=int(plain["won"]);differing+=int(chosen["won"]!=plain["won"])
 		print("DONOR ",cls," lowerGS ratio=",min_ratio,"..",max_ratio," recommended=",wins,"/",32 if full else 8," basic=",basic_wins,"/",32 if full else 8," differing=",differing)
+# Both teams contain actual unique fighters. Replay exactly the automatic
+# recommendation as legal manual steps through the public API, not a forged
+# result or status. Detached worker and manual output must be byte-identical.
+func _team_parity()->void:
+	var activity_count:int=0
+	var roles:Dictionary={"warrior":0,"assassin":0,"mage":0,"berserker":0,"archer":0}
+	for size in [2,5]:
+		for sample in range(3):
+			var teams:Array=[[],[]]
+			for i in range(size):
+				var cls:String=CLASSES[(sample+i)%CLASSES.size()]
+				var other:String=CLASSES[(sample+i+2)%CLASSES.size()]
+				teams[0].append(Worker.project_actor(_kit(cls,"left_%d"%i,100,4,5000+i+sample*10)))
+				teams[1].append(Worker.project_actor(_kit(other,"right_%d"%i,100,4,5000+i+sample*10)))
+			var request:Dictionary={"id":"c02-%d-%d"%[size,sample],"seed":6712+sample,"left":teams[0],"right":teams[1],"controlled_ids":[],"detailed":true,"rule":"normal","starting_hp":[],"tactic_plan":{},"combat_ruleset":3}
+			var automatic:Dictionary=Worker.solve(request)
+			_ck(automatic.get("ok",false),"actual detached combat worker "+request["id"])
+			if not automatic.get("ok",false):continue
+			var ids:Array=teams[0].map(func(a):return a["id"])
+			var manual:Dictionary=Combat.begin_battle(teams[0],teams[1],_rng(request["seed"]),ids,true,"normal",[],{},3)
+			var steps:int=0
+			while not manual["finished"]:
+				var before:PackedByteArray=var_to_bytes(manual)
+				var choice:Dictionary=Combat.battle_choice(manual)
+				_ck(var_to_bytes(manual)==before and choice==Combat.battle_choice(manual),"recommendation does not mutate canonical state")
+				var moved:Dictionary=Combat.battle_step(manual,choice["recommended_target"],choice["recommended_skill"])
+				_ck(moved.get("ok",false),"actual legal manual decision")
+				if not moved.get("ok",false):break
+				steps+=1
+			var result:Dictionary=Combat.battle_result(manual)
+			_ck(not result.is_empty() and Worker.digest(result)==Worker.digest(automatic["result"]) and manual["rng_state"]==automatic["session"]["rng_state"],"worker/manual same choices exact canonical result and RNG")
+			activity_count+=steps
+			for r in automatic["result"]["scoreboard"]:
+				match str(r["class_id"]):
+					"warrior":roles["warrior"]+=int(r["cc_applied"])
+					"assassin":roles["assassin"]+=int(r["bleeds"])
+					"mage":roles["mage"]+=int(r["burns"])+int(r["shield_granted"])
+					"berserker":roles["berserker"]+=int(r.get("cleave_hits",0))+int(r.get("rage_spent",0))
+					"archer":roles["archer"]+=int(r.get("marks_applied",0))+int(r.get("volley_hits",0))
+	for cls in CLASSES:_ck(int(roles[cls])>0,"actual class action "+cls)
+	print("TEAM_PARITY 2x2/5x5 manual_steps=",activity_count," class_actions=",roles)
 # Production entry point. Controlled late-stage fixture is not claimed to
 # be natural progression: grant real uniquely owned gear and unlock flags,
 # then run actual scheduler/reservation/combat/reward through Game.
@@ -135,6 +176,7 @@ func _run()->void:
 	_sample_duels(version,full)
 	_sample_bosses(version,full)
 	_sample_donors(version,full)
+	_team_parity()
 	_game_entry()
 	print("BETA12 C02 checks=",checks," failures=",failures)
 	quit(0 if failures==0 else 1)

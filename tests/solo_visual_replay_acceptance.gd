@@ -124,7 +124,7 @@ func _capture_pve_motion(qa:Variant,ui:Control,game:Node)->void:
 	var save_generation:int=int(game.get("_save_generation"));var committed_generation:int=int(game.get("_save_committed_generation"))
 	var clock_before:int=int(game.activity_status().get("now_ms",-1))
 	var receipt_count:int=game.activity_data.get("receipts",[]).filter(func(r):return str(r.get("id",""))==job_id).size()
-	var receipt_valid:bool=receipt_count==1 and not job_id.is_empty() and settled.get("canonical_job_id")==job_id and actual.get("canonical_job_id")==job_id and str(receipt_before.get("id",""))==job_id and str(receipt_before.get("kind",""))=="dungeon" and int(receipt_before.get("seq",-1))>=0 and int(receipt_before.get("end_ms",-1))==int(settled.get("ended_ms",-2)) and not str(receipt_before.get("digest","")).is_empty()
+	var receipt_valid:bool=receipt_count==1 and ticket.get("ok",false)==true and ticket.get("kind")=="dungeon" and not job_id.is_empty() and settled.get("canonical_job_id")==job_id and actual.get("canonical_job_id")==job_id and str(receipt_before.get("id",""))==job_id and str(receipt_before.get("kind",""))=="dungeon" and int(receipt_before.get("seq",-1))==int(ticket.get("seq",-2)) and not game.activity_data.get("jobs",{}).has(job_id) and int(receipt_before.get("end_ms",-1))==int(settled.get("ended_ms",-2)) and not str(receipt_before.get("digest","")).is_empty()
 	_check(receipt_valid and Worker.digest(actual)==raw_digest and Worker.digest(game.last_battle)==raw_digest,"exact committed Game result, UI clone and canonical receipt before replay")
 	var damaging:int=0;var live_hits:Dictionary={}
 	var actual_rows:Dictionary=Presentation.initial_rows(actual)
@@ -212,13 +212,16 @@ func _capture_pve_motion(qa:Variant,ui:Control,game:Node)->void:
 	_check(position_count,"canonical pack figure count and only two real indexed bodies")
 	_check(captured and seen_event>=0,"actual PvE anticipation → strike → committed impact raw native frame")
 	_check(recovered and moved>4.0 and floor_error<=.05,"actual planar advance and grounded soles through recovery")
-	var ui_after:Dictionary=actual.duplicate(true)
+	var current_result:Dictionary=ui.get("battle_result")
+	var ui_after:Dictionary=current_result.duplicate(true)
+	var held_ui:Dictionary=actual.duplicate(true)
 	var marker_ok:bool=terminal_seen and ui_after.get("ui_replay_complete",false)==true
 	# Ignore ONLY the observed render-complete boolean set by UI's own
 	# _render_battle_result(). All events, result, rewards and IDs remain.
 	ui_after.erase("ui_replay_complete")
-	var result_ok:bool=Worker.digest(ui_after)==raw_digest and Worker.digest(settled)==raw_digest and Worker.digest(game.last_battle)==raw_digest
-	var receipt_ok:bool=receipt_valid and Worker.digest(_pve_receipt(game,job_id))==receipt_hash and game.activity_data.get("receipts",[]).filter(func(r):return str(r.get("id",""))==job_id).size()==1
+	held_ui.erase("ui_replay_complete")
+	var result_ok:bool=Worker.digest(held_ui)==raw_digest and Worker.digest(ui_after)==raw_digest and Worker.digest(settled)==raw_digest and Worker.digest(game.last_battle)==raw_digest
+	var receipt_ok:bool=receipt_valid and not game.activity_data.get("jobs",{}).has(job_id) and Worker.digest(_pve_receipt(game,job_id))==receipt_hash and game.activity_data.get("receipts",[]).filter(func(r):return str(r.get("id",""))==job_id).size()==1
 	var slot_ok:bool=game.save_path==path_before and _isolated_slot(game) and int(game.get("_save_generation"))==save_generation and int(game.get("_save_committed_generation"))==committed_generation and clock_before>=0 and int(game.activity_status().get("now_ms",-2))==clock_before and str(game.activity_status().get("clock_error","")).is_empty()
 	_check(marker_ok and result_ok and receipt_ok and slot_ok,"canonical Game result/events/reward/receipt, only UI terminal marker, isolated save+journal unchanged")
 	print("BETA6_PVE_CUSTODY terminal=",terminal_seen," ui_marker=",marker_ok," exact_result=",result_ok," exact_receipt=",receipt_ok," isolated_no_save_journal=",slot_ok)

@@ -17,8 +17,9 @@ func _screen_profile() -> void:
 		ui._text(head,"Игрок не найден.",23,ui.RED);return
 	ui._text(head,"Профиль · "+str(a.get("nick","?")),27,ui._nick_color(a),true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	ui._button(head,"Статистика боёв",func():ui._show_actor_stats(str(a.get("id",""))),165,35,ui.TEAL)
-	var challenge=ui._button(head,"Арена · 10 эн.",func():ui._battle_action("player_arena",[ui.selected_profile]),160,38,ui.GREEN)
-	challenge.disabled=ui._energy(ui._actor())<10 or ui._catching_up()
+	if str(a.get("id",""))!=str(ui._actor().get("id","")):
+		var challenge=ui._timed_button("player_arena",head,"Арена · 10 эн.",func():ui._battle_action("player_arena",[ui.selected_profile]),160,38,ui.GREEN)
+		challenge.disabled=ui._energy(ui._actor())<10 or ui._catching_up()
 	var strip=ui._panel(ui.center,Color("1c2a33"),Color("5c6155"),5)
 	var metrics=ui._h(strip,7)
 	for pair in [["КЛАСС",ui._class(a)],["УРОВЕНЬ",str(a.get("level",1))],["ГС",ui._fmt(ui._gear_score(a))],["МОЩЬ",ui._fmt(ui._stat_power(a))],["ELO",ui._fmt(a.get("rating",1000))],["VIP",str(a.get("vip",0))],["ЭНЕРГИЯ","%d/100"%ui._energy(a)],["СВЯЗЬ","В сети" if a.get("online",false) else "Офлайн"]]:
@@ -44,6 +45,10 @@ func _profile_overview(a:Dictionary)->void:
 	var portrait_card=ui._panel(split,Color("19262f"),Color("6d5f48"),7);portrait_card.custom_minimum_size.x=455
 	var art=ui._v(portrait_card,6);ui._hero_stage(art,a,438,415)
 	ui._text(art,"Облик %d/6 · %s" % [ui._visual_tier(a),ui._visual_tier_name(ui._visual_tier(a))],17,ui.GOLD,true)
+	var outfit_caption:String=ui._outfit_caption(a)
+	if not outfit_caption.is_empty():ui._text(art,outfit_caption,17,ui.GOLD,true)
+	var enchant_caption:String=ui._enchant_caption(a)
+	if not enchant_caption.is_empty():ui._text(art,enchant_caption,15,ui.TEAL,true)
 	var names=ui._cosmetic_names(a)
 	if not names.is_empty():ui._text(art,"Надето: "+names,15,ui.TEAL,true)
 	var right=ui._v(split,7);right.size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -98,18 +103,44 @@ func _profile_gear(a:Dictionary)->void:
 	var compare=ui._panel(split,Color("192732"),Color("4b605f"),7);compare.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var cv=ui._v(compare,4)
 	ui._text(cv,"Сравнение с вашим героем",22,ui.GOLD)
-	ui._text(cv,"Вы: %s · Соперник: %s" % [ui._power_line(ui._actor()),ui._power_line(a)],16,ui.TEAL,true)
+	var mine_actor:Dictionary=ui._actor()
+	var own_strip=ui._h(cv,5)
+	ui._metric_panel(own_strip,"ВАШ ГС",ui._fmt(ui._gear_score(mine_actor)),ui.TEAL)
+	ui._metric_panel(own_strip,"ГС ГЕРОЯ",ui._fmt(ui._gear_score(a)),ui.GOLD)
+	var power_strip=ui._h(cv,5)
+	ui._metric_panel(power_strip,"ВАША МОЩЬ",ui._fmt(ui._stat_power(mine_actor)),ui.TEAL)
+	ui._metric_panel(power_strip,"МОЩЬ ГЕРОЯ",ui._fmt(ui._stat_power(a)),ui.GOLD)
 	ui._text(cv,"ГС — качество вещей. Мощь — сила с уровнем и бонусами.",15,ui.MUTED,true)
 	if ui.Combat!=null:
-		var own=ui.Combat.stats(ui._actor());var their=ui.Combat.stats(a)
+		var own=ui.Combat.stats(mine_actor);var their=ui.Combat.stats(a)
+		var heading=ui._h(cv,5)
+		ui._text(heading,"Характеристика",14,ui.MUTED).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		_compare_cell(heading,"ВЫ",ui.TEAL,105)
+		_compare_cell(heading,"ГЕРОЙ",ui.GOLD,105)
+		_compare_cell(heading,"РАЗНИЦА¹",ui.MUTED,105)
 		for key in ["hp","atk","matk","def","speed","crit","crit_dmg","dodge","lifesteal"]:
-			var row=ui._h(cv,7)
-			ui._text(row,ui._stat_name(key),16,ui.MUTED).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-			var mine=ui._text(row,"Вы: "+ui._stat_value(key,own.get(key,0)),16,ui.TEAL);mine.custom_minimum_size.x=130
-			var other=ui._text(row,"Он: "+ui._stat_value(key,their.get(key,0)),16,ui.RED if float(their.get(key,0))>float(own.get(key,0)) else ui.IVORY);other.custom_minimum_size.x=130
+			var panel=ui._panel(cv,Color("1c2a32"),Color("354348"),3)
+			var row=ui._h(panel,5)
+			ui._text(row,ui._stat_name(key),16,ui.IVORY).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			var own_value=float(own.get(key,0))
+			var other_value=float(their.get(key,0))
+			var difference=own_value-other_value
+			_compare_cell(row,ui._stat_value(key,own_value),ui.TEAL,105)
+			_compare_cell(row,ui._stat_value(key,other_value),ui.GOLD,105)
+			var delta=ui._stat_value(key,difference)
+			if difference>0 and not delta.begins_with("+"):delta="+"+delta
+			_compare_cell(row,delta,ui.GREEN if difference>0 else ui.RED if difference<0 else ui.MUTED,105)
+		ui._text(cv,"¹ Ваша характеристика минус характеристика героя. Это не прогноз исхода боя.",14,ui.MUTED,true)
 	if ui.Economy!=null and ui.Economy.has_method("set_status"):
 		for set_info in ui.Economy.set_status(a):
 			if int(set_info.get("count",0))>0:ui._text(cv,"%s · %d/%d частей" % [set_info.get("name","Комплект"),set_info.get("count",0),set_info.get("total",6)],16,ui.TEAL,true)
+
+func _compare_cell(parent:Control,value:String,accent:Color,width:int)->void:
+	var label=ui._text(parent,value,15,accent)
+	label.custom_minimum_size.x=width
+	label.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
+	label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	label.tooltip_text=value
 
 func _profile_career(a:Dictionary)->void:
 	var split=ui._h(ui.center,9)

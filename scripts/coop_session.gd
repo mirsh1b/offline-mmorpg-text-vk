@@ -9,6 +9,7 @@ const CoopSocial=preload("res://scripts/coop_social.gd")
 const CoopBattle=preload("res://scripts/coop_battle_contract.gd")
 const SharedBattle=preload("res://scripts/coop_shared_battle.gd")
 const CoopPersonal=preload("res://scripts/coop_personal.gd")
+const CoopManual=preload("res://scripts/coop_manual.gd")
 const ACTIONS:Array=["rest","sleep","dungeon","tower","boss","arena","formation","pack_open","pack_buy","equip","quick_equip","unequip","upgrade","sell","sell_rarity","buy_gear","buy_crystals","daily","collection_claim","tower_claim","auction_list","auction_buy","auction_bid","auction_cancel","auction_claim","cosmetic_equip","title_equip"]+CoopSocial.ACTIONS
 const CoopEconomy=preload("res://scripts/coop_economy.gd")
 const CoopTrade=preload("res://scripts/coop_trade_adapter.gd")
@@ -387,6 +388,8 @@ func _send_snapshot()->void:
 	info["battle_offer"]=_shared_battle.view(_guest_actor_id) if _shared_battle!=null and not pending else {}
 	info["battle_revision"]=int(_shared_battle.revision) if _shared_battle!=null else 0
 	info["battle_actions"]=SharedBattle.COMMANDS.duplicate()
+	info["manual"]=CoopManual.view(game,_guest_actor_id) if not pending else {}
+	info["personal_revision"]=_view_revision;info["personal_blocked"]=social_blocked
 	_rpc_snapshot.rpc_id(_guest_peer_id,_session_id,_epoch,_revision,info)
 @rpc("authority","call_remote","reliable")
 func _rpc_snapshot(session:String,epoch:String,revision:int,info:Dictionary)->void:
@@ -477,7 +480,7 @@ func _rpc_command(session:String,epoch:String,seq:int,action:String,args:Diction
 	if not started.get("ok",false) or not started.get("pending",false) or not started.get("job_id") is String:
 		_ack(seq,false,str(started.get("error","Действие недоступно.")));return
 	var id:String=started["job_id"];var job:Dictionary=Scheduler.job(game,id)
-	if job.is_empty() or not (CoopSocial.owned_job(job,_guest_actor_id) or CoopPersonal.owned_job(job,_guest_actor_id)) or not CoopPersonal.boss_bound(job,a):
+	if job.is_empty() or not (CoopPersonal.owned_job(job,_guest_actor_id) if action in ["dungeon","tower","boss","arena"] else CoopSocial.owned_job(job,_guest_actor_id)) or not CoopPersonal.boss_bound(job,a):
 		if not _rollback_job(game,id,action):game._activity_clock_error="Не удалось вернуть неверный резерв гостя."
 		_ack(seq,false,"Не удалось подтвердить реальный резерв.");return
 	# Persist the real job binding in the same immutable host generation.
@@ -515,6 +518,8 @@ func _rpc_ack(session:String,epoch:String,ack:Dictionary)->void:
 		if _trade_response.has("offer") and (_trade_response_revision<int(_mirror.get("trade_revision",0)) or not _mirror.get("trade_available",false)):
 			_trade_response.clear();_trade_response_revision=-1
 		_message="Обмен сохранён." if ack.get("durable_trade",false) else ("" if ack.get("ok",false) else str(ack.get("error","Обмен недоступен.")))
+	elif ack.has("battle") and ack["battle"].get("manual_decision",false):
+		_message="Ручной ход сохранён." if ack.get("ok",false) else str(ack.get("error","Ход не подтверждён."))
 	elif ack.has("battle"):
 		_message=("Совместный резерв сохранён." if ack.get("durable_reservation",false) else "Предложение или решение принято.") if ack.get("ok",false) else str(ack.get("error","Совместный бой отклонён."))
 	else:_message=("Нет изменений." if ack.get("noop",false) else "Резерв сохранён на хосте.") if ack.get("ok",false) else str(ack.get("error","Команда отклонена."))
@@ -855,6 +860,10 @@ func status()->Dictionary:
 			if game._coop_trade_indeterminate:info["message"]=game._activity_clock_error
 			info["battle_actions"]=SharedBattle.COMMANDS.duplicate()
 			info["shared_choices"]=CoopPersonal.shared_choices(game,"player") if not _custody_blocked() else {}
+			info["personal_revision"]=_view_revision;info["personal_blocked"]=_custody_blocked()
+			info["views"]["personal"]={"actor_id":"player","shared":info["shared_choices"]}
+			info["view_revisions"]["personal"]=_view_revision
+			info["manual"]=CoopManual.view(game,"player") if not _custody_blocked() else {}
 			info["battle_offer"]=_shared_battle.view("player") if _shared_battle!=null and not _custody_blocked() else {}
 			info["battle_revision"]=int(_shared_battle.revision) if _shared_battle!=null else 0
 		if mode=="host" and not _guest_actor_id.is_empty():
@@ -865,7 +874,7 @@ func status()->Dictionary:
 		# A proposal response is valid only for this exact advertised revision.
 		info["trade_response"]=_trade_response.duplicate(true)
 		info["trade_response_revision"]=_trade_response_revision
-		for key in ["actor","world","activity","pending_save","economy_revision","market_revision","social_revision","social_blocked","trade_revision","trade_available","battle_offer","battle_revision","battle_actions"]:
+		for key in ["actor","world","activity","pending_save","economy_revision","market_revision","social_revision","social_blocked","trade_revision","trade_available","battle_offer","battle_revision","battle_actions","manual","personal_revision","personal_blocked"]:
 			if _mirror.has(key):info[key]=_mirror[key]
 		if not str(_mirror.get("message","")).is_empty():info["message"]=_mirror["message"]
 	return info

@@ -1328,7 +1328,7 @@ func activity_start_solo(actor: Dictionary, kind: String, parameters: Dictionary
 	if kind != "arena": enemy = ctx.get("enemy", {})
 	if enemy.is_empty(): return _actor_error(actor, "Не удалось подготовить реальный бой.")
 	var id := str(actor["id"])
-	if manual and id != "player": return _actor_error(actor, "Ручной бой доступен игроку.")
+	if manual and id != "player" and not (_coop_v5 and coop_controls_actor(id) and _coop_dispatch_actor_id==id): return _actor_error(actor, "Ручной бой доступен лишь управляющему реальным героем.")
 	var cost := int(ENERGY_COST[kind])
 	# Preserve actual guild attendance energy reservations as separate committed
 	# promises; do not steal them for a new incompatible personal activity.
@@ -1338,7 +1338,7 @@ func activity_start_solo(actor: Dictionary, kind: String, parameters: Dictionary
 		ctx["coop_boss_previous_cycle"]=int(actor.get("boss_cycle_attempted",-1))
 		ctx["coop_boss_had_cycle"]=actor.has("boss_cycle_attempted")
 	ctx["auto_farm"] = bool(parameters.get("auto_farm",false)) and kind == "dungeon" and id == "player" and not manual
-	var opts := {"detailed": detailed or manual, "controlled_ids": ["player"] if manual else [], "previous_speed": time_scale}
+	var opts := {"detailed": detailed or manual, "controlled_ids": [id] if manual else [], "previous_speed": time_scale}
 	if kind == "arena": opts["passive_ids"] = [str(enemy["id"])]
 	var started := ActivityScheduler.reserve_combat(self, kind, ctx, [actor], [enemy], {id: cost}, opts)
 	if not bool(started.get("ok", false)): return _actor_error(actor, str(started.get("error", "Действие недоступно.")))
@@ -1359,7 +1359,7 @@ func activity_start_solo(actor: Dictionary, kind: String, parameters: Dictionary
 
 func _activity_sync_manual(job_id: String, waiting: bool) -> void:
 	var job := ActivityScheduler.job(self, job_id)
-	if waiting and job.get("status", "") == "manual_wait":
+	if waiting and job.get("status", "") == "manual_wait" and (not _coop_v5 or "player" in job.get("options",{}).get("controlled_ids",[])):
 		# Existing UI reads a mirror, not a second mutable authoritative session.
 		var revision := int(manual_pending.get("revision", 0)) if manual_pending.get("activity_job_id", "") == job_id else 0
 		if manual_pending.get("activity_job_id", "") != job_id: manual_sequence += 1
@@ -1369,11 +1369,20 @@ func _activity_sync_manual(job_id: String, waiting: bool) -> void:
 		manual_pending.clear()
 	changed.emit()
 
-func activity_manual_action(job_id: String, action: String, target_index: int = -1, skill_id: String = "") -> Dictionary:
+func activity_manual_action(job_id: String, action: String, target_index: int = -1, skill_id: String = "", controller:String="player", turn_ms:int=-1, turn_digest:String="") -> Dictionary:
 	if not activity_scheduler_enabled(): return _reject("Единый планировщик ещё не активирован.")
+	if _coop_v5:
+		if not save_enabled or offline_catchup_active or not _activity_unsaved.is_empty() or _coop_trade_indeterminate or not _activity_clock_error.is_empty():return _reject("Мир ожидает подтверждённого сохранения.")
+		var actual:Dictionary=ActivityScheduler.job(self,job_id)
+		var choice:Dictionary=ActivityScheduler.manual_choice(self,job_id)
+		if not choice.get("waiting",false) or choice.get("actor_id")!=controller or not controller in actual.get("options",{}).get("controlled_ids",[]):return _reject("Это не ваш ожидающий ход.")
+		if controller!="player" and (not coop_controls_actor(controller) or _coop_dispatch_actor_id!=controller or turn_ms!=actual["turn_ms"] or turn_digest!=actual["digest"]):return _reject("Ход гостя уже изменился.")
+		if turn_ms>=0 and (turn_ms!=actual["turn_ms"] or turn_digest!=actual["digest"]):return _reject("Ход уже изменился.")
+		if action=="forfeit" and actual.get("context",{}).has(CoopBattle.KEY):return _reject("Нельзя сдать бой другого участника.")
 	var old_jobs: Dictionary = activity_data.duplicate(true)
 	var old_manual: Dictionary = manual_pending.duplicate(true)
 	var old_sequence := manual_sequence
+	var prior:int=int(_save_committed_generation);var prior_hash:String=str(_save_expected_hash);var expected:int=int(_save_generation)+1
 	var result: Dictionary = {}
 	match action:
 		"step": result = ActivityScheduler.manual_step(self, job_id, target_index, skill_id)
@@ -1385,9 +1394,17 @@ func activity_manual_action(job_id: String, action: String, target_index: int = 
 	# Full atomic snapshot is the correctness-first path for new timed manual
 	# decisions; an old session-only journal cannot encode elapsed world time.
 	if save_enabled and not offline_catchup_active and not save_game():
+		if _coop_v5 and (int(_save_committed_generation)!=prior or str(_save_expected_hash)!=prior_hash or _file_identity(_save_absolute())!=prior_hash):
+			_activity_clock_error="Не подтверждено атомарное сохранение ручного решения."
+			return _reject(_activity_clock_error)
 		activity_data = old_jobs;manual_pending = old_manual;manual_sequence = old_sequence
 		manual_updated.emit(manual_state());changed.emit()
 		return _reject("Не удалось записать ручное решение. Ход не изменён.")
+	if _coop_v5:
+		var coop:Node=get_node_or_null("/root/CoopSession")
+		if _save_committed_generation!=expected or (controller!="player" and (coop==null or coop._committed_generation!=expected or coop._committed_proof.get("jobs",{}).get(job_id)!=ActivityScheduler.job(self,job_id))):
+			_activity_clock_error="Не подтверждено сохранённое ручное решение."
+			return _reject(_activity_clock_error)
 	return result
 
 func _activity_settle(packet: Dictionary) -> Dictionary:
@@ -1681,6 +1698,10 @@ func battle_report_archive() -> Dictionary:
 	return _battle_reports.view(not save_enabled)
 
 func actor_in_manual_battle(id: String) -> bool:
+	if _coop_v5 and not id.is_empty():
+		for j in activity_data.get("jobs",{}).values():
+			if j.get("manual",false) and id in j.get("real_ids",[]):return true
+		return false
 	if id.is_empty() or manual_pending.is_empty():
 		return false
 	var ctx: Dictionary = manual_pending.get("context", {})
@@ -1875,6 +1896,9 @@ func manual_state() -> Dictionary:
 	snapshot["choice"] = engine.battle_choice(session)
 	if manual_pending.has("activity_job_id") and activity_scheduler_enabled():
 		snapshot["choice"] = ActivityScheduler.manual_choice(self, str(manual_pending["activity_job_id"]))
+	if _coop_v5 and snapshot["choice"].get("actor_id")!="player":
+		snapshot["choice"]={"waiting":false,"skills":[],"targets":[]}
+		snapshot["waiting"]=false
 	return snapshot
 
 func manual_step(target_index: int, skill_id: String) -> Dictionary:

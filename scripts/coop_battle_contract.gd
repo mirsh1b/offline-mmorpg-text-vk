@@ -46,7 +46,7 @@ static func valid_bound(kind:String,ctx:Dictionary,left:Array,right:Array,real_i
 	var v:Variant=ctx.get(KEY)
 	if not v is Dictionary or v.size()!=13 or v.get("version")!=1 or not kind in KINDS or ctx.get("kind")!=kind or v.get("kind")!=kind or ctx.get("actor_id")!=v.get("actor") or not hex(v.get("offer_id"),32) or not v.get("world") is String or v["world"].is_empty() or not hex(v.get("plan_digest"),64) or not hex(v.get("offer_digest"),64) or not hex(v.get("seal"),64):return false
 	if not v.get("expires_ms") is int or not v.get("booked_ms") is int or v["booked_ms"]!=start_ms or start_ms<0 or int(v["expires_ms"])<start_ms:return false
-	if not passive.is_empty() or not opts.get("controlled_ids",[]) is Array or not options(opts)["controlled_ids"].is_empty() or ctx.has("tournament") or ctx.has("tournament_joined_ms") or ctx.has("tactic_plan") or ctx.has("tactic_seal"):return false
+	if not passive.is_empty() or not opts.get("controlled_ids",[]) is Array or ctx.has("tournament") or ctx.has("tournament_joined_ms") or ctx.has("tactic_plan") or ctx.has("tactic_seal"):return false
 	var l:Array=ids(left);var r:Array=ids(right)
 	if l.size()!=left.size() or r.size()!=right.size() or l.is_empty() or r.is_empty() or not v.get("actor") in l:return false
 	var both:Array=l+r;var actual:Array=[]
@@ -58,6 +58,7 @@ static func valid_bound(kind:String,ctx:Dictionary,left:Array,right:Array,real_i
 	for id in humans:
 		if peer(id):has_peer=true
 	if not has_peer or not v.get("actor") in humans or v.get("humans")!=humans or not v.get("scopes") is Dictionary or v["scopes"].size()!=humans.size() or not v.get("decisions") is Dictionary or v["decisions"].size()!=humans.size():return false
+	if not options(opts)["controlled_ids"].is_empty() and options(opts)["controlled_ids"]!=humans:return false
 	for id in humans:
 		if not _scope_valid(v["scopes"].get(id)):return false
 		var d:Variant=v["decisions"].get(id)
@@ -66,7 +67,7 @@ static func valid_bound(kind:String,ctx:Dictionary,left:Array,right:Array,real_i
 	var copy:Dictionary=v.duplicate(true);copy.erase("seal")
 	return v["seal"]==Worker.digest(copy)
 static func valid_job(j:Dictionary)->bool:
-	if not j.get("context") is Dictionary or not j.get("left") is Array or not j.get("right") is Array or not j.get("real_ids") is Array or not j.get("passive_ids",[]) is Array or not j.get("costs") is Dictionary or not j.get("options") is Dictionary or not j.get("start_ms") is int or j.get("legacy",true) or j.get("manual",true):return false
+	if not j.get("context") is Dictionary or not j.get("left") is Array or not j.get("right") is Array or not j.get("real_ids") is Array or not j.get("passive_ids",[]) is Array or not j.get("costs") is Dictionary or not j.get("options") is Dictionary or not j.get("start_ms") is int or j.get("legacy",true) or not j.get("manual") is bool or j["manual"]!=(not j["options"].get("controlled_ids",[]).is_empty()):return false
 	return valid_bound(str(j.get("kind","")),j["context"],j["left"],j["right"],j["real_ids"],j.get("passive_ids",[]),j["costs"],j["options"],j["start_ms"])
 static func binding(j:Dictionary,aid:String)->Dictionary:
 	if not valid_job(j):return {}

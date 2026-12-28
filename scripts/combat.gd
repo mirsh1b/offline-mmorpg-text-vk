@@ -1546,6 +1546,20 @@ static func battle_auto(session: Dictionary,source:String="auto") -> Dictionary:
 	_advance_battle(session,rng)
 	return battle_result(session)
 
+# Cooperative per-actor auto: a real controller may release only their own
+# future decisions. Another human, including on the opposite side, keeps
+# manual authority. Resolve the actual pending action through the same RNG.
+static func battle_actor_auto(session:Dictionary,aid:String)->Dictionary:
+	var choice:Dictionary=battle_choice(session)
+	if not choice.get("waiting",false) or choice.get("actor_id")!=aid or not aid in session.get("controlled_ids",[]) or session.has("tactic_plan"):return {"ok":false,"error":"Нет собственного ручного хода."}
+	var rng:RandomNumberGenerator=_restore_battle_rng(session)
+	session["controlled_ids"].erase(aid)
+	var actor_index:int=int(choice["actor_index"])
+	session["pending_actor"]=-1
+	var decision:Dictionary=_choose_action(session,actor_index)
+	if int(decision["target"])>=0:_act(session,actor_index,rng,int(decision["skill"]))
+	_advance_battle(session,rng)
+	return {"ok":true,"finished":bool(session["finished"])}
 static func battle_forfeit(session: Dictionary) -> Dictionary:
 	if not bool(session.get("ok",false)):
 		return {"ok":false,"error":"Нет активного боя."}

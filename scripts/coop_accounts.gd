@@ -99,7 +99,7 @@ static func validate(peers:Variant,accounts:Variant,activity:Variant,clock_ms:in
 			if not id is String or not bind is Dictionary or not bind.size() in [3,4] or bind.get("actor_id")!=actor["id"] or not bind.get("request_seq") is int or int(bind["request_seq"])<1 or not bind.get("kind") in ACTIONS or not job is Dictionary or job.get("kind")!=bind["kind"] or not job.get("context") is Dictionary:return false
 			if job["context"].has(CoopBattle.KEY):
 				if bind!=CoopBattle.binding(job,str(actor["id"])) or job["context"][CoopBattle.KEY].get("world")!=world_nonce or job["context"][CoopBattle.KEY]["scopes"].get(actor["id"])!=CoopBattle.actor_scope(actor):return false
-			elif bind.size()!=3 or not (CoopSocial.owned_job(job,str(actor["id"])) or CoopPersonal.owned_job(job,str(actor["id"]))) or not CoopPersonal.boss_bound(job,actor):return false
+			elif bind.size()!=3 or not (CoopPersonal.owned_job(job,str(actor["id"])) if job.get("kind") in ["dungeon","tower","boss","arena"] else CoopSocial.owned_job(job,str(actor["id"]))) or not CoopPersonal.boss_bound(job,actor):return false
 			if acc["receipt"].get("id")==id:return false
 	for id in activity.get("jobs",{}):
 		var job:Variant=activity["jobs"][id]

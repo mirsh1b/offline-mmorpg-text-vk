@@ -229,6 +229,20 @@ static func _commit_reservation(game,data:Dictionary,j:Dictionary)->Dictionary:
 		if not data.has("physiology"):data["physiology"]={}
 		for id in j["physiology_after"]:data["physiology"][id]=j["physiology_after"][id].duplicate(true)
 	return _ok({"job_id":j["id"],"seq":j["seq"],"kind":j["kind"],"started_ms":j["start_ms"],"due_ms":j["due_ms"],"manual":j["manual"],"previous_speed":j["previous_speed"]})
+# Solo preserves the original one-player authority. Cooperative jobs may
+# hold both consenting real humans or one actual guest on an individual job.
+static func _manual_ids_valid(kind:String,ctx:Dictionary,controlled:Variant,participants:Array,left_ids:Array,passive:Array,coop:bool)->bool:
+	if not controlled is Array:return false
+	if controlled.is_empty():return true
+	if not coop:return controlled==["player"] and "player" in participants and "player" in left_ids
+	if ctx.has(CoopBattle.KEY):return controlled==CoopBattle.human_ids(participants) and passive.is_empty()
+	if controlled==["player"]:return "player" in participants and "player" in left_ids
+	if controlled.size()!=1 or not CoopBattle.peer(controlled[0]) or ctx.get("actor_id")!=controlled[0] or left_ids!=controlled or not kind in ["dungeon","tower","boss","arena"]:return false
+	var active:Array=[]
+	for aid in participants:
+		if not aid in passive:active.append(aid)
+	return active==controlled
+
 static func reserve_combat(game,kind:String,context:Dictionary,left:Array,right:Array,costs:Dictionary,opts:Dictionary={})->Dictionary:
 	if not kind in MODES or not _plain_context(context) or not Worker.plain(opts):return _bad("Неизвестное или непереносимое действие.")
 	if not Tactics.valid_mode_context(kind,context,false,false,opts.get("controlled_ids",[])) or Tactics.has_mode_metadata(opts) or (Tactics.has_tournament_metadata(context) and opts.has("manual")):return _bad("Турнир и тактическое командование нельзя объединять.")
@@ -246,9 +260,10 @@ static func reserve_combat(game,kind:String,context:Dictionary,left:Array,right:
 	var charge=_prepare_costs(game,data,participants,costs,kind,passive)
 	if not charge["ok"]:return charge
 	var controlled:Variant=opts.get("controlled_ids",[])
-	if not controlled is Array or (not controlled.is_empty() and (controlled.size()!=1 or controlled[0]!="player" or not "player" in participants or not "player" in _ids_from_side(lanes["left"]))):return _bad("Ручной режим доступен одному реальному игроку.")
+	var coop:bool=game.has_method("coop_real_human") and bool(game.get("_coop_v5"))
+	if not _manual_ids_valid(kind,context,controlled,participants,_ids_from_side(lanes["left"]),passive,coop):return _bad("Ручной режим требует точного реального контроллера.")
 	if not opts.get("detailed",true) is bool or not opts.get("starting_hp",[]) is Array or str(opts.get("rule","normal")) not in ["normal","raid"]:return _bad("Некорректные параметры боевого движка.")
-	if not controlled.is_empty():
+	if not controlled.is_empty() and not coop:
 		for existing in data["jobs"].values():
 			if bool(existing.get("manual",false)):return _bad("Ручной бой уже начат.")
 	var previous_speed:int=int(opts.get("previous_speed",game.get("time_scale") if game.get("time_scale")!=null else 1))
@@ -356,6 +371,15 @@ static func _session_matches(j:Dictionary,session:Dictionary)->bool:
 	if not bool(session.get("ok",false)) or session.get("rng_seed")!=j["combat_seed"] or not session.get("initial_units") is Array or not session.get("fighters") is Array:return false
 	if session.get("left_size")!=j["left"].size() or session.get("right_size")!=j["right"].size() or session["fighters"].size()!=j["left"].size()+j["right"].size():return false
 	if session["initial_units"].size()!=session["fighters"].size():return false
+	if not session.get("controlled_ids") is Array:return false
+	if not j["legacy"]:
+		var original:Array=j["options"].get("controlled_ids",[]);var current:Array=session["controlled_ids"];var ordered:Array=[]
+		for aid in original:
+			if aid in current:ordered.append(aid)
+		if current!=ordered:return false
+	if not session.get("finished",false):
+		var choice:Dictionary=Combat.battle_choice(session)
+		if not choice.get("waiting",false) or not choice.get("actor_id") in session["controlled_ids"]:return false
 	return _ids_from_units(session["initial_units"],0)==_ids_from_side(j["left"]) and _ids_from_units(session["initial_units"],1)==_ids_from_side(j["right"]) and duration_ms(session)>0
 static func _result_matches(j:Dictionary,result:Dictionary)->bool:
 	if not Tactics.valid_mode_context(str(j["kind"]),j["context"],j["manual"],j["legacy"],j["options"].get("controlled_ids",[])):return false
@@ -461,12 +485,21 @@ static func manual_auto(game,id:String,timeout:bool=false)->Dictionary:
 	if j.is_empty() or j["status"]!="manual_wait" or at<int(j["turn_ms"]):return _bad("Нет ожидающего ручного хода.")
 	if timeout and at!=int(j["deadline_ms"]):return _bad("Авторасчёт должен начинаться в точное время истечения решения.")
 	if not timeout and at>=int(j["deadline_ms"]):return _bad("Время решения истекло; действует авторасчёт.")
-	var session:Dictionary=j["session"].duplicate(true);var result=Combat.battle_auto(session,"timeout" if timeout else "auto")
+	var session:Dictionary=j["session"].duplicate(true)
+	if j["context"].has(CoopBattle.KEY):
+		var aid:String=str(Combat.battle_choice(session).get("actor_id",""))
+		var auto:Dictionary=Combat.battle_actor_auto(session,aid)
+		if not auto.get("ok",false) or not _session_matches(j,session):return _bad("Не удалось передать собственный ход авторасчёту.")
+		var partial:Dictionary=Combat.battle_result(session) if session.get("finished",false) else {}
+		if not partial.is_empty() and not _result_matches(j,partial):return _bad("Некорректный результат авторасчёта.")
+		var delegated:Dictionary=_manual_advance(j,session,at,partial);delegated["timeout"]=timeout;return delegated
+	var result=Combat.battle_auto(session,"timeout" if timeout else "auto")
 	if not _session_matches(j,session) or not _result_matches(j,result):return _bad("Не удалось законно завершить бой автоматически.")
 	var advanced=_manual_advance(j,session,at,result);advanced["timeout"]=timeout;return advanced
 static func manual_forfeit(game,id:String)->Dictionary:
 	var j=_ref(ensure_data(game),id);var at=now_ms(game)
 	if j.is_empty() or j["status"]!="manual_wait" or at<int(j["turn_ms"]) or at>=int(j["deadline_ms"]):return _bad("Нет ожидающего ручного хода.")
+	if j["context"].has(CoopBattle.KEY):return _bad("Нельзя сдать бой другого реального участника.")
 	var session:Dictionary=j["session"].duplicate(true);var result=Combat.battle_forfeit(session)
 	if not _session_matches(j,session) or not _result_matches(j,result):return _bad("Не удалось сохранить сдачу отряда.")
 	return _manual_advance(j,session,at,result)
@@ -739,7 +772,7 @@ static func _valid_job(j:Variant,id:Variant,data:Dictionary,actor_ids:Dictionary
 	for key in ["controlled_ids","detailed","rule","starting_hp"]:
 		if not j["options"].has(key):return false
 	if not j["legacy"] and (not Worker.valid_request(_worker_request(j)) or not Tactics.valid_bound(j["context"].get("tactic_plan",{}),j["context"],j["left"],j["right"],j["manual"])):return false
-	if bool(j["manual"])!=(j["options"].get("controlled_ids")==["player"]) or (j["manual"] and not "player" in j["real_ids"]):return false
+	if j["manual"]!=(not j["options"].get("controlled_ids",[]).is_empty()) or not _manual_ids_valid(str(j["kind"]),j["context"],j["options"].get("controlled_ids",[]),j["real_ids"],_ids_from_side(j["left"]),_passives(j),coop_speed):return false
 	match str(j["status"]):
 		"reserved","computing":
 			return not bool(j["legacy"]) and j["session"].is_empty() and j["result"].is_empty() and j["digest"]=="" and int(j["duration_ms"])==-1 and int(j["end_ms"])==-1 and j["due_ms"]==j["start_ms"]
@@ -788,7 +821,7 @@ static func validate_loaded(value:Variant,actor_ids:Dictionary,manual:Dictionary
 			else:
 				if derived.has(aid):return false
 				derived[aid]=id
-		if j["manual"]:
+		if j["manual"] and (not coop_speed or "player" in j["options"].get("controlled_ids",[])):
 			if not manual_id.is_empty():return false
 			manual_id=id
 	if derived!=data["busy"] or defensive!=data.get("defense_busy",{}):return false

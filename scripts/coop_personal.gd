@@ -17,6 +17,11 @@ static func _keys(a:Dictionary,k:Array)->bool:
 		if not a.has(x):return false
 	return true
 static func valid_command(kind:String,args:Dictionary)->bool:
+	var clean:Dictionary=args.duplicate()
+	if clean.has("manual"):
+		if kind=="formation" or not clean["manual"] is bool:return false
+		clean.erase("manual")
+	args=clean
 	match kind:
 		"dungeon":return args.is_empty() or (_keys(args,["dungeon_id","stage","difficulty"]) and args.get("dungeon_id") is int and args.get("stage") is int and args.get("difficulty") in ["normal","elite","heroic"])
 		"tower":return args.is_empty() or (_keys(args,["floor"]) and args.get("floor") is int)
@@ -28,13 +33,13 @@ static func start(game,aid:String,kind:String,args:Dictionary)->Dictionary:
 	var a:Dictionary=game.get_actor(aid)
 	if a.is_empty() or not game.coop_controls_actor(aid) or not valid_command(kind,args):return _bad("Нет разрешённого героя или действия.")
 	match kind:
-		"dungeon":return game.activity_start_solo(a,kind,{"dungeon_id":int(args.get("dungeon_id",0)),"stage":int(args.get("stage",1)),"difficulty":str(args.get("difficulty","normal"))},true,false)
-		"tower":return game.activity_start_solo(a,kind,{"floor":int(args.get("floor",int(a.get("tower",0))+1))},true,false)
-		"boss":return game.activity_start_solo(a,kind,{},true,false)
+		"dungeon":return game.activity_start_solo(a,kind,{"dungeon_id":int(args.get("dungeon_id",0)),"stage":int(args.get("stage",1)),"difficulty":str(args.get("difficulty","normal"))},true,bool(args.get("manual",false)))
+		"tower":return game.activity_start_solo(a,kind,{"floor":int(args.get("floor",int(a.get("tower",0))+1))},true,bool(args.get("manual",false)))
+		"boss":return game.activity_start_solo(a,kind,{},true,bool(args.get("manual",false)))
 		"arena":
 			var target:Dictionary=game.get_actor(str(args["target_id"]))
 			if target.is_empty() or not game.npcs.has(target):return _bad("Для боя с настоящим игроком нужно совместное согласие.")
-			return game.activity_start_solo(a,kind,{"npc_id":str(target["id"])},true,false)
+			return game.activity_start_solo(a,kind,{"npc_id":str(target["id"])},true,bool(args.get("manual",false)))
 		"formation":return game.activity_start_simple(a,kind,{"value":args["value"]})
 	return _bad("Неизвестное действие.")
 static func passive_arena_scope(game,kind:String,ctx:Dictionary,ids:Array,passive:Array,aid:String)->bool:
@@ -44,9 +49,12 @@ static func passive_arena_scope(game,kind:String,ctx:Dictionary,ids:Array,passiv
 	var b:Dictionary=game.get_actor(target)
 	return not b.is_empty() and game.npcs.has(b)
 static func owned_job(j:Dictionary,aid:String)->bool:
-	if j.get("kind")!="arena" or not j.get("context") is Dictionary or not j.get("real_ids") is Array or not j.get("passive_ids",[]) is Array or not j.get("costs") is Dictionary or j.get("manual",true):return false
+	var kind:String=str(j.get("kind",""))
+	if not kind in ["dungeon","tower","boss","arena"] or not j.get("context") is Dictionary or not j.get("real_ids") is Array or not j.get("passive_ids",[]) is Array or not j.get("costs") is Dictionary or not j.get("options") is Dictionary or j.get("category")!="combat" or j.get("legacy",true):return false
 	var ctx:Dictionary=j["context"];var target:String=str(ctx.get("npc_id",""))
-	return ctx.get("actor_id")==aid and ctx.get("passive_defense")==true and not target.is_empty() and target!=aid and target!="player" and not Contract.peer(target) and j["real_ids"]==[aid,target] and j.get("passive_ids")==[target] and j["costs"].get(aid)==10 and j["costs"].get(target)==0
+	if ctx.get("actor_id")!=aid or ctx.has(Contract.KEY) or j["options"].get("controlled_ids")!=([aid] if j.get("manual",false) else []):return false
+	if kind!="arena":return j["real_ids"]==[aid] and j.get("passive_ids",[]).is_empty() and j["costs"].size()==1 and j["costs"].get(aid)=={"dungeon":12,"tower":15,"boss":20}[kind]
+	return ctx.get("passive_defense")==true and not target.is_empty() and target!=aid and target!="player" and not Contract.peer(target) and j["real_ids"]==[aid,target] and j.get("passive_ids")==[target] and j["costs"].get(aid)==10 and j["costs"].get(target)==0
 static func rollback(game,id:String)->bool:
 	var job:Dictionary=Scheduler.job(game,id)
 	var a:Dictionary=game.get_actor(str(job.get("context",{}).get("actor_id","")))
@@ -76,11 +84,13 @@ static func _party_choices(game,a:Dictionary)->Dictionary:
 	var p:Dictionary=Party.party_of(game,a)
 	if p.is_empty():return {}
 	var rows:Array=[];var ready:int=0
+	game.coop_battle_prepare_scope("party_dungeon",str(a["id"]),p.get("members",[]))
 	for x in Party.members(game,str(p["id"])):
 		var row:Dictionary=_public(x);var why:String=Party._available(game,x,str(p["difficulty"]),int(p["dungeon_id"]),int(p["stage"]))
 		row["ready"]=why.is_empty();row["reason"]=why;row["human"]=x["id"]=="player" or game.coop_real_human(str(x["id"]))
 		if row["ready"]:ready+=1
 		rows.append(row)
+	game.coop_battle_clear_scope()
 	var busy:bool=not str(p.get("pending_battle","")).is_empty() or not str(p.get("pending_activity","")).is_empty()
 	return {"id":p["id"],"name":p["name"],"leader_id":p["leader_id"],"dungeon_id":p["dungeon_id"],"stage":p["stage"],"difficulty":p["difficulty"],"member_ids":p["members"].duplicate(),"members":rows,"min_members":2,"max_members":mini(5,int(p["target_size"])),"can_offer":not busy and ready>=2 and float(game.time_min)>=float(p.get("next_dungeon_at",0.0)),"cost":Party.ENERGY}
 static func _guild_ready(game,g:Dictionary,min_level:int,cost:int)->Array:

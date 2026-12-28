@@ -2,12 +2,13 @@ extends RefCounted
 ## Ephemeral ordinary auto-combat offer. Every required real human explicitly
 ## accepts the exact prepared digest before the existing domain books once.
 const C=preload("res://scripts/coop_battle_contract.gd")
+const Manual=preload("res://scripts/coop_manual.gd")
 const Party=preload("res://scripts/parties.gd")
 const Guild=preload("res://scripts/guilds.gd")
 const Scheduler=preload("res://scripts/activity_scheduler.gd")
 const Worker=preload("res://scripts/activity_combat_worker.gd")
 const Combat=preload("res://scripts/combat.gd")
-const COMMANDS=["battle_offer","battle_respond","battle_cancel","battle_view"]
+const COMMANDS=["battle_offer","battle_respond","battle_cancel","battle_view","battle_turn"]
 const OFFER_MS=300000
 var _game:Node
 var _session:Node
@@ -34,10 +35,11 @@ static func _roster(v:Variant,allow_empty:bool=false)->bool:
 static func valid_command(action:String,args:Dictionary)->bool:
 	match action:
 		"battle_view":return args.is_empty()
+		"battle_turn":return Manual.valid_command(args)
 		"battle_cancel":return _keys(args,["offer_id","digest"]) and C.hex(args["offer_id"],32) and C.hex(args["digest"],64)
 		"battle_respond":return _keys(args,["offer_id","digest","accept"]) and C.hex(args["offer_id"],32) and C.hex(args["digest"],64) and args["accept"] is bool
 		"battle_offer":
-			if not _keys(args,["kind","parameters"]) or not args.get("kind") in C.KINDS or not args.get("parameters") is Dictionary:return false
+			if not (_keys(args,["kind","parameters"]) or (_keys(args,["kind","parameters","manual"]) and args["manual"] is bool)) or not args.get("kind") in C.KINDS or not args.get("parameters") is Dictionary:return false
 			var p:Dictionary=args["parameters"]
 			match str(args["kind"]):
 				"party_dungeon":return _keys(p,["dungeon_id","stage","difficulty","member_ids"]) and p.get("dungeon_id") is int and p.get("stage") is int and p.get("difficulty") in ["normal","elite","heroic"] and _roster(p.get("member_ids"))
@@ -51,7 +53,7 @@ func _ready(aid:String)->bool:
 	if not _human(aid) or not _game.save_enabled or _game.offline_catchup_active or _session._custody_blocked():return false
 	var a:Dictionary=_game.get_actor(aid)
 	return not a.is_empty() and (aid=="player" or bool(a.get("online",false))) and not _game.activity_busy(aid)
-func _prepare(aid:String,kind:String,p:Dictionary)->Dictionary:
+func _prepare(aid:String,kind:String,p:Dictionary,manual:bool=false)->Dictionary:
 	if not _ready(aid):return _bad("Герой недоступен или занят.")
 	var a:Dictionary=_game.get_actor(aid)
 	var candidates:Array=[aid]+p.get("member_ids",[])+p.get("enemy_ids",[])
@@ -85,6 +87,7 @@ func _prepare(aid:String,kind:String,p:Dictionary)->Dictionary:
 		if _game.coop_real_human(id):has_peer=true
 		scopes[id]=C.actor_scope(_game.get_actor(id))
 	if not has_peer or not aid in humans:return _bad("Это предложение должно включать настоящего гостя.")
+	plan["options"]["controlled_ids"]=humans.duplicate() if manual else []
 	plan["real_ids"]=real;plan["humans"]=humans;plan["scopes"]=scopes
 	return plan
 func _expire()->void:
@@ -102,24 +105,24 @@ func view(aid:String)->Dictionary:
 		var core:Dictionary=_offer["core"];var plan:Dictionary=_offer["plan"];var answers:Array=[]
 		for id in core["humans"]:
 			answers.append({"own":id==aid,"nick":str(_game.get_actor(id).get("nick","")),"accepted":_offer["decisions"].has(id)})
-		return {"state":"waiting","offer_id":core["offer_id"],"digest":core["offer_digest"],"kind":core["kind"],"title":str(plan["context"].get("title","")),"initiator":str(_game.get_actor(core["actor"]).get("nick","")),"expires_ms":core["expires_ms"],"left":_public_rows(plan["left"],0,0),"right":_public_rows(plan["right"],1,plan["left"].size()),"own_energy_cost":int(plan["costs"].get(aid,0)),"answers":answers,"own_accepted":_offer["decisions"].has(aid)}
+		return {"state":"waiting","offer_id":core["offer_id"],"digest":core["offer_digest"],"kind":core["kind"],"title":str(plan["context"].get("title","")),"initiator":str(_game.get_actor(core["actor"]).get("nick","")),"expires_ms":core["expires_ms"],"left":_public_rows(plan["left"],0,0),"right":_public_rows(plan["right"],1,plan["left"].size()),"own_energy_cost":int(plan["costs"].get(aid,0)),"answers":answers,"own_accepted":_offer["decisions"].has(aid),"manual":not plan["options"]["controlled_ids"].is_empty()}
 	if not _booked.is_empty() and aid in _booked.get("humans",[]):
 		var id:String=_booked["job_id"];var j:Dictionary=Scheduler.job(_game,id)
 		if not j.is_empty() and aid in j.get("real_ids",[]):return {"state":"booked","job_id":id,"kind":_booked["kind"],"durable":true}
 		for row in _game.activity_data.get("receipts",[]):
 			if row.get("id")==id and row.get("kind")==_booked["kind"] and row.get(C.KEY)==_booked["link"]:return {"state":"completed","job_id":id,"kind":_booked["kind"],"durable":true}
 	return {}
-func _offer_new(aid:String,kind:String,p:Dictionary)->Dictionary:
+func _offer_new(aid:String,kind:String,p:Dictionary,manual:bool=false)->Dictionary:
 	_expire()
 	if not _offer.is_empty():return _bad("Уже есть предложение боя.")
-	var plan:Dictionary=_prepare(aid,kind,p)
+	var plan:Dictionary=_prepare(aid,kind,p,manual)
 	if not plan.get("ok",false):return plan
 	var id:String=Crypto.new().generate_random_bytes(16).hex_encode();var at:int=Scheduler.now_ms(_game)
 	var digest:String=C.plan_digest(plan["context"],plan["left"],plan["right"],plan["costs"],plan["options"])
 	if not C.hex(id,32) or not C.hex(digest,64):return _bad("Не удалось подтвердить точную подготовку.")
 	var core:Dictionary={"offer_id":id,"world":str(_game.world_nonce),"kind":kind,"actor":aid,"plan_digest":digest,"expires_ms":at+OFFER_MS,"humans":plan["humans"],"scopes":plan["scopes"]}
 	core["offer_digest"]=C.offer_digest(id,core["world"],kind,aid,digest,core["expires_ms"],core["humans"],core["scopes"])
-	_offer={"core":core,"plan":plan,"parameters":p.duplicate(true),"decisions":{}}
+	_offer={"core":core,"plan":plan,"parameters":p.duplicate(true),"decisions":{},"manual":manual}
 	_booked.clear();revision+=1
 	return {"ok":true,"offer":view(aid)}
 func _rollback(id:String,kind:String)->bool:
@@ -128,7 +131,7 @@ func _rollback(id:String,kind:String)->bool:
 	return Scheduler.rollback_start(_game,id)
 func _book()->Dictionary:
 	var core:Dictionary=_offer["core"];var kind:String=core["kind"]
-	var plan:Dictionary=_prepare(core["actor"],kind,_offer["parameters"])
+	var plan:Dictionary=_prepare(core["actor"],kind,_offer["parameters"],bool(_offer.get("manual",false)))
 	if not plan.get("ok",false) or plan.get("humans")!=core["humans"] or plan.get("scopes")!=core["scopes"] or C.plan_digest(plan["context"],plan["left"],plan["right"],plan["costs"],plan["options"])!=core["plan_digest"]:
 		_offer.clear();revision+=1;return _bad("Состав, экипировка или условия изменились. Нужно новое подтверждение.")
 	var seal:Dictionary=C.seal(core,_offer["decisions"],Scheduler.now_ms(_game));var ctx:Dictionary=plan["context"];ctx[C.KEY]=seal
@@ -169,7 +172,8 @@ func execute(aid:String,seq:int,action:String,args:Dictionary)->Dictionary:
 	if not _human(aid) or not valid_command(action,args) or _session._custody_blocked():return _bad("Совместный бой сейчас недоступен.")
 	_expire()
 	if action=="battle_view":return {"ok":true,"offer":view(aid)}
-	if action=="battle_offer":return _offer_new(aid,args["kind"],args["parameters"])
+	if action=="battle_turn":return Manual.execute(_game,aid,args)
+	if action=="battle_offer":return _offer_new(aid,args["kind"],args["parameters"],bool(args.get("manual",false)))
 	if _offer.is_empty() or not aid in _offer["core"]["humans"] or args["offer_id"]!=_offer["core"]["offer_id"] or args["digest"]!=_offer["core"]["offer_digest"]:return _bad("Предложение изменилось или недоступно.")
 	if action=="battle_cancel" or not args.get("accept",false):
 		_offer.clear();revision+=1;return {"ok":true,"cancelled":true}

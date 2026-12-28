@@ -845,9 +845,13 @@ func _go(tab: String, detail_parent:Dictionary={}) -> void:
 	# Ordinary navigation must not accidentally revive a previous profile.
 	profile_detail_parent=detail_parent
 	current_tab = tab
+	# Keep the parent visibly selected on ordinary secondary screens.
+	# Profile/history return context remains governed by their existing route.
+	var nav_tab:String=str({"calendar":"city","chronicle":"city","collection":"hero","wardrobe":"hero"}.get(tab,tab))
+	if tab=="profile" and nav_buttons.has(profile_return):nav_tab=profile_return
 	for key in nav_buttons:
 		var button = nav_buttons[key]
-		if is_instance_valid(button): button.set_pressed_no_signal(key == tab)
+		if is_instance_valid(button): button.set_pressed_no_signal(key == nav_tab)
 	_render_center()
 
 func _class_color(class_id:String)->Color:
@@ -2729,10 +2733,15 @@ func _screen_shop() -> void:
 		var col = _v(row,2)
 		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_text(col,label,16,IVORY,true)
-		_text(col,"Случайная вещь: 70 / 27 / 3%",13,MUTED,true)
+		var weights:Array=product.get("weights",[])
+		var odds:PackedStringArray=[]
+		for idx in range(weights.size()):
+			if float(weights[idx])<=0:continue
+			odds.append("%s%% %s" % [str(snappedf(float(weights[idx]),.001)),_rarity_name(idx)])
+		if not odds.is_empty():_text(col," · ".join(odds),13,MUTED,true)
 		var b = _timed_button("buy_gear",col,"%s зол." % _fmt(product.get("price",0)),func():_action("buy_gear",[slot]),0,34)
 		b.disabled = p.get("gold",0)<product.get("price",0)
-		b.tooltip_text = "70% необычный, 27% редкий, 3% эпический предмет"
+		b.tooltip_text = "Случайный товар · "+" · ".join(odds)
 
 func _screen_vip() -> void:
 	_scene_banner("shop","Зал привилегий","VIP — следствие виртуальных трат, не чит-код победы.",155)

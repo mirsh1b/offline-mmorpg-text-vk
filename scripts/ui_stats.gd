@@ -10,9 +10,12 @@ const RED=Color("ea9b8a")
 const PANEL=Color("1b2932")
 const EDGE=Color("485751")
 const PAGE=15
-const METRICS={"damage":"Урон нанесён","damage_taken":"Урон получен","shield_absorbed":"Поглощено щитом","shield_damage":"Урон по щиту","shield_granted":"Создано щитов","armor_prevented":"Предотвращено бронёй","overkill":"Избыточный урон","healing":"Исцеление","lifesteal_healed":"Вампиризм","heals":"Исцелений","attacks":"Атак","hits":"Попаданий","misses":"Промахов","dodges":"Уклонений","crits":"Критов","crit_damage":"Крит. урон","cc_applied":"Контроль наложен","cc_turns":"Ходы контроля","cc_received":"Контроль получен","bleeds":"Кровотечения","burns":"Горение","withers":"Истощение","turns":"Ходов","turns_skipped":"Пропущено ходов","kills":"Убийств","deaths":"Смертей","max_hp":"Макс. HP","final_hp":"HP в конце","rage_gained":"Ярость накоплена","rage_spent":"Ярость потрачена","cleave_hits":"Попадания рассечения","cleave_damage":"Урон рассечения","marks_applied":"Прицелы установлены","marks_consumed":"Прицелы израсходованы","volley_hits":"Попадания града стрел","volley_damage":"Урон града стрел"}
+const Present=preload("res://scripts/battle_stats_presenter.gd")
+const METRICS={"damage":"Урон нанесён","damage_taken":"Урон получен","shield_absorbed":"Поглощено щитом","shield_damage":"Урон по щиту","shield_granted":"Создано щитов","armor_prevented":"Предотвращено бронёй","overkill":"Избыточный урон","healing":"Восстановлено HP","lifesteal_healed":"Вампиризм","heals":"Восстановлений","attacks":"Атак","hits":"Попаданий","misses":"Промахов","dodges":"Уклонений","crits":"Критов","crit_damage":"Крит. урон","cc_applied":"Контроль наложен","cc_turns":"Ходы контроля","cc_received":"Контроль получен","bleeds":"Кровотечения","burns":"Горение","withers":"Истощение","turns":"Ходов","turns_skipped":"Пропущено ходов","kills":"Убийств","deaths":"Смертей","max_hp":"Макс. HP","final_hp":"HP в конце","rage_gained":"Ярость накоплена","rage_spent":"Ярость потрачена","cleave_hits":"Попадания рассечения","cleave_damage":"Урон рассечения","marks_applied":"Прицелы установлены","marks_consumed":"Прицелы израсходованы","volley_hits":"Попадания града стрел","volley_damage":"Урон града стрел"}
 const CLASS_METRICS=["rage_gained","rage_spent","cleave_hits","cleave_damage","marks_applied","marks_consumed","volley_hits","volley_damage"]
-const SORTS=["damage","damage_taken","shield_absorbed","healing","crits","cc_applied","turns","kills"]
+const SORTS=["damage","dps","tanking","shield_absorbed","damage_taken","armor_prevented","lifesteal_healed","cc_turns","crits","kills","turns","share"]
+const EXTRA={"dps":"DPS по HP","tanking":"Принято HP + щит","share":"Доля урона стороны"}
+const BOARD_COLUMNS=["damage","dps","tanking","shield_absorbed","cc_turns","share"]
 var ui
 var sort_key="damage"
 var page=0
@@ -23,39 +26,70 @@ var actor_expanded=""
 
 func render_scoreboard(owner,record:Dictionary)->void:
 	ui=owner
-	ui._heading(ui.center,"Статистика боя · "+str(record.get("title","Сражение")),"Все значения рассчитаны самим боевым движком из состоявшихся действий. Никаких оценочных или случайных показателей.")
-	var rows=_rows(record)
+	ui._heading(ui.center,"Итоги боя · "+str(record.get("title","Сражение")),"Урон по HP отдельно от щита; принято = потеря HP + поглощение щитом. DPS по каноническому времени боя, не по скорости анимации.")
+	var rows:Array=_rows(record)
 	if rows.is_empty():ui._text(ui.center,"Подробная статистика для этой сохранённой записи недоступна.",18,MUTED,true);return
-	var winner=int(record.get("winner",-1))
-	var status="Победа стороны I" if winner==0 else ("Победа стороны II" if winner==1 else "Вклад участников")
+	var matched:Dictionary={}
+	if ui.game.has_method("battle_report_archive"):matched=Present.matched_report(record,rows,ui.game.battle_report_archive(),str(ui._actor().get("id","player")))
+	var ms:int=Present.duration_ms(record,matched);var winner:int=int(record.get("winner",-1));var viewer_side:int=-1
 	for row in rows:
-		if str(row.get("id",""))==str(ui._actor().get("id","player")) and winner>=0 and int(row.get("side",-1))>=0:status="Ваша победа" if int(row.side)==winner else "Ваше поражение";break
-	ui._text(ui.center,"%s · %d бойцов с реальными показателями" % [status,rows.size()],23,GREEN if winner==0 else (RED if winner==1 else GOLD),true)
-	_mvp(ui.center,record.get("mvp",{}),rows)
-	var filter=ui._h(ui.center,7)
-	var sort=OptionButton.new()
-	for key in SORTS:sort.add_item(METRICS[key])
+		if row.get("id")==ui._actor().get("id","player"):viewer_side=int(row.get("side",-1));break
+	var status:String="Победа стороны I" if winner==0 else ("Победа стороны II" if winner==1 else "Вклад участников")
+	if viewer_side>=0 and winner in [0,1]:status="Ваша победа" if viewer_side==winner else "Ваше поражение"
+	var head=ui._h(ui.center,8)
+	ui._text(head,"%s · %d бойцов"%[status,rows.size()],23,GREEN if viewer_side==winner and winner>=0 else (RED if viewer_side>=0 and winner>=0 else GOLD)).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	ui._text(head,"Время боя: %.3f с"%(float(ms)/1000.0) if ms>0 else "Время старой записи неизвестно",16,MUTED)
+	_highlights(ui.center,rows,ms)
+	_tactics(ui.center,record,rows)
+	var filter=ui._h(ui.center,7);var sort:=OptionButton.new();sort.name="ScoreSort"
+	for key in SORTS:sort.add_item(_metric_name(key))
 	sort.select(maxi(0,SORTS.find(sort_key)))
 	sort.item_selected.connect(func(idx):sort_key=SORTS[idx];page=0;ui._render_center())
 	filter.add_child(sort)
-	var side=OptionButton.new();side.add_item("Все бойцы");side.add_item("Сторона I");side.add_item("Сторона II");side.select(side_filter+1)
+	var side:=OptionButton.new();side.name="ScoreSide";side.add_item("Все бойцы");side.add_item("Сторона I");side.add_item("Сторона II");side.select(side_filter+1)
 	side.item_selected.connect(func(idx):side_filter=idx-1;page=0;ui._render_center());filter.add_child(side)
 	ui._button(filter,"‹ К результату",func():ui._go(ui.score_return),130,39,TEAL)
 	ui._button(filter,"В историю боёв",func():ui.stats_actor_id=str(ui._actor().get("id",""));ui._go("stats"),157,39)
-	var filtered:Array=[]
+	if not matched.is_empty():ui._button(filter,"Состав и повтор ›",func():ui._open_battle_reports(str(matched["receipt"])),150,39,TEAL)
+	var filtered:Array=[];var totals:Dictionary={0:Present.side_total(rows,0,"damage"),1:Present.side_total(rows,1,"damage")}
 	for row in rows:
 		if side_filter<0 or int(row.get("side",-1))==side_filter:filtered.append(row)
 	filtered.sort_custom(func(a,b):
-		if float(a.get(sort_key,-1))!=float(b.get(sort_key,-1)):return float(a.get(sort_key,-1))>float(b.get(sort_key,-1))
-		return int(a.get("index",0))<int(b.get("index",0))
-	)
-	var pages=maxi(1,ceili(float(filtered.size())/PAGE));page=clampi(page,0,pages-1)
-	_pager(pages,filtered.size())
-	var headers=ui._h(ui.center,8)
-	for pair in [["Боец",300],["Сторона",100],["Урон",115],["Получено",115],["Щит",100],["Лечение",100],["Крит",75],["Контроль",85],["Ходы",75],["Исход",105]]:
-		var label=ui._text(headers,pair[0],14,MUTED);label.custom_minimum_size.x=pair[1]
-	for row in filtered.slice(page*PAGE,mini(filtered.size(),(page+1)*PAGE)):_row(ui.center,row)
-	_pager(pages,filtered.size())
+		var av:Variant=Present.metric(a,sort_key,ms,totals.get(a.get("side")));var bv:Variant=Present.metric(b,sort_key,ms,totals.get(b.get("side")))
+		if (av==null)!=(bv==null):return av!=null
+		if av!=null and bv!=null and av!=bv:return av>bv
+		return int(a.get("index",0))<int(b.get("index",0)))
+	var columns:Array=BOARD_COLUMNS.duplicate()
+	if not sort_key in columns:columns[-1]=sort_key
+	var note=ui._text(ui.center,"%d из %d бойцов · — нет записанного значения · выберите бойца для подробностей"%[filtered.size(),rows.size()],14,MUTED,true)
+	note.name="ScoreRosterNote"
+	var tree:=Tree.new();tree.name="ScoreRoster";tree.hide_root=true;tree.select_mode=Tree.SELECT_ROW;tree.column_titles_visible=true;tree.columns=columns.size()+2
+	tree.size_flags_horizontal=Control.SIZE_EXPAND_FILL;tree.custom_minimum_size.y=clampf(float(filtered.size()+1)*29.0,126.0,350.0);ui.center.add_child(tree)
+	tree.set_column_title(0,"Боец · класс");tree.set_column_title(1,"Стор.");tree.set_column_custom_minimum_width(0,200);tree.set_column_custom_minimum_width(1,51);tree.set_column_expand(0,true);tree.set_column_expand(1,false)
+	for col in columns.size():
+		var k:String=columns[col];tree.set_column_title(col+2,str({"damage":"Урон HP","dps":"DPS","tanking":"Принято","shield_absorbed":"Щит","cc_turns":"Контр. ход","share":"Доля"}.get(k,_metric_name(k))))
+		tree.set_column_custom_minimum_width(col+2,83);tree.set_column_expand(col+2,true)
+	var root_item:=tree.create_item();var selected:Dictionary={};var selected_item:TreeItem=null
+	for row in filtered:
+		var id:String=str(row.get("id",""));var key:String=str([id,row.get("index",0)]);var item:=tree.create_item(root_item)
+		var side_id:int=int(row.get("side",-1));var name_text:String=Present.identity(row);item.set_metadata(0,row);item.set_text(0,name_text);item.set_tooltip_text(0,name_text+" · ID "+id+" · GS "+_number(row,"gear_score"))
+		item.set_text(1,"I" if side_id==0 else ("II" if side_id==1 else "—"));item.set_custom_color(1,TEAL if side_id==0 else RED if side_id==1 else MUTED)
+		if id==str(ui._actor().get("id","player")):item.set_custom_color(0,GOLD)
+		for col in columns.size():
+			var k:String=columns[col];var value:Variant=Present.metric(row,k,ms,totals.get(side_id));item.set_text(col+2,Present.formatted(value,k));item.set_text_alignment(col+2,HORIZONTAL_ALIGNMENT_RIGHT);item.set_tooltip_text(col+2,_metric_name(k))
+			if value==null:item.set_custom_color(col+2,MUTED)
+		if key==expanded or (selected_item==null and id==str(ui._actor().get("id","player"))):selected=row;selected_item=item
+	if selected_item==null and not filtered.is_empty():selected=filtered[0];selected_item=root_item.get_first_child()
+	var detail=ui._panel(ui.center,PANEL,EDGE,8);detail.name="ScoreActorDetails"
+	_board_details(detail,selected,ms,totals)
+	if selected_item!=null:selected_item.select(0)
+	tree.item_selected.connect(func():
+		var item:=tree.get_selected()
+		if item==null:return
+		var actor:Dictionary=item.get_metadata(0);expanded=str([actor.get("id",""),actor.get("index",0)])
+		_board_details(detail,actor,ms,totals))
+
+func _metric_name(key:String)->String:return str(EXTRA.get(key,METRICS.get(key,key)))
 
 func _rows(record:Dictionary)->Array:
 	var rows=record.get("scoreboard",record.get("rows",[]))
@@ -74,66 +108,53 @@ func _rows(record:Dictionary)->Array:
 		out.append(row)
 	return out
 
-func _number(row:Dictionary,key:String)->String:
-	if not row.has(key):
-		var alias={"damage_taken":"damage_received","shield_absorbed":"absorbed","crits":"crit_hits"}.get(key,"")
-		if not alias.is_empty() and row.has(alias):return ui._fmt(row[alias])
-		return "—"
-	return ui._fmt(row[key])
+func _number(row:Dictionary,key:String)->String:return Present.formatted(Present.metric(row,key),key)
 
-func _mvp(parent:Control,mvp,rows:Array)->void:
-	if not mvp is Dictionary or mvp.is_empty():return
-	var cards=ui._h(parent,6)
-	for key in (["left","right"] if mvp.has("left") and mvp.has("right") else mvp.keys()):
-		var side=mvp[key]
-		if not side is Dictionary:continue
+func _highlights(parent:Control,rows:Array,ms:int)->void:
+	var cards=ui._h(parent,8)
+	for side in 2:
 		var card=ui._panel(cards,PANEL,EDGE,8);card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		var v=ui._v(card,3)
-		var title="Лидеры стороны I" if str(key) in ["0","a","left","allies"] else ("Лидеры стороны II" if str(key) in ["1","b","right","enemies"] else "Лучшие бойцы")
-		ui._text(v,title,19,GOLD)
-		var roles=GridContainer.new();roles.columns=2;roles.add_theme_constant_override("h_separation",10);roles.add_theme_constant_override("v_separation",3);v.add_child(roles)
-		for role in side:
-			var entry=side[role]
-			var id="";var name="";var value=""
-			if entry is Dictionary:
-				id=str(entry.get("id",entry.get("actor_id","")));name=str(entry.get("nick",""));value=str(entry.get("value",entry.get("amount","")))
-			else:id=str(entry)
-			if name.is_empty():
-				for row in rows:
-					if str(row.get("id",""))==id or str(row.get("index",""))==id:name=str(row.get("nick","?"));break
-			if name.is_empty():continue
-			var detail=ui._text(roles,"%s: %s%s" % [{"damage":"Урон","tank":"Защита","heal":"Лечение","healing":"Лечение","cc":"Контроль"}.get(str(role),str(role)),name," · "+value if not value.is_empty() else ""],15,TEAL,true)
-			detail.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		var v=ui._v(card,3);ui._text(v,"СТОРОНА %s"%("I" if side==0 else "II"),17,TEAL if side==0 else RED)
+		var damage:Variant=Present.side_total(rows,side,"damage");var tank:Variant=Present.side_total(rows,side,"tanking")
+		var dps:Variant=float(damage)*1000.0/float(ms) if damage!=null and ms>0 else null
+		ui._text(v,"Урон HP %s · DPS %s · принято %s"%[Present.formatted(damage,"damage"),Present.formatted(dps,"dps"),Present.formatted(tank,"tanking")],16,IVORY,true)
+		for pair in [["damage","Урон"],["tanking","Принято"],["cc_turns","Контроль"],["lifesteal_healed","Вампиризм"]]:
+			var best:Dictionary=Present.positive_leader(rows,side,pair[0])
+			if best.is_empty():continue
+			var leaders:Array=best["rows"];var label=ui._text(v,"%s: %s%s · %s"%[pair[1],str(leaders[0].get("nick",leaders[0].get("id","?"))),(" +%d (поровну)"%(leaders.size()-1)) if leaders.size()>1 else "",Present.formatted(best["value"],pair[0])],15,GOLD,true)
+			label.tooltip_text=" · ".join(leaders.map(func(a):return str(a.get("nick",a.get("id","?")))))
 
-func _row(parent:Control,row:Dictionary)->void:
-	var id=str(row.get("id",""));var key=str([id,row.get("index",0)])
-	var card=PanelContainer.new();card.add_theme_stylebox_override("panel",ui._flat_box(PANEL,Color("3c4a4e"),6,2,true));parent.add_child(card)
-	var v=ui._v(card,3);var h=ui._h(v,8)
-	var who=ui._h(h,5);who.custom_minimum_size.x=294
-	var actor=ui._find_actor(id)
-	if not actor.is_empty():ui._portrait(who,actor,25)
-	var name=ui._text(who,str(row.get("nick",id)),16,IVORY);name.size_flags_horizontal=Control.SIZE_EXPAND_FILL;name.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
-	name.tooltip_text=str(row.get("nick",id))
-	var side=int(row.get("side",-1));var side_label=ui._text(h,"I" if side==0 else ("II" if side==1 else "—"),15,TEAL if side==0 else RED if side==1 else MUTED);side_label.custom_minimum_size.x=100
-	for pair in [["damage",115],["damage_taken",115],["shield_absorbed",100],["healing",100],["crits",75],["cc_applied",85],["turns",75]]:
-		var label=ui._text(h,_number(row,pair[0]),15,IVORY);label.custom_minimum_size.x=pair[1]
-	var res=str(row.get("result",""))
-	var result_label=ui._text(h,{"win":"Победа","loss":"Поражение","won":"Победа","lost":"Поражение"}.get(res,res if not res.is_empty() else "—"),15,IVORY);result_label.custom_minimum_size.x=105
-	ui._button(h,"Скрыть" if expanded==key else "Детали",func():expanded="" if expanded==key else key;ui._render_center(true),93,32,TEAL)
-	if not ui._find_actor(id).is_empty():ui._button(h,"Профиль",func():ui._profile(id),96,32)
-	if expanded==key:
-		var grid=GridContainer.new();grid.columns=4;grid.add_theme_constant_override("h_separation",6);v.add_child(grid)
-		for metric in METRICS:
-			if not row.has(metric):continue
-			var box=ui._h(grid,5);box.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-			ui._text(box,METRICS[metric],14,MUTED).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-			ui._text(box,_number(row,metric),16,IVORY)
+func _board_details(parent:Control,row:Dictionary,ms:int,totals:Dictionary)->void:
+	for child in parent.get_children():parent.remove_child(child);child.queue_free()
+	var box=ui._v(parent,5)
+	if row.is_empty():ui._text(box,"Нет бойца по этому фильтру.",16,MUTED);return
+	var header=ui._h(box,8);var id:String=str(row.get("id",""))
+	ui._text(header,Present.identity(row)+"  ·  GS "+_number(row,"gear_score"),20,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	# Historical identity is recorded, never decorated with present gear art.
+	if not ui._find_actor(id).is_empty():ui._button(header,"Текущий профиль ›",func():ui._profile(id),152,35,TEAL)
+	var grid:=GridContainer.new();grid.columns=4;grid.add_theme_constant_override("h_separation",10);grid.add_theme_constant_override("v_separation",6);box.add_child(grid)
+	for key in ["dps","tanking","share"]+METRICS.keys():
+		var value:Variant=Present.metric(row,key,ms,totals.get(row.get("side")))
+		if value==null and not key in EXTRA:continue
+		var cell=ui._v(grid,2);cell.size_flags_horizontal=Control.SIZE_EXPAND_FILL;ui._text(cell,_metric_name(key),14,MUTED,true);ui._text(cell,Present.formatted(value,key),20,IVORY)
 
-func _pager(pages:int,count:int)->void:
-	var h=ui._h(ui.center,7)
-	var prev=ui._button(h,"‹ Назад",func():page-=1;ui._render_center(),104,34);prev.disabled=page<=0
-	var note=ui._text(h,"Страница %d / %d · %d бойцов" % [page+1,pages,count],16,MUTED);note.size_flags_horizontal=Control.SIZE_EXPAND_FILL;note.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	var next=ui._button(h,"Далее ›",func():page+=1;ui._render_center(),104,34);next.disabled=page>=pages-1
+func _tactics(parent:Control,record:Dictionary,rows:Array)->void:
+	var command:Variant=record.get("tactic_command");var events:Variant=record.get("tactic_events");var receipt:String=str(record.get("canonical_job_id",""))
+	if receipt.is_empty() or not command is Dictionary or not events is Array or command.get("executed_count")!=events.size() or command.get("receipt_id")!=receipt:return
+	var names:Dictionary={}
+	for row in rows:names[row.get("id")]=row.get("nick",row.get("id"))
+	var issuer:String=str(command.get("issuer_id",""));var card=ui._panel(parent,PANEL,EDGE,8);var v=ui._v(card,4)
+	ui._text(v,"Тактика · %s · %d выполненных решений"%[names.get(issuer,issuer),events.size()],18,GOLD,true)
+	var diagnostic:Dictionary=command.get("diagnostic",{})
+	if diagnostic.has("eligible_count"):ui._text(v,"Особые результативные решения: %s · совпали с обычным выбором: %s"%[str(diagnostic["eligible_count"]),str(diagnostic.get("matching_count","—"))],15,MUTED,true)
+	if command.get("ended_by") in ["auto","timeout"]:ui._text(v,"Передано автобою" if command["ended_by"]=="auto" else "Передано автобою по таймеру решения",15,MUTED)
+	if events.is_empty():return
+	var table:=Tree.new();table.hide_root=true;table.column_titles_visible=true;table.columns=5;table.custom_minimum_size.y=clampf(float(events.size()+1)*29.0,85.0,200.0);v.add_child(table)
+	for i in 5:table.set_column_title(i,["Ход","Боец → цель","Действие","Урон HP","Щит / контроль"][i]);table.set_column_custom_minimum_width(i,[50,185,140,80,120][i]);table.set_column_expand(i,i in [1,2,4])
+	var root_item:=table.create_item()
+	for event in events:
+		if not event is Dictionary:continue
+		var item:=table.create_item(root_item);item.set_text(0,str(event.get("round","—")));item.set_text(1,"%s → %s"%[names.get(event.get("fighter"),event.get("fighter","—")),names.get(event.get("target"),event.get("target","—"))]);item.set_text(2,str(event.get("skill","—")));item.set_text(3,str(event.get("damage","—")));item.set_text(4,"%s / %s"%[event.get("shield_granted","—"),event.get("control","—")]);item.set_tooltip_text(2,str(event.get("skill","—")))
 
 func render_actor(owner,actor:Dictionary)->void:
 	ui=owner
@@ -155,7 +176,7 @@ func render_actor(owner,actor:Dictionary)->void:
 			var card=ui._panel(grid,Color("1c2933"),Color("43545a"),4);card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			var c=ui._v(card,2);ui._text(c,METRICS[metric],14,MUTED);ui._text(c,_number(totals,metric),20,IVORY)
 			# New class-only counters may be absent from older battle records.
-			ui._text(c,"Сумма учтённых действий" if metric in CLASS_METRICS else "Среднее: %.1f" % (float(totals[metric])/battles),13,TEAL)
+			ui._text(c,"Сумма записанных действий",13,TEAL)
 	else:ui._text(ui.center,"Подробные боевые показатели пока не накоплены.",18,MUTED,true)
 	if str(actor.get("id",""))==str(ui._actor().get("id","")):
 		var boards=actor.get("combat_scoreboards",[])

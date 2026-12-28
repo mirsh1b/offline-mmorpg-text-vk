@@ -9,14 +9,39 @@ static func level(actor: Variant) -> int:
 		var gear: Variant = actor.get("equipment", actor.get("equipped", {}))
 		if not gear is Dictionary: return 0
 		var item: Variant = gear.get("weapon", {})
-		if not item is Dictionary or str(item.get("slot", "")) != "weapon" or str(item.get("id", "")).is_empty(): return 0
-		if not item.get("stats") is Dictionary or item["stats"].is_empty() or not item.get("upgrade", 0) is int: return 0
+		if not _valid_weapon(actor,item):return 0
 		for slot in gear:
 			if slot != "weapon" and gear[slot] is Dictionary and str(gear[slot].get("id", "")) == str(item["id"]): return 0
 		return clampi(int(item.get("upgrade", 0)), 0, Economy.MAX_UPGRADE)
 	# Only frozen battle summaries omit equipment. Old summaries default to +0.
 	var snapshot: Variant = actor.get("weapon_upgrade", 0)
 	return clampi(int(snapshot), 0, Economy.MAX_UPGRADE) if snapshot is int else 0
+
+static func _valid_weapon(actor:Dictionary,item:Variant)->bool:
+	if not item is Dictionary or str(item.get("slot",""))!="weapon" or str(item.get("id","")).is_empty():return false
+	if not item.get("stats") is Dictionary or item["stats"].is_empty() or not item.get("upgrade",0) is int:return false
+	# The same actual rules apply to human and NPC weapons. Preserve legacy
+	# equipped items without owner metadata; reject explicit foreign custody.
+	if item.has("owner_id") and str(item["owner_id"])!=str(actor.get("id","")):return false
+	return Economy.can_equip_item(actor,item)
+
+static func replacement_preview(actor:Dictionary,item:Dictionary)->Dictionary:
+	# Compare an actual held, valid weapon before committing equipment. Never
+	# write the candidate into the live actor, debit resources or roll RNG.
+	if not actor.get("equipment") is Dictionary or not _valid_weapon(actor,item):return {}
+	var owned:Dictionary={}
+	for held in actor.get("inventory",[]):
+		if held is Dictionary and str(held.get("id",""))==str(item["id"]):
+			owned=held;break
+	if owned.is_empty() or owned!=item:return {}
+	var before:int=level(actor)
+	var next_actor:Dictionary=actor.duplicate(false)
+	var next_gear:Dictionary=actor["equipment"].duplicate(false)
+	for slot in next_gear:
+		if next_gear[slot] is Dictionary and str(next_gear[slot].get("id",""))==str(item["id"]):return {}
+	next_gear["weapon"]=owned;next_actor["equipment"]=next_gear
+	var after:int=level(next_actor)
+	return {"rank_before":before,"rank_after":after,"caption_before":caption(before),"caption_after":caption(after)}
 
 static func caption(upgrade:int)->String:
 	var n:=clampi(upgrade,0,Economy.MAX_UPGRADE)

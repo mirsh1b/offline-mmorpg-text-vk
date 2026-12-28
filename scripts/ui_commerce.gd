@@ -289,9 +289,8 @@ func _screen_shop() -> void:
 		c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var row = ui._h(c,5)
 		var label=str(ui.SLOT_NAMES.get(slot,slot))
-		var icon_item={"slot":slot,"rarity":1,"name":label}
+		var icon_item={"slot":slot,"rarity":1}
 		if slot=="weapon":
-			icon_item["affinity"]=str(p.get("class_id",""))
 			match str(p.get("class_id","")):
 				"berserker":
 					label="Двуручный меч"

@@ -1,0 +1,225 @@
+extends Node2D
+## Actual named Team/manual presentation only. The caller must pass the
+## exact entered raw event index, actor/target class and committed cue.
+## Windup progress is driven by the existing event Tween, not another clock.
+## No new event, HP, targeting, RNG, saved or world state.
+const Art=preload("res://scripts/art.gd")
+const Grounded=preload("res://scripts/grounded_actor_visual.gd")
+const Geometry=preload("res://scripts/team_archer_release.gd")
+const Brush=preload("res://scripts/team_ability_brushes.gd")
+const Presentation=preload("res://scripts/ability_event_presentation.gd")
+# anticipation, strike, hold, recovery, rest, back-step, backward lean,
+# forward lean, contact gap, FX scale.
+const PROFILES={
+	"steel_slice":[.105,.160,.070,.215,.060,10.0,.085,.115,7.0,.91],
+	"shield_bash":[.125,.145,.105,.260,.075,14.0,.095,.135,4.0,1.10],
+	"guard_cut":[.080,.145,.065,.185,.060,5.0,.045,.080,12.0,.80],
+	"quick_blade":[.055,.112,.040,.150,.045,8.0,.060,.155,6.0,.88],
+	"hidden_blade":[.090,.105,.065,.180,.055,12.0,.095,.145,5.0,.96],
+	"shadow_cut":[.120,.105,.055,.190,.060,16.0,.075,.105,8.0,1.00],
+	"arcane_orb":[.100,.193,.055,.175,.070,4.0,.050,.065,0.0,.88],
+	"fire_wave":[.145,.220,.085,.200,.080,5.0,.070,.085,0.0,1.00],
+	"arcane_bolt":[.090,.165,.045,.160,.070,3.0,.040,.045,0.0,.86],
+	"great_swing":[.125,.165,.090,.245,.070,12.0,.0,.0,7.0,1.03],
+	"cleave":[.150,.176,.105,.260,.080,14.0,.0,.0,4.0,1.14],
+	"blood_rush":[.105,.143,.090,.245,.070,18.0,.0,.0,5.0,1.12],
+	"arrow":[.105,.210,.045,.160,.060,0.0,.0,.0,0.0,.85],
+	"aim_arrow":[.205,.180,.070,.195,.065,0.0,.0,.0,0.0,1.03],
+	"volley_arrow":[.080,.175,.045,.145,.045,0.0,.0,.0,0.0,.91]
+}
+static func profile(style:String)->Dictionary:
+	if not PROFILES.has(style):return {}
+	var p:Array=PROFILES[style]
+	return {"anticipation":p[0],"strike":p[1],"hold":p[2],"recovery":p[3],"rest":p[4],"back":p[5],"lean_back":p[6],"lean_forward":p[7],"gap":p[8],"fx_scale":p[9]}
+
+var clips:Array[Dictionary]=[]
+var mass:bool=false
+var speed:float=1.0
+
+func _ready()->void:
+	z_index=16
+	set_process(false)
+
+func set_speed(value:float)->void:speed=clampf(value,.25,16.0)
+
+static func named(cue:Dictionary,row:Dictionary)->bool:
+	var skill:String=str(cue.get("skill",""))
+	return not cue.is_empty() and bool(cue.get("direct",false)) and cue.get("kind") in ["attack","miss"] and cue.get("actor")!=cue.get("target") and Presentation.DIRECT.has(skill) and Presentation.DIRECT[skill][0]==row.get("class_id") and Presentation.DIRECT[skill][1]==cue.get("style") and PROFILES.has(str(cue.get("style","")))
+
+static func entered(es:Array,next_index:int,index:int,ev:Dictionary,cue:Dictionary,row:Dictionary,target:Dictionary)->bool:
+	return index>=0 and index<next_index and index<es.size() and es[index]==ev and named(cue,row) and ev.get("actor")==cue.get("actor") and ev.get("target")==cue.get("target") and ev.get("kind")==cue.get("kind") and ev.get("skill")==cue.get("skill") and row.get("index")==cue.get("actor") and target.get("index")==cue.get("target") and int(row.get("hp",0))>0
+
+# Only the exact existing approved pose (not a guessed raster/source).
+# A mask is weapon art, whereas shield/caster/legacy melee fallback is
+# explicitly a sampled body/arm-height contour, never a named fake weapon.
+static func source(stage:Node2D,sprite:Sprite2D,row:Dictionary,size:int,style:String)->Dictionary:
+	if not is_instance_valid(sprite) or not is_instance_valid(stage) or sprite.texture==null or Grounded.planted_error(sprite)>.05:return {}
+	var skin:int=int(row.get("avatar",0));var pose:String=""
+	for candidate in ["attack","cast","idle"]:
+		var tex:Texture2D=Art.base_sprite(row,size,skin) if candidate=="idle" else (Art.sprite_pose(row,candidate,size,skin) if Art.has_pose(row,candidate,skin) else null)
+		if tex!=null and sprite.texture==tex:pose=candidate;break
+	if pose.is_empty():return {}
+	var face:float=-1.0 if sprite.flip_h else 1.0
+	var fallback:Vector2=stage.to_local(sprite.to_global(Vector2.ZERO))
+	var point:Dictionary={}
+	var origin_kind:String=""
+	if style in Brush.BLADES and not bool(row.get("is_enemy",false)):
+		point=Brush.weapon_anchor(stage,sprite,row,size,pose,"blade",fallback)
+		if float(point.get("alpha",0.0))>=.44:origin_kind="weapon_mask"
+	if origin_kind.is_empty():
+		if style in Brush.RANGED and not style in Brush.ARCHER:
+			# Idle is the reviewed mage source. A rare alternate cast pose
+			# must still sample its actual visible contour, not idle geometry.
+			point=Brush.casting_hand(stage,sprite,row,size,face,fallback) if pose=="idle" else Brush.silhouette_contact(stage,sprite,fallback,-face)
+			origin_kind="arm_height_contour"
+		else:
+			var torso:Vector2=Brush.torso_point(stage,sprite,row,size,pose,face,fallback)
+			point=Brush.silhouette_contact(stage,sprite,torso,-face);origin_kind="body_contour"
+	var p:Vector2=point.get("point",fallback)
+	if float(point.get("alpha",0.0))<.44 or Geometry._alpha_at(stage,sprite,p)<.44:return {}
+	return {"point":p,"alpha":float(point.alpha),"kind":origin_kind,"pose":pose,"face":face}
+
+static func landing(stage:Node2D,target_sprite:Sprite2D,target_body:Node2D,target_size:float,source_info:Dictionary,cue:Dictionary,margin:float=0.0)->Dictionary:
+	if source_info.is_empty() or not is_instance_valid(target_sprite) or not is_instance_valid(target_body) or Grounded.planted_error(target_sprite)>.05:return {}
+	var a:Vector2=source_info.point
+	var desired:Vector2=target_body.position-Vector2(0,target_size*.48)
+	if str(cue.style) in Brush.BLADES:
+		# Blade-height contact on the actual opposing opaque contour.
+		var foot:Vector2=stage.to_local(target_sprite.to_global(Vector2(target_sprite.get_meta("foot_offset",Vector2.ZERO))))
+		desired.y=clampf(a.y,foot.y-target_size*.67,foot.y-maxf(5.0,target_size*.04))
+	var hit:Dictionary=Geometry.landing(stage,target_sprite,a,desired,str(cue.kind)=="miss",margin)
+	if hit.is_empty():return {}
+	hit["from"]=a;hit["source_alpha"]=float(source_info.alpha);hit["source_kind"]=source_info.kind
+	return hit
+
+static func melee_reaches(anchors:Dictionary,scale_factor:float)->bool:
+	# A true committed damage label may occur even if crowded formation
+	# motion cannot stage a convincing contact. Omit the flourish then.
+	if anchors.is_empty():return false
+	return Vector2(anchors.from).distance_to(Vector2(anchors.to))<=maxf(24.0,46.0*scale_factor)
+
+static func _matching(index:int,cue:Dictionary,anchors:Dictionary)->bool:
+	return index>=0 and not anchors.is_empty() and anchors.get("event")==index and anchors.get("actor")==cue.get("actor") and anchors.get("target")==cue.get("target") and anchors.get("kind")==cue.get("kind") and anchors.get("skill")==cue.get("skill")
+
+func _trim()->void:
+	var limit:int=2 if mass else 6
+	while clips.size()>=limit:clips.pop_front()
+
+func clear()->void:
+	clips.clear();set_process(false);queue_redraw()
+
+func retire(index:int)->void:
+	for i in range(clips.size()-1,-1,-1):
+		if int(clips[i].index)==index and str(clips[i].phase)=="windup":clips.remove_at(i)
+	queue_redraw()
+
+# No future crit/damage color in windup. One arrow tail is tied to the
+# already launched true BowVFX and cannot instantiate another shaft.
+func begin(index:int,cue:Dictionary,anchors:Dictionary,scale_factor:float,source_sprite:Sprite2D=null,target_sprite:Sprite2D=null,arrow:bool=false)->bool:
+	if mass or not _matching(index,cue,anchors) or not is_instance_valid(target_sprite):return false
+	if float(anchors.get("source_alpha",0.0))<.44 or not Geometry.impact_verified(get_parent() as Node2D,target_sprite,anchors):return false
+	if not arrow and not is_instance_valid(source_sprite):return false
+	if not arrow and str(cue.style) in Brush.ARCHER:return false
+	if arrow and not str(cue.style) in Brush.ARCHER:return false
+	retire(index);_trim();Brush.prepare()
+	var clean:Dictionary=cue.duplicate(true);clean["crit"]=false;clean["damage"]=0;clean["absorbed"]=0;clean["contact"]=false;clean["passives"]=[]
+	clean["visual_facing"]=signf(Vector2(anchors.to).x-Vector2(anchors.from).x)
+	var clip:Dictionary={"index":index,"cue":clean,"anchors":anchors.duplicate(true),"phase":"windup","progress":0.0,"size":clampf(scale_factor,.42,1.0),"arrow":arrow,"target":weakref(target_sprite),"valid":true}
+	if not arrow and not str(clean.style) in Brush.RANGED:
+		clip["source"]=weakref(source_sprite);clip["texture"]=source_sprite.texture;clip["local"]=source_sprite.to_local(to_global(Vector2(anchors.from)))
+	clips.append(clip);queue_redraw()
+	return true
+
+func flight_valid(index:int)->bool:
+	for c in clips:
+		if int(c.index)==index and c.phase=="windup":return bool(c.valid)
+	return false
+
+func progress(index:int,u:float)->void:
+	for c in clips:
+		if int(c.index)!=index or c.phase!="windup":continue
+		c.progress=clampf(u,0.0,1.0)
+		if str(c.cue.kind)=="miss" and str(c.cue.style) in Brush.RANGED:
+			var target:Sprite2D=c.target.get_ref() as Sprite2D
+			var center:Vector2=_ranged_center(str(c.cue.style),c.anchors.from,c.anchors.to,float(c.progress),float(c.size))
+			if not is_instance_valid(target) or not Geometry.flight_clear(get_parent() as Node2D,target,center,Vector2(c.anchors.direction)):c.valid=false
+	queue_redraw()
+
+# The caller has already consumed the actual raw prefix (or is at the
+# exact sequential impact boundary). This only accepts verified opaque
+# contact/clearance, and never modifies a row or synthesizes damage.
+func impact(index:int,cue:Dictionary,anchors:Dictionary,scale_factor:float,target_sprite:Sprite2D)->void:
+	retire(index)
+	if not _matching(index,cue,anchors) or not is_instance_valid(target_sprite) or float(anchors.get("source_alpha",0.0))<.44:return
+	for c in clips:
+		if int(c.index)==index and c.phase=="impact":return
+	if not Geometry.impact_verified(get_parent() as Node2D,target_sprite,anchors):return
+	if str(cue.kind)!="miss" and not bool(cue.get("contact",false)):return
+	if not str(cue.style) in Brush.RANGED and not melee_reaches(anchors,scale_factor):return
+	# Two small, short highlights at most in mass; no rich mass flight,
+	# no extra particles for every one of the six events in a batch.
+	_trim();Brush.prepare()
+	var actual:Dictionary=cue.duplicate(true);actual["visual_facing"]=signf(Vector2(anchors.to).x-Vector2(anchors.from).x)
+	clips.append({"index":index,"cue":actual,"anchors":anchors.duplicate(true),"phase":"impact","age":0.0,"span":.24 if mass else .36,"size":clampf(scale_factor,.36,.60 if mass else 1.0)})
+	set_process(true);queue_redraw()
+
+func _process(delta:float)->void:
+	# Only aftermath has its own cosmetic decay; no windup or gameplay time.
+	var live:bool=false
+	for i in range(clips.size()-1,-1,-1):
+		var c:Dictionary=clips[i]
+		if c.phase!="impact":continue
+		c.age+=delta*minf(speed,float(c.span)/.10)
+		if float(c.age)>=float(c.span):clips.remove_at(i)
+		else:live=true
+	queue_redraw()
+	if not live:set_process(false)
+
+func _ranged_center(style:String,a:Vector2,b:Vector2,t:float,s:float)->Vector2:
+	if style=="arcane_orb":return a.lerp(b,pow(t,.68))+Vector2(0,-9*s*sin(PI*t))
+	if style=="fire_wave":return a.lerp(b,pow(t,.70))+Vector2(0,-9*s*sin(PI*t))
+	if style=="arcane_bolt":return a.lerp(b,pow(t,.70))
+	return a.lerp(b,t)
+
+func _draw()->void:
+	var stage:Node2D=get_parent() as Node2D
+	if not is_instance_valid(stage):return
+	for c in clips:
+		var cue:Dictionary=c.cue;var a:Vector2=c.anchors.from;var b:Vector2=c.anchors.to;var s:float=c.size
+		if c.phase=="windup":
+			var target:Sprite2D=c.target.get_ref() as Sprite2D
+			if not is_instance_valid(target) or not bool(c.valid):continue
+			var t:float=float(c.progress)
+			var ranged:bool=str(cue.style) in Brush.RANGED
+			if c.has("source"):
+				var source_sprite:Sprite2D=c.source.get_ref() as Sprite2D
+				if not is_instance_valid(source_sprite) or source_sprite.texture!=c.texture:continue
+				a=to_local(source_sprite.to_global(c.local))
+			if str(cue.kind)=="miss":
+				var center:Vector2=_ranged_center(str(cue.style),a,b,t,s) if ranged else a
+				# Full moving flame envelope or weapon pigment, not only
+				# centerline. Dynamic target pose can suppress a stale whiff.
+				var clearance:float=Geometry.clearance(stage,target,center,Vector2(c.anchors.direction))
+				var required:float=44.0 if ranged else maxf(44.0,85.0*s)
+				if clearance<required:c.valid=false;continue
+			Brush.windup(self,cue,a,b,t,s)
+		else:
+			var t:float=clampf(float(c.age)/float(c.span),0.0,1.0)
+			if mass:
+				# Compact art-aligned pigment only; no mass screen wash.
+				var fade:float=(1.0-t)*.78
+				var direction:Vector2=Vector2(c.anchors.direction)
+				if str(cue.kind)=="miss":
+					Brush.stamp(self,"brush",b,Vector2(26,7)*s,direction.angle(),Color("d4dfe3"),fade)
+				elif int(cue.damage)==0 and int(cue.absorbed)>0:
+					Brush.stamp(self,"smoke",b,Vector2(44,57)*s,direction.angle(),Color("8fd9e8"),fade)
+					Brush.stamp(self,"brush",b,Vector2(36,9)*s,direction.angle()+PI*.42,Color("d3f0ef"),fade)
+				elif int(cue.damage)>0:
+					var style:String=cue.style
+					var kind:String="flame" if style=="fire_wave" or style=="arcane_orb" else ("brush" if style in Brush.BLADES or style=="shield_bash" else "spark")
+					Brush.stamp(self,kind,b,Vector2(49,22 if kind=="flame" else 10)*s,direction.angle(),cue.color,fade)
+					Brush.stamp(self,"spark",b,Vector2(24,7)*s,direction.angle()+.35,cue.color.lightened(.48),fade)
+				continue
+			for passive in cue.get("passives",[]):
+				if passive is Dictionary:Brush.passive(self,passive,a if passive.get("at")=="actor" else b,t,s)
+			Brush.impact(self,cue,a,b,t,s)

@@ -2234,7 +2234,21 @@ func _guild_action(method: String, args: Array, success: String = "") -> Diction
 		if not _activity_clock_error.is_empty():return _reject("Игровые часы остановлены из-за ошибки.")
 		var own:Dictionary=Guild.guild_of(self,player)
 		var before:=_economy_checkpoint([],[own],true)
-		return _finish_durable_economy(module.callv(method,full_args),before,success)
+		var old_generation:int=_save_committed_generation;var old_hash:String=_save_expected_hash;var expected:int=_save_generation+1
+		var role_result:Dictionary=module.callv(method,full_args)
+		if not role_result.get("ok",false):return _finish_economy(role_result)
+		if save_enabled:
+			if not save_game():
+				if _save_committed_generation!=old_generation or _save_expected_hash!=old_hash or _file_identity(_save_absolute())!=old_hash:
+					_activity_clock_error="Не подтверждено атомарное изменение гильдейской должности."
+					return _reject(_activity_clock_error)
+				_rollback_economy(before);changed.emit()
+				return _reject("Должность не сохранена. Изменения отменены.")
+			if _save_committed_generation!=expected or _save_expected_hash in ["","missing"] or _file_identity(_save_absolute())!=_save_expected_hash:
+				_activity_clock_error="Не подтверждена сохранённая гильдейская должность."
+				return _reject(_activity_clock_error)
+		if not success.is_empty():notice.emit(success)
+		changed.emit();return role_result
 	var result: Dictionary = module.callv(method, full_args)
 	if activity_scheduler_enabled() and bool(result.get("pending",false)) and result.has("job_id"):
 		if save_enabled and not offline_catchup_active and not save_game():

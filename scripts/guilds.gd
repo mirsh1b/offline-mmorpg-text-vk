@@ -1516,6 +1516,7 @@ static func tactics_resign(game,actor:Dictionary,revision:int=-1)->Dictionary:
 	return Tactics.resign_player(game,guild_of(game,actor),actor,revision) if actor.get("id")=="player" else Tactics.resign(game,guild_of(game,actor),actor)
 
 static func actor_action(game, actor: Dictionary) -> bool:
+	if _timed(game) and not str(game.get("_activity_clock_error")).is_empty():return false
 	if not _real_actor(game,actor) or game.guilds.is_empty() or _human_actor(game,str(actor["id"])) or not bool(actor.get("online",false)) or _actor_busy(game,actor):
 		return false
 	var profile: Dictionary=actor.get("profile",{})
@@ -1524,6 +1525,7 @@ static func actor_action(game, actor: Dictionary) -> bool:
 	if _timed(game) and not guild.is_empty():
 		if Tactics.consider_offer(game,guild,actor) or Tactics.consider_resignation(game,guild,actor) or Tactics.consider_leader_offer(game,guild,actor):
 			return true
+		if not str(game.get("_activity_clock_error")).is_empty():return true
 	var offer:Dictionary=_choose_offer(game,actor,guild)
 	if not offer.is_empty():
 		var accept_chance:float=0.45+0.45*float(profile.get("sociability",0.5))
@@ -1897,6 +1899,7 @@ static func _execute_plan(game,guild:Dictionary,manager:Dictionary)->bool:
 static func tick(game, minutes: float) -> void:
 	if minutes<=0.0:return
 	for guild in game.guilds.duplicate():
+		if _timed(game) and not str(game.get("_activity_clock_error")).is_empty():return
 		if float(guild.get("next_action",0.0))>float(game.time_min):continue
 		guild["next_action"]=float(game.time_min)+game.rng.randf_range(7.0,14.0)
 		# Expire old pending invitations and applications on the same simulated clock.
@@ -2165,7 +2168,7 @@ static func _quote_action(game,actor:Dictionary,kind:String,args:Dictionary,sett
 			if not _is_leader(guild,actor) or not Authority.eligible(guild,target,float(game.time_min)):return _bad("Только глава назначает и отзывает заместителя.")
 			if bool(args["appoint"]):
 				if id!="player" and args["target_id"]=="player" and not Authority.can_offer(guild,target,float(game.time_min)):return _bad("Предложение должности недоступно.")
-				if other_busy or guild.get("deputy_id","")==str(args["target_id"]) or not Authority.can_appoint(guild):return _bad("Назначение недоступно.")
+				if (other_busy and not (id!="player" and args["target_id"]=="player")) or guild.get("deputy_id","")==str(args["target_id"]) or not Authority.can_appoint(guild):return _bad("Назначение недоступно.")
 			elif not Authority.is_deputy(guild,target):return _bad("Нет действительного назначения.")
 		"guild_kick":
 			if not _can_kick(guild,actor,target) or fighting or other_busy:return _bad("Исключение недоступно.")

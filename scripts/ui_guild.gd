@@ -885,6 +885,17 @@ func _render_tactics(guild:Dictionary,actor:Dictionary)->void:
 		var state:String=str({"offered":"Предложение отправлено","accepted":"Назначение принято","declined":"Отказ","resigned":"Полномочия сложены","revoked":"Назначение отозвано"}.get(last.get("kind"),"Изменение роли"))
 		ui._text(col,state+" · "+ui._short_time(float(last.get("time",0))),15,MUTED,true)
 	ui._text(col,"Опыт и результаты тактики начисляет только настоящий бой. Назначение не меняет карьерное звание, казну или права на трофеи.",15,MUTED,true)
+	var experience_module:Variant=load("res://scripts/tactics_experience.gd")
+	if experience_module!=null and experience_module.has_method("view"):
+		var own:Dictionary=experience_module.view(actor)
+		var your=ui._panel(ui.center,Color("192a32"),Color("536961"),7);var your_body=ui._v(your,4)
+		ui._text(your_body,"Ваш опыт тактики · ур. %s"%own.get("level","—"),20,GOLD,true)
+		var xp_bar=ProgressBar.new();xp_bar.max_value=maxi(1,int(own.get("level_span",1)));xp_bar.value=int(own.get("since_level",0));xp_bar.show_percentage=false;xp_bar.custom_minimum_size.y=8;your_body.add_child(xp_bar)
+		ui._text(your_body,"Опыт %s / %s · подтверждённые бои %d"%[ui._fmt(own.get("xp",0)),ui._fmt(own.get("next_xp",0)),own.get("qualified_battles",0)],16,TEAL,true)
+		ui._text(your_body,"Тренируйтесь в настоящих ручных гильдейских боях. Глава может предложить роль по вашим результатам; назначение не гарантировано.",15,MUTED,true)
+		var links=ui._h(your_body,6)
+		ui._button(links,"Боссы и рейды",func():section="raid";ui._render_center(),0,34,TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		ui._button(links,"Войны",func():section="war";ui._render_center(),0,34,TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	if not _chief(actor) or not Guild.has_method("tactics_candidates") or not ui.game.has_method("guild_tactics_offer"):return
 	var candidates:Array=Guild.tactics_candidates(ui.game,actor)
 	ui._text(ui.center,"Кандидаты из действительного состава",21,GOLD)

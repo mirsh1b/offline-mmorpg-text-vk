@@ -447,7 +447,7 @@ static func _summary(actor: Dictionary, st: Dictionary, include_visuals: bool=tr
 		"gear_score":Economy.gear_score(actor),"power":_power_from_stats(actor,st),"gear_visual_tier":Economy.gear_visual_tier(actor),
 		"stats": st.duplicate(true),
 	}
-	if include_visuals and combat_ruleset==2:
+	if include_visuals and combat_ruleset>=2:
 		var proof:int=WornSlotAppearance.capture(actor)
 		if proof>0:summary["worn_slot_appearance"]=proof
 	return summary
@@ -681,7 +681,7 @@ static func _deal(ctx: Dictionary, source_id: int, target_id: int, points: int, 
 		target["deaths"]+=1
 		# An actual death expires every opposing shooter's personal aim on
 		# that identity, including kills by an ally, DoT or reflection.
-		if ctx.get("combat_ruleset",1)==2:
+		if int(ctx.get("combat_ruleset",1))>=2:
 			var dead_id:String=str(target["summary"]["id"])
 			for i in fighters.size():
 				var archer:Dictionary=fighters[i]
@@ -964,10 +964,72 @@ static func _dot_roll_mean(raw:float,t:Dictionary,pool:Vector2)->float:
 	var upper:float=_dot_segment_mean(threshold*exposure,(threshold+(hi-threshold)*0.65)*exposure,t,pool)
 	return (lower*(threshold-lo)+upper*(hi-threshold))/(hi-lo)
 
-static func _hit_estimate(f:Dictionary,t:Dictionary,skill:String,dot_pool:Vector2=Vector2.ZERO)->Dictionary:
+# Rule 3 aim value integrates the actual rounded HP-contact window, rather
+# than crediting every nonlethal attack (even if a shield absorbs it).
+# Lifesteal and retaliation use the same integer order as _strike/_heal.
+static func _contact_heal(f:Dictionary,dealt:int,capacity:int)->int:
+	var amount:int=roundi(float(dealt)*float(f["stats"]["lifesteal"]))
+	if int(f.get("wither_turns",0))>0:amount=roundi(float(amount)*0.50)
+	return mini(capacity,maxi(0,amount))
+
+static func _reflection_points(dealt:int,reflection:float)->int:
+	return maxi(1,roundi(float(dealt)*reflection))
+
+static func _contact_reflection_measure(lo:float,hi:float,shield:int,first:int,last:int,f:Dictionary,reflection:float,capacity:int)->float:
+	if hi<=lo or last<first:return 0.0
+	var pool:int=int(f["hp"])+int(f["shield"])
+	var min_reflect:int=_reflection_points(first,reflection)
+	var max_reflect:int=_reflection_points(last,reflection)
+	var min_heal:int=_contact_heal(f,first,capacity)
+	var max_heal:int=_contact_heal(f,last,capacity)
+	# Monotone endpoints certify whole subintervals; only ambiguous rounded
+	# boundaries need subdivision. No combat branches or random samples.
+	if max_reflect<pool+min_heal:return hi-lo
+	if min_reflect>=pool+max_heal:return 0.0
+	var effective_steal:float=float(f["stats"]["lifesteal"])*(0.5 if int(f.get("wither_turns",0))>0 else 1.0)
+	var difference:float=reflection-effective_steal
+	if max_reflect<pool+capacity:
+		# Rounded heal differs from its slope by at most 0.75; rounded
+		# reflection (with min 1) by at most 1. Use conservative bounds.
+		if difference<=0.0 and (pool>=2 or min_heal>0):return hi-lo
+		if difference>0.0 and float(last)*difference+1.75<float(pool):return hi-lo
+	if difference>0.0 and float(first)*difference-1.75>=float(pool):return 0.0
+	if first==last:return hi-lo if min_reflect<pool+min_heal else 0.0
+	var mid:int=first+floori(float(last-first)*0.5)
+	var boundary:float=float(shield+mid)+0.5
+	return _contact_reflection_measure(lo,minf(hi,boundary),shield,first,mid,f,reflection,capacity)+_contact_reflection_measure(maxf(lo,boundary),hi,shield,mid+1,last,f,reflection,capacity)
+
+static func _contact_segment_probability(lo:float,hi:float,f:Dictionary,t:Dictionary)->float:
+	if hi<=lo or int(t["hp"])<=1 or int(f["hp"])<=0:return 0.0
+	var shield:int=int(t["shield"])
+	var low:float=maxf(lo,float(shield)+0.5 if shield>0 else 0.0)
+	var high:float=minf(hi,float(shield+int(t["hp"]))-0.5)
+	if high<=low:return 0.0
+	var reflection:float=0.10 if str(t["summary"]["class_id"])=="warrior" else 0.0
+	if _trait(t,"thorns"):reflection+=0.08
+	if reflection<=0.0:return (high-low)/(hi-lo)
+	var first:int=maxi(1,floori(low+0.5)-shield)
+	var last:int=mini(int(t["hp"])-1,maxi(1,floori(high+0.5)-shield))
+	var hp_cap:int=floori(float(f["max_hp"])*_alive_count(f)/float(f["summary"]["group_size"]))
+	var capacity:int=maxi(0,hp_cap-int(f["hp"]))
+	return _contact_reflection_measure(low,high,shield,first,last,f,reflection,capacity)/(hi-lo)
+
+static func _contact_roll_probability(raw:float,f:Dictionary,t:Dictionary)->float:
+	if raw<=0.0:return 0.0
+	var lo:float=raw*0.90;var hi:float=raw*1.10
+	var exposure:float=1.0+BERSERKER_EXPOSURE if int(t.get("exposed_turns",0))>0 else 1.0
+	if not _trait(t,"stone_skin"):return _contact_segment_probability(lo*exposure,hi*exposure,f,t)
+	var threshold:float=float(t["max_hp"])*0.15
+	if hi<=threshold:return _contact_segment_probability(lo*exposure,hi*exposure,f,t)
+	if lo>=threshold:return _contact_segment_probability((threshold+(lo-threshold)*0.65)*exposure,(threshold+(hi-threshold)*0.65)*exposure,f,t)
+	var lower:float=_contact_segment_probability(lo*exposure,threshold*exposure,f,t)
+	var upper:float=_contact_segment_probability(threshold*exposure,(threshold+(hi-threshold)*0.65)*exposure,f,t)
+	return (lower*(threshold-lo)+upper*(hi-threshold))/(hi-lo)
+
+static func _hit_estimate(f:Dictionary,t:Dictionary,skill:String,dot_pool:Vector2=Vector2.ZERO,aim_contact:bool=false,multiplier_override:float=-1.0)->Dictionary:
 	var cls:String=str(f["summary"]["class_id"])
 	var st:Dictionary=f["stats"];var dst:Dictionary=t["stats"]
-	var mult:float=_attack_multiplier(f,t,skill)
+	var mult:float=_attack_multiplier(f,t,skill) if multiplier_override<0.0 else multiplier_override
 	if cls=="assassin" and float(t["hp"])/maxf(1.0,float(t["max_hp"]))<0.30:mult*=1.12
 	if _trait(f,"fury") and float(f["hp"])<float(f["max_hp"])*0.50:mult*=1.25
 	var dodge:float=float(dst["dodge"])+(0.18 if int(t["shadow_turns"])>0 else 0.0)
@@ -983,6 +1045,8 @@ static func _hit_estimate(f:Dictionary,t:Dictionary,skill:String,dot_pool:Vector
 	var critical:float=normal*float(st["crit_dmg"])
 	var dot_gain:float=0.0
 	if dot_pool.y>dot_pool.x:dot_gain=hit*((1.0-crit)*_dot_roll_mean(normal,t,dot_pool)+crit*_dot_roll_mean(critical,t,dot_pool))
+	var contact:float=0.0
+	if aim_contact:contact=hit*((1.0-crit)*_contact_roll_probability(normal,f,t)+crit*_contact_roll_probability(critical,f,t))
 	if _trait(t,"stone_skin"):
 		var threshold:float=float(t["max_hp"])*0.15
 		if normal>threshold:normal=threshold+(normal-threshold)*0.65
@@ -997,6 +1061,7 @@ static func _hit_estimate(f:Dictionary,t:Dictionary,skill:String,dot_pool:Vector
 	var kill:float=hit*((1.0-crit)*clampf((1.10-total_pool/maxf(0.01,normal))/0.20,0.0,1.0)+crit*clampf((1.10-total_pool/maxf(0.01,critical))/0.20,0.0,1.0))
 	var estimate:Dictionary={"hp":mean_hp,"shield":mean_shield,"raw":hit*((1.0-crit)*normal+crit*critical),"hit":hit,"kill":kill}
 	if dot_pool.y>dot_pool.x:estimate["dot_gain"]=dot_gain
+	if aim_contact:estimate["aim_contact"]=clampf(contact,0.0,1.0)
 	return estimate
 
 static func _ready_skill_ids(f:Dictionary)->Array:
@@ -1065,19 +1130,84 @@ static func _shortlist(ctx:Dictionary,actor_id:int,legal:Array,limit:int,legacy_
 		if int(row["index"]) not in result:result.append(int(row["index"]))
 	return result
 
+# Pre-strike target order is shared with the rule 3 estimate. This is the
+# resolver's existing formation/cap/order, including its non-mass mage case.
+static func _secondary_targets(ctx:Dictionary,actor_id:int,target_id:int,choice:String)->Array:
+	var actor:Dictionary=ctx["fighters"][actor_id]
+	var target:Dictionary=ctx["fighters"][target_id]
+	var cls:String=actor["summary"]["class_id"]
+	var secondary_targets: Array=[]
+	if choice=="primary" and cls=="berserker" and bool(ctx.get("team_mode",false)):
+		# A physical sweep cannot reach a protected row. Determine its at most
+		# two splash targets before the main strike, so killing a tank does
+		# not grant a mid-action shortcut through the formation.
+		for i in _legal_targets(ctx,actor_id,"primary"):
+			if int(i)!=target_id:secondary_targets.append(i)
+		var col:int=int(target["formation_col"])
+		var fighters:Array=ctx["fighters"]
+		secondary_targets.sort_custom(func(x,y):
+			var dx:int=absi(int(fighters[int(x)]["formation_col"])-col)
+			var dy:int=absi(int(fighters[int(y)]["formation_col"])-col)
+			return dx<dy if dx!=dy else int(x)<int(y))
+		if secondary_targets.size()>2:secondary_targets.resize(2)
+	elif choice=="utility" and cls=="archer" and bool(ctx.get("team_mode",false)):
+		for i in _legal_targets(ctx,actor_id,"utility"):
+			if int(i)!=target_id:secondary_targets.append(i)
+		var row:int=int(target["formation_row"]);var col:int=int(target["formation_col"])
+		var fighters:Array=ctx["fighters"]
+		secondary_targets.sort_custom(func(x,y):
+			var fx:Dictionary=fighters[int(x)];var fy:Dictionary=fighters[int(y)]
+			var dx:int=absi(int(fx["formation_row"])-row)*12+absi(int(fx["formation_col"])-col)
+			var dy:int=absi(int(fy["formation_row"])-row)*12+absi(int(fy["formation_col"])-col)
+			return dx<dy if dx!=dy else int(x)<int(y))
+		if secondary_targets.size()>2:secondary_targets.resize(2)
+	elif choice=="primary" and bool(ctx.get("team_mode",false)) and (cls=="mage" or bool(actor["summary"]["boss"])):
+		for i in _enemy_indices(ctx,actor_id):
+			if int(i)!=target_id:secondary_targets.append(i)
+		if bool(ctx.get("mass_mode",false)):
+			var row:int=int(target["formation_row"])
+			var col:int=int(target["formation_col"])
+			var fighters:Array=ctx["fighters"]
+			secondary_targets.sort_custom(func(x,y):
+				var fx:Dictionary=fighters[int(x)];var fy:Dictionary=fighters[int(y)]
+				var dx:int=absi(int(fx["formation_row"])-row)*12+absi(int(fx["formation_col"])-col)
+				var dy:int=absi(int(fy["formation_row"])-row)*12+absi(int(fy["formation_col"])-col)
+				return dx<dy if dx!=dy else int(x)<int(y))
+			if secondary_targets.size()>3:secondary_targets.resize(3)
+	return secondary_targets
+
+# Retain the old per-hit tactical weight as a ceiling, but never value a
+# secondary hit beyond its own estimated live HP / shield pool or damage.
+# Later hits still run the resolver; this is not a prediction of their rolls.
+static func _splash_value(ctx:Dictionary,actor_id:int,target_id:int,skill:String,base:float)->float:
+	var f:Dictionary=ctx["fighters"][actor_id]
+	var cls:String=f["summary"]["class_id"]
+	var value:float=0.0
+	for alt in _secondary_targets(ctx,actor_id,target_id,skill):
+		var t:Dictionary=ctx["fighters"][alt]
+		var splash:float=0.72
+		match cls:
+			"mage":splash=0.95*(1.0+0.34*float(maxi(0,_alive_count(t)-1)))
+			"berserker":splash=BERSERKER_SPLASH
+			"archer":splash=ARCHER_SPLASH
+		var e:Dictionary=_hit_estimate(f,t,skill,Vector2.ZERO,false,splash)
+		value+=minf(base*splash*0.58,float(e["hp"])+float(e["shield"])*0.72)
+	return value
+
 static func _action_value(ctx:Dictionary,actor_id:int,target_id:int,skill:String,legal_count:int,enemy_count:int,incoming:Vector2,ordinary_reachable:bool=true)->Dictionary:
 	var f:Dictionary=ctx["fighters"][actor_id];var t:Dictionary=ctx["fighters"][target_id]
 	var cls:String=str(f["summary"]["class_id"])
 	var base:float=maxf(1.0,_attack_base(f))
 	var dot_pool:=Vector2.ZERO
-	if ctx.get("combat_ruleset",1)==2 and skill=="primary" and cls in ["mage","assassin"]:
+	if int(ctx.get("combat_ruleset",1))>=2 and skill=="primary" and cls in ["mage","assassin"]:
 		var dot:String="burn" if cls=="mage" else "bleed"
 		var raw_base:float=float(f["stats"]["matk"] if cls=="mage" else f["stats"]["atk"])
 		var group_ratio:float=float(_alive_count(f))/float(f["summary"]["group_size"])
 		var tick_damage:int=maxi(1,roundi(raw_base*(0.18 if cls=="mage" else 0.26)*group_ratio))
 		if _dot_refresh_allowed(t,dot,actor_id,tick_damage,2):
 			dot_pool=Vector2(float(int(t.get(dot+"_turns",0))*int(t.get(dot+"_damage",0))),float(tick_damage*2))
-	var e:Dictionary=_hit_estimate(f,t,skill,dot_pool)
+	var rule3:bool=int(ctx.get("combat_ruleset",1))>=3
+	var e:Dictionary=_hit_estimate(f,t,skill,dot_pool,rule3 and cls=="archer" and skill=="primary")
 	var damage:float=float(e["hp"])+float(e["shield"])*0.72
 	var kill:float=float(e["kill"])
 	var enemy_threat:float=clampf(_attack_base(t),0.0,base*2.7)
@@ -1099,7 +1229,7 @@ static func _action_value(ctx:Dictionary,actor_id:int,target_id:int,skill:String
 			tactical_gain=enemy_threat*potency*float(e["hit"])*(1.0-kill)*(1.04 if imminent else 0.70)*(1.2 if ready else 1.0)
 			if tactical_gain>base*0.15:reason="Контроль опасного следующего хода врага."
 		elif cls in ["mage","assassin"]:
-			if ctx.get("combat_ruleset",1)==2:tactical_gain=float(e.get("dot_gain",0.0))*0.78
+			if int(ctx.get("combat_ruleset",1))>=2:tactical_gain=float(e.get("dot_gain",0.0))*0.78
 			else:
 				var dot:String="burn" if cls=="mage" else "bleed"
 				var add:float=base*(0.18 if cls=="mage" else 0.26)*2.0
@@ -1107,21 +1237,30 @@ static func _action_value(ctx:Dictionary,actor_id:int,target_id:int,skill:String
 				var survival:float=maxf(0.0,float(t["hp"])-float(e["hp"]))
 				tactical_gain=clampf(add-existing,0.0,survival)*float(e["hit"])*(1.0-kill)*0.78
 			if tactical_gain>base*0.10:reason="Время для нового периодического урона, без лишнего обновления."
+		elif cls=="archer" and rule3:
+			# Only a surviving, positive HP contact can apply the personal
+			# aim. Rule 2's historical mean-based valuation stays frozen.
+			var contact:float=float(e.get("aim_contact",0.0))
+			if contact>0.0:
+				tactical_gain=base*ARCHER_AIM_CRIT*(float(f["stats"]["crit_dmg"])-1.0)*contact*0.90
+				if not ordinary_reachable:tactical_gain+=base*0.12*contact
+				reason="Прицельный выстрел может открыть повторную атаку по этой цели." if ordinary_reachable else "Попадание по здоровью тыловой цели может открыть личный прицел."
 		elif cls=="archer" and float(e["hp"])>0.0:
 			# A real surviving mark now permits one basic follow-through at
 			# that specific marked enemy, including behind a protected row.
 			tactical_gain=base*ARCHER_AIM_CRIT*(float(f["stats"]["crit_dmg"])-1.0)*float(e["hit"])*(1.0-kill)*0.90
 			if not ordinary_reachable:tactical_gain+=base*0.12*float(e["hit"])*(1.0-kill)
 			reason="Прицельный выстрел: выбрать цель для следующей атаки." if ordinary_reachable else "Прицел по защищённому тылу открывает повторный выстрел только по этой цели."
-		var splash_n:int=0
-		var splash:float=0.0
-		if cls=="berserker":splash_n=mini(2,maxi(0,legal_count-1));splash=BERSERKER_SPLASH
-		elif cls=="mage":splash_n=mini(3,maxi(0,enemy_count-1)) if bool(ctx.get("mass_mode",false)) else maxi(0,enemy_count-1);splash=0.95
-		elif bool(f["summary"].get("boss",false)):splash_n=mini(3,maxi(0,enemy_count-1));splash=0.72
-		# Estimate only the count of existing legal secondary targets. The
-		# resolver chooses actual adjacent targets and deals all real hits.
-		if splash_n>0:
-			var splash_value:float=base*splash*float(splash_n)*0.58
+		var splash_value:float=0.0
+		if rule3:splash_value=_splash_value(ctx,actor_id,target_id,skill,base)
+		else:
+			var splash_n:int=0
+			var splash:float=0.0
+			if cls=="berserker":splash_n=mini(2,maxi(0,legal_count-1));splash=BERSERKER_SPLASH
+			elif cls=="mage":splash_n=mini(3,maxi(0,enemy_count-1)) if bool(ctx.get("mass_mode",false)) else maxi(0,enemy_count-1);splash=0.95
+			elif bool(f["summary"].get("boss",false)):splash_n=mini(3,maxi(0,enemy_count-1));splash=0.72
+			if splash_n>0:splash_value=base*splash*float(splash_n)*0.58
+		if splash_value>0.0:
 			tactical_gain+=splash_value
 			if splash_value>base*0.23:reason="Массовый удар по доступным целям строя."
 	elif skill=="utility":
@@ -1135,9 +1274,14 @@ static func _action_value(ctx:Dictionary,actor_id:int,target_id:int,skill:String
 			"assassin":avoid=incoming.x*0.18*remaining_threat
 			"mage":avoid=minf(incoming.y*remaining_threat,maxf(0.0,float(f["max_hp"])*0.20-float(f["shield"])))
 			"archer":
-				var extra:int=mini(2,maxi(0,legal_count-1))
-				tactical_gain+=base*ARCHER_SPLASH*float(extra)*0.58
-				if extra>0:reason="Град стрел по нескольким доступным целям."
+				if rule3:
+					var splash_value:float=_splash_value(ctx,actor_id,target_id,skill,base)
+					tactical_gain+=splash_value
+					if splash_value>base*0.23:reason="Град стрел по нескольким доступным целям."
+				else:
+					var extra:int=mini(2,maxi(0,legal_count-1))
+					tactical_gain+=base*ARCHER_SPLASH*float(extra)*0.58
+					if extra>0:reason="Град стрел по нескольким доступным целям."
 			"berserker":
 				# Existing rage burst exposes the unit. Do not ignore a likely
 				# counterstrike, nor penalize a window after killing the foe.
@@ -1296,7 +1440,7 @@ static func _strike(ctx: Dictionary, actor_id: int, target_id: int, rng: RandomN
 				target["cc_received"]+=1
 				_status(ctx,actor_id,target_id,"Оглушение","%s оглушён на один ход." % _nick(target))
 		"bleed":
-			if dealt>0 and ctx.get("combat_ruleset",1)==2:
+			if dealt>0 and int(ctx.get("combat_ruleset",1))>=2:
 				_apply_dot(ctx,actor_id,target_id,"bleed",maxi(1,roundi(base*0.26*group_ratio*effect_scale)),"Кровотечение","%s истекает кровью." % _nick(target))
 			elif dealt>0:
 				target["bleed_turns"]=2
@@ -1305,7 +1449,7 @@ static func _strike(ctx: Dictionary, actor_id: int, target_id: int, rng: RandomN
 				actor["bleeds"]+=1
 				_status(ctx,actor_id,target_id,"Кровотечение","%s истекает кровью." % _nick(target))
 		"burn":
-			if dealt>0 and ctx.get("combat_ruleset",1)==2:
+			if dealt>0 and int(ctx.get("combat_ruleset",1))>=2:
 				_apply_dot(ctx,actor_id,target_id,"burn",maxi(1,roundi(base*0.18*group_ratio*effect_scale)),"Горение","%s охвачен пламенем." % _nick(target))
 			elif dealt>0:
 				target["burn_turns"]=2
@@ -1319,7 +1463,7 @@ static func _strike(ctx: Dictionary, actor_id: int, target_id: int, rng: RandomN
 		_status(ctx,actor_id,target_id,"Ослабление","%s проклят: исцеление вдвое слабее." % _nick(target))
 	if dealt>0 and _trait(actor,"cinder") and int(actor["actions"])%2==0:
 		var burn: int=maxi(1,roundi(base*0.14*group_ratio))
-		if ctx.get("combat_ruleset",1)==2:_apply_dot(ctx,actor_id,target_id,"burn",burn,"Угли","%s охвачен тлеющими углями." % _nick(target))
+		if int(ctx.get("combat_ruleset",1))>=2:_apply_dot(ctx,actor_id,target_id,"burn",burn,"Угли","%s охвачен тлеющими углями." % _nick(target))
 		elif int(target["burn_turns"])==0 or burn>=int(target["burn_damage"]):
 			target["burn_damage"]=burn
 			target["burn_turns"]=2
@@ -1400,44 +1544,7 @@ static func _act(ctx: Dictionary, actor_id: int, rng: RandomNumberGenerator, tar
 			ability="burn"
 	# Every target is its own actual fighter with distinct rolls, armor, HP,
 	# status timers and initiative. Splash effects are a separate real hit.
-	var secondary_targets: Array=[]
-	if choice=="primary" and cls=="berserker" and bool(ctx.get("team_mode",false)):
-		# A physical sweep cannot reach a protected row. Determine its at most
-		# two splash targets before the main strike, so killing a tank does
-		# not grant a mid-action shortcut through the formation.
-		for i in _legal_targets(ctx,actor_id,"primary"):
-			if int(i)!=target_id:secondary_targets.append(i)
-		var col:int=int(target["formation_col"])
-		var fighters:Array=ctx["fighters"]
-		secondary_targets.sort_custom(func(x,y):
-			var dx:int=absi(int(fighters[int(x)]["formation_col"])-col)
-			var dy:int=absi(int(fighters[int(y)]["formation_col"])-col)
-			return dx<dy if dx!=dy else int(x)<int(y))
-		if secondary_targets.size()>2:secondary_targets.resize(2)
-	elif choice=="utility" and cls=="archer" and bool(ctx.get("team_mode",false)):
-		for i in _legal_targets(ctx,actor_id,"utility"):
-			if int(i)!=target_id:secondary_targets.append(i)
-		var row:int=int(target["formation_row"]);var col:int=int(target["formation_col"])
-		var fighters:Array=ctx["fighters"]
-		secondary_targets.sort_custom(func(x,y):
-			var fx:Dictionary=fighters[int(x)];var fy:Dictionary=fighters[int(y)]
-			var dx:int=absi(int(fx["formation_row"])-row)*12+absi(int(fx["formation_col"])-col)
-			var dy:int=absi(int(fy["formation_row"])-row)*12+absi(int(fy["formation_col"])-col)
-			return dx<dy if dx!=dy else int(x)<int(y))
-		if secondary_targets.size()>2:secondary_targets.resize(2)
-	elif choice=="primary" and bool(ctx.get("team_mode",false)) and (cls=="mage" or bool(actor["summary"]["boss"])):
-		for i in _enemy_indices(ctx,actor_id):
-			if int(i)!=target_id:secondary_targets.append(i)
-		if bool(ctx.get("mass_mode",false)):
-			var row:int=int(target["formation_row"])
-			var col:int=int(target["formation_col"])
-			var fighters:Array=ctx["fighters"]
-			secondary_targets.sort_custom(func(x,y):
-				var fx:Dictionary=fighters[int(x)];var fy:Dictionary=fighters[int(y)]
-				var dx:int=absi(int(fx["formation_row"])-row)*12+absi(int(fx["formation_col"])-col)
-				var dy:int=absi(int(fy["formation_row"])-row)*12+absi(int(fy["formation_col"])-col)
-				return dx<dy if dx!=dy else int(x)<int(y))
-			if secondary_targets.size()>3:secondary_targets.resize(3)
+	var secondary_targets:Array=_secondary_targets(ctx,actor_id,target_id,choice)
 	_strike(ctx,actor_id,target_id,rng,skill,multiplier,ability)
 	for alt in secondary_targets:
 		if int(actor["hp"])<=0:break
@@ -1544,8 +1651,8 @@ static func _advance_battle(ctx: Dictionary, rng: RandomNumberGenerator) -> void
 		_auto_act(ctx,actor_id,rng)
 	ctx["rng_state"]=rng.state
 
-static func begin_battle(left: Array, right: Array, rng: RandomNumberGenerator, controlled_ids: Array = [], detailed: bool = true, rule: String = "normal", starting_hp: Array = [], tactic_plan: Dictionary = {}, combat_ruleset:int=2) -> Dictionary:
-	if not combat_ruleset in [1,2]:return {"ok":false,"error":"Неизвестная версия правил боя.","finished":true}
+static func begin_battle(left: Array, right: Array, rng: RandomNumberGenerator, controlled_ids: Array = [], detailed: bool = true, rule: String = "normal", starting_hp: Array = [], tactic_plan: Dictionary = {}, combat_ruleset:int=3) -> Dictionary:
+	if not combat_ruleset in [1,2,3]:return {"ok":false,"error":"Неизвестная версия правил боя.","finished":true}
 	if not TacticExperience.valid(tactic_plan,left,right):return {"ok":false,"error":"Некорректный план командования.","finished":true}
 	if left.is_empty() or right.is_empty() or left.size()>30 or right.size()>30:
 		return {"ok":false,"error":"Нужны два отряда по 1–30 бойцов.","finished":true}
@@ -1579,7 +1686,7 @@ static func begin_battle(left: Array, right: Array, rng: RandomNumberGenerator, 
 		"rng_state":rng.state,"rng_seed":rng.seed,
 		"tactics_version":TACTICS_VERSION,
 	}
-	if combat_ruleset==2:ctx["combat_ruleset"]=2
+	if combat_ruleset>=2:ctx["combat_ruleset"]=combat_ruleset
 	if not tactic_plan.is_empty():
 		ctx["tactic_plan"]=tactic_plan.duplicate(true);ctx["tactic_events"]=[]
 	ctx["initial_units"]=_unit_rows(ctx,true)
@@ -1780,7 +1887,7 @@ static func battle_result(session: Dictionary) -> Dictionary:
 		"left_defeated":int(a_stats["unit_count"])-int(a_stats["alive_units"]),"right_defeated":int(b_stats["unit_count"])-int(b_stats["alive_units"]),
 		"left_remaining":a_stats["alive_units"],"right_remaining":b_stats["alive_units"],"contributions":contributions,
 	}
-	if session.get("combat_ruleset",1)==2:result["combat_ruleset"]=2
+	if int(session.get("combat_ruleset",1))>=2:result["combat_ruleset"]=session["combat_ruleset"]
 	var start_a: int=0
 	var start_b: int=0
 	for unit in session["initial_units"]:
@@ -1800,11 +1907,11 @@ static func battle_result(session: Dictionary) -> Dictionary:
 		result["participants_fought"]=left.size()
 	return result
 
-static func fight(a: Dictionary,b: Dictionary,rng: RandomNumberGenerator,detailed: bool=true,a_start_hp: int=-1,b_start_hp: int=-1,combat_ruleset:int=2)->Dictionary:
+static func fight(a: Dictionary,b: Dictionary,rng: RandomNumberGenerator,detailed: bool=true,a_start_hp: int=-1,b_start_hp: int=-1,combat_ruleset:int=3)->Dictionary:
 	# Player PvP/PvE and NPC fights use precisely the same session engine.
 	return battle_result(begin_battle([a],[b],rng,[],detailed,"normal",[a_start_hp,b_start_hp],{},combat_ruleset))
 
-static func team_fight(left: Array,right: Array,rng: RandomNumberGenerator,detailed: bool=false,combat_ruleset:int=2)->Dictionary:
+static func team_fight(left: Array,right: Array,rng: RandomNumberGenerator,detailed: bool=false,combat_ruleset:int=3)->Dictionary:
 	return battle_result(begin_battle(left,right,rng,[],detailed,"normal",[],{},combat_ruleset))
 
 static func raid_boss(config: Dictionary) -> Dictionary:
@@ -1816,7 +1923,7 @@ static func raid_boss(config: Dictionary) -> Dictionary:
 		"traits":config.get("boss_traits",[]),"difficulty":"raid",
 	})
 
-static func raid_fight(members: Array,boss: Dictionary,rng: RandomNumberGenerator,detailed: bool=false,combat_ruleset:int=2)->Dictionary:
+static func raid_fight(members: Array,boss: Dictionary,rng: RandomNumberGenerator,detailed: bool=false,combat_ruleset:int=3)->Dictionary:
 	if boss.is_empty():return {"ok":false,"error":"Рейдовый босс не найден."}
 	return battle_result(begin_battle(members,[boss],rng,[],detailed,"raid",[],{},combat_ruleset))
 

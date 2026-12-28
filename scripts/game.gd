@@ -1235,7 +1235,7 @@ func activity_manual_action(job_id: String, action: String, target_index: int = 
 	var old_sequence := manual_sequence
 	var old_generation:int=_save_committed_generation
 	var old_hash:String=_save_expected_hash
-	var old_journal:String=_journal_expected_hash;var old_path:String=_save_absolute()
+	var old_journal:String=_journal_expected_hash;var old_path:String=_save_absolute();var expected_generation:int=_save_generation+1
 	var result: Dictionary = {}
 	match action:
 		"step": result = ActivityScheduler.manual_step(self, job_id, target_index, skill_id)
@@ -1255,6 +1255,10 @@ func activity_manual_action(job_id: String, action: String, target_index: int = 
 		manual_pending = old_manual;manual_sequence = old_sequence
 		manual_updated.emit(manual_state());changed.emit()
 		return _reject("Не удалось записать ручное решение. Ход не изменён.")
+	if save_enabled and (_save_committed_generation!=expected_generation or _save_expected_hash in ["","missing"] or _save_absolute()!=old_path or _save_conflict_path==old_path or not _save_identity_matches(old_path,false)):
+		_activity_clock_error="Не подтверждено сохранённое ручное решение."
+		_save_conflict_path=old_path;time_scale=0;changed.emit()
+		return _reject(_activity_clock_error)
 	return result
 
 func _activity_settle(packet: Dictionary) -> Dictionary:
@@ -2268,7 +2272,7 @@ func _guild_action(method: String, args: Array, success: String = "") -> Diction
 					return _reject(_activity_clock_error)
 				_rollback_economy(before);changed.emit()
 				return _reject("Должность не сохранена. Изменения отменены.")
-			if _save_committed_generation!=expected or _save_expected_hash in ["","missing"] or _file_identity(_save_absolute())!=_save_expected_hash:
+			if _save_committed_generation!=expected or _save_expected_hash in ["","missing"] or _save_absolute()!=old_path or _save_conflict_path==old_path or not _save_identity_matches(old_path):
 				_activity_clock_error="Не подтверждена сохранённая гильдейская должность."
 				_save_conflict_path=_save_absolute();time_scale=0
 				return _reject(_activity_clock_error)
@@ -2603,6 +2607,7 @@ func _save_problem(message: String) -> bool:
 	return false
 
 func _prepare_save_write() -> bool:
+	if not _activity_clock_error.is_empty():return _save_problem("Игровые часы остановлены из-за ошибки. Последнее сохранение защищено.")
 	var destination := _save_absolute()
 	if _save_conflict_path==destination:return _save_problem("Сохранение изменено вне этого сеанса. Запись запрещена; перезапустите игру.")
 	# A live world may be exported to a new (unused) test slot, but may never
@@ -2673,7 +2678,7 @@ func _coop_save_proof(snapshot:Dictionary)->Dictionary:
 
 func _commit_save_blob(temp_absolute: String, destination_absolute: String, generation: int, clear_journal: bool = false, verified_hash: String = "", report_snapshot: Dictionary = {}, provenance_snapshot: Dictionary = {}, coop_snapshot:Dictionary={}) -> bool:
 	# Old background snapshots can never overwrite a newer synchronous save.
-	if generation <= _save_committed_generation or destination_absolute != _save_absolute() or _save_conflict_path==destination_absolute:
+	if generation <= _save_committed_generation or destination_absolute != _save_absolute() or _save_conflict_path==destination_absolute or not _activity_clock_error.is_empty():
 		if FileAccess.file_exists(temp_absolute):DirAccess.remove_absolute(temp_absolute)
 		return false
 	if not _save_identity_matches(destination_absolute):

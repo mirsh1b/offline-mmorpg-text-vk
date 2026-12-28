@@ -1406,16 +1406,43 @@ static func _maybe_equip(game, a: Dictionary, force: bool = false) -> bool:
 		Economy.equip(a,str(candidates[slot]["id"]))
 	return not candidates.is_empty()
 
-static func _sell_ordinary_npc_rarity(a: Dictionary, rarity: int) -> void:
-	var inv: Array = a.get("inventory",[])
-	for item in inv:
-		if int(item.get("rarity",0)) == rarity and Economy.npc_protected_loot(item):
-			# Exceptional high-rank common trophy; retain it and sell only junk.
-			for discard in inv.duplicate():
-				if int(discard.get("rarity",0)) == rarity and not Economy.npc_protected_loot(discard):
-					Economy.sell(a,str(discard["id"]))
-			return
-	Economy.sell_rarity(a,rarity)
+# Preserve at most one useful ordinary future-level item per equipment slot.
+# Physical custody, actual class eligibility at that future level, and the
+# existing set-aware weighted comparison matter; rarity or donation cannot
+# fabricate an upgrade. No live actor state is changed by this inspection.
+static func _future_gear_keep(a:Dictionary)->Dictionary:
+	var best:Dictionary={}
+	var level_now:int=int(a.get("level",1))
+	var owner:String=str(a.get("id",""))
+	var preview:Dictionary=a.duplicate(false)
+	for item in a.get("inventory",[]):
+		if not item is Dictionary or Economy.npc_protected_loot(item) or int(item.get("rarity",0)) not in [0,1]:continue
+		var level:int=int(item.get("level",1))
+		var id:String=str(item.get("id",""))
+		var slot:String=str(item.get("slot",""))
+		if owner.is_empty() or id.is_empty() or str(item.get("owner_id",owner))!=owner or level<=level_now or level>Economy.MAX_LEVEL:continue
+		preview["level"]=level
+		if not Economy.can_equip_item(preview,item):continue
+		var gain:float=float(Economy.compare_items(preview,item).get("score_delta",0.0))
+		if gain<=0.001:continue
+		var prior:Dictionary=best.get(slot,{})
+		if prior.is_empty() or gain>float(prior["gain"])+0.001 or (absf(gain-float(prior["gain"]))<=0.001 and (level<int(prior["level"]) or (level==int(prior["level"]) and id<str(prior["id"])))):
+			best[slot]={"id":id,"gain":gain,"level":level}
+	var keep:Dictionary={}
+	for row in best.values():keep[row["id"]]=true
+	return keep
+
+static func _ordinary_sale_ids(a:Dictionary,rarity:int,keep:Dictionary)->Array:
+	var ids:Array=[]
+	for item in a.get("inventory",[]):
+		if int(item.get("rarity",0))!=rarity or Economy.npc_protected_loot(item):continue
+		var id:String=str(item.get("id",""))
+		if not keep.has(id):ids.append(id)
+	return ids
+
+static func _sell_ordinary_npc_rarity(a:Dictionary,rarity:int,keep:Dictionary)->void:
+	var ids:Array=_ordinary_sale_ids(a,rarity,keep)
+	if not ids.is_empty():Economy.sell_ids(a,ids)
 
 static func _try_maintenance(game, a: Dictionary) -> bool:
 	var profile: Dictionary = a["profile"]
@@ -1455,11 +1482,10 @@ static func _try_maintenance(game, a: Dictionary) -> bool:
 	if inv.size() > 25 or (inv.size() > 8 and rng.randf() < 0.13):
 		if timed:
 			if _maybe_equip(game,a,true):return true
+			var keep:Dictionary=_future_gear_keep(a)
 			for rarity in [0,1]:
 				if rarity==1 and inv.size()<=25:continue
-				var ids:Array=[]
-				for item in inv:
-					if int(item.get("rarity",0))==rarity and not Economy.npc_protected_loot(item):ids.append(str(item["id"]))
+				var ids:Array=_ordinary_sale_ids(a,rarity,keep)
 				if not ids.is_empty() and _start_economy(game,a,"sell_rarity",{"rarity":rarity,"item_ids":ids},"Продаёт ненужные предметы"):return true
 			for item in inv:
 				var equipped:Dictionary=a.get("equipment",{}).get(str(item.get("slot","")),{})
@@ -1472,10 +1498,11 @@ static func _try_maintenance(game, a: Dictionary) -> bool:
 		else:
 			_maybe_equip(game, a, true)
 			var before = int(a.get("gold", 0))
-			# NPC bulk cleanup must not vendor an unusually high-rank common item.
-			_sell_ordinary_npc_rarity(a,0)
+			# Keep protected trophies and the same bounded useful future gear.
+			var keep:Dictionary=_future_gear_keep(a)
+			_sell_ordinary_npc_rarity(a,0,keep)
 			if inv.size() > 25:
-				_sell_ordinary_npc_rarity(a,1)
+				_sell_ordinary_npc_rarity(a,1,keep)
 				# Sell only real obsolete ordinary alternatives. Rare/unique/set or
 				# highly enhanced gear is held or traded through actual auction custody,
 				# never silently destroyed as vendor clutter.

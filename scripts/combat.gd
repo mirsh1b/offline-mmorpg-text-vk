@@ -242,7 +242,8 @@ static func _catalog(difficulty: String)->Array:
 			stage["set_family"]=["vanguard","shadow","arcanum",difficulty][i]
 			stage["set_description"]="Комплект: %s" % ["Авангард","Тень","Арканум / Клятва сокрушителя / Клятва следопыта","любой из пяти"][i]
 			if i==2:stage["set_families"]=["arcanum","berserker","archer"]
-			if boss:stage["unique_item"]="Печать: "+str(stage["enemy"])
+			# Keep the inherited dungeon-line relic identity. All difficulties
+			# use the same five canonical named drops and their existing 1% rare+ roll.
 		result.append(d)
 	_endgame_cache[difficulty]=result
 	return result

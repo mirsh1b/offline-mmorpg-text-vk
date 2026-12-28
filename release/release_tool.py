@@ -546,6 +546,7 @@ def publish(root: Path, channel: str, files: Path, commit: str, scratch: Path) -
     reviewed_ref(channel, commit, token)
     require(os.environ.get("WINDOWS_REVIEWED") == "true" and os.environ.get("PUBLISH_REQUESTED") == "true",
             "Windows review and explicit publication approval are required")
+    require(set(p.name for p in files.iterdir()) == BUNDLE_FILES and all(p.is_file() and not p.is_symlink() for p in files.iterdir()), "Invalid retained bundle files")
     current = channel_state(channel, token)
     previous = retained_previous(channel, files, current, token)
     info, manifest = verify_bundle(root, channel, files, commit, previous)

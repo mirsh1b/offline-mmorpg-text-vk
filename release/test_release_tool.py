@@ -1,7 +1,10 @@
 """Offline unit tests. Test bytes are synthetic PE/PCK fixtures, never publishable game artifacts."""
 from __future__ import annotations
 
+import base64
 import copy
+import hashlib
+import io
 import os
 from pathlib import Path
 import struct
@@ -217,7 +220,8 @@ class ReleaseTests(unittest.TestCase):
         raw = (self.files / "update.json").read_bytes()
         def mock_api(path, **kwargs):
             if path.startswith("/releases/tags/"):
-                return {"draft":False,"prerelease":True}
+                tag = rel.tag_for("beta", GAME_BETA)
+                return self._public_release_row(tag)
             if path.startswith("/git/ref/tags/"):
                 return None if kwargs.get("missing_ok") else {"object":{"type":"commit","sha":SHA}}
             self.fail(f"unexpected API path {path}")
@@ -255,6 +259,98 @@ class ReleaseTests(unittest.TestCase):
                 rel.publish(self.root,"beta",self.files,SHA,self.root/"failed-probe")
             pointer_call.assert_not_called()
             verify.assert_not_called()
+
+    def _public_release_row(self, tag):
+        return {"tag_name": tag, "draft": False, "prerelease": True,
+                "assets": [{"name": name, "state": "uploaded", "size": (self.files / name).stat().st_size,
+                            "digest": "sha256:" + rel.sha256_file(self.files / name)}
+                           for name in (*rel.FILES.values(), "update.json")]}
+
+    def test_resume_exact_public_beta_rechecks_full_bytes_without_writes_to_release(self):
+        (self.root / "release").mkdir()
+        versions={"game":"0.2.0-beta.2","launcher":"1.0.0-beta.1"}
+        (self.root / "release" / "channels.json").write_bytes(rel.json_bytes({
+            "stable":{"enabled":False,"game":"0.1.0","launcher":"1.0.0","changelog":[]},
+            "beta":{"enabled":True,**versions,"changelog":CHANGES}}))
+        old_raw=rel.json_bytes(self.manifest)
+        old = rel.ChannelState(self.manifest,hashlib.sha256(old_raw).hexdigest(),"3"*40,"4"*40)
+        fixture(self.files / rel.FILES["game"],33)
+        rel.write_bundle(self.root,"beta",self.files,SHA,old)
+        raw = (self.files / "update.json").read_bytes()
+        new = rel.ChannelState(rel.strict_json(raw), hashlib.sha256(raw).hexdigest(), "c"*40, "d"*40)
+        tag = rel.tag_for("beta", versions)
+        metadata = self._public_release_row(tag)
+        events = []
+        env = {"GH_TOKEN":"unit-test-no-real-token","WINDOWS_REVIEWED":"true","PUBLISH_REQUESTED":"true"}
+        def mock_api(path, **kwargs):
+            self.assertEqual(kwargs.get("token"),env["GH_TOKEN"])
+            self.assertEqual(kwargs.get("method","GET"),"GET")
+            if path == f"/git/ref/tags/{tag}":
+                return {"object":{"type":"commit","sha":SHA}}
+            if path == f"/releases/tags/{tag}":
+                return metadata
+            if path == f"/contents/update.json?ref={old.branch_head}":
+                return {"type":"file","encoding":"base64","content":base64.b64encode(old_raw).decode(),"sha":old.file_sha}
+            self.fail(f"unexpected API path {path}")
+        def response(url):
+            events.append(url)
+            name = url.rsplit("/", 1)[-1]
+            data = (self.files / name).read_bytes()
+            r = io.BytesIO(data)
+            r.headers = {"Content-Length":str(len(data))}
+            return r
+        for label,current in [("old",old),("already-exact",new)]:
+            events.clear()
+            with patch.dict(os.environ,env,clear=True), patch.object(rel,"reviewed_ref"), \
+                    patch.object(rel,"channel_state",return_value=current), patch.object(rel,"api",side_effect=mock_api), \
+                    patch.object(rel,"find_release",return_value=metadata), patch.object(rel,"run_gh") as gh, \
+                    patch.object(rel,"public_response",side_effect=response), patch.object(rel,"write_beta_pointer") as pointer, \
+                    patch("builtins.print"):
+                probe = self.root / ("resume-" + label)
+                rel.publish(self.root,"beta",self.files,SHA,probe)
+                self.assertEqual((probe / "Rubezh.exe").read_bytes(),(self.files / "Rubezh.exe").read_bytes())
+                self.assertEqual((probe / "RubezhLauncher.exe").read_bytes(),(self.files / "RubezhLauncher.exe").read_bytes())
+                gh.assert_not_called()
+                if label == "old":
+                    pointer.assert_called_once_with(raw,old,SHA,env["GH_TOKEN"])
+                else:
+                    pointer.assert_not_called()
+                self.assertEqual(events,[rel.versioned_url(tag,"update.json"),rel.versioned_url(tag,"Rubezh.exe"),
+                                          rel.versioned_url(tag,"RubezhLauncher.exe"),rel.BETA_MANIFEST])
+        # Exact previous state alone is insufficient if an uploaded digest,
+        # tag or draft is wrong. Nothing, even a draft, may be edited.
+        for bad in [dict(metadata,draft=True),dict(metadata,assets=[dict(metadata["assets"][0],digest="sha256:"+"0"*64),*metadata["assets"][1:]])]:
+            original=metadata;metadata=bad
+            with patch.dict(os.environ,env,clear=True), patch.object(rel,"reviewed_ref"), \
+                    patch.object(rel,"channel_state",return_value=old), patch.object(rel,"api",side_effect=mock_api), \
+                    patch.object(rel,"find_release",return_value=bad), patch.object(rel,"run_gh") as gh, \
+                    patch.object(rel,"public_response") as response_call, patch.object(rel,"write_beta_pointer") as pointer:
+                with self.assertRaises(rel.ReleaseError):
+                    rel.publish(self.root,"beta",self.files,SHA,self.root/"blocked-resume")
+                gh.assert_not_called();pointer.assert_not_called();response_call.assert_not_called()
+            metadata=original
+
+    def test_pointer_nonforce_exact_parent_and_concurrent_guard(self):
+        raw=rel.json_bytes(self.manifest)
+        previous=rel.ChannelState(self.manifest,"e"*64,"a"*40,"b"*40)
+        final=rel.ChannelState(self.manifest,hashlib.sha256(raw).hexdigest(),"d"*40,"f"*40)
+        events=[]
+        def mock_api(path, **kw):
+            events.append((path,kw.get("method","GET"),kw.get("data")))
+            if path==f"/git/commits/{previous.branch_head}":return {"tree":{"sha":"c"*40}}
+            if path=="/git/trees":return {"sha":"2"*40}
+            if path=="/git/commits":return {"sha":final.branch_head}
+            if path==f"/git/refs/heads/{rel.BETA_BRANCH}":return {"object":{"sha":final.branch_head}}
+            self.fail(path)
+        with patch.object(rel,"channel_state",side_effect=[previous,previous,final]), patch.object(rel,"api",side_effect=mock_api):
+            rel.write_beta_pointer(raw,previous,SHA,"unit-token")
+        self.assertEqual(events[-1],(f"/git/refs/heads/{rel.BETA_BRANCH}","PATCH",{"sha":final.branch_head,"force":False}))
+        self.assertEqual(events[2][2]["parents"],[previous.branch_head])
+        self.assertEqual(events[1][2]["tree"],[{"path":"update.json","mode":"100644","type":"blob","content":raw.decode()}])
+        events.clear()
+        with patch.object(rel,"channel_state",side_effect=[previous,final]), patch.object(rel,"api",side_effect=mock_api):
+            with self.assertRaises(rel.ReleaseError):rel.write_beta_pointer(raw,previous,SHA,"unit-token")
+        self.assertFalse(any(method=="PATCH" for _,method,_ in events))
 
     def test_preflight_separate_channel_presets_and_versions(self):
         project = self.root / "project"

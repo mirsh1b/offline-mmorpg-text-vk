@@ -421,6 +421,38 @@ static func _find_request(records: Array, actor_id: String) -> int:
 			return i
 	return -1
 
+# Open recruitment is not a bypass of a mature NPC guild's demonstrated
+# career expectations. Use the existing career strength (same 0.35 band as
+# NPC transfers) rather than leaderboard position, VIP or a fixed winner.
+# Human-owned recruitment remains their explicit policy. A closed NPC guild
+# has always assessed career evidence, whether or not its current rank is high.
+static func admission_status(game,actor:Dictionary,guild:Dictionary,allow_transfer:bool=false)->Dictionary:
+	var out:Dictionary={"eligible":false,"requires_career":false,"reason":"","career":{}}
+	if not _real_actor(game,actor) or guild.is_empty():
+		out["reason"]="Гильдия или герой не найдены.";return out
+	var current:Dictionary=guild_of(game,actor)
+	if (not allow_transfer and not current.is_empty()) or current==guild:
+		out["reason"]="Герой уже состоит в гильдии.";return out
+	if not _room(guild):
+		out["reason"]="В гильдии нет свободных мест.";return out
+	if int(actor.get("level",1))<int(guild.get("min_level",1)):
+		out["reason"]="Требуется уровень %d."%int(guild.get("min_level",1));return out
+	var human_owner:bool=_human_actor(game,str(guild.get("leader_id","")))
+	var young:bool=int(guild.get("level",1))<=3 and int(guild.get("raid_count",0))<2
+	var requires_career:bool=not human_owner and not bool(guild.get("open",true))
+	if not human_owner and (requires_career or not young):
+		var roster:Array=members(game,str(guild["id"]))
+		var ctx:Dictionary=Career.context(game,guild,roster)
+		requires_career=requires_career or (not young and (str(guild.get("strategy","balanced"))=="elite" or float(ctx["strength"])>=0.35))
+		if requires_career:
+			var career:Dictionary=Career.profile(game,actor,guild,roster,ctx)
+			out["career"]=career;out["requires_career"]=true
+			if not bool(career["eligible"]):
+				out["reason"]="Нужно подтверждённое соответствие составу: %.1f / %.1f (вклад, надёжность, доверие и роль)." % [100.0*float(career["score_raw"]),100.0*float(career["threshold_raw"])]
+				return out
+	out["eligible"]=true
+	return out
+
 static func _join(game, actor: Dictionary, guild: Dictionary) -> Dictionary:
 	if not guild_of(game,actor).is_empty():
 		return _bad("Герой уже состоит в гильдии.")
@@ -443,8 +475,8 @@ static func apply(game, actor: Dictionary, guild_id: String,settling_job_id:Stri
 		return _bad("Гильдия не найдена.")
 	if not guild_of(game,actor).is_empty():
 		return _bad("Сначала выйдите из своей гильдии.")
-	if int(actor.get("level",1))<int(guild.get("min_level",1)) or not _room(guild):
-		return _bad("Условия вступления не выполнены.")
+	var admission:Dictionary=admission_status(game,actor,guild)
+	if not admission["eligible"]:return _bad(str(admission["reason"]))
 	if bool(guild.get("open",true)):
 		return _join(game,actor,guild)
 	if _find_request(guild["applications"],str(actor["id"]))>=0:
@@ -471,6 +503,8 @@ static func invite(game, actor: Dictionary, target_id: String,settling_job_id:St
 		return _bad("Приглашать могут глава и офицеры.")
 	if target_id==str(actor["id"]) or not _can_receive_offer(game,target,guild):
 		return _bad("Этот герой недоступен для набора или перехода.")
+	var admission:Dictionary=admission_status(game,target,guild,true)
+	if not admission["eligible"]:return _bad(str(admission["reason"]))
 	if _find_request(guild["invitations"],target_id)>=0:
 		return _bad("Приглашение уже отправлено.")
 	guild["invitations"].append({"actor_id":target_id,"by":str(actor["id"]),"time":float(game.time_min),"expires":float(game.time_min)+(1440.0 if _human_actor(game,str(actor["id"])) else 240.0)})
@@ -487,6 +521,8 @@ static func accept_invite(game, actor: Dictionary, guild_id: String,settling_job
 	if guild.is_empty() or _find_request(guild["invitations"],str(actor.get("id","")))<0:
 		return _bad("Активное приглашение не найдено.")
 	if not _can_receive_offer(game,actor,guild):return _bad("Условия приглашения больше не выполнены.")
+	var admission:Dictionary=admission_status(game,actor,guild,true)
+	if not admission["eligible"]:return _bad(str(admission["reason"]))
 	var current:Dictionary=guild_of(game,actor)
 	var deputy_changed:bool=false
 	if not current.is_empty():
@@ -511,6 +547,8 @@ static func decide_application(game, actor: Dictionary, applicant_id: String, ac
 		return _bad("Заявка уже не существует.")
 	var applicant: Dictionary=_actor(game,applicant_id)
 	if accept and not applicant.is_empty() and guild_of(game,applicant).is_empty():
+		var admission:Dictionary=admission_status(game,applicant,guild)
+		if not admission["eligible"]:return _bad(str(admission["reason"]))
 		return _join(game,applicant,guild)
 	guild["applications"].remove_at(i)
 	_log(game,guild,"Набор","%s отклонил заявку %s." % [_nick(actor),_nick(applicant)])
@@ -1426,6 +1464,7 @@ static func _admission_score(game,guild:Dictionary,_leader:Dictionary,applicant:
 static func _admit(game,guild:Dictionary,_manager:Dictionary,applicant_id:String)->bool:
 	var applicant:Dictionary=_actor(game,applicant_id)
 	if applicant.is_empty() or not guild_of(game,applicant).is_empty() or not _can_receive_offer(game,applicant,guild):return false
+	if not bool(admission_status(game,applicant,guild)["eligible"]):return false
 	var roster:Array=members(game,str(guild["id"]))
 	return bool(Career.profile(game,applicant,guild,roster)["eligible"])
 
@@ -1488,6 +1527,7 @@ static func _choose_offer(game,actor:Dictionary,current:Dictionary)->Dictionary:
 	var chosen:Dictionary={};var best:float=-INF
 	for candidate in game.guilds:
 		if _find_request(candidate["invitations"],str(actor["id"]))<0 or not _can_receive_offer(game,actor,candidate):continue
+		if not bool(admission_status(game,actor,candidate,true)["eligible"]):continue
 		var profile_data:Dictionary=_guild_fit(game,actor,candidate)
 		if not current.is_empty() and not _open_to_move(game,actor,candidate,float(profile_data["guild_strength"])/100.0):continue
 		var score:float=float(profile_data["guild_strength"])*0.7+float(profile_data["components"]["trust"])*0.3
@@ -1576,7 +1616,7 @@ static func actor_action(game, actor: Dictionary) -> bool:
 			# every roster and every NPC every simulated tick.
 			for i in mini(5,pool.size()):
 				var candidate:Dictionary=pool[i]["guild"]
-				if not candidate["open"] and not _guild_fit(game,actor,candidate)["eligible"]:continue
+				if not bool(admission_status(game,actor,candidate)["eligible"]):continue
 				var result:Dictionary=apply(game,actor,str(candidate["id"]))
 				if bool(result.get("ok",false)):
 					actor["activity"]="Рассматривает вступление" if _timed(game) else ("Вступил в гильдию" if result.get("joined",false) else "Подал заявку в гильдию")
@@ -2165,10 +2205,14 @@ static func _quote_action(game,actor:Dictionary,kind:String,args:Dictionary,sett
 			hold["actor_gold"]=CREATE_COST;hold["name"]=clean
 		"guild_apply":
 			var dest:Dictionary=get_guild(game,str(args["guild_id"]))
-			if not guild.is_empty() or dest.is_empty() or not _room(dest) or int(actor["level"])<int(dest["min_level"]) or _find_request(dest["applications"],id)>=0:return _bad("Условия вступления не выполнены.")
+			var admission:Dictionary=admission_status(game,actor,dest)
+			if not admission["eligible"]:return _bad(str(admission["reason"]))
+			if _find_request(dest["applications"],id)>=0:return _bad("Заявка уже ожидает рассмотрения.")
 		"guild_join":
 			var dest:Dictionary=get_guild(game,str(args["guild_id"]))
 			if dest.is_empty() or _find_request(dest["invitations"],id)<0 or not _can_receive_offer(game,actor,dest) or fighting:return _bad("Приглашение уже недоступно.")
+			var admission:Dictionary=admission_status(game,actor,dest,true)
+			if not admission["eligible"]:return _bad(str(admission["reason"]))
 		"guild_leave":
 			if guild.is_empty() or fighting:return _bad("Сначала завершите бой.")
 			if _is_leader(guild,actor) and guild["members"].size()==1:
@@ -2176,9 +2220,14 @@ static func _quote_action(game,actor:Dictionary,kind:String,args:Dictionary,sett
 				hold["treasury_gold"]=int(guild["treasury"])
 		"guild_invite":
 			if not _can_manage(guild,actor) or target.is_empty() or str(target["id"])==id or not _can_receive_offer(game,target,guild) or _find_request(guild["invitations"],str(target["id"]))>=0:return _bad("Герой недоступен для приглашения.")
+			var admission:Dictionary=admission_status(game,target,guild,true)
+			if not admission["eligible"]:return _bad(str(admission["reason"]))
 		"guild_decide_application":
 			if not _can_manage(guild,actor) or _find_request(guild["applications"],str(args["applicant_id"]))<0:return _bad("Заявка недоступна.")
-			if bool(args["accept"]) and (target.is_empty() or other_busy or not guild_of(game,target).is_empty() or not _room(guild) or int(target["level"])<int(guild["min_level"])):return _bad("Участник сейчас недоступен.")
+			if bool(args["accept"]):
+				if target.is_empty() or other_busy:return _bad("Участник сейчас недоступен.")
+				var admission:Dictionary=admission_status(game,target,guild)
+				if not admission["eligible"]:return _bad(str(admission["reason"]))
 		"guild_rank":
 			if not _can_rank(guild,actor,target,str(args["rank"])) or other_busy:return _bad("Неверное назначение.")
 		"guild_deputy":
@@ -2287,7 +2336,7 @@ static func settle_scheduled_action(game,packet:Dictionary)->Dictionary:
 	var prior_gid:String=str(a.get("guild_id",""))
 	# Legitimate changes in availability during the second (other actor
 	# accepted a different offer, e.g.) finish as a failed action, no reward.
-	var result:Dictionary=_bad("Условия решения изменились.")
+	var result:Dictionary=_bad(str(quote.get("error","Условия решения изменились.")) if not quote.get("ok",false) else "Условия решения изменились.")
 	if quote.get("ok",false) and quote["guild_ids"]==ctx["guild_ids"] and quote["hold"]==ctx["hold"]:
 		result=_execute_action(game,a,kind,ctx["args"],id)
 	_release_action(game,a,id,ctx)

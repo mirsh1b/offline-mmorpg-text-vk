@@ -7,6 +7,7 @@ const Relations=preload("res://scripts/world_relations.gd")
 const Career=preload("res://scripts/guild_career.gd")
 const Party=preload("res://scripts/parties.gd")
 const World=preload("res://scripts/world.gd")
+const Availability=preload("res://scripts/world_availability.gd")
 const Guild=preload("res://scripts/guilds.gd")
 const Scheduler=preload("res://scripts/activity_scheduler.gd")
 const Locks=preload("res://scripts/group_activity_lock.gd")
@@ -19,6 +20,7 @@ const LOG_LIMIT=36
 const TICK_MIN=5.0
 const MAX_RECORDS=1000
 static var _slot_cache:Dictionary={}
+static var _common_cache:Dictionary={}
 
 static func _bad(message:String)->Dictionary:
 	return {"ok":false,"error":message}
@@ -108,35 +110,62 @@ static func _log(game,t:Dictionary,text:String,public_event:bool=false)->void:
 
 # Schedule is based on actual weekly NPC windows, not the current rating or
 # simulated forced logins. Half-hour intersections accommodate wrapped windows.
+# The same hard work profile used by World._next_window must participate in
+# both the slot calculation and its cache identity. Old v4 actors without a
+# stored time_profile keep their real historic schedule; inferred preferences
+# never become retroactive work shifts.
+static func _availability_key(a:Dictionary)->String:
+	var schedule:Dictionary=a.get("schedule",{})
+	var mask:int=int(schedule["week_mask"]) if schedule.has("week_mask") else World._weekly_mask(a)
+	if mask==0:mask=127
+	var stored:Variant=a.get("time_profile",{})
+	var work:Array=[]
+	if Availability.valid(stored):work=[int(stored["work_start_min"]),int(stored["work_duration_min"]),int(stored["work_week_mask"])]
+	return _actor_id(a)+":"+str(hash([mask,schedule.get("windows",[]),work]))
+
 static func _availability(a:Dictionary)->PackedByteArray:
 	var slots=PackedByteArray();slots.resize(336);slots.fill(0)
 	if _actor_id(a)=="player":slots.fill(1);return slots
 	var schedule:Dictionary=a.get("schedule",{})
 	var mask:int=int(schedule["week_mask"]) if schedule.has("week_mask") else World._weekly_mask(a)
 	if mask==0:mask=127
-	var key:String=_actor_id(a)+":"+str(hash([mask,schedule.get("windows",[])]))
+	var key:String=_availability_key(a)
 	if _slot_cache.has(key):return _slot_cache[key]
+	var stored:Variant=a.get("time_profile",{})
+	var hard:bool=Availability.valid(stored) and int(stored.get("work_duration_min",0))>0
 	for day in range(7):
 		if (mask & (1<<day))==0:continue
 		for w in schedule.get("windows",[]):
 			if not w is Dictionary:continue
 			var start:float=float(day*1440)+float(w.get("start",0))
 			var end:float=start+clampf(float(w.get("duration",0)),0,1440)
-			# Require at least half the slot to be inside the actual window.
-			for n in range(floori(start/30),ceili(end/30)):
-				var midpoint:float=30.0*n+15.0
-				if midpoint>=start and midpoint<end:slots[posmod(n,336)]=1
+			for segment in Availability.segments(a,start,end):
+				var lo:float=float(segment[0]);var hi:float=float(segment[1])
+				for n in range(floori(lo/30),ceili(hi/30)):
+					# Preserve midpoint leisure boundaries, but never promise
+					# a slot with actual work anywhere in it, including wrap.
+					var midpoint:float=30.0*n+15.0
+					if midpoint<lo or midpoint>=hi:continue
+					if hard and (float(n*30)<lo or float((n+1)*30)>hi) and Availability.work_conflict(a,float(n*30),float((n+1)*30)):continue
+					slots[posmod(n,336)]=1
 	if _slot_cache.size()>3500:_slot_cache.clear()
 	_slot_cache[key]=slots
 	return slots
 static func _common(game,ids:Array)->PackedByteArray:
 	var common=PackedByteArray();common.resize(336);common.fill(1)
+	var actors:Array=[];var keys:PackedStringArray=[]
 	for id in ids:
 		var actor:Dictionary=game.get_actor(str(id))
 		if actor.is_empty():common.fill(0);return common
+		actors.append(actor);keys.append("player" if _actor_id(actor)=="player" else _availability_key(actor))
+	var key:String="|".join(keys)
+	if _common_cache.has(key):return _common_cache[key]
+	for actor in actors:
 		var availability=_availability(actor)
 		for n in range(336):
 			if availability[n]==0:common[n]=0
+	if _common_cache.size()>3500:_common_cache.clear()
+	_common_cache[key]=common
 	return common
 static func _any_slots(slots:PackedByteArray)->bool:
 	for value in slots:
@@ -153,6 +182,55 @@ static func _window(common:PackedByteArray,start:int,end:int)->Dictionary:
 			slots.append(n);mask|=1<<(n/48)
 	if slots.is_empty():return {}
 	return {"start_hour":start,"end_hour":end,"days_mask":mask,"slots":slots,"approved_by":[],"approved":false}
+# A persisted older proposal may contain slots that were never feasible
+# against stored work. Keep the consented intersection only; do not extend
+# a plan, change members, invent consent or silently move an RSVP.
+static func _effective_schedule(game,t:Dictionary)->Dictionary:
+	var proposal:Dictionary=t.get("schedule",{})
+	if proposal.is_empty():return {}
+	var common:PackedByteArray=_common(game,t.get("members",[]))
+	var retained:Array=[];var mask:int=0
+	for n in proposal.get("slots",[]):
+		if common[int(n)]>0:retained.append(n);mask|=1<<(int(n)/48)
+	if retained.is_empty():return {}
+	if retained==proposal["slots"]:return proposal
+	var valid:Dictionary=proposal.duplicate(true)
+	valid["slots"]=retained;valid["days_mask"]=mask
+	return valid
+
+static func _valid_rsvp_span(t:Dictionary,entry:Dictionary,slots:Array)->bool:
+	if entry.is_empty() or slots.is_empty():return false
+	var first:int=int(entry.get("start_slot",0));var last:int=int(entry.get("end_slot",0))
+	if last<=first or last-first>12 or str(entry.get("window_key",""))!=_window_key(t,first,last):return false
+	if posmod(first-1,336) in slots or posmod(last,336) in slots:return false
+	for n in range(first,last):
+		if not posmod(n,336) in slots:return false
+	return true
+
+static func _cancel_rsvp(game,t:Dictionary,id:String)->void:
+	var entry:Dictionary=t.get("rsvp",{}).get(id,{})
+	if entry.is_empty():return
+	var member:Dictionary=game.get_actor(id)
+	if not member.is_empty():World.clear_attendance_override(member,str(entry["window_key"]))
+	_clear_rsvp_evidence(t,id)
+	t["rsvp"].erase(id)
+
+static func _clear_team_rsvps(game,t:Dictionary)->void:
+	for id in t.get("rsvp",{}).keys():_cancel_rsvp(game,t,str(id))
+
+static func _refresh_schedule(game,t:Dictionary)->void:
+	var old:Dictionary=t.get("schedule",{})
+	if old.is_empty():return
+	var valid:Dictionary=_effective_schedule(game,t)
+	if valid==old:return
+	# Existing exact whole-window promises survive unchanged; partially
+	# invalid old spans are canceled, not moved or counted as missed.
+	for id in t.get("rsvp",{}).keys():
+		if not _valid_rsvp_span(t,t["rsvp"][id],valid.get("slots",[])):_cancel_rsvp(game,t,str(id))
+	t["schedule"]=valid
+	if valid.is_empty():t["session"]={}
+	_log(game,t,"Расписание уточнено по фактическим игровым окнам и рабочим сменам; недоступные отметки сняты без штрафа.")
+
 static func _suggestions(game,ids:Array,guild_rows:Array=[])->Array:
 	if ids.is_empty():return []
 	var common=_common(game,ids)
@@ -180,11 +258,16 @@ static func _approve_npcs(game,t:Dictionary,p:Dictionary)->void:
 	p["approved"]=_same_roster(p["approved_by"],t["members"])
 static func _schedule_now(game,t:Dictionary)->bool:
 	if int(t["size"])==2:return true
-	return _approved(t["schedule"],t["members"]) and posmod(floori(_calendar(game)/30.0),336) in t["schedule"].get("slots",[])
-static func _invalidate(t:Dictionary)->void:
+	var proposal:Dictionary=_effective_schedule(game,t)
+	return _approved(proposal,t["members"]) and posmod(floori(_calendar(game)/30.0),336) in proposal.get("slots",[])
+static func _invalidate(game,t:Dictionary)->void:
 	t["revision"]=int(t["revision"])+1
+	_clear_team_rsvps(game,t)
 	t["schedule"]={};t["defense"]={};t["session"]={};t["rsvp"]={}
 	for member in t["member_stats"].values():
+		# Averages over different rosters cannot prove trust rose or fell.
+		# Preserve directional disputes and earned participation/history.
+		member["last_trust"]=-1.0;member["trust_drops"]=0
 		var seen:Dictionary=member.get("dispute_seen",{})
 		for key in seen.keys():
 			if not str(key).get_slice("|",0) in t["members"]:seen.erase(key)
@@ -307,7 +390,7 @@ static func _add(game,d:Dictionary,t:Dictionary,a:Dictionary)->Dictionary:
 	var size:int=int(t["size"]);var id=_actor_id(a)
 	t["members"].append(id);_member_map(d,size)[id]=str(t["id"])
 	t["member_stats"][id]=_stats_for(_now(game));_record(d,size,id)
-	var cleared_player_request:bool=_clear_requests(d,size,id);_invalidate(t)
+	var cleared_player_request:bool=_clear_requests(d,size,id);_invalidate(game,t)
 	_log(game,t,"%s принят в «%s»." % [_nick(a),t["name"]])
 	return _ok({"team_id":t["id"],"member_id":id,"player_group_changed":cleared_player_request or "player" in t["members"]})
 static func recruit(game,actor:Dictionary,size:int,target_id:String,jid:String="")->Dictionary:
@@ -361,14 +444,14 @@ static func _archive(game,d:Dictionary,t:Dictionary)->void:
 	for id in t["members"]:
 		_member_map(d,size).erase(id);d["cooldowns"][_mode(size)][id]=_now(game)+(15.0 if size==2 else 240.0)
 	t["members"]=[];t["member_stats"]={};t["captain_id"]="";t["active"]=false;t["applications"]=[];t["disbanded_at"]=_now(game)
-	_invalidate(t);_log(game,t,"Команда закрыта; её реальные матчи сохранены.")
+	_invalidate(game,t);_log(game,t,"Команда закрыта; её реальные матчи сохранены.")
 static func _depart(game,d:Dictionary,t:Dictionary,id:String,voluntary:bool)->Dictionary:
 	if _locked(t) or not id in t["members"]:return _bad("Состав заблокирован или участник не найден.")
 	var size:int=int(t["size"]);var player_changed:bool="player" in t["members"] or (t["members"].size()==1 and _player_has_request(t))
 	t["members"].erase(id);t["member_stats"].erase(id);_member_map(d,size).erase(id)
 	d["cooldowns"][_mode(size)][id]=_now(game)+(15.0 if size==2 else 240.0)
 	var stats=_record(d,size,id);stats["departures"]=int(stats["departures"])+1
-	t["last_departure_at"]=_now(game);_invalidate(t)
+	t["last_departure_at"]=_now(game);_invalidate(game,t)
 	_log(game,t,"%s покинул «%s»%s." % [_nick(game.get_actor(id)),t["name"],"" if voluntary else " после повторяющихся разногласий"])
 	if t["members"].is_empty():_archive(game,d,t)
 	elif str(t["captain_id"])==id:
@@ -397,6 +480,28 @@ static func disband(game,actor:Dictionary,size:int,jid:String="")->Dictionary:
 	var player_changed:bool="player" in t["members"] or _player_has_request(t)
 	_archive(game,d,t);return _ok({"player_group_changed":player_changed})
 
+# Exact read-only draft for the UI; no consent, session, reservation or
+# schedule mutation. A captain can propose a new actual intersection.
+static func schedule_preview(game,actor:Dictionary,size:int,start_hour:int,end_hour:int)->Dictionary:
+	var out:Dictionary={"ok":false,"reason":"","proposal":{}}
+	if not size in MODES or not _hour_ok(start_hour,end_hour):
+		out["reason"]="Укажите окно 1–6 часов; часы от 0 до 23.";return out
+	var data:Variant=game.get("team_arena_data")
+	if not data is Dictionary or data.is_empty():
+		out["reason"]="Нет доступной команды.";return out
+	var t:Dictionary=_team_of(data,size,_actor_id(actor))
+	if t.is_empty() or _locked(t) or Locks.occupied(game,Locks.team_key(str(t.get("id","")))) or not _online(game,actor):
+		out["reason"]="Согласование доступно участникам вне боя.";return out
+	var old:Dictionary=_effective_schedule(game,t)
+	var same:bool=not old.is_empty() and int(old["start_hour"])==start_hour and int(old["end_hour"])==end_hour
+	if not same and not _leader(t,actor):
+		out["reason"]="Капитан предлагает новое время; участники подтверждают его.";return out
+	var proposal:Dictionary=old if same else _window(_common(game,t["members"]),start_hour,end_hour)
+	if proposal.is_empty():
+		out["reason"]="В этом интервале нет общего игрового окна.";return out
+	out["ok"]=true;out["proposal"]=proposal.duplicate(true)
+	return out
+
 static func schedule(game,actor:Dictionary,size:int,start_hour:int,end_hour:int,jid:String="")->Dictionary:
 	if jid.is_empty() and Locks.enabled(game):return Locks.request(game,actor,"team_schedule",{"size":size,"start_hour":start_hour,"end_hour":end_hour})
 	if not jid.is_empty() and not Locks.authorized_action(game,_actor_id(actor),jid,"team_schedule",{"size":size,"start_hour":start_hour,"end_hour":end_hour}):return _bad("Действие команды не подтверждено.")
@@ -404,12 +509,14 @@ static func schedule(game,actor:Dictionary,size:int,start_hour:int,end_hour:int,
 	var d=ensure_data(game);var t=_team_of(d,size,_actor_id(actor))
 	if not t.is_empty() and Locks.occupied(game,Locks.team_key(str(t["id"])),jid):return _bad("Другая операция команды ещё выполняется.")
 	if t.is_empty() or _locked(t) or not _online(game,actor,jid):return _bad("Согласование доступно участникам вне боя.")
+	_refresh_schedule(game,t)
 	var old:Dictionary=t["schedule"]
 	var same=not old.is_empty() and int(old["start_hour"])==start_hour and int(old["end_hour"])==end_hour
 	if not same:
 		if not _leader(t,actor):return _bad("Капитан предлагает новое время; участники подтверждают его.")
 		var proposal=_window(_common(game,t["members"]),start_hour,end_hour)
 		if proposal.is_empty():return _bad("В этом интервале нет общего игрового окна.")
+		_clear_team_rsvps(game,t)
 		t["schedule"]=proposal;t["session"]={};t["rsvp"]={}
 		_log(game,t,"Предложено игровое окно %02d:00–%02d:00." % [start_hour,end_hour])
 	var p:Dictionary=t["schedule"]
@@ -665,7 +772,7 @@ static func _team_outcome(game,d:Dictionary,t:Dictionary,other:Dictionary,ctx:Di
 	if active and not forfeit and not t["session"].is_empty():t["session"]["played"]=true
 	if active and t.has("rsvp"):
 		for id in ids:
-			if _rsvp_covers(game,t,str(id),float(ctx["started_at"])):t["rsvp"].erase(id)
+			if _rsvp_covers(game,t,str(id),float(ctx["started_at"])):_cancel_rsvp(game,t,str(id))
 	# A single loss never damages team confidence; repeated losses with a
 	# cooldown cause a specific tactical disagreement rather than random churn.
 	if active and not forfeit:
@@ -798,11 +905,13 @@ static func _team_guild_reservations(game,t:Dictionary,viewer_id:String="",viewe
 	return out
 static func _calendar_rows(game,t:Dictionary,guild_rows:Array)->Array:
 	var out:Array=[]
-	if t.is_empty() or not _approved(t["schedule"],t["members"]):return out
+	if t.is_empty():return out
+	var proposal:Dictionary=_effective_schedule(game,t)
+	if not _approved(proposal,t["members"]):return out
 	var current:float=_calendar(game);var base:int=floori(current/30.0)
 	var by_day:Dictionary={}
 	for n in range(base,base+336):
-		if not posmod(n,336) in t["schedule"]["slots"]:continue
+		if not posmod(n,336) in proposal["slots"]:continue
 		var appointment:float=maxf(current,float(n*30))
 		var day=floori(appointment/1440.0)
 		var conflict:bool=false;var relative:float=_now(game)+appointment-current
@@ -823,10 +932,12 @@ static func _calendar_rows(game,t:Dictionary,guild_rows:Array)->Array:
 static func _window_key(t:Dictionary,start_slot:int,end_slot:int)->String:return "%s:window:%d:%d"%[t["id"],start_slot,end_slot]
 static func _rsvp_window_rows(game,t:Dictionary,actor_id:String,horizon:float)->Array:
 	var out:Array=[]
-	if not _full(t) or not _approved(t["schedule"],t["members"]) or not actor_id in t["members"]:return out
+	if not _full(t) or not actor_id in t["members"]:return out
+	var proposal:Dictionary=_effective_schedule(game,t)
+	if not _approved(proposal,t["members"]):return out
 	var calendar=_calendar(game);var now=_now(game);var current=floori(calendar/30.0)
 	var limit=ceili((calendar+clampf(horizon,0.0,1440.0))/30.0)
-	var slots:Array=t["schedule"]["slots"];var n:int=current-12
+	var slots:Array=proposal["slots"];var n:int=current-12
 	while n<=limit:
 		if not posmod(n,336) in slots:n+=1;continue
 		# Find entire contiguous actual approved interval, even if it started
@@ -866,47 +977,68 @@ static func attendance_conflict(game,actor_id:String,start_min:float,end_min:flo
 		var t=_team_of(data,size,actor_id)
 		if t.is_empty() or str(t["id"])==except_team_id:continue
 		var entry:Dictionary=t.get("rsvp",{}).get(actor_id,{})
-		if entry.is_empty():continue
+		if not _valid_rsvp_span(t,entry,_effective_schedule(game,t).get("slots",[])):continue
 		var span=_rsvp_interval(game,entry)
 		if float(span[1])<=_now(game):continue
 		if maxf(start_min,float(span[0]))<minf(end_min,float(span[1])):return true
 	return false
-static func set_attendance(game,actor:Dictionary,window_key:String,attend:bool,settling_job_id:String="")->Dictionary:
-	if settling_job_id.is_empty() and Locks.enabled(game):return Locks.request(game,actor,"team_attendance",{"window_key":window_key,"attend":attend})
-	if not _canonical(game,actor):return _bad("Герой не найден.")
-	var id=_actor_id(actor)
+# Shared authoritative RSVP reason for preview, enqueue and settlement.
+# Passing pre-read guild rows from view avoids recomputing a full calendar per displayed row.
+static func _attendance_reason(game,actor:Dictionary,t:Dictionary,row:Dictionary,guild_rows:Variant=null)->String:
+	var id:String=_actor_id(actor)
+	if not bool(row.get("available",false)) or _locked(t) or Locks.occupied(game,Locks.team_key(str(t.get("id","")))):return "Команда занята боем или согласованием."
+	if bool(row.get("reserved",false)):return ""
+	if attendance_conflict(game,id,float(row["window_start_min"]),float(row["end_time_min"]),str(t["id"])):return "Пересекается с добровольной записью другой команды. Сначала снимите прежнюю запись."
+	var actual:Array=_guild_calendar(game,actor) if not guild_rows is Array else guild_rows
+	for other in actual:
+		if str(other.get("state",""))!="planned" or not bool(other.get("reserved",false)):continue
+		var at:float=float(other.get("time_min",-1e9))
+		if at>=float(row["window_start_min"])-15.0 and at<float(row["end_time_min"])+15.0:return "Уже отмечено пересекающееся событие гильдии: "+str(other.get("title","Гильдия"))
+	return ""
+
+static func _attendance_bad(reason:String)->Dictionary:
+	return {"ok":false,"error":reason,"reason":reason,"window":{}}
+
+static func attendance_status(game,actor:Dictionary,window_key:String,attend:bool,settling_job_id:String="")->Dictionary:
+	if not _canonical(game,actor):return _attendance_bad("Герой не найден.")
+	var id:String=_actor_id(actor)
 	if not settling_job_id.is_empty():
-		var job=Scheduler.job(game,settling_job_id)
-		var context={"actor_id":id,"window_key":window_key,"attend":attend}
-		if job.get("status")!="settling" or job.get("kind")!="team_attendance" or job.get("real_ids")!=[id] or job.get("context")!=context:return _bad("Нет подтверждённого завершения отметки участия.")
-	elif not _online(game,actor):return _bad("Герой не в сети или занят; отметка добровольная.")
-	var d=ensure_data(game)
+		var job:Dictionary=Scheduler.job(game,settling_job_id)
+		var context:Dictionary={"actor_id":id,"window_key":window_key,"attend":attend}
+		if job.get("status")!="settling" or job.get("kind")!="team_attendance" or job.get("real_ids")!=[id] or job.get("context")!=context:return _attendance_bad("Нет подтверждённого завершения отметки участия.")
+	elif not _online(game,actor):return _attendance_bad("Герой не в сети или занят; отметка добровольная.")
+	var d:Variant=game.get("team_arena_data")
+	if not d is Dictionary or d.is_empty():return _attendance_bad("Нет доступной команды.")
 	if not attend:
 		for size in MODES:
-			var t=_team_of(d,size,id)
-			if t.is_empty() or not t.has("rsvp"):continue
-			var old:Dictionary=t["rsvp"].get(id,{})
-			if old.get("window_key")==window_key:
-				_clear_rsvp_evidence(t,id)
-				t["rsvp"].erase(id);_log(game,t,"%s снял добровольную запись на матч без штрафа."%_nick(actor));return _ok({"message":"Запись снята без штрафа.","player_group_changed":"player" in t["members"]})
-		return _bad("Активная запись не найдена.")
-	var chosen:Dictionary={}
+			var team:Dictionary=_team_of(d,size,id)
+			if not team.is_empty() and team.get("rsvp",{}).get(id,{}).get("window_key")==window_key:
+				return {"ok":true,"error":"","reason":"","window":{"size":size,"team_id":team["id"],"window_key":window_key}}
+		return _attendance_bad("Активная запись не найдена.")
 	for row in attendance_windows(game,id,1440.0):
-		if row["window_key"]==window_key:chosen=row;break
-	if chosen.is_empty() or not bool(chosen["available"]):return _bad("Это согласованное окно больше недоступно.")
-	var team=_team(d,int(chosen["size"]),str(chosen["team_id"]))
-	if chosen["reserved"]:return _ok({"message":"Участие уже записано.","window":chosen})
-	if attendance_conflict(game,id,float(chosen["window_start_min"]),float(chosen["end_time_min"]),str(team["id"])):return _bad("Пересекается с добровольной записью другой команды. Сначала снимите прежнюю запись.")
-	# Never double-reserve energy around an actual already-committed guild
-	# event. Optional available/cooldown rows are not obligations.
-	for row in _guild_calendar(game,actor):
-		if str(row.get("state",""))!="planned" or not bool(row.get("reserved",false)):continue
-		var at:float=float(row.get("time_min",-1e9))
-		if at>=float(chosen["window_start_min"])-15.0 and at<float(chosen["end_time_min"])+15.0:return _bad("Уже отмечено пересекающееся событие гильдии.")
-	# A single bounded genuine decision per actor/format, replacing an old plan
-	# explicitly, never manufacturing an NPC answer or online schedule.
+		if row["window_key"]!=window_key:continue
+		var team:Dictionary=_team(d,int(row["size"]),str(row["team_id"]))
+		var reason:String=_attendance_reason(game,actor,team,row)
+		if not reason.is_empty():return _attendance_bad(reason)
+		return {"ok":true,"error":"","reason":"","window":row}
+	return _attendance_bad("Это согласованное окно больше недоступно.")
+
+static func set_attendance(game,actor:Dictionary,window_key:String,attend:bool,settling_job_id:String="")->Dictionary:
+	if settling_job_id.is_empty() and Locks.enabled(game):return Locks.request(game,actor,"team_attendance",{"window_key":window_key,"attend":attend})
+	var status:Dictionary=attendance_status(game,actor,window_key,attend,settling_job_id)
+	if not status["ok"]:return _bad(str(status["reason"]))
+	var chosen:Dictionary=status["window"]
+	var id:String=_actor_id(actor);var d:Dictionary=ensure_data(game)
+	var team:Dictionary=_team(d,int(chosen["size"]),str(chosen["team_id"]))
+	if not attend:
+		_cancel_rsvp(game,team,id)
+		_log(game,team,"%s снял добровольную запись на матч без штрафа."%_nick(actor))
+		return _ok({"message":"Запись снята без штрафа.","player_group_changed":"player" in team["members"]})
+	if bool(chosen["reserved"]):return _ok({"message":"Участие уже записано.","window":chosen})
+	# One exact voluntarily selected window per format; replacing before it
+	# starts clears old attendance evidence and only its temporary override.
 	if not team.has("rsvp"):team["rsvp"]={}
-	_clear_rsvp_evidence(team,id)
+	_cancel_rsvp(game,team,id)
 	team["rsvp"][id]={"window_key":window_key,"start_slot":int(chosen["start_slot"]),"end_slot":int(chosen["end_slot"]),"reserved_at":_now(game)}
 	_log(game,team,"%s добровольно отметил участие в согласованном игровом окне."%_nick(actor))
 	chosen["reserved"]=true
@@ -919,7 +1051,7 @@ static func reserved_energy(game,actor:Dictionary,except_team_id:String="")->int
 		var t=_team_of(data,size,id)
 		if t.is_empty() or str(t["id"])==except_team_id:continue
 		var entry:Dictionary=t.get("rsvp",{}).get(id,{})
-		if entry.is_empty():continue
+		if not _valid_rsvp_span(t,entry,_effective_schedule(game,t).get("slots",[])):continue
 		var span=_rsvp_interval(game,entry)
 		if float(span[1])>now and float(span[0])-now<=15.0:held+=ENERGY
 	return held
@@ -929,14 +1061,14 @@ static func _clear_rsvp_evidence(t:Dictionary,id:String)->void:
 	if session.has("rsvp_evidence"):session["rsvp_evidence"].erase(id)
 static func _rsvp_covers(game,t:Dictionary,id:String,at:float) ->bool:
 	var entry:Dictionary=t.get("rsvp",{}).get(id,{})
-	if entry.is_empty():return false
+	if not _valid_rsvp_span(t,entry,_effective_schedule(game,t).get("slots",[])):return false
 	var span=_rsvp_interval(game,entry)
 	return float(span[0])<=at and at<float(span[1])
 static func _prune_rsvp(game,t:Dictionary)->void:
 	if _locked(t) or not t.has("rsvp"):return
 	for id in t["rsvp"].keys():
 		var entry:Dictionary=t["rsvp"][id];var span=_rsvp_interval(game,entry)
-		if not id in t["members"] or float(span[1])<=_now(game):t["rsvp"].erase(id)
+		if not id in t["members"] or float(span[1])<=_now(game):_cancel_rsvp(game,t,str(id))
 static func _member_row(game,d:Dictionary,size:int,t:Dictionary,a:Dictionary)->Dictionary:
 	var id=_actor_id(a);var reason=_ready_reason(game,d,a);var s:Dictionary=t.get("member_stats",{}).get(id,{})
 	return {"id":id,"nick":_nick(a),"class_id":str(a.get("class_id","")),"role":Party.role(a),"level":int(a.get("level",1)),"gear_score":Economy.gear_score(a),"power":Combat.power(a),
@@ -949,8 +1081,11 @@ static func view(game,actor:Dictionary,size:int)->Dictionary:
 	var reservations=_team_guild_reservations(game,t,_actor_id(actor),guild_rows)
 	var attendance=_rsvp_window_rows(game,t,_actor_id(actor),1440.0) if not t.is_empty() else []
 	for row in attendance:
-		row["available"]=bool(row["available"]) and _online(game,actor)
-		row["can_reserve"]=row["available"]
+		var reason:String="Герой не в сети или занят; отметка добровольная." if not _online(game,actor) else _attendance_reason(game,actor,t,row,guild_rows)
+		row["available"]=reason.is_empty()
+		row["can_reserve"]=reason.is_empty()
+		row["can_cancel"]=bool(row.get("reserved",false)) and _online(game,actor)
+		row["reason"]=reason
 	for a in _roster(game,t):members.append(_member_row(game,d,size,t,a))
 	if _leader(t,actor) and not _full(t) and not _locked(t):
 		var score_context=_score_context(game,t,{})
@@ -975,7 +1110,7 @@ static func view(game,actor:Dictionary,size:int)->Dictionary:
 		if apply_reason.is_empty():apply_reason=_recruit_reason(game,d,other,actor)
 		teams.append({"id":other["id"],"name":other["name"],"size":size,"captain_id":other["captain_id"],"rating":other["rating"],"wins":other["wins"],"losses":other["losses"],
 			"members_count":other["members"].size(),"members":other["members"].duplicate(),"active":true,"defense_approved":_approved(other["defense"],other["members"]),
-			"schedule_approved":_approved(other["schedule"],other["members"]),"ready_count":ready_count,"attackable":async_reason.is_empty(),"matchable":active_reason.is_empty(),
+			"schedule_approved":_approved(_effective_schedule(game,other),other["members"]),"ready_count":ready_count,"attackable":async_reason.is_empty(),"matchable":active_reason.is_empty(),
 			"active_reason":active_reason,"async_reason":async_reason,"can_apply":apply_reason.is_empty(),"apply_reason":apply_reason})
 	teams.sort_custom(func(a,b):
 		if int(a["rating"])!=int(b["rating"]):return int(a["rating"])>int(b["rating"])
@@ -998,7 +1133,12 @@ static func view(game,actor:Dictionary,size:int)->Dictionary:
 	if agreed_formation:
 		for member in _lineup(game,t):
 			if _actor_id(member)==_actor_id(actor):effective_formation=str(member.get("combat_formation","auto"));break
-	return _ok({"size":size,"formation_preference":{"personal":personal_formation,"effective":effective_formation,"agreed":agreed_formation},"team":t.duplicate(true),"members":members,"candidates":candidates,"teams":teams,"rivals":teams.duplicate(true),"standings":standings,
+	var team_view:Dictionary=t.duplicate(true)
+	if not team_view.is_empty():
+		team_view["schedule"]=_effective_schedule(game,t).duplicate(true)
+		for id in team_view.get("rsvp",{}).keys():
+			if not _valid_rsvp_span(t,team_view["rsvp"][id],team_view["schedule"].get("slots",[])):team_view["rsvp"].erase(id)
+	return _ok({"size":size,"formation_preference":{"personal":personal_formation,"effective":effective_formation,"agreed":agreed_formation},"team":team_view,"members":members,"candidates":candidates,"teams":teams,"rivals":teams.duplicate(true),"standings":standings,
 		"history":t.get("history",[]).duplicate(true),"attendance_windows":attendance,"schedule_suggestions":_suggestions(game,t.get("members",[]),reservations),"upcoming":_calendar_rows(game,t,reservations),"guild_upcoming":guild_rows,
 		"can_create":_free_reason(game,d,actor,size).is_empty(),"can_recruit":captain and not _full(t),"can_leave":editable,"can_disband":captain,"can_schedule":editable,
 		"can_approve_defense":editable and _full(t),"can_match":match_reason.is_empty(),"can_async":async_reason.is_empty(),"match_reason":match_reason,"async_reason":async_reason,
@@ -1251,6 +1391,7 @@ static func tick(game,_minutes:float)->void:
 			if not bool(t["active"]):continue
 			active+=1
 			if Locks.occupied(game,Locks.team_key(str(t["id"]))):continue
+			if not _locked(t):_refresh_schedule(game,t)
 			_attendance(game,d,t)
 			_prune_rsvp(game,t)
 			_relationship_willingness(game,t)

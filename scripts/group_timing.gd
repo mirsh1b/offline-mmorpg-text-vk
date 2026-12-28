@@ -153,6 +153,10 @@ static func start_scheduled(game,actor:Dictionary,kind:String,args:Dictionary)->
 	var aid:String=str(actor.get("id",""))
 	if aid.is_empty() or not is_same(game.get_actor(aid),actor) or not _online(game,actor,kind):return _bad("Герой не в сети или занят.")
 	if kind=="team_attendance":
+		# Do not reserve an actual action for an impossible work-shift slot,
+		# stale consent or real conflicting commitment. Settlement rechecks.
+		var status:Dictionary=Arena.attendance_status(game,actor,args["window_key"],args["attend"])
+		if not status.get("ok",false):return _bad(str(status.get("reason","Согласованное окно недоступно.")))
 		var ctx={"actor_id":aid,"window_key":args["window_key"],"attend":args["attend"]}
 		var ticket=Scheduler.reserve_activity(game,kind,ctx,[aid],{},1)
 		if ticket["ok"]:ticket["scheduled"]=true;ticket["context"]=ctx

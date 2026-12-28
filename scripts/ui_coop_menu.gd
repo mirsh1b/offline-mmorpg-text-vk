@@ -532,13 +532,22 @@ func _refresh_guest(s:Dictionary)->void:
 				"auction_list","auction_bid","auction_buy","auction_cancel","auction_claim":
 					if result.has("listing_id"):parts.append("Лот: "+str(result["listing_id"]))
 					if result.has("price"):parts.append("Цена: %s зол."%ui._fmt(result["price"]))
-					if result.has("fee"):parts.append("Комиссия: %s зол."%ui._fmt(result["fee"]))
+					if result.has("fee"):parts.append(("Комиссия продавца: " if kind=="auction_buy" else "Комиссия: ")+ui._fmt(result["fee"])+" зол.")
+				if result.has("debit"):parts.append("Списано: %s зол."%ui._fmt(result["debit"]))
+				if result.has("escrow"):parts.append("Всего в ставке: %s зол."%ui._fmt(result["escrow"]))
 				"cosmetic_equip","title_equip":parts.append("Внешний вид сохранён хозяином.")
-			if kind in ["buy_gear","upgrade","pack_buy","buy_crystals"] and result.has("cost"):parts.append("Расход: %s"%ui._fmt(result["cost"]))
-			if kind in ["sell","sell_rarity","buy_gear","upgrade","pack_buy","daily","collection_claim","tower_claim","auction_claim"] and result.has("gold"):
+			if kind in ["buy_gear","upgrade","pack_buy","buy_crystals"] and result.has("cost"):
+				var unit:String="вирт. ₽" if kind=="buy_crystals" else ("кр." if result.get("currency")=="crystals" else "зол.")
+				parts.append("Расход: %s %s"%[ui._fmt(result["cost"]),unit])
+			if kind in ["sell","sell_rarity","daily","collection_claim","tower_claim","auction_claim"] and result.has("gold"):
 				var gold:int=int(result["gold"]);parts.append(("-" if gold<0 else "+")+ui._fmt(absi(gold))+" зол.")
 			if result.has("crystals"):parts.append("%s кр."%ui._fmt(result["crystals"]))
 			if result.has("budget"):parts.append("Виртуальный бюджет: %s ₽"%ui._fmt(result["budget"]))
+			if kind=="pack_open" and result.has("remaining"):parts.append("Осталось открытий: %s"%ui._fmt(result["remaining"]))
+			if kind=="pack_buy" and result.has("keys"):parts.append("Ключей: %s"%ui._fmt(result["keys"]))
+			if result.get("keys") is Dictionary:
+				for key in result["keys"]:
+					if int(result["keys"][key])>0:parts.append("Ключи %s: +%s"%[key,ui._fmt(result["keys"][key])])
 		if (str(receipt.get("kind","")).begins_with("guild_") or str(receipt.get("kind","")).begins_with("party_")) and not str(result.get("message","")).is_empty():parts.append(str(result["message"]))
 		if result.has("won"):parts.append("Победа" if bool(result["won"]) else "Поражение")
 		if result.get("reward") is Dictionary:
@@ -550,9 +559,12 @@ func _refresh_guest(s:Dictionary)->void:
 	if guest_social_ui!=null:guest_social_ui.refresh(s)
 
 func redact_social_now()->void:
-	# Called by the owning Main Control on each authenticated status signal.
-	# Clear revoked private social rows immediately, not at the next timer.
-	if guest_social_ui!=null:guest_social_ui.revoke_if_needed(_status())
+	# All mounted private panel revocations run before the next timer.
+	# Retain the existing Main Control status_changed connection.
+	var status:Dictionary=_status()
+	if guest_social_ui!=null:guest_social_ui.revoke_if_needed(status)
+	if guest_economy_ui!=null:guest_economy_ui.revoke_if_needed(status)
+	if trade_ui!=null:trade_ui.revoke_if_needed(status)
 
 func refresh()->void:
 	var s:=_status()

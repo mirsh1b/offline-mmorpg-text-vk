@@ -478,6 +478,16 @@ func _receipt_text(s:Dictionary)->void:
 	var sent:Dictionary=_own_side(last_receipt,s);var received:Dictionary=_other_side(last_receipt,s)
 	receipt_label.text="СОХРАНЕНО · %s\nПередано: %d предм. / %s зол. · Получено: %d предм. / %s зол.\nВаш кошелёк: %s → %s зол."%[last_receipt.id,sent.items.size(),ui._fmt(sent.gold),received.items.size(),ui._fmt(received.gold),ui._fmt(last_receipt.own_gold_before),ui._fmt(last_receipt.own_gold_after)]
 
+func revoke_if_needed(s:Dictionary)->void:
+	# No new RPC or acknowledgement here. Render revocation immediately on
+	# authenticated network signals, including pending save/disconnect.
+	if not _active() or not is_instance_valid(own_rows) or not is_instance_valid(accept_button):return
+	if not _available(s) or offer_generation!=_generation(s):has_view=false
+	var owned:Dictionary=_owned(s)
+	if not _fresh(s):_render_offer(s)
+	if owned.is_empty():_render_inventory(s,{})
+	_buttons(s,owned);_receipt_text(s)
+
 func refresh(s:Dictionary)->void:
 	if not _active() or refreshing or calling:return
 	refreshing=true

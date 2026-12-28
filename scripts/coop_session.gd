@@ -41,7 +41,7 @@ var _market_revision:int=0
 # Only the separately verified server ledger can produce a trade receipt.
 var _trade:Variant=null
 var _trade_revision:int=0
-var _last_trade_request:String=""
+var _last_request_digest:String=""
 var _last_submitted_trade:bool=false
 var _trade_response:Dictionary={}
 var _trade_response_revision:int=-1
@@ -160,7 +160,7 @@ func host(port:int=7000,bind_address:String="127.0.0.1")->Dictionary:
 	var err:int=net.create_server(port,1)
 	if err!=OK:return _fail("Не удалось открыть локальный порт: %d."%err)
 	_peer=net;multiplayer.multiplayer_peer=_peer
-	_trade=null;_trade_revision=0;_last_trade_request="";_trade_response.clear();_trade_response_revision=-1
+	_trade=null;_trade_revision=0;_last_request_digest="";_trade_response.clear();_trade_response_revision=-1
 	_port=port;_bind_address=bind_address;_invite_code=_token();_session_id=_token();_epoch="";_guest_peer_id=0;_last_seq=0;_revision=0
 	if _invite_code.length()!=32 or _session_id.length()!=32:
 		disconnect_session();return _fail("Не удалось создать код локальной сессии.")
@@ -193,7 +193,7 @@ func join(address:String,port:int,code:String,account_id:String="",reconnect_tok
 	_message="Подключаемся к хосту…";status_changed.emit()
 	return {"ok":true,"pending":true}
 func disconnect_session()->void:
-	_trade=null;_trade_revision+=1;_last_trade_request="";_last_submitted_trade=false;_trade_response.clear();_trade_response_revision=-1
+	_trade=null;_trade_revision+=1;_last_request_digest="";_last_submitted_trade=false;_trade_response.clear();_trade_response_revision=-1
 	var old_mode:String=mode
 	if old_mode=="host":
 		var game:Node=_g()
@@ -215,7 +215,7 @@ func _peer_disconnected(id:int)->void:
 	if id==_unverified_peer:_unverified_peer=0
 	if id!=_guest_peer_id:return
 	# The old connection's uncommitted offers and both consents are gone.
-	_trade=null;_trade_revision+=1;_last_trade_request=""
+	_trade=null;_trade_revision+=1;_last_request_digest=""
 	_guest_peer_id=0;_epoch="";_last_seq=0;_registering_peer=false;_registration_dispatch.clear();_registration_candidate="";_shared_battle=null
 	var game:Node=_g()
 	if game!=null:game.coop_set_controlled_actor("")
@@ -255,7 +255,7 @@ func _welcome_actor(id:String)->void:
 	_guest_actor_id=id;_registering_peer=false;_registration_dispatch.clear();_registration_candidate=""
 	_guest_jobs=account.get("jobs",{});_last_receipt=account.get("receipt",{}).duplicate(true)
 	game.coop_set_controlled_actor(id)
-	_trade=null;_trade_revision+=1;_last_trade_request=""
+	_trade=null;_trade_revision+=1;_last_request_digest=""
 	_guest_cache=_confirmed_actor_view(game.get_actor(id));_last_seq=0;_last_ack.clear()
 	_message="Игрок подключён как собственный сохранённый герой."
 	_rpc_welcome.rpc_id(_guest_peer_id,PROTOCOL,_session_id,_epoch,id)
@@ -356,7 +356,7 @@ func _confirmed_actor_view(a:Dictionary)->Dictionary:
 func _world_view()->Dictionary:
 	var game:Node=_g()
 	if not _game_ready():return {}
-	return {"server_name":str(game.server_name),"time_min":float(game.time_min),"now_ms":Scheduler.now_ms(game),"speed":int(game.time_scale),"online":int(game.online_count()),"npc_count":game.npcs.size(),"actor_count":1+game.npcs.size()+game.peer_actors.size(),"revision":_revision,"canonical_seq":int(game.activity_data.get("seq",0)),"last_completed_ms":int(game.activity_data.get("last_completed_ms",0))}
+	return {"server_name":str(game.server_name),"time_min":float(game.time_min),"now_ms":Scheduler.now_ms(game),"calendar_day":CoopEconomy.quote_day(float(game.calendar_minutes())),"speed":int(game.time_scale),"online":int(game.online_count()),"npc_count":game.npcs.size(),"actor_count":1+game.npcs.size()+game.peer_actors.size(),"revision":_revision,"canonical_seq":int(game.activity_data.get("seq",0)),"last_completed_ms":int(game.activity_data.get("last_completed_ms",0))}
 func _pending_save()->bool:
 	var game:Node=_g()
 	return _game_ready() and bool(game.activity_status().get("pending_save",false))
@@ -392,6 +392,11 @@ func _rpc_snapshot(session:String,epoch:String,revision:int,info:Dictionary)->vo
 	if mode!="guest" or multiplayer.get_remote_sender_id()!=1 or session!=_session_id or epoch!=_epoch or revision<=_revision:return
 	if not info.get("actor") is Dictionary or info["actor"].get("id")!=_guest_actor_id or not info.get("world") is Dictionary or not info.get("activity") is Dictionary or not info.get("pending_save") is bool:return
 	if not info.get("trade_revision") is int or info["trade_revision"]<0 or not info.get("trade_available") is bool:return
+	if not info.get("economy_revision") is int or info["economy_revision"]<0 or not info.get("market_revision") is int or info["market_revision"]<0:return
+	if _view_revisions.get("economy",-1)!=info["economy_revision"]:
+		_views.erase("economy");_view_revisions.erase("economy")
+	if info["pending_save"] or _view_revisions.get("market",-1)!=info["economy_revision"]+info["market_revision"]:
+		_views.erase("market");_view_revisions.erase("market")
 	if bool(info.get("social_blocked",true)) or int(info.get("social_revision",-1))!=int(_mirror.get("social_revision",-1)):
 		for which in CoopSocial.SECTIONS:_views.erase(which);_view_revisions.erase(which)
 	# A revoked/stale proposal response is not a cache of current terms.
@@ -408,6 +413,30 @@ func _valid_action(action:String,args:Dictionary)->bool:
 	if action in SharedBattle.COMMANDS:return SharedBattle.valid_command(action,args)
 	if action in CoopSocial.ACTIONS:return CoopSocial.valid_command(action,args)
 	return CoopEconomy.valid_command(action,args)
+func _economy_wire_quote(action:String,args:Dictionary)->Dictionary:
+	var own_revision:Variant=_mirror.get("economy_revision",-1)
+	if not own_revision is int or own_revision<0 or _view_revisions.get("economy",-2)!=own_revision:return {}
+	var own:Dictionary=_views.get("economy",{})
+	if own.get("actor_id")!=_guest_actor_id:return {}
+	var market:Dictionary={};var market_revision:int=-1
+	if CoopEconomy.market_command(action):
+		var advertised:Variant=_mirror.get("market_revision",-1)
+		if not advertised is int or advertised<0:return {}
+		market_revision=own_revision+advertised
+		if _view_revisions.get("market",-2)!=market_revision:return {}
+		market=_views.get("market",{})
+		if market.get("actor_id")!=_guest_actor_id:return {}
+	var digest:String=CoopEconomy.quote_digest(action,args,own,market)
+	return {} if digest.is_empty() else {"own":own_revision,"market":market_revision,"digest":digest}
+func _economy_quote_current(game:Node,action:String,args:Dictionary,quote:Variant)->bool:
+	if not quote is Dictionary or quote.size()!=3 or not quote.get("own") is int or int(quote["own"])!=_view_revision or not quote.get("market") is int or not quote.get("digest") is String or quote["digest"].length()!=64:return false
+	var required_market:int=_view_revision+_market_revision if CoopEconomy.market_command(action) else -1
+	if int(quote["market"])!=required_market:return false
+	var confirmed:Dictionary=_confirmed_views.get(_guest_actor_id,{})
+	if confirmed.get("economy",{}).get("actor_id")!=_guest_actor_id:return false
+	var actual:String=CoopEconomy.live_quote_digest(game,_guest_actor_id,action,args,confirmed)
+	return not actual.is_empty() and actual==quote["digest"]
+
 func submit(action:String,args:Dictionary={})->Dictionary:
 	if mode!="guest" or _peer==null or _pending_command or _epoch.is_empty() or _mirror.is_empty():return _fail("Нет готового подключения к хосту.")
 	if not _valid_action(action,args):return _fail("Эта команда не поддерживается гостем.")
@@ -415,9 +444,14 @@ func submit(action:String,args:Dictionary={})->Dictionary:
 	if action in CoopSocial.ACTIONS and (bool(_mirror.get("social_blocked",true)) or int(args.get("view_revision",-1))!=int(_mirror.get("social_revision",-2)) or int(args.get("view_revision",-1))!=int(_view_revisions.get(CoopSocial.section(action),-3))):return _fail("Состав изменился. Обновите подтверждённый раздел.")
 	var trade_command:bool=action in CoopTrade.Commands
 	if trade_command and not _mirror.get("trade_available",false):return _fail("Обмен сейчас недоступен.")
+	var wire:Dictionary=args.duplicate(true)
+	if action in CoopEconomy.COMMANDS:
+		var quote:Dictionary=_economy_wire_quote(action,args)
+		if quote.is_empty():return _fail("Подтверждённые условия изменились. Обновите раздел имущества или аукциона.")
+		wire["_coop_quote"]=quote
 	_last_submitted_trade=trade_command
 	_next_seq+=1;_pending_command=true;_command_elapsed=0.0
-	_rpc_command.rpc_id(1,_session_id,_epoch,_next_seq,action,args)
+	_rpc_command.rpc_id(1,_session_id,_epoch,_next_seq,action,wire)
 	status_changed.emit()
 	return {"ok":true,"pending":true,"request_seq":_next_seq}
 func _ack(seq:int,ok:bool,msg:String,job_id:String="",noop:bool=false)->void:
@@ -429,22 +463,23 @@ func _ack(seq:int,ok:bool,msg:String,job_id:String="",noop:bool=false)->void:
 func _rpc_command(session:String,epoch:String,seq:int,action:String,args:Dictionary)->void:
 	var sender:int=multiplayer.get_remote_sender_id()
 	if not _authority() or sender<=1 or sender!=_guest_peer_id or session!=_session_id or epoch!=_epoch:return
-	# Do not replay an old network command. Repeated last seq gets the actual
-	# previous acknowledgment, never a new reservation/reward.
+	# The entire wire envelope, including quote, must reproduce the exact
+	# request to recover the previous ACK. No different verb/args on old seq.
+	var wire_digest:String=Worker.digest([action,args])
+	if wire_digest.is_empty():return
 	if seq==_last_seq and not _last_ack.is_empty():
-		# Trade shares the existing ordered command channel. A last-sequence
-		# retransmission can receive only the exact same typed trade response.
-		if action in CoopTrade.Commands or _last_ack.has("trade"):
-			if not CoopTrade.valid_command(action,args) or Worker.digest([action,args])!=_last_trade_request:return
-		_rpc_ack.rpc_id(sender,_session_id,_epoch,_last_ack);return
+		if wire_digest==_last_request_digest:_rpc_ack.rpc_id(sender,_session_id,_epoch,_last_ack)
+		return
 	if seq<1 or seq>1000000000 or seq!=_last_seq+1:return
-	_last_seq=seq;_last_trade_request=""
+	_last_seq=seq;_last_request_digest=wire_digest
+	var economy_command:bool=action in CoopEconomy.COMMANDS
+	var quote:Variant=args.get("_coop_quote",null) if economy_command else null
+	if economy_command:
+		args=args.duplicate(true);args.erase("_coop_quote")
 	if action in CoopTrade.Commands:
 		var trade_result:Dictionary
 		if not CoopTrade.valid_command(action,args):trade_result=_fail("Недопустимая команда обмена.")
-		else:
-			_last_trade_request=Worker.digest([action,args])
-			trade_result=_trade_dispatch(_guest_actor_id,action,args)
+		else:trade_result=_trade_dispatch(_guest_actor_id,action,args)
 		_trade_ack(seq,trade_result);_send_snapshot();return
 	var game:Node=_g()
 	if action in SharedBattle.COMMANDS:
@@ -457,6 +492,8 @@ func _rpc_command(session:String,epoch:String,seq:int,action:String,args:Diction
 	var a:Dictionary=game.get_actor(_guest_actor_id)
 	if not _eligible(a) or not game.coop_controls_actor(_guest_actor_id) or game.activity_busy(_guest_actor_id):
 		_ack(seq,false,"Ваш настоящий герой недоступен или занят.");return
+	if economy_command and not _economy_quote_current(game,action,args,quote):
+		_ack(seq,false,"Условия имущества или аукциона изменились. Обновите подтверждённый раздел.");_send_snapshot();return
 	if action in CoopSocial.ACTIONS:
 		var confirmed:Dictionary=_confirmed_views.get(_guest_actor_id,{}).get(CoopSocial.section(action),{})
 		if int(args["view_revision"])!=_view_revision or not CoopSocial.guard(game,_guest_actor_id,action,args,confirmed):
@@ -605,7 +642,7 @@ func observe_guest_completion(completion:Dictionary)->bool:
 		for key in ["message","error","joined","pending","accepted","disbanded"]:
 			if actual.has(key):projected[key]=actual[key]
 	if str(held["kind"]) in CoopEconomy.COMMANDS:
-		for key in ["count","gold","crystals","budget","remaining","fee","price","cost","rank_after","upgraded"]:
+		for key in ["count","gold","crystals","budget","remaining","fee","price","cost","rank_after","upgraded","currency","keys","debit","escrow"]:
 			if actual.has(key):projected[key]=actual[key]
 		if actual.get("items") is Array:projected["item_count"]=actual["items"].size()
 		if str(held["kind"]) in ["auction_list","auction_buy","auction_bid","auction_cancel"] and actual.get("id") is String:projected["listing_id"]=actual["id"]
@@ -812,6 +849,8 @@ func _rpc_view_request(session:String,epoch:String,section:String)->void:
 @rpc("authority","call_remote","reliable")
 func _rpc_view(session:String,epoch:String,section:String,revision:int,view:Dictionary)->void:
 	if mode!="guest" or multiplayer.get_remote_sender_id()!=1 or session!=_session_id or epoch!=_epoch or not section in ["economy","market"]+CoopSocial.SECTIONS or view.get("actor_id")!=_guest_actor_id or revision<int(_view_revisions.get(section,-1)):return
+	if section=="economy" and revision<int(_mirror.get("economy_revision",-1)):return
+	if section=="market" and (bool(_mirror.get("pending_save",true)) or revision<int(_mirror.get("economy_revision",-1))+int(_mirror.get("market_revision",-1))):return
 	if section in CoopSocial.SECTIONS and (bool(_mirror.get("social_blocked",true)) or revision!=int(_mirror.get("social_revision",-1))):return
 	_view_revisions[section]=revision;_views[section]=view.duplicate(true);status_changed.emit()
 

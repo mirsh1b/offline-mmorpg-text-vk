@@ -234,6 +234,18 @@ func _history(m:Dictionary)->void:
 		ui._text(rows,"%s · %s · продавец %s · покупатель %s · %s зол. · комиссия %s"%[row.get("item_name","Предмет"),str({"sold":"Продано","cancelled":"Отменено","expired":"Истёк срок"}.get(row.get("status"),row.get("status","—"))),row.get("seller_nick","—"),row.get("buyer_nick","—"),ui._fmt(row.get("price",0)),ui._fmt(row.get("fee",0))],16,menu.IVORY,true)
 		ui._line(rows)
 
+func revoke_if_needed(s:Dictionary,v:Dictionary)->void:
+	if not _active() or not is_instance_valid(rows):return
+	var m:Dictionary=_market(s)
+	if not bool(s.get("connected",false)) or not _fresh(s,m) or not economy_menu._fresh(s,v):
+		state_label.text="Ожидаем актуальный рынок и подтверждённое имущество."
+		if rendered!="unavailable":
+			rendered="unavailable";ui._clear(rows);entries.clear();list_button_ids.clear();form_button=null;form_note=null;ui._text(rows,"Старые сметы скрыты; действия недоступны.",16,menu.MUTED,true)
+		claim_button.text="Выплата не подтверждена";claim_button.disabled=true;return
+	# If old controls are still present, disable them using the exact current
+	# terms, even while a mouse press postpones the next ordinary render.
+	_refresh_buttons(s,v,m)
+
 func refresh(s:Dictionary,v:Dictionary)->void:
 	if not _active() or not is_instance_valid(rows):return
 	var m:Dictionary=_market(s);_request(s,m)
@@ -241,11 +253,7 @@ func refresh(s:Dictionary,v:Dictionary)->void:
 		var b:Variant=body.get_meta("guest_market_tab_"+key,null)
 		if is_instance_valid(b):b.set_pressed_no_signal(section==key)
 	var fresh:bool=_fresh(s,m) and economy_menu._fresh(s,v)
-	if not fresh:
-		state_label.text="Ожидаем актуальный рынок и подтверждённое имущество."
-		if rendered!="unavailable":
-			rendered="unavailable";ui._clear(rows);entries.clear();list_button_ids.clear();form_button=null;form_note=null;ui._text(rows,"Старые сметы скрыты; действия недоступны.",16,menu.MUTED,true)
-		claim_button.disabled=true;return
+	if not fresh:revoke_if_needed(s,v);return
 	state_label.text="Лоты хозяина · Ожидающие выплаты: %s зол."%ui._fmt(m.pending_gold)
 	if not m.get("quote_ready",false):state_label.text+=" · условия действий пока недоступны"
 	var key:Array=[]

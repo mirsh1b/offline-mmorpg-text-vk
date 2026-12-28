@@ -116,13 +116,15 @@ func _product(v:Dictionary,slot:String)->Dictionary:
 	for entry in v.get("shop_catalog",[]):
 		if entry is Dictionary and entry.get("slot")==slot and entry.get("currency")=="gold" and entry.get("price") is int and int(entry["price"])>0:return entry
 	return {}
-func _sale(v:Dictionary,ids:Array)->int:
+func _sale(v:Dictionary,ids:Array,rarity:int=-1)->int:
 	if ids.is_empty() or ids.size()>MAX_BULK:return -1
-	var seen:Dictionary={};var total:int=0
+	var seen:Dictionary={};var index:Dictionary={};var total:int=0
+	for it in v.get("inventory",[]):
+		if it.get("owner_id")==v.get("actor_id"):index[it["id"]]=it
 	for id in ids:
 		if not id is String or seen.has(id):return -1
-		var it:Dictionary=_item(v,id)
-		if it.is_empty() or not it.get("sell_price") is int:return -1
+		var it:Dictionary=index.get(id,{})
+		if it.is_empty() or not it.get("sell_price") is int or (rarity>=0 and int(it.get("rarity",-1))!=rarity):return -1
 		var price:int=clampi(it["sell_price"],0,MAX_BALANCE)
 		if total>MAX_BALANCE-price:return -1
 		total+=price;seen[id]=true
@@ -143,25 +145,22 @@ func _legal(s:Dictionary,v:Dictionary,e:Dictionary)->bool:
 			return not item.is_empty() and not quote.is_empty() and quote==expected.get("quote") and quote.rank==item.get("upgrade",0) and quote.cost>0 and quote.chance>0.0 and v.gold>=quote.cost
 		"sell","sell_rarity":
 			var ids:Array=[args.get("item_id","")] if action=="sell" else args.get("item_ids",[])
-			var total:int=_sale(v,ids)
-			if action=="sell_rarity":
-				for id in ids:
-					if _item(v,id).get("rarity")!=args.get("rarity"):return false
+			var total:int=_sale(v,ids,int(args.get("rarity",-1)) if action=="sell_rarity" else -1)
 			return total>=0 and total==expected.get("price") and v.gold<=MAX_BALANCE-total
 		"buy_gear":
 			var product:Dictionary=_product(v,str(args.get("slot","")))
-			return not product.is_empty() and product.get("price")==expected.get("price") and v.gold>=product.price
+			return v.get("action_quotes",{}).get("gear_buy_available")==true and not product.is_empty() and product.get("price")==expected.get("price") and v.gold>=product.price
 		"pack_buy","pack_open":
 			var row:Dictionary=_row(v,"packs",args.get("pack_id"));var n:Variant=args.get("count")
 			if row.is_empty() or not n is int or n<1:return false
 			if action=="pack_buy":return row.get("price") is int and row.get("price")==expected.get("price") and row.get("currency")==expected.get("currency") and n<=int(row.get("buy_max",0)) and row.get("currency") in ["gold","crystals"] and row.price>0 and int(v.get(row.currency,0))>=row.price*n
-			return n<=int(row.get("open_max",0)) and row.get("weights")==expected.get("weights") and row.get("pity")==expected.get("pity")
+			return n<=int(row.get("open_max",0)) and row.get("weights")==expected.get("weights") and row.get("pity")==expected.get("pity") and (args.get("pack_id")!="free" or v.get("action_quotes",{}).get("day")==s.get("world",{}).get("calendar_day"))
 		"buy_crystals":
 			var row:Dictionary=_row(v,"crystal_offers",args.get("offer_id"));var n:Variant=args.get("count")
 			return not row.is_empty() and row.get("virtual_only")==true and row.get("price") is int and row.price>0 and row.get("crystals") is int and row.crystals>0 and row.get("price")==expected.get("price") and row.get("crystals")==expected.get("crystals") and n is int and n>=1 and n<=int(row.get("max_count",0))
 		"daily":
 			var quotes:Dictionary=v.get("action_quotes",{});var daily:Dictionary=quotes.get("daily",{})
-			return daily.get("available")==true and daily.get("reward")==expected.get("reward") and quotes.get("day")==expected.get("day")
+			return daily.get("available")==true and daily.get("reward")==expected.get("reward") and quotes.get("day")==expected.get("day") and quotes.get("day")==s.get("world",{}).get("calendar_day")
 		"collection_claim","tower_claim":
 			var row:Dictionary=_row(v,"collections",args.get("collection_id")) if action=="collection_claim" else _row(v,"tower_rewards",args.get("floor"),"floor")
 			return not row.is_empty() and row==expected.get("row") and row.get("can_claim_now")==true
@@ -208,6 +207,20 @@ func _update_controls(s:Dictionary,v:Dictionary)->void:
 func _empty_view()->void:
 	ui._clear(rows);controls.clear();has_rendered=false
 	ui._text(rows,"Здесь появятся только подтверждённые предметы и предложения этого героя.",16,menu.MUTED,true)
+func revoke_if_needed(s:Dictionary)->void:
+	# Called synchronously on authenticated snapshots/ACKs, never requests
+	# views or sends commands. Stale rows cannot survive a timer interval.
+	if not _active() or not is_instance_valid(status_label):return
+	var v:Dictionary=_view(s)
+	if s.get("mode")!="guest" or not bool(s.get("connected",false)) or not _fresh(s,v):
+		wallet_label.text="Ожидаем подтверждённый кошелёк…";status_label.text="Личные данные ещё не подтверждены хозяином."
+		_clear_confirmation()
+		if market_ui==null and is_instance_valid(rows) and has_rendered:_empty_view()
+	elif market_ui==null:
+		if _busy(s):_clear_confirmation()
+		_update_controls(s,v)
+	if market_ui!=null:market_ui.revoke_if_needed(s,v)
+
 func refresh(s:Dictionary)->void:
 	if not _active() or not is_instance_valid(status_label):return
 	var v:Dictionary=_view(s);_request(s,v)
@@ -219,6 +232,8 @@ func refresh(s:Dictionary)->void:
 		return
 	wallet_label.text="%s зол. · %s кр. · ГС %s · в сумке %d · виртуальный бюджет %s ₽"%[ui._fmt(v.gold),ui._fmt(v.crystals),ui._fmt(v.get("gear_score",0)),v.inventory.size(),ui._fmt(v.get("budget",0))]
 	status_label.text="Хост сохраняет результат; новые действия недоступны." if bool(s.get("pending_save",false)) else ("Действие ещё выполняется; ожидаем подтверждение." if _busy(s) else "Подтверждённое имущество и условия хозяина. Настоящих платежей нет.")
+	if v.get("action_quotes",{}).get("day")!=s.get("world",{}).get("calendar_day"):
+		status_label.text+=" Новый игровой день: ежедневные условия обновятся после сохранения хозяином."
 	if market_ui!=null:
 		market_ui.refresh(s,v);return
 	if not has_rendered or rendered_view!=v or rendered_page!=page_index or rendered_sub!=sub:
@@ -342,6 +357,14 @@ func _packs(v:Dictionary)->void:
 		var id:String=row.id;var card:PanelContainer=ui._panel(rows,Color("211e2a"),Color("746e46"),5);var c:VBoxContainer=ui._v(card,3)
 		ui._text(c,str(row.get("name","Пак")),19,menu.GOLD)
 		ui._text(c,"%s · доступно открытий: %d · цена за один: %s"%[str(row.get("description","")),row.get("available",0),"бесплатно" if row.currency=="free" else "%s %s"%[ui._fmt(row.price),_money_name(row.currency)]],15,menu.MUTED,true)
+		var weights:Variant=row.get("weights",[])
+		if weights is Array and weights.size()==6:
+			var names:PackedStringArray=[]
+			for rarity in 6:
+				names.append("%s %s%%"%[ui._rarity_name(rarity),str(weights[rarity])])
+			ui._text(c,"Следующее открытие: "+" · ".join(names),14,menu.MUTED,true)
+			if row.get("pity") is int and row.get("pity_threshold") is int and row.get("pity_rarity") is int:
+				ui._text(c,"Гарант %s: %d / %d · шансы меняются после каждого открытия."%[ui._rarity_name(row.pity_rarity),row.pity,row.pity_threshold],14,menu.MUTED,true)
 		var line:HBoxContainer=ui._h(c,5);ui._text(line,"Количество",15,menu.MUTED)
 		var field:SpinBox=_number(line,"pack:"+id,maxi(row.open_max,row.buy_max));var n:int=int(field.value);var buy:Dictionary={};var opened:Dictionary={}
 		if row.currency!="free":buy=_action(line,"Купить %d · %s %s"%[n,ui._fmt(row.price*n),_money_name(row.currency)],"pack_buy:"+id,"pack_buy",{"pack_id":id,"count":n},{"price":row.price,"currency":row.currency},0,menu.GOLD)

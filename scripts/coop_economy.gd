@@ -15,7 +15,7 @@ const MAX_ITEM_QUOTES=10000
 # Emergency allowance only for retained, not-yet-durable actual custody.
 # Real per-actor lot caps (5 seller/10 bidder) bound offline changes.
 const MARKET_EVENTS_HARD_LIMIT=100
-const OWN_FIELDS=["level","xp","rating","gold","crystals","budget","budget_mode","donated","vip","keys","pity","last_free_chest","free_chests_used","last_daily","total_packs","total_items","gold_earned","xp_earned","collections","collection_claimed","tower_milestones","titles","active_title","cosmetic_equipped","cosmetic_unlocks","cosmetic_achievements","progress","tower","activity_crystals_total"]
+const OWN_FIELDS=["class_id","level","xp","rating","gold","crystals","budget","budget_mode","donated","vip","keys","pity","last_free_chest","free_chests_used","last_daily","total_packs","total_items","gold_earned","xp_earned","collections","collection_claimed","tower_milestones","titles","active_title","cosmetic_equipped","cosmetic_unlocks","cosmetic_achievements","progress","tower","activity_crystals_total"]
 const PUBLIC_ITEM_FIELDS=["name","slot","level","rarity","main_stats","bonus_stats","stats","sell_price","upgrade","icon","source","affinity","special_affix","set_id","set_name","set_family","weapon_type","unique","special"]
 const PUBLIC_LOT_FIELDS=["id","status","seller_id","seller_nick","bidder_id","bidder_nick","start_price","buy_now","highest_bid","listing_fee","created_at","expires_at"]
 const HISTORY_FIELDS=["id","status","mode","item_id","item_name","slot","rarity","level","upgrade","unique","special","set_id","seller_id","seller_nick","buyer_id","buyer_nick","price","fee","listing_fee","time"]
@@ -28,6 +28,8 @@ static func _shape(args:Dictionary,required:Dictionary,optional:Dictionary={})->
 		if not k in required and (not optional.has(k) or typeof(args[k])!=optional[k]):return false
 		if args[k] is String and args[k].length()>256:return false
 	return Worker.plain(args)
+static func market_command(kind:String)->bool:return kind in Timed.MARKET_KINDS
+static func quote_day(calendar:float)->int:return Economy.day_index(calendar)
 static func valid_command(kind:String,args:Dictionary)->bool:
 	if not kind in COMMANDS or not Timed.supported(kind):return false
 	match kind:
@@ -75,13 +77,13 @@ static func _owned(actor:Dictionary)->Dictionary:
 	var seen:Dictionary={};var bag:Array=[];var gear:Dictionary={}
 	if not actor.get("inventory") is Array or not actor.get("equipment") is Dictionary:return {}
 	for item in actor["inventory"]:
-		if not item is Dictionary or item.get("owner_id")!=id or not item.get("id") is String or seen.has(item["id"]) or not Worker.plain(item):return {}
+		if not item is Dictionary or item.get("owner_id")!=id or not item.get("id") is String or item["id"].is_empty() or seen.has(item["id"]) or not Worker.plain(item):return {}
 		seen[item["id"]]=true;bag.append(item.duplicate(true))
 	for slot in actor["equipment"]:
 		var item:Variant=actor["equipment"][slot]
 		if not item is Dictionary:return {}
 		if item.is_empty():gear[slot]={};continue
-		if item.get("owner_id")!=id or not item.get("id") is String or seen.has(item["id"]) or not Worker.plain(item):return {}
+		if item.get("owner_id")!=id or not item.get("id") is String or item["id"].is_empty() or seen.has(item["id"]) or not Worker.plain(item):return {}
 		seen[item["id"]]=true;gear[slot]=item.duplicate(true)
 	return {"inventory":bag,"equipment":gear}
 static func _cap_reward(actor:Dictionary,reward:Dictionary)->bool:
@@ -143,7 +145,7 @@ static func _catalog_quotes(actor:Dictionary,calendar:float)->Dictionary:
 		# Public catalogue + this hero's actual entitlement and selected
 		# state; no raw achievement receipts, other actor or account data.
 		cosmetics.append(_pick(row,["id","slot","name","style","color","requirement","description","unlocked","equipped"]))
-	return {"day":Economy.day_index(calendar),"upgrade_quotes":upgrades,"upgrade_quotes_complete":upgrades.size()==total,"packs":packs,"crystal_offers":crystals,"daily":{"available":Economy.daily_available(actor,calendar),"reward":daily_reward},"collections":collections,"tower_rewards":tower,"cosmetics":cosmetics}
+	return {"day":Economy.day_index(calendar),"gear_buy_available":int(actor.get("item_seq",0))<Economy.MAX_BALANCE,"upgrade_quotes":upgrades,"upgrade_quotes_complete":upgrades.size()==total,"packs":packs,"crystal_offers":crystals,"daily":{"available":Economy.daily_available(actor,calendar),"reward":daily_reward},"collections":collections,"tower_rewards":tower,"cosmetics":cosmetics}
 
 static func own_projection(actor:Dictionary,market:Dictionary,calendar:float=-1.0)->Dictionary:
 	var actor_id:String=str(actor.get("id",""));var items:Dictionary=_owned(actor)
@@ -265,6 +267,114 @@ static func market_view(game,actor_id:String,confirmed:Dictionary)->Dictionary:
 	lots.sort_custom(func(a,b):return float(a["created_at"])>float(b["created_at"]))
 	var view={"actor_id":actor_id,"lots":lots,"history":confirmed.get("history",[]).duplicate(true),"pending_gold":int(confirmed["economy"].get("pending_gold",0)),"quote_world_ms":Scheduler.now_ms(game),"quote_ready":not q.is_empty(),"listing_quote":q.get("listing",{}),"claim_gold":int(q.get("claim_gold",0))}
 	return view if Worker.plain(view) else {}
+# Wire-only proof of the specific terms the guest actually received.  The
+# server recomputes this against canonical live authority before reservation.
+# No client-provided prices, item fields, actor IDs or rewards reach Timed.
+static func _quote_row(own:Dictionary,key:String,id:Variant,id_key:String="id")->Dictionary:
+	for row in own.get("action_quotes",{}).get(key,[]):
+		if row is Dictionary and row.get(id_key)==id:return row
+	return {}
+static func _quote_item(own:Dictionary,id:String,bag_only:bool=false)->Dictionary:
+	for item in own.get("inventory",[]):
+		if item.get("id")==id and item.get("owner_id")==own.get("actor_id"):return item
+	if not bag_only:
+		for item in own.get("equipment",{}).values():
+			if item.get("id")==id and item.get("owner_id")==own.get("actor_id"):return item
+	return {}
+static func quote_digest(action:String,args:Dictionary,own:Dictionary,market:Dictionary={})->String:
+	if not valid_command(action,args) or not own.get("actor_id") is String or own["actor_id"].is_empty():return ""
+	var q:Dictionary=own.get("action_quotes",{});var terms:Array=[]
+	match action:
+		"equip","upgrade","sell":
+			var id:String=args["item_id"];var item:Dictionary=_quote_item(own,id,action!="upgrade")
+			if item.is_empty():return ""
+			terms=[item]
+			if action=="equip":terms.append_array([own.get("class_id"),own.get("level"),own.get("equipment",{}).get(item.get("slot"),{})])
+			if action=="upgrade":
+				var upgrade:Dictionary=q.get("upgrade_quotes",{}).get(id,{})
+				if upgrade.is_empty():return ""
+				terms.append_array([upgrade,own.get("gold")])
+			if action=="sell":terms.append(own.get("gold"))
+		"quick_equip":terms=[own.get("class_id"),own.get("level"),own.get("inventory"),own.get("equipment")]
+		"unequip":
+			var item:Dictionary=own.get("equipment",{}).get(args["slot"],{})
+			if item.is_empty():return ""
+			terms=[item]
+		"sell_rarity":
+			# An explicit user-selected batch, never newly arrived items.
+			if not args.get("item_ids") is Array or args["item_ids"].is_empty():return ""
+			var items:Array=[];var seen:Dictionary={};var index:Dictionary={}
+			for item in own.get("inventory",[]):
+				if item.get("owner_id")==own["actor_id"]:index[item["id"]]=item
+			for id in args["item_ids"]:
+				var item:Dictionary=index.get(id,{})
+				if item.is_empty() or item.get("rarity")!=args["rarity"] or seen.has(id):return ""
+				seen[id]=true;items.append(item)
+			terms=[items,own.get("gold")]
+		"buy_gear":
+			var product:Dictionary={}
+			for row in own.get("shop_catalog",[]):
+				if row.get("slot")==args["slot"]:product=row;break
+			if product.is_empty() or q.get("gear_buy_available")!=true:return ""
+			terms=[product,own.get("level"),own.get("class_id"),own.get("gold")]
+		"pack_buy","pack_open":
+			var row:Dictionary=_quote_row(own,"packs",args["pack_id"])
+			if row.is_empty():return ""
+			if action=="pack_buy":terms=[row.get("price"),row.get("currency"),row.get("buy_max"),own.get(row.get("currency",""))]
+			else:
+				terms=[row.get("open_max"),row.get("weights"),row.get("pity"),own.get("level"),own.get("class_id")]
+				if args["pack_id"]=="free":terms.append(q.get("day"))
+		"buy_crystals":
+			var row:Dictionary=_quote_row(own,"crystal_offers",args["offer_id"])
+			if row.is_empty() or row.get("virtual_only")!=true:return ""
+			terms=[row,own.get("budget"),own.get("crystals"),own.get("donated")]
+		"daily":
+			if q.get("daily",{}).get("available")!=true:return ""
+			terms=[q.get("day"),q["daily"]]
+		"collection_claim","tower_claim":
+			var row:Dictionary=_quote_row(own,"collections",args["collection_id"]) if action=="collection_claim" else _quote_row(own,"tower_rewards",args["floor"],"floor")
+			if row.is_empty() or row.get("can_claim_now")!=true:return ""
+			terms=[row]
+		"cosmetic_equip":
+			var row:Dictionary=_quote_row(own,"cosmetics",args["cosmetic_id"])
+			if row.is_empty() or row.get("unlocked")!=true or row.get("slot")!=args["slot"]:return ""
+			terms=[row]
+		"title_equip":terms=[own.get("titles"),own.get("active_title")]
+		_:
+			if not action in Timed.MARKET_KINDS or market.get("actor_id")!=own["actor_id"] or market.get("quote_ready")!=true:return ""
+			if action=="auction_claim":terms=[market.get("claim_gold"),own.get("pending_gold"),own.get("gold")]
+			elif action=="auction_list":
+				var listing:Dictionary=market.get("listing_quote",{});var item:Dictionary=_quote_item(own,args["item_id"],true)
+				if item.is_empty() or not args["item_id"] in listing.get("item_ids",[]):return ""
+				terms=[item,_pick(listing,["allowed","seller_count","seller_limit","min_duration","max_duration","max_price","max_start_price","fee_min","fee_per_10000","fee_rounding"]),own.get("gold")]
+			else:
+				var lot:Dictionary={}
+				for row in market.get("lots",[]):
+					if row.get("id")==args["listing_id"]:lot=row;break
+				if lot.is_empty():return ""
+				var fields:Array=PUBLIC_LOT_FIELDS+["item","next_bid","quote"]
+				terms=[_pick(lot,fields),own.get("gold")]
+	# No elapsed milliseconds or remaining-time counters in the proof. Real
+	# expiry, reservations and daily/free-day changes still invalidate terms.
+	return Worker.digest([own["actor_id"],action,args,terms])
+static func live_quote_digest(game,actor_id:String,action:String,args:Dictionary,confirmed:Dictionary)->String:
+	if not game.coop_real_human(actor_id):return ""
+	var live:Dictionary=own_view(game,actor_id)
+	if live.is_empty():return ""
+	var market:Dictionary={}
+	if action in Timed.MARKET_KINDS:
+		# An exact current committed wallet is mandatory. Recompute just the
+		# requested lot; do not generate or scan the public catalogue twice.
+		var q:Dictionary=_market_quoter(game,actor_id,confirmed)
+		if q.is_empty():return ""
+		market={"actor_id":actor_id,"quote_ready":true,"listing_quote":q["listing"],"claim_gold":q["claim_gold"],"lots":[]}
+		if args.has("listing_id"):
+			var lot:Dictionary=_actual_lot(game.auction_state,args["listing_id"])
+			if lot.is_empty() or not Auction._active(lot) or Auction._is_expired(game,lot):return ""
+			var public_lot:Dictionary=_lot_view(game,lot);public_lot["quote"]=_lot_quote(game,lot,actor_id,q)
+			market["lots"].append(public_lot)
+	return quote_digest(action,args,live,market)
+
 static func _actual_lot(state:Dictionary,lot_id:String)->Dictionary:
 	for lot in state.get("listings",[]):
 		if lot is Dictionary and lot.get("id")==lot_id:return lot

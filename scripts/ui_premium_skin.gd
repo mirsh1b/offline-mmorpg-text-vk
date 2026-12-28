@@ -80,7 +80,7 @@ static func crystal_bundle(quantity:int)->Texture2D:
 	if _crystals==null or _crystals.get_size()!=Vector2i(1254,1254):return null
 	var cell=_crystals.get_region(crystal_region(tier))
 	var cut=cell.get_region(crystal_content_region(tier))
-	var side=ceili(float(maxi(bounds.size.x,bounds.size.y))*1.12)
+	var side=ceili(float(maxi(cut.get_width(),cut.get_height()))*1.12)
 	var framed=Image.create(side,side,false,Image.FORMAT_RGBA8)
 	framed.fill(Color(0,0,0,0))
 	framed.blit_rect(cut,Rect2i(Vector2i.ZERO,cut.get_size()),Vector2i((side-cut.get_width())/2,(side-cut.get_height())/2))

@@ -72,7 +72,7 @@ func _lot_header(parent:Control)->void:
 	var card=_auction_panel(parent,EDGE,5)
 	var row=ui._h(card,10)
 	ui._text(row,"ПРЕДМЕТ · ПРОДАВЕЦ · СРОК",15,MUTED).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	var price=ui._text(row,"ЦЕНА И УСЛОВИЯ СДЕЛКИ",15,GOLD);price.custom_minimum_size.x=360
+	var price=ui._text(row,"ЦЕНА И УСЛОВИЯ СДЕЛКИ",15,GOLD);price.custom_minimum_size.x=420
 
 func _catalog()->Array:
 	return Auction.catalog(ui.game)
@@ -315,7 +315,9 @@ func _listing(parent:Control,l:Dictionary,p:Dictionary)->void:
 	ui._text(meta,"Ур. %d · %s · +%d · осталось %d мин." % [item.get("level",1),ui._rarity_name(r),item.get("upgrade",0),ceili(float(l.get("remaining",0)))],14,MUTED,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var rejection=ui._equip_error(p,item)
 	if not rejection.is_empty():
-		var warning=ui._text(meta,"Нельзя надеть: "+rejection,14,RED,true)
+		var warning=ui._text(desc,"Нельзя надеть: "+rejection,14,RED,true)
+		warning.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		warning.set_meta("commerce_auction_rejection_caption",true)
 		warning.tooltip_text="Торговля предметом не ограничена."
 	elif not own:
 		_equipment_comparison(desc,p,item,id)
@@ -333,22 +335,26 @@ func _listing(parent:Control,l:Dictionary,p:Dictionary)->void:
 			ui._timing_control_refresh(ask)
 		if detailed_item_id==item_id:ui._text(desc,_observations_text(item_id),14,MUTED,true)
 	var divider=ColorRect.new();divider.color=Color("3a4b53");divider.custom_minimum_size.x=1;divider.mouse_filter=Control.MOUSE_FILTER_IGNORE;row.add_child(divider)
-	var controls=ui._v(row,3);controls.custom_minimum_size.x=360
+	var controls=ui._v(row,3);controls.custom_minimum_size.x=420
+	controls.set_meta("commerce_auction_price_column",true)
 	var bid:int=int(l.get("highest_bid",0));var current:int=int(l.get("start_price",1)) if bid<=0 else bid;var buy_now:int=int(l.get("buy_now",0))
 	var shown:Dictionary=Auction.lot_terms(ui.game,p,id)
-	ui._text(controls,"%s: %s зол. · %s" % ["Старт" if bid==0 else "Ставка",ui._fmt(current),"Ваша ставка" if high else str(l.get("bidder_nick",""))],17,GOLD,true)
+	var bidder="Ваша ставка" if high else str(l.get("bidder_nick",""))
+	var current_text="%s: %s зол." % ["Старт" if bid==0 else "Ставка",ui._fmt(current)]
+	if not bidder.is_empty():current_text+=" · "+bidder
+	ui._text(controls,current_text,17,GOLD,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	if own:
 		if bid==0:
 			var cancel:Button=ui._timed_button("auction_cancel",controls,"Снять лот",func():_commit_lot("auction_cancel",id,shown),0,32,RED)
 			_set_market_button(cancel,"auction_cancel",_available() and shown.get("can_cancel",false),str(shown.get("reason","")))
 		else:ui._text(controls,"Есть ставка: лот нельзя снять.",15,MUTED,true)
 		return
-	var actions=ui._h(controls,4)
 	var reason:String=str(shown.get("reason","Лот недоступен."))
 	var lowest:float=_payable_sort_value(shown)
 	if is_finite(lowest):
 		ui._text(controls,"Минимум к списанию сейчас: %s зол."%ui._fmt(int(lowest)),14,TEAL,true)
 	if shown.get("can_bid",false):
+		var actions=ui._h(controls,4)
 		var amount=SpinBox.new();amount.min_value=shown["bid_min"];amount.max_value=shown["bid_max"];amount.step=1;amount.rounded=true;amount.value=amount.min_value;amount.custom_minimum_size=Vector2(112,31);actions.add_child(amount)
 		var credit:int=int(shown.get("bid_credit",0))
 		var b:Button=ui._timed_button("auction_bid",actions,"Ставка",func():_commit_lot("auction_bid",id,shown,int(amount.value)),0,32,GREEN)
@@ -360,13 +366,19 @@ func _listing(parent:Control,l:Dictionary,p:Dictionary)->void:
 	else:
 		var denied:String="Ставка недоступна."
 		if shown.has("bid_min"):denied+=" Следующая: %s зол.; с учётом залога нужно %s."%[ui._fmt(shown["bid_min"]),ui._fmt(maxi(0,int(shown["bid_min"])-int(shown.get("bid_credit",0))))]
-		ui._text(actions,denied,14,MUTED,true)
+		var denial=ui._text(controls,denied,14,MUTED,true)
+		denial.custom_minimum_size.x=320
+		denial.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		denial.set_meta("commerce_auction_denied_caption",true)
 	if buy_now>0:
 		var label:String="Выкупить: %s зол."%ui._fmt(buy_now)
 		if shown.get("bid_credit",0)>0:label+=" · доплата "+ui._fmt(shown.get("buy_debit",buy_now))
 		var buy:Button=ui._timed_button("auction_buy",controls,label,func():_commit_lot("auction_buy",id,shown),0,32,GOLD);buy.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		_set_market_button(buy,"auction_buy",_available() and shown.get("can_buy",false),(reason if not reason.is_empty() else "Недоступен выкуп по текущим условиям.") if not shown.get("can_buy",false) else "Цена %s, списание сейчас %s зол."%[ui._fmt(buy_now),ui._fmt(shown.get("buy_debit",buy_now))])
-	if not shown.get("can_bid",false) and not shown.get("can_buy",false):ui._text(controls,reason,14,RED,true)
+	if not shown.get("can_bid",false) and not shown.get("can_buy",false):
+		var unavailable=ui._text(controls,reason,14,RED,true)
+		unavailable.custom_minimum_size.x=320
+		unavailable.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 
 func _sell(p:Dictionary)->void:
 	ui._heading(ui.center,"Выставить предмет","Лот принадлежит вам до продажи, но предмет резервируется на аукционе. Комиссии: 2% при выставлении (минимум 1), 5% при сделке.")

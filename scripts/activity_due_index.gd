@@ -39,6 +39,26 @@ func nearest_ms()->int:
 		_healthy=false;return -1
 	return int(first[0])
 
+# Enumerate only possible live rows through the requested timestamp.
+# The heap is ordered by due_ms first, so a later root excludes its entire
+# subtree. Check every visited row (including pruning boundaries) against
+# the actual map and its position. The caller still certifies completion
+# order/coverage against Scheduler's authoritative full scan before mutation.
+func candidates_through(at_ms:int)->Dictionary:
+	if not matches(_jobs):return {"ok":false,"ids":[]}
+	if _entries.is_empty():return {"ok":true,"ids":[]}
+	var ids:Array=[];var stack:Array[int]=[0]
+	while not stack.is_empty():
+		var i:int=stack.pop_back();var entry:Array=_entries[i]
+		if _entry(_jobs,entry[2])!=entry or int(_positions.get(entry[2],-1))!=i or (i>0 and _earlier(entry,_entries[(i-1)>>1])):
+			_healthy=false;return {"ok":false,"ids":[]}
+		if int(entry[0])>at_ms:continue
+		ids.append(entry[2])
+		var left:int=2*i+1;var right:int=left+1
+		if right<_entries.size():stack.append(right)
+		if left<_entries.size():stack.append(left)
+	return {"ok":true,"ids":ids}
+
 func _swap(a:int,b:int)->void:
 	var temp:Array=_entries[a]
 	_entries[a]=_entries[b];_entries[b]=temp

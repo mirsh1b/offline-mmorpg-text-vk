@@ -1154,11 +1154,20 @@ func activity_cancel_fast_forward() -> void:
 	time_scale=0 if not _activity_clock_error.is_empty() else _sleep_restore_speed
 	changed.emit()
 
-func _process_sleep_forward() -> void:
+func _process_sleep_forward() -> Dictionary:
+	# Keep the original three-game-second slices. Only the possible NPC
+	# candidate indices may be reused within this synchronous render frame.
+	if not _activity_clock_error.is_empty():
+		activity_cancel_fast_forward();return {}
+	World.begin_sleep_decision_scope(self)
+	_process_sleep_forward_scoped()
+	# Private ephemeral statistics for the actual paired performance proof;
+	# normal frame processing ignores the return, nothing enters the save.
+	return World.end_sleep_decision_scope(self)
+
+func _process_sleep_forward_scoped() -> void:
 	# Real canonical world advances in small chunks; no multi-hour UI freeze
 	# or fabricated skip. The same scheduler processes every intervening job.
-	if not _activity_clock_error.is_empty():
-		activity_cancel_fast_forward();return
 	var frame_started:=Time.get_ticks_usec()
 	for _i in range(20):
 		var active:Dictionary=activity_status().get("active",{})

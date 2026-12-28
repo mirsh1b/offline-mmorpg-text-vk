@@ -268,6 +268,9 @@ static func reserve_combat(game,kind:String,context:Dictionary,left:Array,right:
 	var j=_make_job(data,kind,context,participants,charge,now_ms(game),null,passive)
 	j["left"]=lanes["left"];j["right"]=lanes["right"];j["manual"]=not controlled.is_empty();j["previous_speed"]=previous_speed
 	j["options"]={"controlled_ids":controlled.duplicate(),"detailed":opts.get("detailed",true),"rule":opts.get("rule","normal"),"starting_hp":opts.get("starting_hp",[]).duplicate()}
+	# Only NEW combat reservations opt into the new rules. A computing job
+	# recovered from an older save keeps the exact absent field and seed.
+	j["combat_ruleset"]=2
 	if not Tactics.valid_bound(context.get("tactic_plan",{}),context,j["left"],j["right"],j["manual"]) or not Worker.valid_request(_worker_request(j)):return _bad("Не удалось подтвердить снимок боевого запроса.")
 	return _commit_reservation(game,data,j)
 static func reserve_activity(game,kind:String,context:Dictionary,participants:Array,costs:Dictionary={},units:int=1)->Dictionary:
@@ -324,7 +327,9 @@ static func rollback_start(game,id:String)->bool:
 	return true
 
 static func _worker_request(j:Dictionary)->Dictionary:
-	return {"id":j["id"],"seed":j["combat_seed"],"left":j["left"],"right":j["right"],"controlled_ids":j["options"]["controlled_ids"],"detailed":j["options"]["detailed"],"rule":j["options"]["rule"],"starting_hp":j["options"]["starting_hp"],"tactic_plan":j["context"].get("tactic_plan",{})}
+	var request:Dictionary={"id":j["id"],"seed":j["combat_seed"],"left":j["left"],"right":j["right"],"controlled_ids":j["options"]["controlled_ids"],"detailed":j["options"]["detailed"],"rule":j["options"]["rule"],"starting_hp":j["options"]["starting_hp"],"tactic_plan":j["context"].get("tactic_plan",{})}
+	if j.has("combat_ruleset"):request["combat_ruleset"]=j["combat_ruleset"]
+	return request
 static func start_compute(game,job_ids:Array,workers:int=0)->Dictionary:
 	var data=ensure_data(game)
 	if job_ids.is_empty() or not _unique(job_ids):return _bad("Некорректный пакет боёв.")
@@ -359,7 +364,12 @@ static func _ids_from_side(side:Array)->Array:
 		if not a is Dictionary or not a.get("id") is String:return []
 		out.append(a["id"])
 	return out
+static func _rules_match(j:Dictionary,value:Dictionary)->bool:
+	if j.has("combat_ruleset"):
+		return j["combat_ruleset"] is int and j["combat_ruleset"]==2 and value.get("combat_ruleset") is int and value["combat_ruleset"]==2
+	return not value.has("combat_ruleset")
 static func _session_matches(j:Dictionary,session:Dictionary)->bool:
+	if not _rules_match(j,session):return false
 	# Auto Worker completions also pass through this validator. Ordinary
 	# tournament sessions are valid; only mixed provenance is forbidden.
 	if not Tactics.valid_mode_context(str(j["kind"]),j["context"],j["manual"],j["legacy"],j["options"].get("controlled_ids",[])):return false
@@ -372,6 +382,7 @@ static func _session_matches(j:Dictionary,session:Dictionary)->bool:
 	if session["initial_units"].size()!=session["fighters"].size():return false
 	return _ids_from_units(session["initial_units"],0)==_ids_from_side(j["left"]) and _ids_from_units(session["initial_units"],1)==_ids_from_side(j["right"]) and duration_ms(session)>0
 static func _result_matches(j:Dictionary,result:Dictionary)->bool:
+	if not _rules_match(j,result):return false
 	if not Tactics.valid_mode_context(str(j["kind"]),j["context"],j["manual"],j["legacy"],j["options"].get("controlled_ids",[])):return false
 	var plan:Dictionary=j["context"].get("tactic_plan",{})
 	if not Tactics.valid_result_metadata(plan,result):return false
@@ -519,17 +530,46 @@ static func _event_kind(status:String)->String:
 		"manual_turn":return "manual_ready"
 		"manual_wait":return "manual_timeout"
 	return ""
-static func due_jobs(game,at_ms:int=-1)->Array:
-	var at=now_ms(game) if at_ms<0 else at_ms;var out:Array=[]
-	for j in ensure_data(game)["jobs"].values():
-		if int(j["due_ms"])<=at:
-			out.append({"job_id":j["id"],"seq":j["seq"],"kind":j["kind"],"event":_event_kind(j["status"]),"due_ms":j["due_ms"]})
+static func _due_row(j:Dictionary)->Dictionary:
+	return {"job_id":j["id"],"seq":j["seq"],"kind":j["kind"],"event":_event_kind(j["status"]),"due_ms":j["due_ms"]}
+static func _sort_due_rows(out:Array)->void:
 	out.sort_custom(func(a,b):
 		if int(a["due_ms"])!=int(b["due_ms"]):return int(a["due_ms"])<int(b["due_ms"])
 		# Completions release occupied actors before new computation at a tie.
 		if (a["event"]=="complete")!=(b["event"]=="complete"):return a["event"]=="complete"
 		return int(a["seq"])<int(b["seq"]))
+static func due_jobs(game,at_ms:int=-1)->Array:
+	# Authoritative full scan: public queries and complete() retain this
+	# independent coverage/order check regardless of any derived index.
+	var at=now_ms(game) if at_ms<0 else at_ms;var out:Array=[]
+	for j in ensure_data(game)["jobs"].values():
+		if int(j["due_ms"])<=at:out.append(_due_row(j))
+	_sort_due_rows(out)
 	return out
+
+static func dispatch_due_jobs(game,at_ms:int)->Array:
+	# Clock calls this only after next_due_ms() selected the boundary. Use
+	# a derived shortlist for completion dispatch, because complete() then
+	# independently verifies first due against the full authoritative map.
+	# No other event may use a shortlist to bypass exact coverage checks.
+	var jobs:Dictionary=ensure_data(game)["jobs"]
+	var index:Variant=game.get_meta(DUE_INDEX_META) if game.has_meta(DUE_INDEX_META) else null
+	if jobs.size()>=DUE_INDEX_MIN_JOBS and index is DueIndex and index.matches(jobs):
+		var candidates:Dictionary=index.candidates_through(at_ms)
+		if candidates.get("ok",false):
+			var out:Array=[];var valid:bool=true
+			for id in candidates["ids"]:
+				var j:Dictionary=jobs.get(id,{})
+				if j.is_empty() or j.get("id")!=id or not j.get("due_ms") is int or int(j["due_ms"])>at_ms:
+					valid=false;break
+				out.append(_due_row(j))
+			if valid:
+				_sort_due_rows(out)
+				if not out.is_empty() and out[0]["event"]=="complete":return out
+			else:game.remove_meta(DUE_INDEX_META)
+		else:game.remove_meta(DUE_INDEX_META)
+	return due_jobs(game,at_ms)
+
 static func next_due_ms(game)->int:
 	var jobs:Dictionary=ensure_data(game)["jobs"]
 	if jobs.size()>=DUE_INDEX_MIN_JOBS:
@@ -760,6 +800,8 @@ static func _valid_job(j:Variant,id:Variant,data:Dictionary,actor_ids:Dictionary
 	for field in ["options","session","result"]:
 		if not j.get(field) is Dictionary:return false
 	if not j.get("digest") is String:return false
+	if j.has("combat_ruleset") and (j["category"]!="combat" or j["legacy"] or not j["combat_ruleset"] is int or j["combat_ruleset"]!=2):return false
+	if j["category"]=="noncombat" and (j["session"].has("combat_ruleset") or j["result"].has("combat_ruleset")):return false
 	if not Tactics.valid_mode_context(str(j.get("kind","")),j["context"],j["manual"],j["legacy"],j["options"].get("controlled_ids",[])) or Tactics.has_mode_metadata(j["options"]):return false
 	if Tactics.has_tournament_metadata(j["context"]) and (j["options"].has("manual") or Tactics.has_mode_metadata(j["session"]) or Tactics.has_mode_metadata(j["result"])):return false
 	if j["category"]=="noncombat" and (Tactics.has_mode_metadata(j["session"]) or Tactics.has_mode_metadata(j["result"]) or Tactics.has_mode_metadata(j["options"])):return false

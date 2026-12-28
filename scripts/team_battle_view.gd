@@ -36,10 +36,10 @@ const MASS_W:float=1920.0
 const MASS_H:float=1080.0
 const MASS_ZOOM_MAX:float=2.6
 const MASS_PLATE_WIDTH:float=174.0
-const ALLY=Color("#78d8cd")
-const FOE=Color("#e79b91")
-const GOLD=Color("#e5c783")
-const TEXT=Color("#eaf3f1")
+const ALLY=Color("#69bfc4")
+const FOE=Color("#d77772")
+const GOLD=Color("#d8ac69")
+const TEXT=Color("#e6e0d0")
 var speed_multiplier:float=1.0
 var result:Dictionary={}
 var events:Array=[]
@@ -125,14 +125,13 @@ class Field extends Node2D:
 			var label:String=("ГЕРОЙ" if side==0 else "ПРОТИВНИК") if host._is_duel() else ("ВАШ ОТРЯД" if side==0 else "ПРОТИВНИКИ")
 			if host.mass_mode:
 				# A quiet transparent strip, not a second black banner.
-				draw_rect(Rect2(x,9,284,50),Color(.035,.05,.065,.74))
-				draw_line(Vector2(x,10),Vector2(x+284,10),Color(c,.48),1,true)
+				HUD.plate(self,Rect2(x,9,284,50),Color(.06,.08,.11,.90),c,true)
 				_txt(label,x+8,23,11,c)
 				_txt("%d/%d"%[alive[side],total[side]],x+223,23,12,TEXT,50,HORIZONTAL_ALIGNMENT_RIGHT)
 				_center("%d / %d HP"%[hps[side],maxs[side]],x+142,35,268,10,TEXT)
 				var bar:=Rect2(x+8,51,268,4.0)
 				_center("Урон: %d · DPS %s"%[host._preview_meter.damage[side],host._preview_meter.dps(side)],x+142,46,268,11,TEXT)
-				draw_rect(bar,Color(.02,.035,.05,.76));draw_rect(Rect2(bar.position,Vector2(bar.size.x*clampf(float(hps[side])/maxf(1,maxs[side]),0,1),bar.size.y)),c)
+				HUD.health(self,bar,clampf(float(hps[side])/maxf(1,maxs[side]),0,1),c)
 			else:
 				HUD.plate(self,Rect2(x,10,284,52),HUD.INK,c.darkened(.20),true)
 				_txt(label,x+8,24,12,c)
@@ -155,7 +154,7 @@ class Field extends Node2D:
 			var nick:String=_short(str(detail.nick),35)
 			while font.get_string_size(nick,HORIZONTAL_ALIGNMENT_LEFT,-1,12).x>334.0 and nick.length()>1:nick=nick.trim_suffix("…").substr(0,nick.trim_suffix("…").length()-1)+"…"
 			_center(nick,480,66,334,12,TEXT)
-			_center("%s · %s · БМ %s"%[detail.detail,detail.hp,str(row.get("power","—"))],480,80,334,10,GOLD)
+			_center("%s · %s · сила %s"%[detail.detail,detail.hp,str(row.get("power","—"))],480,80,334,10,GOLD)
 		var footer:float=summary_height-51.0 if host.mass_mode else 425.0
 		var r:=Rect2(18,footer,924,47 if host.mass_mode else 36)
 		HUD.plate(self,r,Color(.045,.065,.083,.94),GOLD.darkened(.25),true)
@@ -171,11 +170,12 @@ class Field extends Node2D:
 		var extent:Vector2=host.arena_dimensions()
 		if background!=null:draw_texture_rect(background,Rect2(Vector2.ZERO,extent),false)
 		else:draw_rect(Rect2(Vector2.ZERO,extent),Color("#142b39"))
-		draw_rect(Rect2(Vector2.ZERO,extent),Color(.02,.035,.055,.18))
-		draw_rect(Rect2(Vector2.ONE,extent-Vector2(2,2)),Color(.4,.49,.48,.78),false,1.0)
+		draw_rect(Rect2(Vector2.ZERO,extent),Color(.02,.035,.055,.07 if host.mass_mode else .10))
+		draw_rect(Rect2(Vector2.ONE,extent-Vector2(2,2)),Color("#766044"),false,1.0)
 		# Soft atmospheric motes across the actual full tactical background.
 		var scale_factor:float=extent.x/W
-		for i in range(24):
+		# A few subtle sky motes disappear from tactical mass floor.
+		for i in range(0 if host.mass_mode else 12):
 			var x:float=fmod(float(i)*69.872+elapsed*(2.5+float(i%4)),950)+5
 			var y:float=96+fmod(float(i)*41.31+sin(elapsed*.8+i)*8,280)
 			var col:Color=Color(.68,.91,.85,.13+.14*maxf(0.0,sin(elapsed*2+i)))
@@ -193,9 +193,9 @@ class Overlay extends Node2D:
 	func _ready()->void:
 		# Just two tightly grouped lines. The scrim is intentionally small,
 		# translucent, rounded and borderless, not a black nameplate frame.
-		_name_scrim=StyleBoxFlat.new();_name_scrim.bg_color=Color(.035,.055,.075,.68)
-		_name_scrim.set_corner_radius_all(4)
-		_name_scrim.shadow_size=3;_name_scrim.shadow_color=Color(.015,.025,.04,.32)
+		_name_scrim=StyleBoxFlat.new();_name_scrim.bg_color=Color(.063,.082,.114,.87)
+		_name_scrim.set_corner_radius_all(3)
+		_name_scrim.shadow_size=2;_name_scrim.shadow_color=Color(.015,.025,.04,.42)
 	func _process(_delta:float)->void:queue_redraw()
 	func _clip(s:String,max_n:int)->String:
 		return s if s.length()<=max_n else s.substr(0,max_n-1)+"…"
@@ -264,6 +264,8 @@ class Overlay extends Node2D:
 				var y:float=box.position.y
 				var pill:=Rect2(box.get_center().x-combined_w*.5,y,combined_w,box.size.y-4.5)
 				draw_style_box(_name_scrim,pill)
+				if active:
+					draw_line(pill.position+Vector2(3,1),pill.position+Vector2(pill.size.x-3,1),GOLD,1.2,true)
 				if crest!=null:
 					var icon_rect:=Rect2(group_x,y+2,icon_size,icon_size)
 					draw_texture_rect(crest,icon_rect,false,Color(1,1,1,.97 if hp>0 else .52))
@@ -317,7 +319,7 @@ class Overlay extends Node2D:
 						var bx:float=bar.get_center().x+float(k)*(bar_w*.5+3)
 						draw_line(Vector2(bx,bar.position.y-2),Vector2(bx,bar.end.y+2),GOLD,1.5,true)
 				continue
-			var w:float=clampf(s*.72,70.0,128.0)
+			var w:float=host.small_plate_width(int(id))
 			# Follow the live actor horizontally; lift only the moving
 			# attacker if two small-mode headers would otherwise collide.
 			var anchor:Vector2=host.small_nameplate_anchor(int(id))
@@ -328,34 +330,43 @@ class Overlay extends Node2D:
 			var visuals:Dictionary=r.get("cosmetic_visuals",{})
 			var frame:Dictionary=visuals.get("frame",{})
 			if str(frame.get("style","none"))!="none" and not active:edge=Color.html(str(frame.get("color","d4b68f")))
-			var name_text:String=_clip(str(r.get("nick","Боец")),maxi(10,int(w/6)))
-			var name_pos:=Vector2(pos.x-w*.5,y-5)
-			draw_string_outline(font,name_pos,name_text,HORIZONTAL_ALIGNMENT_CENTER,w,12,2,Color("#081117"))
-			draw_string(font,name_pos,name_text,HORIZONTAL_ALIGNMENT_CENTER,w,12,Color("#f4fcff"))
-			var bar:=Rect2(pos.x-w*.5,y,w,7)
-			draw_rect(bar.grow(1.3),Color(.012,.025,.037,.97))
-			draw_rect(bar,Color("#26303b"))
+			var fields:Dictionary=host.small_nameplate_fields(int(id))
+			var name_text:String=fields.nick
+			var name_px:int=14 if host._is_duel() else 13
+			while font.get_string_size(name_text,HORIZONTAL_ALIGNMENT_LEFT,-1,name_px).x>w-8.0 and name_text.length()>1:
+				name_text=name_text.trim_suffix("…").substr(0,name_text.trim_suffix("…").length()-1)+"…"
+			var bar:=Rect2(pos.x-w*.5+4,y-8,w-8,12)
+			var badge:=Rect2(pos.x-w*.5,y-38,w,44)
+			HUD.plate(self,badge,Color(.063,.082,.114,.95),edge,active)
+			var name_pos:=Vector2(pos.x-w*.5+4,y-24)
+			_mass_text(name_text,name_pos,name_px,w-8,TEXT if hp>0 else Color("#9baab5"),2)
+			# Numeric fields retain every digit at minimum readable height;
+			# very large actual values are narrowed horizontally only.
+			var detail:String=fields.detail
+			var stat_px:int=12 if host._is_duel() else 10
+			var text_w:float=maxf(w-8,ceilf(font.get_string_size(detail,HORIZONTAL_ALIGNMENT_LEFT,-1,stat_px).x)+2)
+			draw_set_transform(Vector2(pos.x,y-12),0,Vector2((w-8)/text_w,1))
+			_mass_text(detail,Vector2(-text_w*.5,0),stat_px,text_w,GOLD,1)
+			draw_set_transform(Vector2.ZERO)
 			var ratio:float=clampf(float(host.shown_hp.get(id,hp))/maxf(1,int(r.get("max_hp",1))),0,1)
-			draw_rect(Rect2(bar.position,Vector2(w*ratio,bar.size.y)),col.darkened(.12))
-			draw_rect(bar.grow(1.0),edge,false,1)
-			if int(r.get("shield",0))>0:draw_rect(Rect2(bar.position+Vector2(0,7),Vector2(w*clampf(float(r.get("shield",0))/maxf(1,int(r.get("max_hp",1))),0,1),2)),Color("#96eaff"))
-			if active:
-				var hp_label:String="%d/%d"%[hp,r.get("max_hp",1)]
-				var num_pos:=Vector2(pos.x-w*.5,y+18)
-				draw_string_outline(font,num_pos,hp_label,HORIZONTAL_ALIGNMENT_CENTER,w,11,2,Color("#081117"))
-				draw_string(font,num_pos,hp_label,HORIZONTAL_ALIGNMENT_CENTER,w,11,Color("#ffffff"))
+			HUD.health(self,bar,ratio,col,clampf(float(r.get("shield",0))/maxf(1,int(r.get("max_hp",1))),0,1))
+			var hp_label:String=fields.hp
+			var hp_w:float=maxf(bar.size.x,ceilf(font.get_string_size(hp_label,HORIZONTAL_ALIGNMENT_LEFT,-1,10).x)+2)
+			draw_set_transform(Vector2(pos.x,y+1),0,Vector2(bar.size.x/hp_w,1))
+			_mass_text(hp_label,Vector2(-hp_w*.5,0),10,hp_w,Color("#ffffff"),2)
+			draw_set_transform(Vector2.ZERO)
 			var wing:Dictionary=visuals.get("wing",{})
 			if str(wing.get("style","none"))!="none":
 				var wc:Color=Color.html(str(wing.get("color","99dddf")))
-				draw_circle(bar.end+Vector2(0,-7),2.8,wc)
+				draw_circle(badge.end-Vector2(5,20),2.3,wc)
 			var ef:Array=r.get("effects",[])
 			if active:
 				for j in mini(4,ef.size()):
-					var rr:=Rect2(bar.position.x+j*13,y+20,12,12)
+					var rr:=Rect2(bar.position.x+j*13,y+8,12,12)
 					draw_texture_rect(Art.status_icon(str(ef[j]),24),rr,false)
 			if int(r.get("group_size",1))>1:
-				draw_string_outline(font,Vector2(bar.position.x,y+46),"%d/%d отряд"%[r.get("alive_count",1),r.get("group_size",1)],HORIZONTAL_ALIGNMENT_CENTER,w,10,2,Color("#081117"))
-				draw_string(font,Vector2(bar.position.x,y+46),"%d/%d отряд"%[r.get("alive_count",1),r.get("group_size",1)],HORIZONTAL_ALIGNMENT_CENTER,w,10,col)
+				draw_string_outline(font,Vector2(bar.position.x,y+32),"%d/%d отряд"%[r.get("alive_count",1),r.get("group_size",1)],HORIZONTAL_ALIGNMENT_CENTER,w,10,2,Color("#081117"))
+				draw_string(font,Vector2(bar.position.x,y+32),"%d/%d отряд"%[r.get("alive_count",1),r.get("group_size",1)],HORIZONTAL_ALIGNMENT_CENTER,w,10,col)
 
 func _ready()->void:
 	clip_contents=true
@@ -419,6 +430,16 @@ func actor_render_position(index:int)->Vector2:
 	if bodies.has(index) and is_instance_valid(bodies[index]):return bodies[index].position
 	return positions.get(index,Vector2.ZERO)
 
+func small_plate_width(index:int)->float:
+	if not sizes.has(index):return 108.0
+	if _is_duel():return 158.0
+	return 126.0 if rows.size()<=4 else 100.0
+
+func small_nameplate_fields(index:int)->Dictionary:
+	if not rows.has(index):return {}
+	var r:Dictionary=rows[index]
+	return {"nick":str(r.get("nick","—")),"detail":"ур.%s · ГС %s"%[str(r.get("level","—")),str(r.get("gear_score","—"))],"hp":"%s/%s"%[str(r.get("hp","—")),str(r.get("max_hp","—"))]}
+
 func small_plate_lift(index:int,width:float)->float:
 	if mass_mode or index!=active_index or not positions.has(index):return 0.0
 	var p:Vector2=actor_render_position(index)
@@ -427,16 +448,16 @@ func small_plate_lift(index:int,width:float)->float:
 	for other in rows:
 		if other==index or int(rows[other].get("hp",0))<=0:continue
 		var b:Vector2=actor_render_position(int(other))
-		var ow:float=clampf(float(sizes[other])*.72,70.0,128.0)
+		var ow:float=small_plate_width(int(other))
 		var by:float=b.y-float(sizes[other])-9.0
-		if absf(p.x-b.x)<(width+ow)*.5+3.0 and absf(y-by)<30.0:return 33.0
+		if absf(p.x-b.x)<(width+ow)*.5+3.0 and absf(y-by)<44.0:return 46.0
 	return 0.0
 
 func small_nameplate_anchor(index:int)->Vector2:
 	if not sizes.has(index):return Vector2.ZERO
 	var p:Vector2=actor_render_position(index)
 	var s:float=float(sizes[index])
-	return Vector2(p.x,p.y-s-9.0-small_plate_lift(index,clampf(s*.72,70.0,128.0)))
+	return Vector2(p.x,p.y-s-9.0-small_plate_lift(index,small_plate_width(index)))
 
 ## Actual drawn small-name layer transform, not just expected arithmetic.
 ## A raw native acceptance samples this AFTER frame_post_draw while moving.

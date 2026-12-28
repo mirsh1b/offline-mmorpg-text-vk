@@ -5,14 +5,14 @@ extends PanelContainer
 ## anything. Renderer supplies actual canonical events/visible boundary.
 signal expanded_changed(expanded:bool)
 const Scheduler=preload("res://scripts/activity_scheduler.gd")
-const GOLD=Color("e4c28a")
-const IVORY=Color("eee9df")
-const MUTED=Color("a7b5bc")
-const TEAL=Color("7dc5c8")
-const RED=Color("ea9b8a")
-const PANEL=Color("19252e")
-const INNER=Color("111b24")
-const EDGE=Color("415560")
+const GOLD=Color("d8ac69")
+const IVORY=Color("e6e0d0")
+const MUTED=Color("9baab5")
+const TEAL=Color("69bfc4")
+const RED=Color("d77772")
+const PANEL=Color("17222d")
+const INNER=Color("10151d")
+const EDGE=Color("52606b")
 const EVENT_KEYS=["damage","damage_taken","shield_damage","shield_absorbed","healing","lifesteal_healed","heals","attacks","hits","misses","dodges","crits","crit_damage","turns_skipped","cc_applied","cc_received"]
 const SNAPSHOT_KEYS=["damage","damage_taken","shield_damage","shield_absorbed","shield_granted","armor_prevented","overkill","healing","lifesteal_healed","heals","attacks","hits","misses","dodges","crits","crit_damage","cc_applied","cc_turns","cc_received","turns","turns_skipped","actions","kills","deaths"]
 const KINDS=["attack","dot","reflect","heal","shield","status","miss","stun","forfeit"]
@@ -40,6 +40,7 @@ var _sort_option:OptionButton
 var _mode_label:Label
 var _toggle:Button
 var _top_cards:Array=[]
+var _rank_bars:Array=[]
 var _top_rows:Array=[]
 var _top_slots:Array=[]
 var _top_empty:Array=[]
@@ -63,7 +64,7 @@ func _label(parent:Node,text:String="",size_px:int=14,color:Color=IVORY)->Label:
 	l.clip_text=true;l.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;l.size_flags_horizontal=Control.SIZE_EXPAND_FILL;parent.add_child(l);return l
 func _build()->void:
 	if _built:return
-	_built=true;add_theme_stylebox_override("panel",_box(PANEL,EDGE,7));custom_minimum_size.x=344
+	_built=true;add_theme_stylebox_override("panel",_box(PANEL,Color("766044"),8));custom_minimum_size.x=344
 	_root=_v(self,5);_header=_h(_root,5)
 	_heading=_label(_header,"БОЕВЫЕ ПОКАЗАТЕЛИ",16,GOLD)
 	_toggle=Button.new();_toggle.text="Все бойцы";_toggle.custom_minimum_size=Vector2(103,31);_header.add_child(_toggle);_toggle.pressed.connect(func():set_expanded(not _expanded))
@@ -78,11 +79,17 @@ func _build()->void:
 		var v:=_v(card,2);_label(v,"Сторона I" if side==0 else "Сторона II",14,TEAL if side==0 else RED)
 		var top:=_v(v,1);_top_rows.append(top)
 		var slots:Array=[]
+		var bars:Array=[]
 		for i in TOP_COUNT:
-			var line:=_h(top,5);var who:=_label(line,"",13,IVORY)
+			var row:=_v(top,0)
+			var line:=_h(row,5);var who:=_label(line,"",13,IVORY)
 			var val:=_label(line,"",13,TEAL if side==0 else RED)
 			val.custom_minimum_size.x=130;val.size_flags_horizontal=Control.SIZE_SHRINK_END;val.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
-			line.hide();slots.append({"line":line,"who":who,"value":val})
+			var rank_bar:=ProgressBar.new();rank_bar.show_percentage=false;rank_bar.custom_minimum_size.y=3;rank_bar.max_value=1.0;rank_bar.mouse_filter=Control.MOUSE_FILTER_IGNORE
+			rank_bar.add_theme_stylebox_override("background",_box(Color("1d2a36"),Color.TRANSPARENT,0))
+			rank_bar.add_theme_stylebox_override("fill",_box(TEAL if side==0 else RED,Color.TRANSPARENT,0));row.add_child(rank_bar)
+			row.hide();slots.append({"line":row,"who":who,"value":val});bars.append(rank_bar)
+		_rank_bars.append(bars)
 		_top_slots.append(slots);_top_empty.append(_label(v,"Нет данных.",13,MUTED))
 	_large=Tree.new();_large.name="MeterFullRoster";_large.hide_root=true;_large.columns=10;_large.column_titles_visible=true;_large.select_mode=Tree.SELECT_ROW
 	_large.add_theme_stylebox_override("panel",_box(INNER,EDGE,3));_large.add_theme_font_size_override("font_size",14)
@@ -317,7 +324,12 @@ func _refresh_compact()->void:
 			if i>=ranked.size():continue
 			var index:int=ranked[i];var who:Label=slot["who"];var val:Label=slot["value"]
 			var nick:String=str(_roster[index]["nick"]);var m:Dictionary=_metrics(index)
-			_put(who,nick);_tip(who,nick)
+			_put(who,"%d  %s"%[i+1,nick]);_tip(who,nick)
+			var rank_value:Variant=_rank_value(index)
+			var top_value:Variant=_rank_value(ranked[0])
+			var rank_bar:ProgressBar=_rank_bars[side][i]
+			rank_bar.visible=rank_value!=null and top_value!=null and float(top_value)>0.0
+			rank_bar.value=clampf(float(rank_value)/float(top_value),0.0,1.0) if rank_bar.visible else 0.0
 			var damage:String=_format(m.get("damage"));var dps:String=_dps_text(index)
 			var values:String=damage+"  |  "+dps
 			var tip:String="Урон по HP "+damage+" · DPS "+dps

@@ -9,12 +9,12 @@ var _tactical_camera=CameraMemory.new()
 const AbilityPresentation=preload("res://scripts/ability_event_presentation.gd")
 const ChoicePresentation=preload("res://scripts/manual_choice_presentation.gd")
 var _ability_prefix=AbilityPresentation.new()
-const GOLD=Color("e4c28a")
-const IVORY=Color("eee9df")
-const MUTED=Color("adb8bd")
+const GOLD=Color("d8ac69")
+const IVORY=Color("e6e0d0")
+const MUTED=Color("9baab5")
 const GREEN=Color("9cd09b")
-const RED=Color("ea9b8a")
-const TEAL=Color("7dc5c8")
+const RED=Color("d77772")
+const TEAL=Color("69bfc4")
 var ui
 var selected_target:int=-1
 var targets:Array=[]
@@ -77,6 +77,7 @@ func render(owner,snapshot:Dictionary)->void:
 	var recap:Dictionary=ChoicePresentation.latest_personal_action(state)
 	var mass=state.get("units",[]).size()>12
 	var header=ui._h(ui.center,8)
+	header.name="BattleCommandHeader"
 	var title=str(state.get("context",{}).get("title","Пошаговое сражение"))
 	ui._text(header,title,29,GOLD,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	ui._text(header,"ХОД %02d" % int(state.get("turn",state.get("rounds",state.get("events",[]).size()+1))),22,TEAL)
@@ -116,7 +117,7 @@ func render(owner,snapshot:Dictionary)->void:
 	var meter_button=ui._button(header,"Показатели",func():meter_visible=not meter_visible;ui._render_center(true),126,33,TEAL)
 	meter_button.toggle_mode=true;meter_button.set_pressed_no_signal(meter_visible)
 	var arena_row=ui._h(ui.center,7)
-	var field=ui._panel(arena_row,Color("18242d"),Color("5a6156"),3)
+	var field=ui._panel(arena_row,Color("10151d"),Color("766044"),3)
 	field.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	# Reserve room for the actual skill descriptions, target and action dock
 	# even when rage becomes available; keep every action visible in 1080p.
@@ -168,8 +169,9 @@ func render(owner,snapshot:Dictionary)->void:
 		if is_instance_valid(battle_meter):
 			if mass:battle_meter.set_mass_compact(true)
 			BattleMetrics.present_snapshot(battle_meter,state)
-	var choice_box=ui._panel(ui.center,Color("1b2932"),Color("5a6156"),5)
+	var choice_box=ui._panel(ui.center,Color("17222d"),Color("766044"),6)
 	var body=ui._v(choice_box,4)
+	choice_box.name="BattleDecisionDock"
 	var acting={}
 	for unit in state.get("units",[]):
 		if int(unit.get("index",-1))==int(choice.get("actor_index",-2)):acting=unit;break
@@ -252,12 +254,13 @@ func render(owner,snapshot:Dictionary)->void:
 		var id=str(skill.get("id","basic"))
 		var legal:Array=skill.get("target_indices",[])
 		skill_targets[id]=legal
-		var card=ui._panel(skill_row,Color("1b2932"),Color("485954"),4)
+		var card=ui._panel(skill_row,Color("1d2a36"),Color("52606b"),5)
 		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		var v=ui._v(card,3)
 		var b=ui._button(v,str(skill.get("name","Атака")),func():
 			if epoch==_render_epoch and actions_available and selected_target in skill_targets.get(id,[]):ui._action("manual_step",[selected_target,id],false);refresh_timing()
 		,0,43,GOLD)
+		b.add_theme_font_size_override("font_size",17)
 		if ui.Art!=null and ui.Art.has_method("skill_icon"):
 			b.icon=ui.Art.skill_icon(str(acting.get("class_id","warrior")),id,36)
 			b.icon_alignment=HORIZONTAL_ALIGNMENT_LEFT
@@ -266,6 +269,7 @@ func render(owner,snapshot:Dictionary)->void:
 		b.set_meta("skill_name",str(skill.get("name","Атака")))
 		action_buttons.append(b)
 		ui._text(v,str(skill.get("description","")),14,MUTED,true)
+		b.tooltip_text=str(skill.get("description",""))
 	_refresh_target_skills()
 	var commands=ui._h(body,6)
 	if timed:

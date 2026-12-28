@@ -1222,7 +1222,14 @@ static func target_set_farm_drive(a:Dictionary,family:String,collection_focus:bo
 # inside the existing loot roll. Do not assign value to a wrong-family
 # source or treat this score as an extra reward/rarity roll.
 static func target_set_stage_value(stage:Dictionary,family:String,drive:float)->float:
-	if drive<=0.0 or not stage_targets_set(stage,family):return 0.0
+	if drive<=0.0 or not Economy.SET_DEFINITIONS.has(family):return 0.0
+	var family_share:float=1.0 if stage_targets_set(stage,family) else 0.0
+	# Existing last-stage elite/heroic loot explicitly chooses any of
+	# the five SET_IDS uniformly; credit exactly that fraction rather
+	# than a fixed-family chance. Other fixed families contribute zero.
+	if family_share==0.0 and str(stage.get("set_family","")) in ["elite","heroic"]:
+		family_share=1.0/float(Economy.SET_IDS.size())
+	if family_share<=0.0:return 0.0
 	var chance:float=float(stage.get("set_chance",0.0))
 	chance=clampf(chance/100.0 if chance>1.0 else chance,0.0,1.0)
 	if chance<=0.0:return 0.0
@@ -1235,7 +1242,7 @@ static func target_set_stage_value(stage:Dictionary,family:String,drive:float)->
 		total+=weight
 		if r>=2:rare+=weight
 	if total<=0.0:return 0.0
-	return 2500.0*chance*(rare/total)*clampf(drive,0.0,1.35)
+	return 2500.0*chance*(rare/total)*family_share*clampf(drive,0.0,1.35)
 
 static func _late_gear_need(a:Dictionary)->float:
 	# Only equipped, usable pieces count; inventory and cosmetics have no value

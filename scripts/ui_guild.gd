@@ -585,6 +585,10 @@ func _deputy_controls(guild:Dictionary,actor:Dictionary)->void:
 	var col=ui._v(row,2);col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	ui._text(col,"Заместитель: "+str(deputy.get("nick","")) if current else "Заместитель не назначен",17,GOLD,true)
 	ui._text(col,"Единственная роль · рабочие права главы; назначение не меняет карьерное звание.",14,MUTED,true)
+	if current and deputy.get("id")==actor.get("id") and ui.game.has_method("guild_resign_deputy"):
+		var revision:int=int(guild.get("deputy_revision",-1))
+		var resign=ui._button(row,"Сложить полномочия",func():_confirm_deputy_resignation(revision),180,34,RED)
+		resign.set_meta("guild_deputy_resign",true);resign.disabled=revision<0 or not _available()
 	if not _chief(actor) or not ui.game.has_method("guild_set_deputy"):return
 	var authority:Variant=load("res://scripts/guild_authority.gd") if ResourceLoader.exists("res://scripts/guild_authority.gd") else null
 	var candidates:Array=Guild.members(ui.game,str(guild.get("id",""))).filter(func(a):return authority.eligible(guild,a,float(ui.game.time_min)) if authority!=null else a.get("id")!=actor.get("id"))
@@ -601,6 +605,14 @@ func _deputy_controls(guild:Dictionary,actor:Dictionary)->void:
 	if current:
 		var revoke=ui._button(row,"Отозвать",func():_confirm_deputy(str(deputy["id"]),str(deputy.get("nick","Герой")),false),100,34,RED)
 		revoke.set_meta("guild_deputy_revoke",true);revoke.disabled=not _available()
+
+func _confirm_deputy_resignation(revision:int)->void:
+	var dialog=ConfirmationDialog.new()
+	dialog.title="Сложить полномочия заместителя?"
+	dialog.dialog_text="Вы сохраняете членство и карьерное звание, но больше не управляете гильдией как заместитель."
+	dialog.ok_button_text="Подтвердить";dialog.cancel_button_text="Назад"
+	dialog.confirmed.connect(func():ui._action("guild_resign_deputy",[revision]);dialog.queue_free())
+	dialog.canceled.connect(dialog.queue_free);ui.add_child(dialog);dialog.popup_centered(Vector2i(540,230))
 
 func _confirm_deputy(id:String,nick:String,appoint:bool)->void:
 	var dialog=ConfirmationDialog.new()
@@ -885,6 +897,17 @@ func _render_tactics(guild:Dictionary,actor:Dictionary)->void:
 		var state:String=str({"offered":"Предложение отправлено","accepted":"Назначение принято","declined":"Отказ","resigned":"Полномочия сложены","revoked":"Назначение отозвано"}.get(last.get("kind"),"Изменение роли"))
 		ui._text(col,state+" · "+ui._short_time(float(last.get("time",0))),15,MUTED,true)
 	ui._text(col,"Опыт и результаты тактики начисляет только настоящий бой. Назначение не меняет карьерное звание, казну или права на трофеи.",15,MUTED,true)
+	var experience_module:Variant=load("res://scripts/tactics_experience.gd")
+	if experience_module!=null and experience_module.has_method("view"):
+		var own:Dictionary=experience_module.view(actor)
+		var your=ui._panel(ui.center,Color("192a32"),Color("536961"),7);var your_body=ui._v(your,4)
+		ui._text(your_body,"Ваш опыт тактики · ур. %s"%own.get("level","—"),20,GOLD,true)
+		var xp_bar=ProgressBar.new();xp_bar.max_value=maxi(1,int(own.get("level_span",1)));xp_bar.value=int(own.get("since_level",0));xp_bar.show_percentage=false;xp_bar.custom_minimum_size.y=8;your_body.add_child(xp_bar)
+		ui._text(your_body,"Опыт %s / %s · подтверждённые бои %d"%[ui._fmt(own.get("xp",0)),ui._fmt(own.get("next_xp",0)),own.get("qualified_battles",0)],16,TEAL,true)
+		ui._text(your_body,"Тренируйтесь в настоящих ручных гильдейских боях. Глава может предложить роль по вашим результатам; назначение не гарантировано.",15,MUTED,true)
+		var links=ui._h(your_body,6)
+		ui._button(links,"Боссы и рейды",func():section="raid";ui._render_center(),0,34,TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		ui._button(links,"Войны",func():section="war";ui._render_center(),0,34,TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	if not _chief(actor) or not Guild.has_method("tactics_candidates") or not ui.game.has_method("guild_tactics_offer"):return
 	var candidates:Array=Guild.tactics_candidates(ui.game,actor)
 	ui._text(ui.center,"Кандидаты из действительного состава",21,GOLD)

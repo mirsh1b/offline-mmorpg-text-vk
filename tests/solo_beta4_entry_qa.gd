@@ -198,6 +198,10 @@ func visit_workspace(resolution:Vector2i)->bool:
 	if not check(is_instance_valid(member) and not game.get_actor(str(member.get_meta("guild_public_actor_id"))).is_empty() and contains_text(row,"ГС ") and contains_text(row,"Мощь "),label+" actual member level/GS/power present"):return false
 	if not await click(member,label+" inspect real hero equipment"):return false
 	if not check(ui.current_tab=="profile" and ui.profile_section=="gear",label+" actual profile equipment route"):return false
+	# Navigation preserves the inspected guild by design. Return through
+	# both visible controls so the second resolution starts at the registry.
+	if not await click(text_button(ui.center,"‹ Гильдии"),label+" return actual guild profile"):return false
+	if not await click(text_button(ui.center,"‹ Реестр"),label+" return actual guild registry"):return false
 	if not await click(tooltip_button(ui,"Открыть общий игровой календарь"),label+" calendar header control"):return false
 	if not check(ui.current_tab=="calendar" and contains_text(ui.center,"Календарь Рубежа") and contains_text(ui.center,"БЛИЖАЙШЕЕ ПОДТВЕРЖДЁННОЕ ОКНО"),label+" calendar summary and real route"):return false
 	var event:Control=meta_control(ui.center,"calendar_event")

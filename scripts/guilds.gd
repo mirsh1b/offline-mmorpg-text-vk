@@ -1997,15 +1997,39 @@ static func _plan_team(game,guild:Dictionary,manager:Dictionary,plan:Dictionary,
 		chosen.append(a);chosen_ids.append(str(a["id"]))
 	return chosen if chosen.size()>=int(plan["min_members"]) else []
 
-static func _execute_plan(game,guild:Dictionary,manager:Dictionary)->bool:
-	var now:float=float(game.time_min)
+# A planned window belongs to its actual organizer, not whoever happens
+# to be the next online chief/deputy/officer. Management authority is live.
+static func _plan_organizer(game,guild:Dictionary,plan:Dictionary)->Dictionary:
+	var manager:Dictionary=_actor(game,str(plan.get("manager_id","")))
+	if not _real_actor(game,manager) or _human_actor(game,str(manager.get("id",""))) or not _can_manage(guild,manager):return {}
+	return manager
+
+static func _maintain_activity_plan(game,guild:Dictionary,now:float)->Dictionary:
 	var plan:Dictionary=guild.get("activity_plan",{})
-	if plan.is_empty():return false
+	if plan.is_empty():return {}
 	if not _plan_valid(guild,now):
-		_clear_activity_plan(game,guild);return false
+		_clear_activity_plan(game,guild);return {}
+	if _plan_organizer(game,guild,plan).is_empty():
+		# The original organizer no longer has the right to initiate. Cancel
+		# this tentative window; no reserved combat/energy/penalty is created.
+		_clear_activity_plan(game,guild)
+		_log(game,guild,"Календарь","Организатор больше не может назначать бой; окно отменено без штрафов.")
+		return {}
+	return plan
+
+static func _execute_plan(game,guild:Dictionary,_current_manager:Dictionary={})->bool:
+	var now:float=float(game.time_min)
+	var plan:Dictionary=_maintain_activity_plan(game,guild,now)
+	if plan.is_empty():return false
 	if now<float(plan["at"]):
 		guild["next_action"]=minf(float(guild.get("next_action",plan["at"])),float(plan["at"]))
 		return true
+	# Keep both the organizer seat and voluntary refusals tied to the exact
+	# saved manager_id. A temporarily busy/offline organizer may return during
+	# this window; no other actor is substituted and no battle is reserved.
+	var manager:Dictionary=_plan_organizer(game,guild,plan)
+	guild["next_action"]=minf(float(guild.get("next_action",plan["expires"])),float(plan["expires"])+0.01)
+	if manager.is_empty() or not _available(game,manager,int(plan["min_level"]),int(plan["energy"]),false) or _team_conflict(game,manager,now):return true
 	var kind:String=str(plan["kind"])
 	var maximum:int=int(plan["max_members"])
 	if kind!="raid":
@@ -2046,14 +2070,25 @@ static func tick(game, minutes: float) -> void:
 	for guild in game.guilds.duplicate():
 		var clock_error:Variant=game.get("_activity_clock_error")
 		if _timed(game) and clock_error is String and not clock_error.is_empty():return
-		if float(guild.get("next_action",0.0))>float(game.time_min):continue
-		guild["next_action"]=float(game.time_min)+game.rng.randf_range(7.0,14.0)
+		var now:float=float(game.time_min)
+		# Expiry/role-loss cleanup is independent of online officers or the
+		# guild AI's next management tick. Only this plan's own overrides clear.
+		var plan:Dictionary=_maintain_activity_plan(game,guild,now)
+		if not plan.is_empty() and float(plan["at"])>now:
+			guild["next_action"]=minf(float(guild.get("next_action",plan["at"])),float(plan["at"]))
+		if float(guild.get("next_action",0.0))>now:continue
+		guild["next_action"]=now+game.rng.randf_range(7.0,14.0)
 		# Expire old pending invitations and applications on the same simulated clock.
 		for key in ["applications","invitations"]:
 			var requests: Array=guild[key]
 			for i in range(requests.size()-1,-1,-1):
 				if float(game.time_min)>float(requests[i].get("expires",float(requests[i].get("time",0.0))+1440.0)):
 					requests.remove_at(i)
+		# During a due window the frozen organizer gets the opportunity even
+		# if another manager has become online/busy. Ordinary guild decisions
+		# resume after the window settles, is cancelled, or expires.
+		if _timed(game) and not plan.is_empty() and float(plan["at"])<=now+1.0:
+			_execute_plan(game,guild);continue
 		var manager: Dictionary=_npc_manager(game,guild)
 		if manager.is_empty():continue
 		var chief: Dictionary=_actor(game,str(guild["leader_id"]))
@@ -2069,8 +2104,6 @@ static func tick(game, minutes: float) -> void:
 			if not _actor_busy(game,manager):_auto_promote(game,guild,manager)
 			if not _actor_busy(game,manager):_auto_develop(game,guild,manager)
 		if _actor_busy(game,manager):continue
-		if _timed(game) and _plan_valid(guild,float(game.time_min)) and float(guild["activity_plan"]["at"])<=float(game.time_min)+1.0:
-			_execute_plan(game,guild,manager);continue
 		if not guild["applications"].is_empty() and _room(guild):
 			var profile: Dictionary=manager.get("profile",{})
 			var applicant:String=_best_application(game,guild,manager)
@@ -2079,7 +2112,7 @@ static func tick(game, minutes: float) -> void:
 		if _actor_busy(game,manager):continue
 		_recruit(game,guild,manager)
 		if _actor_busy(game,manager):continue
-		if not _execute_plan(game,guild,manager):_schedule_plan(game,guild,manager)
+		if not _execute_plan(game,guild):_schedule_plan(game,guild,manager)
 
 
 static func _combat_guild_ids(ctx:Dictionary)->Array:

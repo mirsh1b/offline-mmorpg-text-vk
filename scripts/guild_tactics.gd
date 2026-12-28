@@ -78,13 +78,16 @@ static func _offer_player(game,g:Dictionary,leader:Dictionary)->Dictionary:
 	_change(g,state,"offered","player",float(game.time_min),true)
 	if game.save_enabled:
 		var prior:int=int(game._save_committed_generation);var hash:String=str(game._save_expected_hash);var expected:int=int(game._save_generation)+1
+		var journal:String=str(game._journal_expected_hash);var destination:String=game._save_absolute()
 		if not game.save_game():
-			if int(game._save_committed_generation)!=prior or str(game._save_expected_hash)!=hash or game._file_identity(game._save_absolute())!=hash:
+			if int(game._save_committed_generation)!=prior or str(game._save_expected_hash)!=hash or game._save_absolute()!=destination or game._save_expected_path!=destination or game._save_conflict_path==destination or not game._save_lease.held(destination) or str(game._journal_expected_hash)!=journal or game._file_identity(destination)!=hash or game._file_identity(destination+".manual")!=journal:
+				game._save_conflict_path=destination;game.time_scale=0
 				game._activity_clock_error="Не подтверждено сохранение предложения командира.";return _bad(game._activity_clock_error)
 			if present:g["tactics_appointment"]=before
 			else:g.erase("tactics_appointment")
 			return _bad("Не сохранено предложение командира.")
-		if int(game._save_committed_generation)!=expected or str(game._save_expected_hash) in ["","missing"] or game._file_identity(game._save_absolute())!=str(game._save_expected_hash):
+		if int(game._save_committed_generation)!=expected or str(game._save_expected_hash) in ["","missing"] or game._save_absolute()!=destination or game._save_conflict_path==destination or not game._save_lease.held(destination) or game._file_identity(destination)!=str(game._save_expected_hash) or game._file_identity(destination+".manual")!=str(game._journal_expected_hash):
+			game._save_conflict_path=destination;game.time_scale=0
 			game._activity_clock_error="Не подтверждено сохранённое предложение командира.";return _bad(game._activity_clock_error)
 	game.add_event("Гильдии","Глава %s предлагает вам роль командира."%str(leader.get("nick","")))
 	game.changed.emit()

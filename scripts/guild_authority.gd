@@ -76,7 +76,7 @@ static func _valid_offer_state(g:Dictionary,actors:Dictionary,clock:Variant)->bo
 	if g.has("deputy_offer_after") and not _minute(g["deputy_offer_after"]):return false
 	if not g.has("deputy_offer"):return true
 	var row:Variant=g["deputy_offer"]
-	if not row is Dictionary or row.size()!=7 or row.get("target_id")!="player" or row.get("leader_id")!=g.get("leader_id") or not row.get("id") is String or not _minute(row.get("joined_at")) or not _minute(row.get("time")) or not _minute(row.get("expires")) or not _minute(clock):return false
+	if not row is Dictionary or row.size()!=7 or row.get("target_id")!="player" or not row.get("leader_id") is String or not row.get("deputy_revision") is int or row.get("leader_id")!=g.get("leader_id") or not row.get("id") is String or not _minute(row.get("joined_at")) or not _minute(row.get("time")) or not _minute(row.get("expires")) or not _minute(clock):return false
 	if row["leader_id"]=="player" or not is_leader(g,actors.get(row["leader_id"],{})) or not str(g.get("deputy_id","")).is_empty() or row.get("deputy_revision")!=state(g)["revision"]:return false
 	var target:Dictionary=actors.get("player",{})
 	if not eligible(g,target,float(clock)) or row["joined_at"]!=target.get("guild_joined_at") or float(row["joined_at"])>float(row["time"]) or float(row["time"])>float(clock):return false

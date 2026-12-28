@@ -7,6 +7,7 @@ const MassPresentation=preload("res://scripts/mass_actor_presentation.gd")
 const CameraMemory=preload("res://scripts/mass_camera_memory.gd")
 var _tactical_camera=CameraMemory.new()
 const AbilityPresentation=preload("res://scripts/ability_event_presentation.gd")
+const ChoicePresentation=preload("res://scripts/manual_choice_presentation.gd")
 var _ability_prefix=AbilityPresentation.new()
 const GOLD=Color("e4c28a")
 const IVORY=Color("eee9df")
@@ -21,6 +22,10 @@ var state:Dictionary={}
 var action_buttons:Array[Button]=[]
 var skill_targets:Dictionary={}
 var selected_label:Label
+var target_detail:Label
+var legal_targets:Dictionary={}
+var _selection_session:String=""
+var _render_epoch:int=0
 var acting_name="Герой"
 var acting_class=""
 var actions_available=false
@@ -45,7 +50,10 @@ var timing_job_id=""
 func render(owner,snapshot:Dictionary)->void:
 	ui=owner
 	state=snapshot
-	if state.is_empty():_tactical_camera.reset();_ability_prefix.reset();return
+	_render_epoch+=1
+	var epoch:int=_render_epoch
+	if state.is_empty():
+		_tactical_camera.reset();_ability_prefix.reset();_selection_session="";selected_target=-1;legal_targets.clear();return
 	var choice=state.get("choice",{})
 	var active:Dictionary=Timing.status(ui.game).get("active",{})
 	var timed=bool(active.get("manual",false))
@@ -60,9 +68,13 @@ func render(owner,snapshot:Dictionary)->void:
 	var manual_wait=not timed or active.get("status","")=="manual_wait"
 	timer_label=null;timer_bar=null;speed_control=null;auto_control=null;forfeit_control=null
 	targets=choice.get("targets",[])
-	var valid:Array=[]
-	for t in targets:valid.append(int(t.get("index",-1)))
-	if selected_target not in valid:selected_target=int(choice.get("recommended_target",valid.front() if not valid.is_empty() else -1))
+	legal_targets=ChoicePresentation.legal_by_target(choice)
+	var valid:Array=legal_targets.keys()
+	# Indices are local to one battle; each actual actor/turn has new legal subsets.
+	if session_token.is_empty() or session_token!=_selection_session:selected_target=-1
+	_selection_session=session_token
+	selected_target=ChoicePresentation.selected_target(choice,selected_target)
+	var recap:Dictionary=ChoicePresentation.latest_personal_action(state)
 	var mass=state.get("units",[]).size()>12
 	var header=ui._h(ui.center,8)
 	var title=str(state.get("context",{}).get("title","Пошаговое сражение"))
@@ -110,7 +122,7 @@ func render(owner,snapshot:Dictionary)->void:
 	# even when rage becomes available; keep every action visible in 1080p.
 	var logical_height=maxf(980.0,ui.center_scroll.size.y)
 	var tactical_height=(58 if tactical and tactical_visible else 0)+(33 if tactical and tactical_visible and not choice.get("cooldowns",[]).is_empty() else 0)+(25 if tactical and hint_visible else 0)
-	var field_height=clampi(int(logical_height)-338-tactical_height,510 if tactical else 560,710)
+	var field_height=clampi(int(logical_height)-365-tactical_height-(22 if not recap.is_empty() else 0),510 if tactical else 560,710)
 	field.custom_minimum_size.y=field_height
 	var script=load("res://scripts/battle_view.gd")
 	visual=script.new() if script!=null and (not mass or mass_visual) else null
@@ -130,7 +142,9 @@ func render(owner,snapshot:Dictionary)->void:
 			visual.restore_tactical_camera(camera)
 		if visual.has_method("set_target"):visual.set_target(selected_target)
 		if visual.has_signal("target_selected"):visual.target_selected.connect(func(index):
-			if available and int(index) in valid:_select_target(int(index))
+			if epoch!=_render_epoch:return
+			if actions_available and int(index) in valid:_select_target(int(index),epoch)
+			elif is_instance_valid(visual):visual.set_target(selected_target)
 		)
 	else:
 		if is_instance_valid(visual):visual.free()
@@ -189,6 +203,7 @@ func render(owner,snapshot:Dictionary)->void:
 		aim_label.tooltip_text=("Личный прицел: %s · ещё %d собственных атак. Следующее попадание по этой цели расходует прицел (+14 п.п. крит. шанса)."%[target_name,actions_left]) if aimed else "Прицел не установлен. Прицельный выстрел может отметить живую цель после попадания по здоровью."
 	var chooser=ui._h(body,5)
 	selected_label=ui._text(chooser,_choice_title(),18,TEAL,true)
+	selected_label.set_meta("manual_selected_target",selected_target)
 	selected_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	target_picker=null
 	target_options.clear()
@@ -198,21 +213,34 @@ func render(owner,snapshot:Dictionary)->void:
 		target_picker.disabled=not available
 		for t in targets:
 			var idx=int(t.get("index",-1));target_options.append(idx)
-			target_picker.add_item("%s · HP %d/%d" % [t.get("nick","Цель"),t.get("hp",0),t.get("max_hp",0)])
-		target_picker.select(maxi(0,target_options.find(selected_target)))
-		target_picker.item_selected.connect(func(index):_select_target(target_options[index]))
+			var can_target:bool=legal_targets.has(idx)
+			target_picker.add_item("%s · HP %d/%d%s" % [t.get("nick","Цель"),t.get("hp",0),t.get("max_hp",0),"" if can_target else " · защищён"])
+			var item_index:int=target_picker.item_count-1
+			target_picker.set_item_disabled(item_index,not can_target)
+			target_picker.get_popup().set_item_tooltip(item_index,_target_tooltip(t))
+		target_picker.select(target_options.find(selected_target))
+		target_picker.set_meta("manual_target_picker",true)
+		target_picker.item_selected.connect(func(index):
+			if epoch==_render_epoch and index>=0 and index<target_options.size():_select_target(target_options[index],epoch)
+		)
 		chooser.add_child(target_picker)
 		var recommended=int(choice.get("recommended_target",-1))
 		if recommended in target_options:
-			var b=ui._button(chooser,"Рекомендация движка",func():_select_target(recommended),160,34,TEAL);b.disabled=not available
+			var b=ui._button(chooser,"Совет движка",func():_select_target(recommended,epoch),145,34,TEAL)
+			b.disabled=not available or recommended not in valid
+			b.tooltip_text="Выбрать цель рекомендованной пары; решение остаётся за вами."
+			b.set_meta("manual_recommended_target",recommended)
 	else:
 		for t in targets:
 			var idx=int(t.get("index",-1))
-			var b=ui._button(chooser,str(t.get("nick","Цель")),func():_select_target(idx),0,34,TEAL)
-			b.disabled=not available;b.toggle_mode=true;b.set_pressed_no_signal(idx==selected_target);b.set_meta("target_index",idx)
+			var b=ui._button(chooser,str(t.get("nick","Цель"))+("" if idx in valid else " · защ."),func():_select_target(idx,epoch),0,34,TEAL)
+			b.disabled=not available or idx not in valid;b.toggle_mode=true;b.set_pressed_no_signal(idx==selected_target);b.set_meta("target_index",idx)
+			b.tooltip_text=_target_tooltip(t)
 			if not target_widgets.has(idx):target_widgets[idx]=[]
 			target_widgets[idx].append(b)
 
+	target_detail=ui._text(body,_target_details(),15,IVORY,true)
+	target_detail.set_meta("manual_target_details",true)
 	if tactical and tactical_visible:_cooldowns(body,choice,acting)
 	if tactical and hint_visible and not str(choice.get("recommendation_reason","")).is_empty():
 		var hint=ui._text(body,str(choice.get("recommendation_reason","")),15,GOLD,true)
@@ -222,23 +250,23 @@ func render(owner,snapshot:Dictionary)->void:
 	skill_targets.clear()
 	for skill in choice.get("skills",[]):
 		var id=str(skill.get("id","basic"))
-		var legal:Array=skill.get("target_indices",valid)
+		var legal:Array=skill.get("target_indices",[])
 		skill_targets[id]=legal
 		var card=ui._panel(skill_row,Color("1b2932"),Color("485954"),4)
 		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		var v=ui._v(card,3)
 		var b=ui._button(v,str(skill.get("name","Атака")),func():
-			if actions_available and selected_target in skill_targets.get(id,[]):ui._action("manual_step",[selected_target,id],false);refresh_timing()
-		,0,43,GREEN if id==str(choice.get("recommended_skill","")) else GOLD)
+			if epoch==_render_epoch and actions_available and selected_target in skill_targets.get(id,[]):ui._action("manual_step",[selected_target,id],false);refresh_timing()
+		,0,43,GOLD)
 		if ui.Art!=null and ui.Art.has_method("skill_icon"):
 			b.icon=ui.Art.skill_icon(str(acting.get("class_id","warrior")),id,36)
 			b.icon_alignment=HORIZONTAL_ALIGNMENT_LEFT
 		b.set_meta("skill_id",id)
 		b.set_meta("skill_description",str(skill.get("description","")))
-		b.disabled=not available or selected_target not in legal
-		b.tooltip_text="Эта способность недоступна для выбранной цели." if selected_target not in legal else str(skill.get("description",""))
+		b.set_meta("skill_name",str(skill.get("name","Атака")))
 		action_buttons.append(b)
 		ui._text(v,str(skill.get("description","")),14,MUTED,true)
+	_refresh_target_skills()
 	var commands=ui._h(body,6)
 	if timed:
 		speed_control=ui._button(commands,"",func():ui._action("set_speed",[1 if int(ui.game.time_scale)==0 else 0],false);refresh_timing(),145,39,TEAL)
@@ -256,7 +284,17 @@ func render(owner,snapshot:Dictionary)->void:
 	ui._text(commands,"60 игровых секунд на решение, далее автобой. Итог только в назначенный срок." if timed else "Решения NPC выполняются автоматически; результат боя не предрешён.",15,MUTED,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	refresh_timing()
 	var log:Array=state.get("events",[])
-	if not log.is_empty():ui._text(body,"Последнее действие: "+_event_text(log.back()),14,MUTED,true)
+	if not recap.is_empty():
+		var own=ui._text(body,"Ваш последний ход · %d · %s"%[recap.round,recap.text],15,TEAL,true)
+		if not str(recap.skill).is_empty() and not str(recap.skill) in str(recap.text):
+			own.text="Ваш последний ход · %d · %s · %s"%[recap.round,recap.skill,recap.text]
+		if recap.lines.size()>1:own.text+=" · +%d событий хода"%(recap.lines.size()-1)
+		own.tooltip_text="\n".join(recap.lines);own.set_meta("manual_last_personal_action",recap.event_index)
+	if not log.is_empty() and (recap.is_empty() or int(recap.event_index)!=log.size()-1):
+		var latest_label:String="Последнее событие"
+		if not recap.is_empty() and int(recap.later_events)>0:latest_label="После вашего хода · %d событий"%recap.later_events
+		var latest=ui._text(body,latest_label+": "+_event_text(log.back()),14,MUTED,true)
+		latest.set_meta("manual_latest_event",log.size()-1)
 
 func refresh_timing()->void:
 	if timing_job_id.is_empty() or ui==null or not is_instance_valid(timer_label):return
@@ -312,6 +350,7 @@ func _turn_order(choice:Dictionary,valid:Array,available:bool)->void:
 	ui._text(label,"ИНИЦИАТИВА",16,GOLD)
 	ui._text(label,"Прогноз · %d вариантов"%int(choice.get("decision_options_count",0)),13,MUTED).tooltip_text="Порядок может измениться из-за гибели, контроля и других событий боя."
 	var limit=mini(8,rows.size())
+	var epoch:int=_render_epoch
 	for i in range(limit):
 		var next=rows[i];var index=int(next.get("index",-1));var side=int(next.get("side",0));var stunned=bool(next.get("stunned",false))
 		var a:Dictionary={}
@@ -328,7 +367,7 @@ func _turn_order(choice:Dictionary,valid:Array,available:bool)->void:
 		var can_target=available and index in valid
 		var nick:Control
 		if can_target:
-			var button=ui._button(info,"%d · %s"%[i+1,name],func():_select_target(index),0,24,accent)
+			var button=ui._button(info,"%d · %s"%[i+1,name],func():_select_target(index,epoch),0,24,accent)
 			button.flat=true;button.size_flags_horizontal=Control.SIZE_EXPAND_FILL;button.add_theme_font_size_override("font_size",14);button.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 			button.toggle_mode=true;button.set_pressed_no_signal(index==selected_target)
 			if not target_widgets.has(index):target_widgets[index]=[]
@@ -382,6 +421,7 @@ func _mass_formation(parent:Control,valid:Array,available:bool,acting:int)->void
 	ui._text(body,"ТАКТИЧЕСКАЯ СХЕМА · %d РЕАЛЬНЫХ БОЙЦОВ" % state.get("units",[]).size(),25,GOLD)
 	var split=ui._h(body,11)
 	var units=state.get("units",[])
+	var epoch:int=_render_epoch
 	for side in [0,1]:
 		var card=ui._panel(split,Color("132633"),TEAL if side==0 else RED,8)
 		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -401,7 +441,7 @@ func _mass_formation(parent:Control,valid:Array,available:bool,acting:int)->void
 			var unit_card=ui._panel(grid,Color("172e3b") if health>0 else Color("1b2028"),edge,3);unit_card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			var v=ui._v(unit_card,1)
 			var row=ui._h(v,3);row.alignment=BoxContainer.ALIGNMENT_CENTER;ui._portrait(row,a,31)
-			var nick=ui._button(v,str(a.get("nick","?")),func():_select_target(idx),55,26,IVORY if health>0 else MUTED)
+			var nick=ui._button(v,str(a.get("nick","?")),func():_select_target(idx,epoch),55,26,IVORY if health>0 else MUTED)
 			nick.size_flags_horizontal=Control.SIZE_EXPAND_FILL;nick.add_theme_font_size_override("font_size",13);nick.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 			nick.tooltip_text="%s · уровень %d · ряд %d · позиция %d · HP %d/%d · %s" % [a.get("nick","?"),a.get("level",1),int(a.get("formation_row",0))+1,int(a.get("formation_col",0))+1,health,a.get("max_hp",0),", ".join(a.get("effects",[]))]
 			if a.has("gear_score"):nick.tooltip_text+=" · ГС %s" % ui._fmt(a.gear_score)
@@ -409,6 +449,7 @@ func _mass_formation(parent:Control,valid:Array,available:bool,acting:int)->void
 			if a.has("rage"):nick.tooltip_text+=" · Ярость %d/%d" % [a.rage,a.get("rage_max",3)]
 			if bool(a.get("exposed",false)):nick.tooltip_text+=" · Уязвимость"
 			if bool(a.get("aim_active",false)):nick.tooltip_text+=" · Прицел: %s (%d атак)"%[a.get("aim_target_name",""),a.get("aim_actions_left",0)]
+			if side==1 and health>0 and idx not in valid:nick.tooltip_text+=" · Защищён линией: нет доступной способности."
 			nick.disabled=not available or idx not in valid;nick.toggle_mode=true;nick.set_pressed_no_signal(idx==selected_target)
 			if idx in valid:
 				if not target_widgets.has(idx):target_widgets[idx]=[]
@@ -419,6 +460,7 @@ func _mass_formation(parent:Control,valid:Array,available:bool,acting:int)->void
 
 func _put_side(scene:Control,units:Array,side:int,valid:Array,available:bool,acting:int)->void:
 	var count=units.size()
+	var epoch:int=_render_epoch
 	for i in range(count):
 		var a=units[i]
 		var id=int(a.get("index",i))
@@ -486,24 +528,65 @@ func _put_side(scene:Control,units:Array,side:int,valid:Array,available:bool,act
 			select.add_theme_stylebox_override("normal",StyleBoxEmpty.new())
 			select.add_theme_stylebox_override("hover",ui._style(Color(.2,.8,.9,.09),TEAL,2,0))
 			select.add_theme_stylebox_override("pressed",ui._style(Color(.2,.8,.9,.10),GOLD,3,0))
-			select.pressed.connect(func():_select_target(id))
+			select.pressed.connect(func():_select_target(id,epoch))
 			card.add_child(select)
 			if not target_widgets.has(id):target_widgets[id]=[]
 			target_widgets[id].append(select)
 
-func _select_target(id:int)->void:
+func _select_target(id:int,epoch:int=-1)->void:
+	if epoch>=0 and epoch!=_render_epoch:return
+	if not actions_available or not legal_targets.has(id):return
 	selected_target=id
 	if is_instance_valid(target_picker) and id in target_options:target_picker.select(target_options.find(id))
 	if is_instance_valid(visual) and visual.has_method("set_target"):visual.set_target(id)
 	for key in target_widgets:
 		for button in target_widgets[key]:
 			if is_instance_valid(button):button.set_pressed_no_signal(int(key)==id)
-	if is_instance_valid(selected_label):selected_label.text=_choice_title()
+	if is_instance_valid(selected_label):
+		selected_label.text=_choice_title()
+		selected_label.set_meta("manual_selected_target",id)
+	if is_instance_valid(target_detail):target_detail.text=_target_details()
+	_refresh_target_skills()
+
+func _refresh_target_skills()->void:
+	var choice:Dictionary=state.get("choice",{})
 	for b in action_buttons:
-		if is_instance_valid(b):
-			var legal:Array=skill_targets.get(str(b.get_meta("skill_id","")),[])
-			b.disabled=not actions_available or ui.manual_auto_play or ui._catching_up() or id not in legal
-			b.tooltip_text="Эта способность недоступна для выбранной цели." if id not in legal else str(b.get_meta("skill_description",""))
+		if not is_instance_valid(b):continue
+		var id:String=str(b.get_meta("skill_id",""))
+		var legal:bool=selected_target in skill_targets.get(id,[])
+		var recommended:bool=legal and selected_target==int(choice.get("recommended_target",-1)) and id==str(choice.get("recommended_skill",""))
+		b.disabled=not actions_available or ui.manual_auto_play or ui._catching_up() or not legal
+		b.set_meta("manual_recommended_pair",recommended)
+		b.text=("✓ " if recommended else "")+str(b.get_meta("skill_name","Атака"))
+		var accent:Color=GREEN if recommended else GOLD
+		b.add_theme_color_override("font_color",accent);ui._button_skin(b,accent)
+		b.tooltip_text=("Рекомендация движка для этой цели. " if recommended else "")+str(b.get_meta("skill_description",""))
+		if not legal:b.tooltip_text="Цель защищена от этой способности. Выберите доступную цель или дальний навык."
+
+func _target_tooltip(target:Dictionary)->String:
+	var idx:int=int(target.get("index",-1))
+	var skills:PackedStringArray=[]
+	for skill in state.get("choice",{}).get("skills",[]):
+		if str(skill.get("id","")) in legal_targets.get(idx,[]):skills.append(str(skill.get("name","")))
+	var text:String="%s · HP %d/%d · Щит %d"%[target.get("nick","Цель"),target.get("hp",0),target.get("max_hp",0),target.get("shield",0)]
+	if not target.get("effects",[]).is_empty():text+="\n"+", ".join(target["effects"])
+	text+="\n"+("Защищён линией: нет доступной способности." if skills.is_empty() else "Доступно: "+", ".join(skills))
+	return text
+
+func _target_details()->String:
+	for t in targets:
+		if int(t.get("index",-1))!=selected_target:continue
+		var parts:PackedStringArray=["Щит: %d"%int(t.get("shield",0))]
+		if t.has("gear_score"):parts.append("ГС "+ui._fmt(t.gear_score))
+		if t.has("power"):parts.append("Мощь "+ui._fmt(t.power))
+		var effects:Array=t.get("effects",[])
+		if not effects.is_empty():parts.append("Эффекты: "+", ".join(effects))
+		var names:PackedStringArray=[]
+		for skill in state.get("choice",{}).get("skills",[]):
+			if str(skill.get("id","")) in legal_targets.get(selected_target,[]):names.append(str(skill.get("name","")))
+		if not names.is_empty():parts.append("Доступно: "+", ".join(names))
+		return " · ".join(parts)
+	return "Нет доступной цели."
 
 func _choice_title()->String:
 	return "Ход: %s%s · цель: %s" % [acting_name," ("+acting_class+")" if not acting_class.is_empty() else "",_target_name()]
@@ -512,8 +595,6 @@ func _target_name()->String:
 	for t in targets:
 		if int(t.get("index",-1))==selected_target:
 			var title="%s · HP %d/%d" % [t.get("nick","Цель"),t.get("hp",0),t.get("max_hp",0)]
-			if t.has("gear_score"):title+=" · ГС %s" % ui._fmt(t.gear_score)
-			if t.has("power"):title+=" · Мощь %s" % ui._fmt(t.power)
 			return title
 	return "не выбрана"
 

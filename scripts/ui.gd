@@ -3,16 +3,16 @@ extends Control
 # Main game shell. All visible game state is pulled from the persistent Game.
 # Midnight steel, muted parchment, antique gold. Use saturated colour for
 # actual item rarity/status and selection rather than outlining everything.
-const GOLD = Color("e4c28a")
-const TEAL = Color("7dc5c8")
-const BLUE = Color("5d9bb9")
-const IVORY = Color("eee9df")
-const MUTED = Color("adb8bd")
-const GREEN = Color("9cd09b")
-const RED = Color("ea9b8a")
-const OBSIDIAN = Color("10161d")
-const SURFACE = Color("19232c")
-const BRONZE = Color("6b5b43")
+const GOLD = Color("d8ac69")
+const TEAL = Color("69bfc4")
+const BLUE = Color("6ca2c0")
+const IVORY = Color("e6e0d0")
+const MUTED = Color("9baab5")
+const GREEN = Color("98c69c")
+const RED = Color("d77772")
+const OBSIDIAN = Color("10151d")
+const SURFACE = Color("17222d")
+const BRONZE = Color("766044")
 const Heraldry=preload("res://scripts/ui_heraldry.gd")
 const UIArtwork=preload("res://scripts/ui_artwork.gd")
 const PremiumSkin=preload("res://scripts/ui_premium_skin.gd")
@@ -39,6 +39,7 @@ var calendar_ui
 var profile_ui
 var rankings_ui
 var workshop_ui
+var commerce_ui
 var auction_ui
 var party_ui
 var chat_ui
@@ -173,6 +174,7 @@ func _ready() -> void:
 	profile_ui=load("res://scripts/ui_profile.gd").new(self)
 	rankings_ui=load("res://scripts/ui_rankings.gd").new(self)
 	workshop_ui=load("res://scripts/ui_workshop.gd").new(self)
+	commerce_ui=load("res://scripts/ui_commerce.gd").new(self)
 	chat_ui=load("res://scripts/ui_chat.gd").new()
 	Chronicle=load("res://scripts/ui_chronicle.gd")
 	chronicle_ui=Chronicle.new()
@@ -196,6 +198,10 @@ func _ready() -> void:
 		title_font=load("res://assets/fonts/NotoSerif-Bold.ttf")
 	else:
 		title_font=display_font
+	theme.set_type_variation("PremiumHeading","Label")
+	theme.set_font("font","PremiumHeading",title_font)
+	theme.set_font_size("font_size","PremiumHeading",26)
+	theme.set_color("font_color","PremiumHeading",GOLD)
 	_build_backdrop()
 	if game == null:
 		var label = _label("Не удалось загрузить игровой мир", 30, RED)
@@ -307,24 +313,10 @@ func _rarity_name(r: int) -> String:
 	return ["Обычная", "Необычная", "Редкая", "Эпическая", "Легендарная", "Мифическая"][clampi(r,0,5)]
 
 func _build_backdrop() -> void:
-	var back = ColorRect.new()
+	var back=ColorRect.new()
 	back.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	back.color=OBSIDIAN
 	back.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	var shader=Shader.new()
-	shader.code="""shader_type canvas_item;
-render_mode unshaded;
-void fragment(){
- vec2 uv=UV;
- float warm=exp(-length((uv-vec2(.16,.06))*vec2(1.0,1.3))*4.2);
- float cool=exp(-length((uv-vec2(.82,.56))*vec2(1.3,1.0))*3.5);
- float vignette=1.0-smoothstep(.22,.82,length(uv-vec2(.5,.46)));
- float grain=fract(sin(dot(FRAGCOORD.xy,vec2(12.9898,78.233)))*43758.5453);
- vec3 col=vec3(.034,.047,.061)+vec3(.047,.031,.013)*warm+vec3(.008,.025,.033)*cool+vec3(.009,.013,.016)*vignette+grain*.003;
- COLOR=vec4(col,1.0);
-}"""
-	var mat=ShaderMaterial.new()
-	mat.shader=shader
-	back.material=mat
 	add_child(back)
 
 func _style(bg: Color, edge: Color = BRONZE, width_px: int = 1, pad: int = 8) -> StyleBoxFlat:
@@ -352,12 +344,12 @@ func _flat_box(bg:Color,edge:Color,pad_x:int=9,pad_y:int=4,bottom_accent:bool=fa
 func _apply_premium_theme(t:Theme)->void:
 	# One readable hierarchy for all menus. Wrapped descriptive text uses
 	# the regular face; only headings and controls use display weight.
-	t.default_font_size=17
-	var panel=PremiumSkin.plate(SURFACE,Color("59605e"),10,7,"panel")
-	var normal=PremiumSkin.plate(Color("202c35"),Color("58636a"),9,4)
-	var hover=PremiumSkin.plate(Color("34414a"),Color("a18b68"),9,4)
-	var selected=PremiumSkin.plate(Color("39463f"),GOLD,9,4,"selected")
-	var disabled=PremiumSkin.plate(Color("172029"),Color("35414a"),9,4,"disabled")
+	t.default_font_size=16
+	var panel=PremiumSkin.plate(SURFACE,Color("3b4851"),10,7,"panel")
+	var normal=PremiumSkin.plate(Color("1d2a36"),Color("434e58"),9,4)
+	var hover=PremiumSkin.plate(Color("293a45"),GOLD,9,4)
+	var selected=PremiumSkin.plate(Color("3a3225"),GOLD,9,4,"selected")
+	var disabled=PremiumSkin.plate(Color("151d26"),Color("2d3740"),9,4,"disabled")
 	var edit=_flat_box(Color("111a22"),Color("3e4c56"),10,5)
 	var focus=_flat_box(Color(0,0,0,0),GOLD,0,0)
 	for node_type in ["Panel","PanelContainer","PopupPanel","AcceptDialog","Window","PopupMenu","TabContainer"]:
@@ -443,71 +435,69 @@ func _sync_compact_chat()->void:
 		chat_toggle.disabled=current_tab=="chat"
 
 func _metal_frame(bg:Color,edge:Color,pad:int,compact:bool=false)->StyleBox:
-	# A single fine boundary instead of three competing metallic frames.
-	# Deliberate rarity, selected items and action accents retain their colour.
+	# Quiet single borders. Rare item colors survive, while generic panels
+	# use one coherent slate surface system instead of metallic textures.
 	var key="%s_%s_%d_%s" % [bg.to_html(),edge.to_html(),pad,compact]
 	if frame_cache.has(key):return frame_cache[key]
-	var toned=bg
-	if maxf(bg.r,maxf(bg.g,bg.b))<.55 and bg.a>0.0:
-		toned=bg.lerp(Color(0.081,0.11,0.15,bg.a),.40)
-	var border=edge
-	if edge.a>.1 and maxf(edge.r,maxf(edge.g,edge.b))<.85:
-		border=edge.lerp(Color(0.28,0.31,0.32,edge.a),.60)
-	# Larger cards get quiet native relief; dense badges/tables keep the
-	# original flat treatment. Translucent overlays must retain their alpha.
-	var st:StyleBox
-	if pad>=6 and bg.a>=.99 and edge.a>=.99:
-		st=PremiumSkin.plate(toned,border,mini(pad,12),mini(pad,6 if compact else 8),"panel")
-	else:
-		var flat=_style(toned,border,1,mini(pad,12))
-		flat.set_corner_radius_all(3)
-		if not compact:flat.content_margin_top=mini(pad,8);flat.content_margin_bottom=mini(pad,8)
-		st=flat
+	var toned:=bg
+	if maxf(bg.r,maxf(bg.g,bg.b))<.55 and bg.a>.99:
+		toned=bg.lerp(SURFACE,.35)
+	var border:=edge
+	if edge.a>.99 and maxf(edge.r,maxf(edge.g,edge.b))<.75:
+		border=edge.lerp(Color("46535b"),.55)
+	var st:=_style(toned,border,1,mini(pad,14))
+	st.set_corner_radius_all(2)
+	if not compact:
+		st.content_margin_top=mini(pad,9)
+		st.content_margin_bottom=mini(pad,9)
 	frame_cache[key]=st
 	return st
 
 func _button_skin(b:Button, accent:Color=GOLD, primary:bool=false) -> void:
-	var fill=Color("252a2d")
-	var edge=Color("665942") if accent==GOLD else Color("4a565d")
+	var fill=Color("202e39")
+	var edge=Color("46535b")
 	if accent==GREEN:
-		fill=Color("22372f");edge=Color("64785a")
+		fill=Color("24342e");edge=Color("5a745f")
 	elif accent==RED:
-		fill=Color("392a2d");edge=Color("74494b")
+		fill=Color("38282c");edge=Color("765050")
 	elif accent==TEAL:
-		fill=Color("20323c");edge=Color("536f75")
+		fill=Color("20323c");edge=Color("527579")
 	if primary:
-		fill=Color("6f5030");edge=Color("c49b62")
-		b.add_theme_color_override("font_color",IVORY)
-	var hover=fill.lightened(.11)
-	var normal=PremiumSkin.plate(fill,edge.lightened(.08),9,3)
-	var hovered=PremiumSkin.plate(hover,GOLD if primary else edge.lightened(.26),9,3)
-	var pressed=PremiumSkin.plate(fill.lightened(.10),GOLD,9,3,"selected")
+		fill=GOLD;edge=GOLD.lightened(.14)
+	var hover=fill.lightened(.09)
+	var normal=PremiumSkin.plate(fill,edge,10,3)
+	var hovered=PremiumSkin.plate(hover,accent,10,3)
+	var pressed=PremiumSkin.plate(fill.darkened(.11),GOLD,10,3,"selected")
 	b.add_theme_stylebox_override("normal",normal)
 	b.add_theme_stylebox_override("hover",hovered)
 	b.add_theme_stylebox_override("pressed",pressed)
 	b.add_theme_stylebox_override("hover_pressed",pressed)
-	b.add_theme_stylebox_override("disabled",PremiumSkin.plate(Color("18222b"),Color("3a444c"),8,3,"disabled"))
+	b.add_theme_stylebox_override("disabled",PremiumSkin.plate(Color("18222b"),Color("333e47"),8,3,"disabled"))
 	b.add_theme_stylebox_override("focus",_flat_box(Color(0,0,0,0),GOLD,0,0))
-	b.add_theme_color_override("font_pressed_color",GOLD)
-	b.add_theme_color_override("font_hover_pressed_color",GOLD)
-	b.add_theme_color_override("font_hover_color",IVORY)
-	b.add_theme_color_override("font_disabled_color",Color("9ba7ae"))
+	b.add_theme_color_override("font_color",OBSIDIAN if primary else accent)
+	b.add_theme_color_override("font_pressed_color",OBSIDIAN if primary else GOLD)
+	b.add_theme_color_override("font_hover_pressed_color",OBSIDIAN if primary else GOLD)
+	b.add_theme_color_override("font_hover_color",OBSIDIAN if primary else IVORY)
+	b.add_theme_color_override("font_disabled_color",Color("86929b"))
 	b.add_theme_constant_override("outline_size",0)
 
 func _nav_skin(b:Button) -> void:
-	var idle=PremiumSkin.plate(Color("19242f"),Color("485359"),5,2)
-	var hover=PremiumSkin.plate(Color("2b3c46"),Color("8ba3a0"),5,2)
-	var active=PremiumSkin.plate(Color("403b2e"),Color("d3ae71"),5,2,"selected")
+	# A destination reads as navigation, not another purchase button.
+	var idle=_flat_box(Color(0,0,0,0),Color(0,0,0,0),6,3,true)
+	idle.border_width_bottom=0
+	var hover=_flat_box(Color("263541"),Color("5c6e75"),6,3,true)
+	var active=_flat_box(Color("342d23"),GOLD,6,3,true)
+	active.border_width_bottom=3
 	b.add_theme_stylebox_override("normal",idle)
 	b.add_theme_stylebox_override("hover",hover)
 	b.add_theme_stylebox_override("pressed",active)
 	b.add_theme_stylebox_override("hover_pressed",active)
 	b.add_theme_stylebox_override("focus",_flat_box(Color(0,0,0,0),GOLD,0,0))
-	b.add_theme_color_override("font_color",Color("c7d0d1"))
+	b.add_theme_color_override("font_color",Color("c4cbd0"))
 	b.add_theme_color_override("font_hover_color",IVORY)
-	b.add_theme_color_override("font_pressed_color",Color("ffe5b1"))
-	b.add_theme_color_override("font_hover_pressed_color",Color("ffe5b1"))
-	b.add_theme_font_size_override("font_size",17)
+	b.add_theme_color_override("font_pressed_color",GOLD)
+	b.add_theme_color_override("font_hover_pressed_color",GOLD)
+	b.add_theme_font_size_override("font_size",16)
 	b.add_theme_font_override("font",display_font)
 
 func _gradient_scrim(parent:Control, full:bool=true) -> void:
@@ -529,7 +519,7 @@ void fragment(){
 	layer.material=mat
 	parent.add_child(layer)
 
-func _panel(parent: Control, bg: Color = Color("201d28"), edge: Color = Color("79603b"), pad: int = 10) -> PanelContainer:
+func _panel(parent: Control, bg: Color = SURFACE, edge: Color = Color("45515a"), pad: int = 10) -> PanelContainer:
 	var p = PanelContainer.new()
 	p.add_theme_stylebox_override("panel", _metal_frame(bg,edge,pad,pad<8) if pad>=3 else _style(bg,edge,1,pad))
 	parent.add_child(p)
@@ -548,18 +538,18 @@ func _h(parent: Control, separation: int = 8) -> HBoxContainer:
 	return h
 
 func _label(s: String, sz: int = 18, color: Color = IVORY, wrap: bool = false) -> Label:
-	var l = Label.new()
-	l.text = s
+	var l=Label.new()
+	l.text=s
 	l.add_theme_font_size_override("font_size",maxi(13,sz))
-	if sz>=27 and title_font!=null:l.add_theme_font_override("font",title_font)
+	if sz>=26 and title_font!=null:
+		l.theme_type_variation="PremiumHeading"
+		l.add_theme_font_override("font",title_font)
 	elif not wrap and sz>=18 and display_font!=null:l.add_theme_font_override("font",display_font)
 	elif wrap and sz>=22 and display_font!=null:l.add_theme_font_override("font",display_font)
-	if sz>=23:
-		l.add_theme_color_override("font_shadow_color",Color("081822"));l.add_theme_constant_override("shadow_offset_x",1);l.add_theme_constant_override("shadow_offset_y",2)
 	l.add_theme_color_override("font_color",color)
 	if wrap:
 		l.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
-		l.add_theme_constant_override("line_spacing",3)
+		l.add_theme_constant_override("line_spacing",2)
 	return l
 
 func _text(parent: Control, s: String, sz: int = 18, color: Color = IVORY, wrap: bool = false) -> Label:
@@ -570,22 +560,22 @@ func _text(parent: Control, s: String, sz: int = 18, color: Color = IVORY, wrap:
 func _heading(parent: Control, title: String, desc: String = "") -> void:
 	if parent is HBoxContainer:
 		_text(parent,title,26,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		if not desc.is_empty():_text(parent,desc,16,MUTED,true)
+		if not desc.is_empty():_text(parent,desc,15,MUTED,true)
 		return
-	var title_row=_h(parent,8)
-	var seal=PremiumSkin.sigil()
-	if seal!=null:
-		var ornament=_texture(title_row,seal,25,25);ornament.size_flags_vertical=Control.SIZE_SHRINK_CENTER
-	else:_text(title_row,"◆",15,Color("b8a17b"))
+	var title_row=_h(parent,9)
+	var marker=ColorRect.new()
+	marker.color=GOLD
+	marker.custom_minimum_size=Vector2(3,24)
+	marker.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+	marker.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	title_row.add_child(marker)
 	var heading=_text(title_row,title,28,GOLD)
 	heading.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	if not desc.is_empty():_text(parent,desc,16,MUTED,true)
+	if not desc.is_empty():_text(parent,desc,15,MUTED,true)
 	_line(parent)
 
-# Shared native controls for compact current-value / status panels. All
-# captions remain ordinary labels, never baked into the background art.
 func _metric_panel(parent:Control,caption:String,value:String,accent:Color=GOLD,hint:String="")->Label:
-	var card=_panel(parent,Color("192831").lerp(accent,.04),accent.darkened(.60),6)
+	var card=_panel(parent,Color("1d2a36"),Color("40515c"),7)
 	card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var col=_v(card,1)
 	var cap=_text(col,caption,14,Color("c2cbd0"),true)
@@ -679,7 +669,9 @@ func _texture(parent: Control, tex: Texture2D, w: int, h: int, fit: int = Textur
 
 func _background(parent: Control, scene: String) -> void:
 	var t = TextureRect.new()
-	if Art != null: t.texture = Art.background(scene)
+	var special=PremiumSkin.environment(scene)
+	if special!=null:t.texture=special
+	elif Art != null:t.texture=Art.background(scene)
 	t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	t.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	t.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
@@ -756,7 +748,8 @@ func _portrait_render_signature(actor:Dictionary)->Array:
 	return [_hero_art_key(actor),int(actor.get("avatar",0)),_visual_tier(actor),worn,cosmetics]
 
 func _item_icon(parent: Control, it: Dictionary, size_px: int) -> TextureRect:
-	var icon:Texture2D=UIArtwork.equipment_icon(it,_rarity(it))
+	var icon:Texture2D=preload("res://scripts/ui_commerce_item_art.gd").weapon_icon(it)
+	if icon==null:icon=UIArtwork.equipment_icon(it,_rarity(it))
 	var illustrated=icon!=null
 	if icon==null and Art!=null:icon=Art.icon(it,RARITY[_rarity(it)],clampi(size_px*2,64,200))
 	var t=_texture(parent,icon,size_px,size_px)
@@ -997,6 +990,7 @@ func _hero_stage(parent:Control,a:Dictionary,w:int,h:int,creation:bool=false)->T
 	stage.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	stage.clip_contents=true
 	parent.add_child(stage)
+	_background(stage,"oath_hall")
 	var glow=ColorRect.new()
 	glow.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	glow.mouse_filter=Control.MOUSE_FILTER_IGNORE
@@ -1006,24 +1000,11 @@ render_mode unshaded;
 uniform vec4 accent:source_color=vec4(.3,.8,1.,1.);
 void fragment(){
  vec2 uv=UV;
- vec2 p=(uv-vec2(.5,.52))*vec2(1.0,1.3);
- float g=exp(-length(p)*3.1);
- float ring=exp(-pow((length((uv-vec2(.5,.82))*vec2(1.2,5.0))-.26)*52.0,2.0));
- float ring2=exp(-pow((length((uv-vec2(.5,.82))*vec2(1.2,5.0))-.34)*43.0,2.0));
- float beam=pow(max(0.,cos((uv.x-.5)*10.)),16.)*smoothstep(.15,.83,uv.y)*.04;
- float halo=length((uv-vec2(.5,.42))*vec2(1.,.98));
- float etched=(exp(-pow((halo-.32)*150.,2.))+exp(-pow((halo-.36)*140.,2.)))*.026;
- float angle=atan(uv.y-.42,uv.x-.5);
- float runes=pow(abs(cos(angle*16.)),8.)*exp(-pow((halo-.34)*120.,2.))*.038;
- float arch=length((uv-vec2(.5,.36))*vec2(1.0,.76));
- float vault=(exp(-pow((arch-.37)*110.,2.))+exp(-pow((arch-.39)*140.,2.)))*.028;
- float column=exp(-pow((abs(uv.x-.5)-.43)*110.,2.))*.045;
- float seam=exp(-pow((abs(uv.x-.5)-.395)*140.,2.))*.018;
- float rays=max(0.,cos(angle*7.))*.012*exp(-length(p)*2.5);
- float light=ring*(.11+.018*sin(TIME*1.1))+ring2*.09+beam+etched+runes+vault+column+seam+rays;
- vec3 bg=vec3(.028,.039,.053)+vec3(.035,.045,.052)*g;
- vec3 tint=mix(vec3(.53,.43,.30),accent.rgb,.58);
- COLOR=vec4(bg+tint*(g*.19+light),1.0);
+ float vignette=smoothstep(.22,.74,length((uv-vec2(.5,.46))*vec2(1.0,1.05)));
+ float halo=exp(-length((uv-vec2(.5,.38))*vec2(1.3,1.0))*4.2);
+ float bottom=smoothstep(.79,1.0,uv.y);
+ vec3 tint=mix(vec3(.055,.075,.095),accent.rgb,.20*halo);
+ COLOR=vec4(tint,clamp(.19+vignette*.28+bottom*.40,.0,.82));
 }"""
 	var mat=ShaderMaterial.new()
 	mat.shader=shader
@@ -1034,7 +1015,7 @@ void fragment(){
 	var frame=Panel.new()
 	frame.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	frame.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	var box=_style(Color(0,0,0,0),Color("555850"),1,0)
+	var box=_style(Color(0,0,0,0),Color("766044"),1,0)
 	box.shadow_size=0
 	frame.add_theme_stylebox_override("panel",box)
 	stage.add_child(frame)
@@ -1061,7 +1042,7 @@ void fragment(){
 	missing_label.visible=_hero_art_missing(a)
 	if creation:preview_missing=missing_label
 	var badge=PanelContainer.new()
-	badge.add_theme_stylebox_override("panel",_flat_box(Color("1d272e"),Color("776448"),8,4,true))
+	badge.add_theme_stylebox_override("panel",_flat_box(Color("101923"),Color("766044"),8,4,true))
 	badge.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	badge.offset_top=-56
 	badge.offset_left=16
@@ -1161,25 +1142,26 @@ func _class_role(id:String)->String:
 func _class_card(parent:Control,key:String,action:Callable,selected:bool)->Button:
 	var actor={"class_id":key,"avatar":0,"equipment":{}}
 	var accent=_class_color(key)
-	var b=_portrait_button(parent,actor,395,selected,false)
+	var b=_portrait_button(parent,actor,306,selected,false)
+	b.custom_minimum_size.x=168
 	var tex=TextureRect.new()
 	tex.texture=_hero_texture(actor)
 	tex.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
 	tex.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
 	tex.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	tex.anchor_left=.055;tex.anchor_right=.945;tex.anchor_top=.035;tex.anchor_bottom=.77
+	tex.anchor_left=.055;tex.anchor_right=.945;tex.anchor_top=.032;tex.anchor_bottom=.685
 	tex.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	b.add_child(tex)
 	if _hero_art_missing(actor):_missing_art_label(b,.17,.60)
-	_portrait_footer(b,accent,.69,false)
+	_portrait_footer(b,accent,.62,false)
 	var content=MarginContainer.new()
-	content.anchor_left=.085;content.anchor_right=.915;content.anchor_top=.704;content.anchor_bottom=.963
+	content.anchor_left=.062;content.anchor_right=.938;content.anchor_top=.64;content.anchor_bottom=.982
 	content.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	b.add_child(content)
 	var v=_v(content,2);v.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	var name=_text(v,CLASS_NAMES[key],25,IVORY);name.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;name.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	var role=_text(v,_class_role(key),14,accent);role.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;role.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	var desc=_text(v,CLASS_DESCRIPTIONS[key],15,IVORY,true);desc.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;desc.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	var name=_text(v,CLASS_NAMES[key],23,IVORY);name.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;name.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	var role=_text(v,_class_role(key),13,accent);role.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;role.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	var desc=_text(v,CLASS_DESCRIPTIONS[key],14,IVORY,true);desc.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;desc.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	var stamp=PanelContainer.new()
 	stamp.add_theme_stylebox_override("panel",_metal_frame(Color("102d3a"),GOLD,3,true))
 	stamp.anchor_left=.07;stamp.anchor_right=.30;stamp.anchor_top=.045;stamp.anchor_bottom=.14
@@ -1282,88 +1264,97 @@ func _roster_card(parent:Control,a:Dictionary,top_text:String,line1:String,line2
 func _build_creation() -> void:
 	var playable=_available_classes()
 	if not playable.is_empty() and selected_class not in playable:selected_class=playable.front()
-	var stage = Control.new()
-	stage.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var stage=Control.new()
+	stage.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	stage.clip_contents=true
 	shell.add_child(stage)
 	_background(stage,"city")
-	_gradient_scrim(stage,true)
-	var cent = CenterContainer.new()
-	cent.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	stage.add_child(cent)
-	var hub = HBoxContainer.new()
-	hub.custom_minimum_size=Vector2(1780 if playable.size()>4 else 1480,780)
-	hub.add_theme_constant_override("separation",28)
+	var shade=ColorRect.new()
+	shade.color=Color(0.028,0.043,0.06,0.48)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	shade.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	stage.add_child(shade)
+	# Expanding logical viewport at desktop sizes; vertical scroll remains
+	# available if a smaller window or accessibility scale needs it.
+	var scroll=ScrollContainer.new()
+	scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_AUTO
+	stage.add_child(scroll)
+	var cent=CenterContainer.new()
+	cent.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	cent.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	scroll.add_child(cent)
+	var hub=HBoxContainer.new()
+	hub.custom_minimum_size=Vector2(1448 if playable.size()>4 else 1300,0)
+	hub.add_theme_constant_override("separation",14)
 	cent.add_child(hub)
-	var left_plate = _panel(hub,Color(0.035,0.04,0.055,0.82),Color("706046"),18)
-	left_plate.custom_minimum_size.x=420
-	var intro = _v(left_plate,12)
-	var logo = _text(intro,"РУБЕЖ",62,GOLD)
-	logo.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	var subtitle = _text(intro,"ХРОНИКИ
-ЖИВОГО МИРА",24,IVORY)
-	subtitle.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	var left_plate=_panel(hub,Color(0.045,0.063,0.082,0.96),Color("766044"),14)
+	left_plate.custom_minimum_size.x=410
+	var intro=_v(left_plate,9)
+	var brand=_h(intro,12)
+	var sigil=PremiumSkin.sigil()
+	if sigil!=null:_texture(brand,sigil,68,68)
+	var words=_v(brand,1);words.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	_text(words,"РУБЕЖ",42,GOLD)
+	_text(words,"ХРОНИКИ ЖИВОГО МИРА",15,IVORY)
 	_line(intro)
-	portrait_preview = _hero_stage(intro,{"class_id":selected_class,"avatar":selected_avatar},380,430,true)
-	var avatars=_h(intro,5)
-	_button(avatars,"‹",func():_change_avatar(-1),56,43)
-	avatar_label=_text(avatars,"Облик %d" % (selected_avatar+1),19,GOLD)
+	portrait_preview=_hero_stage(intro,{"class_id":selected_class,"avatar":selected_avatar},386,423,true)
+	var avatars=_h(intro,7)
+	_button(avatars,"‹",func():_change_avatar(-1),49,34)
+	avatar_label=_text(avatars,"Облик %d" % (selected_avatar+1),17,IVORY)
 	avatar_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	avatar_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	_button(avatars,"›",func():_change_avatar(1),56,43)
-	var legend=_text(intro,"Один герой.
-Тысяча настоящих соперников.
-Одна легенда.",25,IVORY,true)
-	legend.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	_text(intro,"Мир не ждёт героя — он живёт по собственному времени. Боритесь за место среди легенд.",17,MUTED,true)
-	var right_plate=_panel(hub,Color(0.055,0.06,0.082,0.94),Color("9b8258"),24)
+	_button(avatars,"›",func():_change_avatar(1),49,34)
+	_text(intro,"Один герой. Одна легенда.",24,GOLD,true)
+	_text(intro,"Мир живёт по собственному времени. Боритесь за место среди тысячи соперников.",15,MUTED,true)
+	var right_plate=_panel(hub,Color("17222d"),Color("766044"),14)
 	right_plate.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var body=_v(right_plate,9)
-	_text(body,"Создание героя",37,GOLD)
-	_text(body,"Выберите героя и судьбу своего мира.",18,MUTED,true)
+	_text(body,"Создание героя",38,GOLD)
+	_text(body,"Имя, класс и путь в живом мире.",17,MUTED,true)
 	_line(body)
-	var fields=_h(body,13)
+	var fields=_h(body,12)
 	var names=_v(fields,5)
 	names.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	_text(names,"ИМЯ ГЕРОЯ",15,GOLD)
+	_text(names,"ИМЯ ГЕРОЯ",14,MUTED)
 	name_input=LineEdit.new()
 	name_input.placeholder_text="Введите никнейм"
 	name_input.text="Странник"
 	name_input.max_length=24
-	name_input.custom_minimum_size.y=50
+	name_input.custom_minimum_size.y=41
 	names.add_child(name_input)
 	var worlds=_v(fields,5)
 	worlds.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	_text(worlds,"НАЗВАНИЕ МИРА",15,GOLD)
+	_text(worlds,"НАЗВАНИЕ МИРА",14,MUTED)
 	server_input=LineEdit.new()
 	server_input.text="Теневой Рубеж"
 	server_input.max_length=30
-	server_input.custom_minimum_size.y=50
+	server_input.custom_minimum_size.y=41
 	worlds.add_child(server_input)
 	_text(body,"Класс персонажа",26,GOLD)
-	var classes=_h(body,10)
+	var classes=_h(body,7)
 	class_buttons.clear()
 	for key in playable:
 		var card=_class_card(classes,key,func():_choose_class(key),key==selected_class)
 		card.toggle_mode=true
 		card.set_pressed_no_signal(key==selected_class)
 		class_buttons[key]=card
-
-	_text(body,"Режим виртуального бюджета",20,GOLD)
+	_text(body,"Режим виртуального бюджета",19,GOLD)
 	mode_option=OptionButton.new()
-	for k in MODE_NAMES: mode_option.add_item(MODE_NAMES[k])
+	for k in MODE_NAMES:mode_option.add_item(MODE_NAMES[k])
 	mode_option.select(maxi(0,MODE_NAMES.keys().find(selected_mode)))
-	mode_option.add_theme_font_size_override("font_size",19)
-	mode_option.custom_minimum_size.y=49
+	mode_option.add_theme_font_size_override("font_size",18)
+	mode_option.custom_minimum_size.y=42
 	mode_option.item_selected.connect(func(idx):selected_mode=MODE_NAMES.keys()[idx];_refresh_mode_budget())
 	body.add_child(mode_option)
 	mode_budget_label=_text(body,"",15,TEAL,true)
 	_refresh_mode_budget()
-	_text(body,"1000 постоянных соперников · настоящий лут · только виртуальные покупки",16,MUTED,true)
+	_text(body,"1000 постоянных соперников · настоящий лут · только виртуальные покупки",15,MUTED,true)
 	banner=_text(body,"",16,RED,true)
 	banner.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	var create=_button(body,"ВОЙТИ В МИР",_create_character,0,63,GOLD)
+	var create=_button(body,"ВОЙТИ В МИР",_create_character,0,55,GOLD)
 	_button_skin(create,GOLD,true)
-	create.add_theme_font_size_override("font_size",25)
+	create.add_theme_font_size_override("font_size",22)
 	create.add_theme_font_override("font",display_font)
 	var load_error=str(game.get("save_load_error")) if game.get("save_load_error")!=null else ""
 	if not load_error.is_empty():
@@ -1453,16 +1444,16 @@ func _build_shell() -> void:
 	last_top_key = ""
 	last_chat_key = ""
 	var top=_panel(shell,OBSIDIAN,Color("4b493c"),5)
-	top.add_theme_stylebox_override("panel",UIArtwork.material_panel(Color("151f29"),Color("79664a"),10,5))
+	top.add_theme_stylebox_override("panel",_flat_box(Color("17222d"),Color("766044"),11,6,true))
 	shell_top=top
-	var head=_h(top,10)
+	var head=_h(top,9)
 	var brand_row=_h(head,4)
 	var seal=PremiumSkin.sigil()
 	if seal!=null:
 		var badge=_texture(brand_row,seal,39,39);badge.size_flags_vertical=Control.SIZE_SHRINK_CENTER
 		badge.set_meta("premium_frontier_sigil",true)
 	var brand=_v(brand_row,0)
-	brand.custom_minimum_size.x=132 if seal!=null else 152
+	brand.custom_minimum_size.x=125 if seal!=null else 145
 	var logo=_text(brand,"РУБЕЖ",28,GOLD)
 	logo.tooltip_text="Одиночная MMORPG · живой локальный мир"
 	var server=_text(brand,game.server_name,14,MUTED)
@@ -1487,7 +1478,7 @@ func _build_shell() -> void:
 			_texture(header_row,Heraldry.symbol(str(data[0])),22,22)
 		var col=_v(header_row,0)
 		col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		var caption=_text(col,data[1],14,Color("c1cbd0"))
+		var caption=_text(col,data[1],13,MUTED)
 		if data[0]=="hero":header_labels["hero_caption"]=caption
 		if data[0]=="power" and _has_gear_score():header_labels["power_caption"]=caption
 		header_labels[data[0]]=_text(col,"",18,IVORY if data[0] in ["hero","clock"] else (TEAL if data[0]=="online" else GOLD))
@@ -1520,19 +1511,28 @@ func _build_shell() -> void:
 		speed_h.add_child(toggle)
 		header_labels["manual_toggle"]=toggle
 	var tab_panel=_panel(shell,OBSIDIAN,Color("373c40"),1)
-	tab_panel.add_theme_stylebox_override("panel",_flat_box(Color("101923"),Color("39444a"),2,1,true))
+	tab_panel.add_theme_stylebox_override("panel",_flat_box(Color("10151d"),Color("36434c"),10,4,true))
 	shell_nav=tab_panel
-	var tabs=_h(tab_panel,4)
-	for pair in TAB_DATA:
-		if pair[0]=="guilds" and guild_ui==null:continue
-		if pair[0]=="auction" and auction_ui==null:continue
-		if pair[0]=="party" and (party_ui==null or not game.has_method("party_create")):continue
-		var button=_button(tabs,pair[1],func():_go(pair[0]),0,35)
-		button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		_nav_skin(button)
-		button.toggle_mode=true
-		button.set_pressed_no_signal(pair[0]==current_tab)
-		nav_buttons[pair[0]]=button
+	var tabs=_h(tab_panel,12)
+	var groups=[["МИР",["city","hero","inventory"]],["СРАЖЕНИЯ",["dungeon","tower","arena","boss"]],["ТОРГОВЛЯ",["packs","shop","vip","auction"]],["СООБЩЕСТВО",["ranking","guilds","seasons","party","chat"]]]
+	var names:Dictionary={}
+	for pair in TAB_DATA:names[pair[0]]=pair[1]
+	for group in groups:
+		var group_col=_v(tabs,1)
+		group_col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		_text(group_col,group[0],13,MUTED)
+		var group_tabs=_h(group_col,3)
+		for key in group[1]:
+			var pair=[key,names[key]]
+			if pair[0]=="guilds" and guild_ui==null:continue
+			if pair[0]=="auction" and auction_ui==null:continue
+			if pair[0]=="party" and (party_ui==null or not game.has_method("party_create")):continue
+			var button=_button(group_tabs,pair[1],func():_go(pair[0]),0,35)
+			button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			_nav_skin(button)
+			button.toggle_mode=true
+			button.set_pressed_no_signal(pair[0]==current_tab)
+			nav_buttons[pair[0]]=button
 	offline_panel = _panel(shell,Color("252b2a"),Color("a0b391"),5)
 	var offline_row = _h(offline_panel,8)
 	offline_text = _text(offline_row,"",16,Color("d2e6c6"),true)
@@ -1547,16 +1547,16 @@ func _build_shell() -> void:
 	var body = _h(shell,7)
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var left_panel=_panel(body,Color("17222b"),Color("3a4247"),8)
-	left_panel.add_theme_stylebox_override("panel",UIArtwork.material_panel(Color("19252f"),Color("5b5142"),8,6))
+	left_panel.add_theme_stylebox_override("panel",_flat_box(SURFACE,Color("3b4851"),9,8))
 	shell_left=left_panel
-	left_panel.custom_minimum_size.x=302
+	left_panel.custom_minimum_size.x=284
 	var left_scroll = ScrollContainer.new()
 	left_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	left_panel.add_child(left_scroll)
 	left = _v(left_scroll,5)
 	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var center_panel=_panel(body,Color("131e26"),Color("3b4146"),8)
-	center_panel.add_theme_stylebox_override("panel",UIArtwork.material_panel(Color("17212b"),Color("635740"),8,6))
+	center_panel.add_theme_stylebox_override("panel",_flat_box(OBSIDIAN,Color("27343e"),8,6))
 	center_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	center_scroll = ScrollContainer.new()
 	center_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -1565,9 +1565,9 @@ func _build_shell() -> void:
 	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	center.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var right_panel=_panel(body,Color("17222b"),Color("3a4247"),8)
-	right_panel.add_theme_stylebox_override("panel",UIArtwork.material_panel(Color("19252f"),Color("5b5142"),8,6))
+	right_panel.add_theme_stylebox_override("panel",_flat_box(SURFACE,Color("3b4851"),9,8))
 	shell_right=right_panel
-	right_panel.custom_minimum_size.x=333
+	right_panel.custom_minimum_size.x=320
 	var right_scroll=ScrollContainer.new()
 	right_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
 	right_panel.add_child(right_scroll)
@@ -1982,7 +1982,7 @@ func _scene_banner(scene: String, title: String, sub: String, height_px: int = 1
 	var canvas=Control.new()
 	canvas.clip_contents=true
 	var requested=clampi(height_px,72,148)
-	canvas.custom_minimum_size.y=mini(requested,138 if current_tab=="city" else 105)
+	canvas.custom_minimum_size.y=210 if current_tab=="city" else mini(requested,105)
 	canvas.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	frame.add_child(canvas)
 	_background(canvas,scene)
@@ -1991,9 +1991,9 @@ func _scene_banner(scene: String, title: String, sub: String, height_px: int = 1
 	shader.code="""shader_type canvas_item;
 render_mode unshaded;
 void fragment(){
- float base=1.0-smoothstep(.20,.80,UV.x);
- float edge=smoothstep(.58,1.0,UV.y)*.17;
- COLOR=vec4(.044,.064,.082,clamp(.17+base*.75+edge,0.,.95));
+ float base=1.0-smoothstep(.12,.60,UV.x);
+ float edge=smoothstep(.70,1.0,UV.y)*.15;
+ COLOR=vec4(.025,.045,.068,clamp(.05+base*.64+edge,0.,.85));
 }"""
 	var fade=ShaderMaterial.new();fade.shader=shader;shade.material=fade;canvas.add_child(shade)
 	var inset=MarginContainer.new()
@@ -2011,10 +2011,10 @@ void fragment(){
 	return canvas
 
 func _activity_tile(parent: Control, scene: String, title: String, subtitle: String) -> void:
-	var plate=_panel(parent,Color("191b25"),Color("706049"),3)
+	var plate=_panel(parent,Color("17222d"),Color("3d4b53"),1)
 	plate.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var b=Button.new()
-	b.custom_minimum_size=Vector2(0,132)
+	b.custom_minimum_size=Vector2(0,114)
 	b.focus_mode=Control.FOCUS_ALL
 	b.clip_contents=true
 	b.flat=true
@@ -2047,45 +2047,56 @@ func _activity_tile(parent: Control, scene: String, title: String, subtitle: Str
 	b.add_child(tint)
 	var wrap=MarginContainer.new()
 	wrap.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	wrap.offset_top=-68
+	wrap.offset_top=-58
 	wrap.add_theme_constant_override("margin_left",13)
 	wrap.add_theme_constant_override("margin_bottom",8)
 	wrap.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	b.add_child(wrap)
 	var v=_v(wrap,1)
 	v.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	var label=_text(v,title,25,GOLD)
+	var label=_text(v,title,23,IVORY)
 	if title_font!=null:label.add_theme_font_override("font",title_font)
 	label.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	var sub=_text(v,subtitle,14,IVORY,true)
 	sub.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	b.mouse_entered.connect(func():tint.color=Color(.75,.57,.29,.12);label.add_theme_color_override("font_color",Color("fff0cb")))
-	b.mouse_exited.connect(func():tint.color=Color(0,0,0,0);label.add_theme_color_override("font_color",GOLD))
+	b.mouse_exited.connect(func():tint.color=Color(0,0,0,0);label.add_theme_color_override("font_color",IVORY))
 	b.pressed.connect(func():_go(scene))
 
 func _screen_city() -> void:
-	_scene_banner("city","Столица мира","%s · город авантюристов и забытых клятв" % game.server_name,148)
+	_scene_banner("city","Столица мира","%s · город авантюристов и забытых клятв" % game.server_name,220)
 	var p=_actor()
-	var title=_h(center,8)
-	_text(title,"Сегодня в Рубеже",27,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	city_online=_text(title,"%d жителей онлайн"%game.online_count(),17,GREEN)
-	_button(title,"Календарь",func():_go("calendar"),126,33,TEAL)
-	var tasks=_h(center,8)
+	var dashboard=_h(center,12)
+	var routes=_v(dashboard,7)
+	routes.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	routes.size_flags_stretch_ratio=2.25
+	var city_heading=_h(routes,7)
+	_text(city_heading,"Пути героя",27,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	city_online=_text(city_heading,"%d жителей онлайн"%game.online_count(),15,GREEN)
+	var grid=GridContainer.new()
+	grid.columns=2
+	grid.add_theme_constant_override("h_separation",7)
+	grid.add_theme_constant_override("v_separation",7)
+	routes.add_child(grid)
+	for data in [["dungeon","Подземелья","Трофеи и опыт"],["arena","Арена","Настоящие соперники"],["tower","Башня испытаний","Этаж за этажом"],["packs","Сокровищница","Судьба снаряжения"],["shop","Торговый квартал","Виртуальный бюджет"],["boss","Мировой босс","Испытание силы"]]:
+		_activity_tile(grid,data[0],data[1],data[2])
+	var social=_h(routes,6)
+	if auction_ui!=null:_button(social,"Аукцион",func():_go("auction"),0,35).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	if party_ui!=null and game.has_method("party_create"):_button(social,"Найти отряд",func():_go("party"),0,35).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	if guild_ui!=null:_button(social,"Найти гильдию" if str(p.get("guild_id","")).is_empty() else "Моя гильдия",func():_go("guilds"),0,35).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var journal=_panel(dashboard,SURFACE,Color("4a5355"),8)
+	journal.custom_minimum_size.x=300
+	journal.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var tasks=_v(journal,8)
+	_text(tasks,"Сегодня в Рубеже",25,GOLD)
+	_button(tasks,"Календарь",func():_go("calendar"),0,33,TEAL)
 	city_daily=_city_metric(tasks,"Подарок дня","", "vip","Посмотреть",Art.icon("gold","legendary",48) if Art!=null else null)
 	city_chest=_city_metric(tasks,"Бесплатные сундуки","", "packs","Открыть",Art.icon("pack","rare",48) if Art!=null else null)
 	city_boss=_city_metric(tasks,"Мировой босс","", "boss","Событие",Art.icon("amulet","epic",48) if Art!=null else null)
 	city_crystals=_city_metric(tasks,"Кристаллы за победы","", "dungeon","Сражаться",Art.icon("crystal","rare",48) if Art!=null else null)
-	var city_heading=_h(center,9)
-	_text(city_heading,"Пути героя",27,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	if auction_ui!=null:_button(city_heading,"Аукцион",func():_go("auction"),113,33)
-	if party_ui!=null and game.has_method("party_create"):_button(city_heading,"Найти отряд",func():_go("party"),128,33)
-	if guild_ui!=null:_button(city_heading,"Найти гильдию" if str(p.get("guild_id","")).is_empty() else "Моя гильдия",func():_go("guilds"),153,33)
-	var grid=GridContainer.new();grid.columns=3;grid.add_theme_constant_override("h_separation",8);grid.add_theme_constant_override("v_separation",7);center.add_child(grid)
-	for data in [["dungeon","Подземелья","Трофеи и опыт"],["arena","Арена","Настоящие соперники"],["tower","Башня испытаний","Этаж за этажом"],["packs","Сокровищница","Судьба снаряжения"],["shop","Торговый квартал","Виртуальный бюджет"],["boss","Мировой босс","Испытание силы"]]:
-		_activity_tile(grid,data[0],data[1],data[2])
 	_line(center)
 	var donor_title=_h(center,10)
-	_text(donor_title,"Лидеры виртуального доната",27,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	_text(donor_title,"Лидеры виртуального доната",26,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	_button(donor_title,"Рейтинг доната",func():ranking_by="donated";ranking_page=0;ranking_query="";_go("ranking"),166,32)
 	city_donors=_h(center,7)
 	city_note=_text(center,"",15,MUTED,true)
@@ -2093,11 +2104,17 @@ func _screen_city() -> void:
 	_refresh_city()
 
 func _city_metric(parent:Control,caption:String,value:String,tab:String,cta:String,tex:Texture2D)->Label:
-	var card=_panel(parent,Color("1c2933"),Color("625646"),6);card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	var col=_v(card,4)
-	var h=_h(col,5);_texture(h,tex,28,28);_text(h,caption,15,GOLD,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var card=_panel(parent,Color("1d2a36"),Color("3e4c55"),7)
+	card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var row=_h(card,9)
+	_texture(row,tex,39,39)
+	var col=_v(row,2)
+	col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	_text(col,caption,15,GOLD,true)
 	var label=_text(col,value,16,IVORY,true)
-	_button(col,cta,func():_go(tab),0,29,TEAL)
+	var action=_button(row,cta,func():_go(tab),0,29,TEAL)
+	action.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+	action.add_theme_font_size_override("font_size",14)
 	return label
 
 func _refresh_city() -> void:
@@ -2127,7 +2144,7 @@ func _refresh_city() -> void:
 	city_donor_key=key
 	_clear(city_donors)
 	for a in board:
-		var card = _panel(city_donors,Color("201927"),_nick_color(a) if int(a.get("vip",0))>0 else Color("a46f9c"),6)
+		var card = _panel(city_donors,Color("1d2a36"),Color("43515b"),6)
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var row = _h(card,6)
 		_portrait(row,a,45)
@@ -2627,53 +2644,7 @@ func _screen_seasons()->void:
 	rankings_ui._screen_seasons()
 
 func _screen_collection()->void:
-	_heading(center,"Коллекции и комплекты","Настоящие трофеи пополняют коллекции. Собранные одновременно части комплектов усиливают героя на 2, 4 и 6 предметах.")
-	if Economy==null or not Economy.has_method("collection_catalog"):return
-	var p=_actor()
-	var title=str(p.get("active_title",""))
-	if not title.is_empty():_text(center,"Ваш титул: "+title,22,GOLD,true)
-	var achievements:Array=Economy.collection_catalog(p)
-	var collection_header=_h(center,7)
-	_text(collection_header,"Коллекционные достижения",24,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	_text(collection_header,"Получено: %d / %d"%[achievements.filter(func(a):return bool(a.get("claimed",false))).size(),achievements.size()],16,TEAL)
-	var achievement_grid=GridContainer.new();achievement_grid.columns=2;achievement_grid.add_theme_constant_override("h_separation",7);achievement_grid.add_theme_constant_override("v_separation",6);center.add_child(achievement_grid)
-	for achievement in achievements:
-		var claimed=bool(achievement.get("claimed",false))
-		var can=bool(achievement.get("can_claim",false))
-		var accent=GREEN if claimed else (GOLD if can else Color("5a6970"))
-		var card=_panel(achievement_grid,Color("1b2933").lerp(accent,.045),accent.darkened(.25),6);card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		card.set_meta("premium_collection_id",str(achievement.get("id","")))
-		var v=_v(card,4)
-		var row=_h(v,6)
-		_text(row,str(achievement.get("name","Коллекция")),22,GREEN if claimed else GOLD,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		var claim=_timed_button("claim_collection",row,"Получено" if claimed else "Получить награду",func():_action("claim_collection",[str(achievement.get("id",""))]),162,38,GREEN)
-		claim.disabled=claimed or not can or not game.has_method("claim_collection")
-		_text(v,str(achievement.get("description","")),16,MUTED,true)
-		var progress=ProgressBar.new();progress.max_value=maxi(1,int(achievement.get("total",1)));progress.value=achievement.get("progress",0);progress.show_percentage=false;progress.custom_minimum_size.y=13;v.add_child(progress)
-		var reward=achievement.get("rewards",{})
-		var words:PackedStringArray=[]
-		if int(reward.get("gold",0))>0:words.append(_fmt(reward.get("gold",0))+" зол.")
-		if int(reward.get("crystals",0))>0:words.append(_fmt(reward.get("crystals",0))+" кр.")
-		for key in reward.get("keys",{}):words.append("%s ключей: %d" % [{"normal":"Обычных","elite":"Элитных","legendary":"Легендарных","mythic":"Мифических"}.get(str(key),str(key)),reward.get("keys",{})[key]])
-		if not str(reward.get("title","")).is_empty():words.append("Титул «"+str(reward.get("title",""))+"»")
-		var reward_row=_h(v,7)
-		_text(reward_row,"%d / %d"%[achievement.get("progress",0),achievement.get("total",1)],17,GREEN if claimed or can else TEAL)
-		_text(reward_row,"Награда: "+", ".join(words),16,IVORY,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	_line(center)
-	_text(center,"Легендарные боевые комплекты",24,GOLD)
-	var set_grid=GridContainer.new();set_grid.columns=2;set_grid.add_theme_constant_override("h_separation",7);set_grid.add_theme_constant_override("v_separation",6);center.add_child(set_grid)
-	for status in Economy.set_status(p):
-		var set_active=not status.get("active_tiers",[]).is_empty()
-		var card=_panel(set_grid,Color("1c2a33").lerp(GREEN,.04 if set_active else .0),GREEN.darkened(.36) if set_active else Color("527076"),6);card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		var v=_v(card,4)
-		_text(v,"%s · %d/%d экипировано" % [status.get("name","Комплект"),status.get("count",0),status.get("total",6)],22,GREEN if set_active else TEAL,true)
-		_text(v,str(status.get("description","")),15,IVORY,true)
-		for tier in [2,4,6]:
-			var stats=status.get("tiers",{}).get(tier,status.get("tiers",{}).get(str(tier),{}))
-			var words:PackedStringArray=[]
-			for key in stats:words.append(_stat_name(str(key))+" "+_stat_value(str(key),stats[key]))
-			var active=tier in status.get("active_tiers",[])
-			_text(v,"%d части · %s%s" % [tier,"Активно: " if active else "",", ".join(words)],15,GREEN if active else MUTED,true)
+	commerce_ui._screen_collection()
 
 # A catalog sample / saved cosmetic selection is not always visible on
 # the actual rendered body. Respect exactly Art's existing precedence.
@@ -2690,10 +2661,11 @@ func _screen_wardrobe()->void:
 	if not _has_cosmetics():return
 	var p=_actor()
 	var body=_h(center,10)
-	var left_card=_panel(body,Color("132b3a"),Color("4caec3"),10)
-	left_card.custom_minimum_size.x=465
-	var showcase=_v(left_card,7)
-	_hero_stage(showcase,p,440,510)
+	var left_card=_panel(body,Color("17222d"),Color("766044"),10)
+	left_card.custom_minimum_size.x=489
+	var showcase=_v(left_card,6)
+	_text(showcase,"Текущий облик",24,GOLD)
+	_hero_stage(showcase,p,466,480)
 	_text(showcase,str(p.get("nick","Герой")),25,_nick_color(p),true)
 	_text(showcase,"%s · VIP %d" % [_power_line(p),p.get("vip",0)],18,GOLD,true)
 	_text(showcase,"Облик снаряжения %d/6 · %s" % [_visual_tier(p),_visual_tier_name(_visual_tier(p))],16,TEAL,true)
@@ -2715,9 +2687,12 @@ func _screen_wardrobe()->void:
 	_text(showcase,"Эти эффекты видят другие игроки в профиле и бою. Выбор облика не даёт боевого преимущества.",15,MUTED,true)
 	var controls=_v(body,7)
 	controls.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	var tabs=_h(controls,4)
+	_text(controls,"Каталог обликов",27,GOLD)
+	var tab_bar=_panel(controls,OBSIDIAN,Color("3b4851"),5)
+	var tabs=_h(tab_bar,6)
 	for slot in COSMETIC_SLOTS:
 		var b=_button(tabs,str(COSMETIC_SLOTS[slot]),func():wardrobe_slot=slot;_render_center(true),0,41,TEAL)
+		_nav_skin(b)
 		b.add_theme_font_size_override("font_size",15)
 		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL;b.toggle_mode=true;b.set_pressed_no_signal(slot==wardrobe_slot)
 	var grid=GridContainer.new();grid.columns=3;grid.add_theme_constant_override("h_separation",7);grid.add_theme_constant_override("v_separation",7);controls.add_child(grid)
@@ -2735,13 +2710,13 @@ func _screen_wardrobe()->void:
 		# Neutral «Без …» catalog entries have a transparent/black accent; the
 		# native UI title must remain legible on its dark backing.
 		if color.a<.5 or color.get_luminance()<.16:color=TEAL
-		var card=_panel(grid,Color("193241"),color if unlocked else Color("3b5660"),8)
+		var card=_panel(grid,Color("26343d") if equipped else Color("1d2a36"),GOLD if equipped else Color("40505a"),8)
 		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		card.set_meta("wardrobe_catalog_id",str(item.get("id","")))
 		var v=_v(card,5)
 		var row=_h(v,8)
-		var sample=_panel(row,Color("101d28"),color.darkened(.55),4)
-		sample.custom_minimum_size.x=96
+		var sample=_panel(row,Color("10151d"),Color("40505a"),4)
+		sample.custom_minimum_size.x=108
 		var art=_v(sample,2)
 		var layer:Texture2D=null
 		if str(item.get("style","none"))!="none" and Art!=null:
@@ -2750,7 +2725,7 @@ func _screen_wardrobe()->void:
 			var catalog_visuals:Dictionary={}
 			catalog_visuals[wardrobe_slot]=item
 			layer=Art._cosmetic_layer(catalog_visuals,wardrobe_slot,192)
-		var thumb=_texture(art,layer,88,78)
+		var thumb=_texture(art,layer,100,86)
 		thumb.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		thumb.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
 		thumb.set_meta("wardrobe_sample",str(item.get("id","")))
@@ -2766,7 +2741,7 @@ func _screen_wardrobe()->void:
 		var display_name:String=str(item.get("name","Облик"))
 		var builtin_neutral:bool=wardrobe_slot=="wing" and str(item.get("style","none"))=="none" and Art!=null and Art._baked_wings(p)
 		if builtin_neutral:display_name="Без дополнительных крыльев"
-		var cosmetic_title=_text(info,display_name,19,color if unlocked else IVORY,true)
+		var cosmetic_title=_text(info,display_name,18,color if unlocked else IVORY,true)
 		cosmetic_title.set_meta("wardrobe_title",str(item.get("id","")))
 		var actual_status:String="ВЫБРАНО" if equipped else "ДОСТУПНО" if unlocked else "НЕ ОТКРЫТО"
 		if hidden and unlocked:actual_status="ВЫБРАНО · НЕ ОТОБРАЖАЕТСЯ" if equipped else "ДОСТУПНО · НЕ ОТОБРАЖАЕТСЯ"
@@ -2797,220 +2772,13 @@ func _free_crystal_note(p:Dictionary)->String:
 	return "Кристаллы можно получить из ежедневных наград и достижений."
 
 func _screen_packs() -> void:
-	_scene_banner("packs","Сокровищница","Каждый предмет генерируется по общим правилам мира. Вероятности открыты, гарант виден.",155)
-	var p = _actor()
-	if Economy == null: return
-	var balance=_h(center,7)
-	_metric_panel(balance,"ЗОЛОТО",_fmt(p.get("gold",0)),GOLD)
-	_metric_panel(balance,"КРИСТАЛЛЫ",_fmt(p.get("crystals",0)),TEAL)
-	_metric_panel(balance,"БЕСПЛАТНЫЕ СУНДУКИ",_fmt(Economy.available_pack_count(p,"free",_calendar())),GREEN,"Доступно сегодня")
-	for pack in Economy.pack_catalog():
-		var id = str(pack.get("id","free"))
-		var pity_r = int(pack.get("pity_rarity",2))
-		var card = _panel(center,Color("1c2530").lerp(_rarity_color(pity_r),.035),_rarity_color(pity_r),7)
-		var row = _h(card,10)
-		card.set_meta("premium_pack_id",id)
-		var chest_tex:Texture2D=Art.chest(RARITY[pity_r],false,125) if Art!=null else null
-		_texture(row,chest_tex,86,86)
-		var col = _v(row,2)
-		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_text(col,str(pack.get("name","Пак")),22,_rarity_color(pity_r))
-		_text(col,str(pack.get("description","")),15,IVORY,true)
-		var weights = Economy.effective_pack_weights(p,id)
-		var odds = _h(col,6)
-		for idx in range(weights.size()):
-			if float(weights[idx])<=0: continue
-			var chip_panel=_panel(odds,Color("17242c").lerp(_rarity_color(idx),.07),_rarity_color(idx).darkened(.38),3)
-			chip_panel.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-			var chip_col=_v(chip_panel,0)
-			var chance_name=_text(chip_col,_rarity_name(idx),14,_rarity_color(idx),true)
-			chance_name.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-			var chip = _text(chip_col,"%s%%" % str(snappedf(float(weights[idx]),0.001)),17,IVORY)
-			chip.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-			chip.tooltip_text = _rarity_name(idx)+" — вероятность следующего открытия"
-		var counter = int(p.get("pity",{}).get(id,0))
-		var threshold=maxi(1,int(pack.get("pity_threshold",1)))
-		var progress_row=_h(col,6)
-		var guarantee=_text(progress_row,"Гарант %d/%d · %s+" % [counter,threshold,_rarity_name(pity_r)],15,MUTED)
-		guarantee.set_meta("pack_pity_caption",true)
-		# Use the full one-line caption minimum; only the progress bar grows.
-		var pity=ProgressBar.new()
-		pity.max_value=threshold;pity.value=counter;pity.show_percentage=false;pity.custom_minimum_size=Vector2(80,10)
-		pity.size_flags_horizontal=Control.SIZE_EXPAND_FILL;pity.size_flags_vertical=Control.SIZE_SHRINK_CENTER
-		progress_row.add_child(pity)
-		if counter+1>=threshold:_action_state(progress_row,"Следующий гарантирован",GREEN)
-		var commands = _v(row,3)
-		commands.custom_minimum_size.x = 403
-		var count = int(Economy.available_pack_count(p,id,_calendar()))
-		var currency = str(pack.get("currency","free"))
-		var price = int(pack.get("price",0))
-		_text(commands,"%s: %d" % ["Доступно сегодня" if id=="free" else "Ключей",count],17,GOLD)
-		var command_blocks=_h(commands,6)
-		if id!="free":
-			var purchases=_v(command_blocks,2)
-			purchases.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-			_text(purchases,"Купить ключи",14,MUTED)
-			var buyrow = _h(purchases,3)
-			var unit = "зол." if currency=="gold" else "кр."
-			var constants=Economy.get_script_constant_map()
-			var capacity=maxi(0,int(constants.get("MAX_KEYS",10000))-count)
-			var purchase_limit=int(constants.get("MAX_PURCHASE_COUNT",1000))
-			var buy = _timed_button("buy_pack",buyrow,"Ключ · %s %s" % [_fmt(price),unit],func():_action("buy_pack",[id,1]),0,34)
-			buy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			buy.add_theme_font_size_override("font_size",15)
-			buy.disabled = capacity<1 or int(p.get(currency,0))<price
-			var buy10 = _timed_button("buy_pack",buyrow,"×10",func():_action("buy_pack",[id,10]),60,34)
-			buy10.disabled = capacity<10 or int(p.get(currency,0))<price*10
-			buy10.tooltip_text = "Купить 10 ключей за %s %s" % [_fmt(price*10),unit]
-			var maximum=mini(capacity,mini(purchase_limit,floori(float(int(p.get(currency,0)))/float(maxi(1,price)))))
-			var buyall=_timed_button("buy_pack",buyrow,"Все",func():_action("buy_pack",[id,-1]),56,34)
-			buyall.disabled=maximum<=0
-			buyall.tooltip_text="Купить до %d ключей за %s %s (ограничено наличной валютой и лимитом ключей)" % [maximum,_fmt(maximum*price),unit]
-		var openings=_v(command_blocks,2)
-		openings.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		_text(openings,"Открыть сундуки",14,MUTED)
-		var openrow = _h(openings,3)
-		for item in [[1,"×1"],[10,"×10"],[-1,"Все"]]:
-			var btn = _timed_button("open_pack",openrow,item[1],func():_action("open_pack",[id,item[0]]),0,35,GREEN)
-			btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			btn.disabled = count<(item[0] if item[0]>0 else 1)
-			btn.tooltip_text = "Открыть сундук" if item[0]==1 else "Открыть %d доступных ключей" % (count if item[0]==-1 else item[0])
-	_text(center,"Для F2P: используйте ежедневный сундук и покупайте обычные ключи за золото, добытое в боях.\n"+_free_crystal_note(p),16,MUTED,true)
+	commerce_ui._screen_packs()
 
 func _screen_shop() -> void:
-	_scene_banner("shop","Торговый квартал","Только виртуальные средства. Настоящие деньги никогда не списываются.",155)
-	var p = _actor()
-	var wallet = _panel(center,Color("192a33"),Color("7d6a4e"),7)
-	var w = _h(wallet,12)
-	var info = _v(w,2)
-	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_text(info,"%s" % MODE_NAMES.get(str(p.get("budget_mode","f2p")),"Герой"),20,GOLD,true)
-	_text(info,"Всё здесь оплачивается ресурсами мира.",14,MUTED,true)
-	var budget=int(p.get("budget",0))
-	_metric_panel(w,"ВИРТУАЛЬНЫЙ БЮДЖЕТ","Без лимита" if budget<0 else _fmt(budget)+" ₽",GOLD)
-	_metric_panel(w,"ПОТРАЧЕНО",_fmt(p.get("donated",0))+" ₽",TEAL)
-	_metric_panel(w,"VIP",str(p.get("vip",0)),GOLD)
-	_button(w,"Зал VIP",func():_go("vip"),125,43)
-	if Economy == null: return
-	_text(center,"Кристаллы за виртуальные рубли",22,GOLD)
-	var offers = GridContainer.new()
-	offers.columns = 4
-	offers.add_theme_constant_override("h_separation",8)
-	offers.add_theme_constant_override("v_separation",8)
-	center.add_child(offers)
-	for offer in Economy.crystal_offers():
-		var quantity=int(offer.get("crystals",0))
-		var row_card = _panel(offers,Color("1c2a35").lerp(Color("8f57af"),.045),Color("8a729c"),8)
-		row_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row_card.set_meta("premium_crystal_offer",str(offer.get("id","")))
-		var card_col=_v(row_card,4)
-		var row = _h(card_col,8)
-		var bundle=PremiumSkin.crystal_bundle(quantity)
-		if bundle==null and Art!=null:bundle=Art.icon("crystal","epic",64)
-		var icon=_texture(row,bundle,74,74)
-		icon.size_flags_vertical=Control.SIZE_SHRINK_CENTER
-		icon.set_meta("premium_crystal_tier",PremiumSkin.crystal_tier(quantity))
-		var col = _v(row,2)
-		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_text(col,str(offer.get("name","Кристаллы")),18,GOLD,true)
-		_text(col,"%s кристаллов" % _fmt(quantity),22,Color("d8b7f5"),true)
-		if float(offer.get("bonus_percent",0))>0:_text(col,"+%.1f%% к базовому курсу" % float(offer.get("bonus_percent",0)),14,GREEN)
-		var price = int(offer.get("price",0))
-		if price>0:_text(col,"%.2f кр. за виртуальный ₽" % (float(quantity)/float(price)),14,MUTED,true)
-		var command_row=_h(card_col,6)
-		var purchase = _timed_button("buy_crystals",command_row,"%s ₽" % _fmt(price),func():_action("buy_crystals",[str(offer.get("id",""))]),0,41)
-		purchase.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		purchase.disabled = int(p.get("budget",0))>=0 and int(p.get("budget",0))<price
-		purchase.tooltip_text = "Списание только виртуального бюджета; увеличивает реальный в игре счётчик доната и VIP"
-		var ten=_timed_button("buy_crystals",command_row,"×10 · %s ₽" % _fmt(price*10),func():_action("buy_crystals",[str(offer.get("id","")),10]),0,41)
-		ten.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		ten.disabled=int(p.get("budget",0))>=0 and int(p.get("budget",0))<price*10
-		ten.tooltip_text="10 наборов: %s виртуальных ₽ · %s кристаллов" % [_fmt(price*10),_fmt(int(offer.get("crystals",0))*10)]
-	if int(p.get("budget",0))==0:
-		_text(center,"F2P: "+_free_crystal_note(p)+" Игра остаётся полностью доступной.",16,MUTED,true)
-	if auction_ui!=null:_button(center,"Торговать с другими игроками · Аукцион",func():_go("auction"),0,44)
-	var gear_title=_h(center,8)
-	_text(gear_title,"Оружейная лавка за золото",22,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	_text(gear_title,"У вас: %s зол." % _fmt(p.get("gold",0)),16,TEAL)
-	var gear = GridContainer.new()
-	gear.columns = 4
-	gear.add_theme_constant_override("h_separation",6)
-	gear.add_theme_constant_override("v_separation",6)
-	center.add_child(gear)
-	for product in Economy.shop_catalog(p):
-		var slot = str(product.get("slot","weapon"))
-		var c = _panel(gear,Color("211e2a"),Color("746e46"),5)
-		c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var row = _h(c,5)
-		var label=str(SLOT_NAMES.get(slot,slot))
-		var icon_item={"slot":slot,"rarity":1}
-		if slot=="weapon":
-			match str(p.get("class_id","")):
-				"berserker":
-					label="Двуручный меч"
-					icon_item.merge({"name":label,"affinity":"berserker","weapon_type":"two_handed_sword"})
-				"archer":
-					label="Лук"
-					icon_item.merge({"name":label,"affinity":"archer","weapon_type":"bow"})
-		_item_icon(row,icon_item,43)
-		var col = _v(row,2)
-		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_text(col,label,16,IVORY,true)
-		var weights:Array=product.get("weights",[])
-		var odds:PackedStringArray=[]
-		for idx in range(weights.size()):
-			if float(weights[idx])<=0:continue
-			odds.append("%s%% %s" % [str(snappedf(float(weights[idx]),.001)),_rarity_name(idx)])
-		if not odds.is_empty():_text(col," · ".join(odds),13,MUTED,true)
-		var b = _timed_button("buy_gear",col,"%s зол." % _fmt(product.get("price",0)),func():_action("buy_gear",[slot]),0,34)
-		b.disabled = p.get("gold",0)<product.get("price",0)
-		b.tooltip_text = "Случайный товар · "+" · ".join(odds)
+	commerce_ui._screen_shop()
 
 func _screen_vip() -> void:
-	_scene_banner("shop","Зал привилегий","VIP — следствие виртуальных трат, не чит-код победы.",155)
-	var p = _actor()
-	var vip = int(p.get("vip",0))
-	if Economy == null: return
-	var benefit = Economy.vip_benefits(vip)
-	var current = _panel(center,Color("2a1c2a"),Color("c4975a"),11)
-	var v=_v(current,5)
-	var current_head=_h(v,12)
-	_metric_panel(current_head,"УРОВЕНЬ",str(vip),GOLD,_fmt(p.get("donated",0))+" виртуальных ₽")
-	_metric_panel(current_head,"БОНУС ЗОЛОТА","+%d%%" % roundi(float(benefit.get("gold_bonus",0))*100),GOLD)
-	_metric_panel(current_head,"БОНУС ОПЫТА","+%.1f%%" % (float(benefit.get("xp_bonus",0))*100),TEAL)
-	_metric_panel(current_head,"БЕСПЛАТНЫЕ СУНДУКИ",str(benefit.get("free_chests",1)),GREEN,"В день")
-	if vip<10:
-		var next = int(benefit.get("next_threshold",1))
-		var prog = ProgressBar.new()
-		prog.max_value = maxi(1,next)
-		prog.value = p.get("donated",0)
-		prog.custom_minimum_size.y = 10
-		prog.show_percentage = false
-		v.add_child(prog)
-		_text(v,"До VIP %d: %s виртуальных ₽" % [vip+1,_fmt(maxi(0,next-int(p.get("donated",0))))],17,MUTED)
-	var vip_actions=_h(v,7)
-	var daily=_timed_button("claim_daily",vip_actions,"Получить ежедневный подарок · %s зол. + %s кр." % [_fmt(benefit.get("daily_gold",0)),_fmt(benefit.get("daily_crystals",0))],func():_action("claim_daily"),0,39,GREEN)
-	daily.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	daily.disabled=not Economy.daily_available(p,_calendar())
-	if daily.disabled:daily.text="Ежедневный подарок уже получен"
-	_button(vip_actions,"Пополнить кристаллы виртуально",func():_go("shop"),0,39).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	if _has_cosmetics():_button(vip_actions,"Косметические награды",func():_go("wardrobe"),0,39,TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	_text(center,"Привилегии уровня",22,GOLD)
-	var table_header=_panel(center,Color("26343d"),Color("76664d"),4)
-	var header = _h(table_header,8)
-	for col in [["VIP",85],["Порог, вирт. ₽",155],["Золото",115],["Опыт",115],["Подарок: зол. / кр.",250],["Сундуки",95]]:
-		var lbl = _text(header,col[0],15,Color("d0c8b7"))
-		lbl.custom_minimum_size.x=col[1];lbl.size_flags_horizontal=Control.SIZE_EXPAND_FILL;lbl.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	for b in Economy.vip_catalog():
-		var level = int(b.get("level",0))
-		var tier_bg=Color("3c3528") if level==vip else (Color("1d2b31") if level<vip else Color("1b2731") if level%2==0 else Color("17222b"))
-		var card = _panel(center,tier_bg,Color("c29d50") if level==vip else Color("45565b"),4)
-		if level==vip:card.add_theme_stylebox_override("panel",PremiumSkin.plate(tier_bg,Color("c29d50"),4,4,"selected"))
-		var row = _h(card,8)
-		card.set_meta("vip_level",level)
-		for col in [["VIP %d" % level,85],[_fmt(b.get("threshold",0)),155],["+%d%%" % roundi(float(b.get("gold_bonus",0))*100),115],["+%.1f%%" % (float(b.get("xp_bonus",0))*100),115],["%s / %s" % [_fmt(b.get("daily_gold",0)),_fmt(b.get("daily_crystals",0))],250],["%d" % b.get("free_chests",1),95]]:
-			var l = _text(row,col[0],16,GOLD if level==vip else IVORY)
-			l.custom_minimum_size.x=col[1];l.size_flags_horizontal=Control.SIZE_EXPAND_FILL;l.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	commerce_ui._screen_vip()
 
 func _on_pack(items: Array) -> void:
 	if items.is_empty(): return

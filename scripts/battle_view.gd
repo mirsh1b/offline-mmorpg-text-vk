@@ -21,11 +21,11 @@ const AbilityPresentation=preload("res://scripts/ability_event_presentation.gd")
 var _manual_fx_cursor=AbilityPresentation.new()
 const W: float = 960.0
 const H: float = 476.0
-const GOLD = Color("#dcb773")
-const IVORY = Color("#f3dfb7")
+const GOLD = Color("#d8ac69")
+const IVORY = Color("#e6e0d0")
 const HEALTH = Color("#8e353d")
-const FRIEND = Color("#70b09b")
-const ENEMY = Color("#ed9a76")
+const FRIEND = Color("#69bfc4")
+const ENEMY = Color("#d77772")
 var speed_multiplier: float = 1.0
 var result: Dictionary = {}
 var events: Array = []
@@ -56,6 +56,7 @@ class ArenaStage extends Node2D:
 	var groups: Array[int] = [1,1]
 	var names: Array[String] = ["Герой","Соперник"]
 	var levels: Array[int] = [1,1]
+	var gear_scores: Array[String] = ["—","—"]
 	var round_n: int = 0
 	var total_rounds: int = 0
 	var skill_text: String = "Приготовьтесь к сражению"
@@ -76,7 +77,9 @@ class ArenaStage extends Node2D:
 				for n in host.group_sprites[j].size():
 					var sp:Sprite2D=host.group_sprites[j][n]
 					if is_instance_valid(sp) and sp.modulate.a>.5:
-						sp.position.y=float(sp.get_meta("base_y",sp.position.y))+sin(_run_time*2.7+j*1.3+n*.8)*1.8
+						# Legacy raster's floor should never bob vertically.
+						# Tween-owned container movement still renders actual event motion.
+						sp.position.y=float(sp.get_meta("base_y",sp.position.y))
 		queue_redraw()
 	func _label(text: String,pos: Vector2,px: int,c: Color,width: float=-1, align: HorizontalAlignment=HORIZONTAL_ALIGNMENT_LEFT) -> void:
 		if font==null:
@@ -101,8 +104,8 @@ class ArenaStage extends Node2D:
 		var accent:Color=FRIEND if j==0 else ENEMY
 		var r:=Rect2(x,y,300,46)
 		_panel(r,HUD.INK,accent.darkened(.17))
-		_label(names[j],Vector2(x+8,y+18),16,IVORY,218)
-		_label("Ур. %d"%levels[j],Vector2(x+228,y+18),12,GOLD,64,HORIZONTAL_ALIGNMENT_RIGHT)
+		_label(names[j],Vector2(x+8,y+18),16,IVORY,176)
+		_label("Ур.%d · ГС %s"%[levels[j],gear_scores[j]],Vector2(x+188,y+18),11,GOLD,104,HORIZONTAL_ALIGNMENT_RIGHT)
 		var bar:=Rect2(x+8,y+24,284,14)
 		var hp_ratio:float=clampf(shown_hp[j]/float(max_hp[j]),0.0,1.0)
 		var shield_ratio:float=clampf(float(shields[j])/max_hp[j],0.0,1.0)
@@ -129,7 +132,7 @@ class ArenaStage extends Node2D:
 		else:
 			draw_rect(Rect2(0,0,960,476),Color("#252131"))
 		draw_rect(Rect2(0,0,960,72),Color(.02,.03,.045,.28))
-		draw_rect(Rect2(0,0,960,476),Color(0.04,0.032,0.05,.15))
+		draw_rect(Rect2(0,0,960,476),Color(0.04,0.032,0.05,.08))
 		draw_rect(Rect2(1,1,958,474),Color(.40,.49,.48,.78),false,1.0)
 		# combatant ground sigils, separate from the authoritative simulation.
 		for j in 2:
@@ -314,6 +317,7 @@ func play(battle_result: Dictionary) -> void:
 	var b: Dictionary = result.get("b",{})
 	stage.names=[str(a.get("nick",result.get("a_name","Герой"))),str(b.get("nick",result.get("b_name","Соперник")))]
 	stage.levels=[int(a.get("level",1)),int(b.get("level",1))]
+	stage.gear_scores=[str(a.get("gear_score","—")),str(b.get("gear_score","—"))]
 	stage.max_hp=[maxi(1,int(result.get("a_max_hp",1))),maxi(1,int(result.get("b_max_hp",1)))]
 	stage.hp=[clampi(int(result.get("a_start_hp",stage.max_hp[0])),0,stage.max_hp[0]),clampi(int(result.get("b_start_hp",stage.max_hp[1])),0,stage.max_hp[1])]
 	stage.shown_hp=[float(stage.hp[0]),float(stage.hp[1])]
@@ -348,7 +352,8 @@ func play(battle_result: Dictionary) -> void:
 			var rig=CosmeticRigScript.new()
 			rig.position=Vector2(sp.position.x,0)
 			container.add_child(rig)
-			rig.configure(actor,max_size*2,j==1)
+			if rig.has_method("_sync_body"):rig.call("configure",actor,max_size*2,j==1,sp)
+			else:rig.configure(actor,max_size*2,j==1)
 			rig.scale=Vector2(.5,.5)
 			rig.set_speed(speed_multiplier)
 			group_sprites[j].append(sp)
@@ -414,6 +419,7 @@ func _berserker_pose(actor: int, pose: String) -> bool:
 	# during a swing. Wings/aura and the actor's earned outfit are unaffected.
 	for child in fighters[actor].get_children():
 		if child.has_method("set_speed"):
+			if child.has_method("_sync_body"):child.call("_sync_body")
 			var weapon:Variant=child.get("weapon")
 			if is_instance_valid(weapon):weapon.visible=false # exact owner weapon is already drawn
 	return true

@@ -5,17 +5,18 @@ extends PanelContainer
 signal close_requested
 const Report=preload("res://scripts/battle_report.gd")
 const Present=preload("res://scripts/battle_stats_presenter.gd")
-const GOLD=Color("e4c28a")
-const IVORY=Color("eee9df")
-const MUTED=Color("a7b5bc")
-const TEAL=Color("7dc5c8")
+const GOLD=Color("d8ac69")
+const TITLE_FONT:Font=preload("res://assets/fonts/NotoSerif-Bold.ttf")
+const IVORY=Color("e6e0d0")
+const MUTED=Color("9baab5")
+const TEAL=Color("69bfc4")
 const GREEN=Color("9cd09b")
-const RED=Color("ea9b8a")
-const BACK=Color("10161d")
-const PANEL=Color("1a252e")
-const INNER=Color("152029")
-const EDGE=Color("3b5058")
-const BRONZE=Color("6b5b43")
+const RED=Color("d77772")
+const BACK=Color("10151d")
+const PANEL=Color("17222d")
+const INNER=Color("1d2a36")
+const EDGE=Color("52606b")
+const BRONZE=Color("766044")
 const CLASS_NAMES={"warrior":"Воин","assassin":"Убийца","mage":"Маг","berserker":"Берсерк","archer":"Лучник"}
 const MODE_NAMES={"dungeon":"Подземелье","tower":"Башня","boss":"Мировой босс","arena":"Арена 1×1","party_dungeon":"Групповое подземелье","team_arena_2v2":"Арена 2×2","team_arena_5v5":"Арена 5×5","guild_raid":"Гильдейский рейд","guild_war":"Война гильдий","guild_mass_war":"Война 30×30"}
 const ROLE_NAMES={"active":"Активно","passive":"Защита","encounter":"Противник"}
@@ -67,6 +68,7 @@ var result_stamp:Label
 var detail_tabs:TabContainer
 var team_cards:Array=[]
 var team_texts:Array=[]
+var team_health:Array=[]
 var team_labels:Array=[]
 var side_option:OptionButton
 var sort_option:OptionButton
@@ -98,7 +100,7 @@ func _ready()->void:
 	_build()
 func _box(bg:Color,edge:Color=EDGE,padding:int=7)->StyleBoxFlat:
 	var st:=StyleBoxFlat.new();st.bg_color=bg;st.border_color=edge
-	st.set_border_width_all(1);st.set_corner_radius_all(7)
+	st.set_border_width_all(1);st.set_corner_radius_all(4)
 	st.content_margin_left=padding;st.content_margin_right=padding;st.content_margin_top=padding;st.content_margin_bottom=padding
 	return st
 func _scheme()->Theme:
@@ -153,13 +155,13 @@ func _build()->void:
 	top_bar=_h(outer,10);top_bar.name="ReportHeader"
 	var title_col:=_v(top_bar,1)
 	_label(title_col,"БОЕВОЙ АРХИВ  ·  РУБЕЖ",13,GOLD)
-	_label(title_col,"Отчёты и повторы боёв",26,IVORY)
+	_label(title_col,"Отчёты и повторы боёв",26,IVORY).add_theme_font_override("font",TITLE_FONT)
 	var close:Button=_button(top_bar,"Закрыть  ×",func():close_requested.emit(),118);close.size_flags_vertical=Control.SIZE_SHRINK_CENTER
 	body=_h(outer,10);body.name="ReportBody";body.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	history_card=_card(body,PANEL,EDGE,9);history_card.name="HistoryCard";history_card.custom_minimum_size.x=238;history_card.size_flags_horizontal=Control.SIZE_FILL;history_card.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	resized.connect(_responsive_history)
 	var history_v:=_v(history_card,7)
-	_label(history_v,"История",20,GOLD)
+	_label(history_v,"История",20,GOLD).add_theme_font_override("font",TITLE_FONT)
 	history_count=_label(history_v,"",14,MUTED)
 	role_option=_option(history_v);role_option.name="RoleFilter"
 	for name_text in ["Все участия","Активные бои","Пассивная защита"]:role_option.add_item(name_text)
@@ -176,6 +178,7 @@ func _build()->void:
 	var content:=_v(main_card,7);var head:=_h(content,8);head.name="SelectionHeader"
 	var hleft:=_v(head,1)
 	result_title=_label(hleft,"Нет выбранного боя",22,IVORY)
+	result_title.add_theme_font_override("font",TITLE_FONT)
 	result_meta=_label(hleft,"",14,MUTED)
 	var hright:=_v(head,1);hright.size_flags_horizontal=Control.SIZE_SHRINK_END;hright.custom_minimum_size.x=190
 	result_badge=_label(hright,"",20,GOLD);result_badge.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
@@ -188,6 +191,9 @@ func _build()->void:
 		var tv:=_v(team,2)
 		team_labels.append(_label(tv,"Сторона I" if side==0 else "Сторона II",17,TEAL if side==0 else RED))
 		team_texts.append(_label(tv,"",14,IVORY,true))
+		var gauge:=ProgressBar.new();gauge.max_value=1.0;gauge.show_percentage=false;gauge.custom_minimum_size.y=5;gauge.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		gauge.add_theme_stylebox_override("background",_box(Color("10151d"),Color.TRANSPARENT,0))
+		gauge.add_theme_stylebox_override("fill",_box(TEAL if side==0 else RED,Color.TRANSPARENT,0));tv.add_child(gauge);team_health.append(gauge)
 	var filters:=_h(summary,6);filters.name="RosterFilters"
 	side_option=_option(filters,114);side_option.name="SideFilter"
 	for name_text in ["Все стороны","Сторона I","Сторона II"]:side_option.add_item(name_text)
@@ -334,7 +340,9 @@ func _render_empty(message:String)->void:
 	_report={};_selected_id="";_selected_actor={};_visible_roster=[];_last_replay={};_replay_index=-1
 	if not _built:return
 	result_title.text="Нет выбранного боя";result_meta.text=message;result_badge.text="";result_stamp.text=""
-	for i in team_texts.size():team_texts[i].text="Нет данных."
+	for i in team_texts.size():
+		team_texts[i].text="Нет данных."
+		team_health[i].hide()
 	roster_tree.clear();roster_count.text=message;inspector_button.disabled=true
 	detail_title.text="Нет данных бойца";detail_meta.text=message;compare_option.clear();compare_option.disabled=true;_compare_ids=[];_compare_id="";_clear(detail_sections)
 	detail_tabs.current_tab=0;_reset_replay("Ни одного сохранённого события.",false)
@@ -353,6 +361,8 @@ func _render_selection()->void:
 	for i in 2:
 		var team:Dictionary=a["teams"][i];var m:Dictionary=team["metrics"];var hp:Dictionary=team["final"]
 		team_labels[i].text=("Сторона I" if i==0 else "Сторона II")+("  ·  победа" if team["won"] else "  ·  поражение")
+		team_health[i].visible=hp["max_hp"]>0
+		team_health[i].value=clampf(float(hp["hp"])/maxf(1.0,float(hp["max_hp"])),0.0,1.0)
 		team_texts[i].text="%d бойцов  ·  HP %s / %s  ·  щит %s\nУрон HP %s  ·  DPS %s  ·  принято %s\nВампиризм %s  ·  контроль (ходы) %s"%[team["units"],_fmt(hp["hp"]),_fmt(hp["max_hp"]),_fmt(hp["shield"]),_metric(m,"damage"),_display_metric(team,"dps"),_display_metric(team,"tanking"),_metric(m,"lifesteal_healed"),_metric(m,"cc_turns")]
 		team_texts[i].tooltip_text="DPS = урон по HP за каноническую секунду. Принято = урон по HP + поглощение щитом; броня отдельно."
 	_side_filter=-1;_sort_key="damage";_query="";_suppress=true;side_option.select(0);sort_option.select(0);search_box.text="";_suppress=false

@@ -9,6 +9,7 @@ const Geometry=preload("res://scripts/team_archer_release.gd")
 const Brush=preload("res://scripts/team_ability_brushes.gd")
 const Shape=preload("res://scripts/ability_motion_shapes.gd")
 const Presentation=preload("res://scripts/ability_event_presentation.gd")
+const ContactArt=preload("res://scripts/battle_impact_art.gd")
 # anticipation, strike, hold, recovery, rest, back-step, backward lean,
 # forward lean, contact gap, FX scale.
 const PROFILES={
@@ -258,6 +259,10 @@ func _draw()->void:
 			if not painted:Brush.windup(self,cue,a,b,t,s)
 		else:
 			var t:float=clampf(float(c.age)/float(c.span),0.0,1.0)
+			# This clip has passed matching/entered-event/opaque contact gates.
+			# No miss, anticipation, new damage or new projectile here.
+			if ContactArt.paint(self,cue,b,Vector2(c.anchors.direction),t,s,mass):
+				c["original_impact_painted"]=ContactArt.cell(cue)
 			if mass:
 				# Already-verified exact local target pigment; distinct class
 				# signature without extra projectile, unearned hit or crowd wash.

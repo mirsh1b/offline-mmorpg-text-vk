@@ -12,6 +12,7 @@ const EnchantStyle=preload("res://scripts/weapon_upgrade_visual.gd")
 const BodyAnchors=preload("res://scripts/art_body_anchors.gd")
 const WornSlotProof=preload("res://scripts/worn_slot_appearance.gd")
 const WornSlotCompositor=preload("res://scripts/worn_slot_compositor.gd")
+const WardrobeWing=preload("res://scripts/wardrobe_wing_layout.gd")
 static var _dynamic_cache_order:Array[String]=[]
 const DYNAMIC_CACHE_LIMIT:int=384
 static var _theme: Theme
@@ -472,6 +473,9 @@ static func _has_worn_wardrobe_wing(actor:Variant)->bool:
 static func _baked_wings(actor:Variant)->bool:
 	return _class_key(actor) in HERO_CLASSES and _appearance_tier(actor)>=5
 
+static func _wardrobe_wing_active(actor:Variant)->bool:
+	return not _baked_wings(actor) and _has_worn_wardrobe_wing(actor)
+
 static func _gear_wing_variant(actor:Variant,source_name:String)->String:
 	if _appearance_tier(actor)!=4 or _has_worn_wardrobe_wing(actor):return ""
 	return EarnedOutfit.wing_key(source_name,EnchantStyle.level(actor))
@@ -512,13 +516,16 @@ static func sprite(class_id: Variant, size: int=144, skin: int=0) -> Texture2D:
 		var ck:String="cosmetic_sprite_%s_%d_%d_%d_%s_%s_%d"%[key,size,skin,tier,wing,signature,WornSlotProof.proof(class_id)]
 		if _cache.has(ck):return _cache[ck]
 		var base:Texture2D=_base_sprite_render(class_id,size,skin)
-		# Wide original feathers remain at true body scale even with equipped
-		# cosmetics. Center nominal square layers at that same world anchor;
-		# never squeeze a rectangular body into a cosmetic's square atlas.
 		var merged:Image=_img(base.get_width(),base.get_height())
-		for slot in ["aura","wing"]:
-			var tex:Texture2D=_cosmetic_layer(visuals,slot,size)
-			if tex!=null:_blend_texture_centered(merged,tex)
+		var layout:Dictionary=hero_render_layout(class_id,size,skin)
+		var aura:Texture2D=_cosmetic_layer(visuals,"aura",size)
+		if aura!=null:
+			if layout.is_empty():_blend_texture_centered(merged,aura)
+			else:_blend_texture_at(merged,aura,Vector2(layout.body_x_canvas-size*.5,layout.feet_y-size*WardrobeWing.AURA_CONTACT))
+		var frame:Dictionary=wardrobe_wing_frame(class_id,size,skin)
+		if not frame.is_empty():
+			var layer:Texture2D=frame.texture
+			_blend_texture_at(merged,layer,Vector2(frame.root_canvas)-layer.get_size()*.5)
 		_blend_texture_centered(merged,base)
 		var rendered:Texture2D=ImageTexture.create_from_image(merged)
 		_put_dynamic(ck,rendered)
@@ -531,12 +538,13 @@ static func _base_sprite_render(actor:Variant,size:int,skin:int)->Texture2D:
 	var source_name:String=_hero_source_name(key,tier,skin,"idle")
 	var wing:String=_gear_wing_variant(actor,source_name)
 	var worn:int=WornSlotProof.proof(actor)
-	var k: String = "sprite_%s_%d_%d_%d_%s_%d" % [key,size,skin,tier,wing,worn]
+	var wardrobe:bool=_wardrobe_wing_active(actor)
+	var k: String = "sprite_%s_%d_%d_%d_%s_%d_%s" % [key,size,skin,tier,wing,worn,wardrobe]
 	if _cache.has(k):
 		return _cache[k]
 	var generated:Texture2D=_generated_unit(key,skin,"idle",tier)
 	if generated!=null:
-		var texture:Texture2D=_fit_generated(generated,size,skin,source_name,wing,worn)
+		var texture:Texture2D=_fit_generated(generated,size,skin,source_name,wing,worn,wardrobe)
 		_put_dynamic(k,texture)
 		return texture
 	var i: Image
@@ -2468,7 +2476,7 @@ static func _anchor_for_source(name:String,source_size:Vector2)->Dictionary:
 ## retain the same nominal square character anchor and may expand the atlas
 ## symmetrically in both axes; a centered Sprite2D stays at the same world
 ## position and its true feet stay at the same world baseline, no clipping.
-static func _hero_layout(name:String,source_size:Vector2,size:int)->Dictionary:
+static func _hero_layout(name:String,source_size:Vector2,size:int,wardrobe:bool=false)->Dictionary:
 	var a:Dictionary=_anchor_for_source(name,source_size)
 	if a.is_empty():return {}
 	var crop:Rect2i=a.crop
@@ -2481,7 +2489,7 @@ static func _hero_layout(name:String,source_size:Vector2,size:int)->Dictionary:
 	var right:float=(crop.end.x-float(a.body_x))*k
 	var garment:Rect2i=EarnedOutfit.placement(name)
 	var wing:Rect2i=EarnedOutfit.wing_placement(name)
-	var expandable:bool=name.begins_with("hero_berserker") or name.begins_with("hero_archer") or garment.has_area() or wing.has_area()
+	var expandable:bool=name.begins_with("hero_berserker") or name.begins_with("hero_archer") or garment.has_area() or wing.has_area() or (wardrobe and WardrobeWing.SOURCE_POINTS.has(name))
 	var padx:int=0
 	var nominal_py:int=roundi(nominal_baseline-(float(a.feet)-crop.position.y)*k)
 	var pady:int=0
@@ -2498,6 +2506,10 @@ static func _hero_layout(name:String,source_size:Vector2,size:int)->Dictionary:
 			var top:float=nominal_py+float(r.position.y-crop.position.y)*k
 			var bottom:float=nominal_py+float(r.end.y-crop.position.y)*k
 			vpad=maxf(vpad,maxf(-top,bottom-size)+1.0)
+		if wardrobe:
+			var needs:Vector2=WardrobeWing.required_half_extent(name,source_size,size,k,float(a.body_x),nominal_py,crop)
+			span=maxf(span,needs.x)
+			vpad=maxf(vpad,needs.y)
 		padx=maxi(0,ceili(span-float(size)*.5))
 		pady=maxi(0,ceili(vpad))
 	var cw:int=size+2*padx
@@ -2526,7 +2538,7 @@ static func hero_render_layout(actor:Variant,size:int=144,skin:int=0,pose:String
 	if name.is_empty() and pose!="idle":name=_hero_source_name(key,tier,skin,"idle")
 	if name.is_empty():return {}
 	var source:Texture2D=_asset(name)
-	return _hero_layout(name,source.get_size(),size) if source!=null else {}
+	return _hero_layout(name,source.get_size(),size,_wardrobe_wing_active(actor)) if source!=null else {}
 
 # Each of these exact source PNGs has a fully painted silhouette inside
 # the measured crop; only disconnected alpha=1/255 edge noise is excluded.
@@ -2579,14 +2591,14 @@ static func _recolor_avatar(img:Image,skin:int)->void:
 			if c.a>.025 and c.s>.26 and c.h>.38 and c.h<.85:
 				img.set_pixel(x,y,Color.from_hsv(fposmod(c.h+hue_add,1.0),c.s,c.v,c.a))
 
-static func _fit_generated(tex:Texture2D,size:int,skin:int,source_name:String="",wing_key:String="",worn:int=0)->Texture2D:
+static func _fit_generated(tex:Texture2D,size:int,skin:int,source_name:String="",wing_key:String="",worn:int=0,wardrobe:bool=false)->Texture2D:
 	var image:Image=tex.get_image()
 	if image==null or image.is_empty():return tex
 	if image.is_compressed():image.decompress()
 	image=image.duplicate()
 	image.convert(Image.FORMAT_RGBA8)
 	WornSlotCompositor.apply(image,source_name,worn)
-	var layout:Dictionary=_hero_layout(source_name,image.get_size(),size) if not source_name.is_empty() else {}
+	var layout:Dictionary=_hero_layout(source_name,image.get_size(),size,wardrobe) if not source_name.is_empty() else {}
 	var wh:Vector2i
 	var pos:Vector2i
 	if not layout.is_empty():
@@ -2685,7 +2697,8 @@ static func weapon_mask(actor:Variant,size:int=144,skin:int=0,pose:String="idle"
 		visual_pose="idle"
 		source=_generated_unit(key,skin,visual_pose,tier)
 	if source==null:return null
-	var cache_key:String="weapon_mask_%s_%d_%s_%d_%d"%[key,tier,visual_pose,size,skin]
+	var wardrobe:bool=_wardrobe_wing_active(actor)
+	var cache_key:String="weapon_mask_%s_%d_%s_%d_%d_%s"%[key,tier,visual_pose,size,skin,wardrobe]
 	if _cache.has(cache_key):return _cache[cache_key]
 	var mask:Texture2D=weapon_mask_source(actor,skin,visual_pose)
 	if mask==null:return null
@@ -2696,7 +2709,7 @@ static func weapon_mask(actor:Variant,size:int=144,skin:int=0,pose:String="idle"
 	if alpha.is_compressed():alpha.decompress()
 	im.convert(Image.FORMAT_RGBA8)
 	alpha.convert(Image.FORMAT_RGBA8)
-	var layout:Dictionary=_hero_layout(_hero_source_name(key,tier,skin,visual_pose),im.get_size(),size)
+	var layout:Dictionary=_hero_layout(_hero_source_name(key,tier,skin,visual_pose),im.get_size(),size,wardrobe)
 	var wh:Vector2i
 	var pos:Vector2i
 	if not layout.is_empty():
@@ -2725,11 +2738,12 @@ static func sprite_pose(class_id:Variant,pose:String,size:int=144,skin:int=0)->T
 	var source_name:String=_hero_source_name(key,tier,skin,pose)
 	var wing:String=_gear_wing_variant(class_id,source_name)
 	var worn:int=WornSlotProof.proof(class_id)
-	var k:String="pose_%s_%s_%d_%d_%d_%s_%d"%[key,pose,size,skin,tier,wing,worn]
+	var wardrobe:bool=_wardrobe_wing_active(class_id)
+	var k:String="pose_%s_%s_%d_%d_%d_%s_%d_%s"%[key,pose,size,skin,tier,wing,worn,wardrobe]
 	if _cache.has(k):return _cache[k]
 	var t:Texture2D=_generated_unit(key,skin,pose,tier)
 	if t==null:return _base_sprite_render(class_id,size,skin)
-	var fitted:Texture2D=_fit_generated(t,size,skin,source_name,wing,worn)
+	var fitted:Texture2D=_fit_generated(t,size,skin,source_name,wing,worn,wardrobe)
 	_put_dynamic(k,fitted)
 	return fitted
 
@@ -3138,6 +3152,30 @@ static func _blend_texture_centered(dest:Image,tex:Texture2D)->void:
 	var pos:Vector2i=(dest.get_size()-i.get_size())/2
 	dest.blend_rect(i,Rect2i(Vector2i.ZERO,i.get_size()),pos)
 
+static func _blend_texture_at(dest:Image,tex:Texture2D,pos:Vector2)->void:
+	var i:Image=tex.get_image()
+	if i==null or i.is_empty():return
+	if i.is_compressed():i.decompress()
+	i.convert(Image.FORMAT_RGBA8)
+	dest.blend_rect(i,Rect2i(Vector2i.ZERO,i.get_size()),Vector2i(pos.round()))
+
+## Exact same root/texture in static character pages and animated battle rigs.
+## Never return a layer for an unearned/nonselected or baked-in pair.
+static func wardrobe_wing_frame(actor:Variant,size:int=144,skin:int=0,pose:String="idle")->Dictionary:
+	if not _wardrobe_wing_active(actor):return {}
+	var tier:int=_appearance_tier(actor)
+	var name:String=_hero_source_name(_class_key(actor),tier,skin,pose)
+	if name.is_empty() and pose!="idle":name=_hero_source_name(_class_key(actor),tier,skin,"idle")
+	var source:Texture2D=_asset(name) if not name.is_empty() else null
+	if source==null:return {}
+	var layout:Dictionary=_hero_layout(name,source.get_size(),size,true)
+	var root:Vector2=WardrobeWing.canvas_point(name,source.get_size(),layout)
+	if root.x<0:return {}
+	var visuals:Dictionary=_visible_cosmetics(actor)
+	var tex:Texture2D=_cosmetic_layer(visuals,"wing",WardrobeWing.layer_span(size))
+	if tex==null:return {}
+	return {"texture":tex,"root_canvas":root,"canvas_size":layout.canvas_size,"source":name,"style":str(visuals.wing.get("style",""))}
+
 static func base_sprite(actor:Variant,size:int=144,skin:int=0)->Texture2D:
 	return _base_sprite_render(actor,size,skin)
 
@@ -3162,7 +3200,8 @@ static func _cosmetic_layer(visuals:Dictionary,slot:String,size:int)->Texture2D:
 	if style.is_empty() or style=="none":return null
 	var key:String="cos_layer_%s_%s_%d"%[slot,str(item.get("id",style)),size]
 	if _cache.has(key):return _cache[key]
-	var bitmap:Texture2D=_asset("cosmetic_"+slot+"_"+style)
+	var bitmap:Texture2D=_asset("b11_wardrobe_wing_"+style) if slot=="wing" and style in WardrobeWing.STYLES else null
+	if bitmap==null:bitmap=_asset("cosmetic_"+slot+"_"+style)
 	if bitmap!=null:
 		var t:Texture2D=_fit_cosmetic_bitmap(bitmap,size)
 		_cache[key]=t

@@ -6,60 +6,6 @@ extends RefCounted
 const EquipmentComparison=preload("res://scripts/equipment_comparison.gd")
 const VisualInspector=preload("res://scripts/visual_inspector.gd")
 var ui
-var inventory_surface_shader:Shader
-var inventory_surface_cache:Dictionary={}
-
-# Original satin metal inset. The transparent, static CanvasItem layer is
-# behind native labels/controls; it does not change content margins or hits.
-# A bounded cache shares shader/materials across the visible page's cards.
-func _inventory_surface(parent:Control,rarity:int,selected:bool)->void:
-	if inventory_surface_shader==null:
-		inventory_surface_shader=Shader.new()
-		inventory_surface_shader.code="""shader_type canvas_item;
-render_mode unshaded;
-uniform vec4 rim : source_color = vec4(0.55,0.49,0.39,1.0);
-uniform float tier = 0.0;
-uniform float chosen = 0.0;
-void fragment(){
- vec2 uv=UV;
- vec2 e=min(uv,vec2(1.0)-uv);
- float inset=min(e.x,e.y);
- // The face is a quiet charcoal-blue satin, not a coloured fog.
- float grain=fract(sin(dot(floor(FRAGCOORD.xy),vec2(12.9898,78.233)))*43758.5453);
- float brush=0.5+0.5*sin(FRAGCOORD.y*1.41+0.35*sin(FRAGCOORD.x*0.087));
- float sheen=(1.0-uv.y)*0.07+grain*0.012+brush*0.008;
- vec3 silver=vec3(0.43,0.48,0.51);
- float shadow=smoothstep(0.38,1.0,uv.y)*0.18;
- vec3 col=mix(silver,vec3(0.045,0.069,0.09),shadow*4.2);
- float alpha=sheen+shadow;
- // A narrow inner bevel and warm corner inlay leave the rarity rim legible.
- float lip=smoothstep(0.012,0.021,inset)*(1.0-smoothstep(0.021,0.032,inset));
- float near_end=1.0-smoothstep(0.10,0.15,max(e.x,e.y));
- vec3 warm=vec3(0.69,0.57,0.37);
- float corner=lip*near_end*(0.30+0.28*tier+0.16*chosen);
- float metal=lip*(0.09+0.09*(1.0-uv.y));
- col=mix(col,mix(warm,rim.rgb,0.58),clamp(corner*2.0+metal,0.0,0.86));
- alpha+=corner+metal;
- // Rare items receive a soft local glint behind the existing artwork.
- // No pulsation, bloom, text washout or expanded geometry.
- float halo=(1.0-smoothstep(0.05,0.36,length((uv-vec2(0.5,0.36))*vec2(1.2,1.7))))*step(0.6,tier)*0.105;
- col=mix(col,rim.rgb,halo*2.8);
- alpha+=halo;
- COLOR=vec4(col,clamp(alpha,0.0,0.72));
-}"""
-	var key:String="%d:%s"%[rarity,selected]
-	if not inventory_surface_cache.has(key):
-		var mat=ShaderMaterial.new();mat.shader=inventory_surface_shader
-		mat.set_shader_parameter("rim",ui._rarity_color(rarity))
-		mat.set_shader_parameter("tier",float(rarity)/5.0)
-		mat.set_shader_parameter("chosen",1.0 if selected else 0.0)
-		inventory_surface_cache[key]=mat
-	var face=ColorRect.new();face.color=Color.WHITE;face.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	face.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	face.offset_left=2;face.offset_right=-2;face.offset_top=2;face.offset_bottom=-3
-	face.material=inventory_surface_cache[key];face.set_meta("inventory_surface",true)
-	parent.add_child(face)
-
 func _inventory_frame(card:PanelContainer,bg:Color,edge:Color,pad:int)->void:
 	var style:StyleBoxFlat=ui._style(bg,edge,1,pad)
 	style.set_corner_radius_all(3);style.set_border_width_all(1)
@@ -75,11 +21,20 @@ func _init(owner)->void:
 func _screen_hero() -> void:
 	var p=ui._actor()
 	ui._heading(ui.center,"Герой","%s · %s · уровень %d" % [p.get("nick",""),ui._class(p),p.get("level",1)])
-	var main=ui._h(ui.center,16)
-	var hero_card=ui._panel(main,Color("1c2931"),Color("806747"),10)
-	hero_card.custom_minimum_size.x=430
-	var hv=ui._v(hero_card,4)
-	ui._hero_stage(hv,p,410,402)
+	var main=ui._h(ui.center,12)
+	var hero_card=ui._panel(main,Color("17222d"),Color("766044"),10)
+	hero_card.custom_minimum_size.x=490
+	var hv=ui._v(hero_card,6)
+	var hero_heading=ui._h(hv,6)
+	ui._text(hero_heading,"Облик героя",23,ui.GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	ui._text(hero_heading,"УР. %d"%int(p.get("level",1)),15,ui.TEAL)
+	var controls=GridContainer.new();controls.columns=2;controls.add_theme_constant_override("h_separation",5);controls.add_theme_constant_override("v_separation",4);hv.add_child(controls)
+	ui._button(controls,"Инвентарь",func():ui._go("inventory"),0,34).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	ui._timed_button("quick_equip",controls,"Лучшая экипировка",func():ui._action("quick_equip"),0,34).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	if ui.Economy!=null and ui.Economy.has_method("collection_catalog"):ui._button(controls,"Коллекции",func():ui._go("collection"),0,34,ui.TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	if ui._has_cosmetics():ui._button(controls,"Облик и ауры",func():ui._go("wardrobe"),0,34,ui.TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	ui._button(hv,"Статистика боёв",func():ui._show_actor_stats(str(p.get("id","player"))),0,34,ui.TEAL)
+	ui._hero_stage(hv,p,468,483)
 	VisualInspector.add_current_button(ui,hv,str(p.get("id","")))
 	var xp=ProgressBar.new();xp.max_value=maxi(1,int(ui.Economy.xp_needed(int(p.get("level",1)))) if ui.Economy!=null else 100);xp.value=p.get("xp",0);xp.show_percentage=false;xp.custom_minimum_size.y=13;hv.add_child(xp)
 	ui._text(hv,"Опыт: %s / %s" % [ui._fmt(p.get("xp",0)),ui._fmt(xp.max_value)],15,ui.MUTED)
@@ -104,13 +59,8 @@ func _screen_hero() -> void:
 	_metric(identity,"БОИ АРЕНЫ","%d / %d" % [p.get("wins",0),p.get("losses",0)],ui.TEAL,"Победы / поражения")
 	_metric(identity,"VIP",str(p.get("vip",0)),ui.GOLD,"Уровень привилегий")
 	if not str(p.get("active_title","")).is_empty():ui._text(hv,"Титул: "+str(p.get("active_title","")),17,ui.GOLD,true)
-	var controls=GridContainer.new();controls.columns=2;controls.add_theme_constant_override("h_separation",5);controls.add_theme_constant_override("v_separation",4);hv.add_child(controls)
-	ui._button(controls,"Инвентарь",func():ui._go("inventory"),0,34).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	ui._timed_button("quick_equip",controls,"Лучшая экипировка",func():ui._action("quick_equip"),0,34).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	if ui.Economy!=null and ui.Economy.has_method("collection_catalog"):ui._button(controls,"Коллекции",func():ui._go("collection"),0,34,ui.TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	if ui._has_cosmetics():ui._button(controls,"Облик и ауры",func():ui._go("wardrobe"),0,34,ui.TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	ui._button(hv,"Статистика боёв",func():ui._show_actor_stats(str(p.get("id","player"))),0,34,ui.TEAL)
-	var loadout=ui._v(main,10)
+
+	var loadout=ui._v(main,7)
 	loadout.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var loadout_head=ui._h(loadout,8)
 	ui._text(loadout_head,"Экипировка и улучшения",27,ui.GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -125,15 +75,19 @@ func _screen_hero() -> void:
 	loadout.add_child(grid)
 	for slot in ui.SLOT_KEYS:
 		var it=p.get("equipment",{}).get(slot,{})
-		var card=ui._panel(grid,Color("202b34").lerp(ui._rarity_color(ui._rarity(it)),.045),ui._rarity_color(ui._rarity(it)),7)
+		var rarity_color:Color=ui._rarity_color(ui._rarity(it)) if not it.is_empty() else Color("46535e")
+		var card=ui._panel(grid,Color("1d2a36"),Color("36434c"),6)
+		var inset:StyleBoxFlat=ui._style(Color("1d2a36"),rarity_color,0,8)
+		inset.border_width_left=3
+		card.add_theme_stylebox_override("panel",inset)
 		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		var row=ui._h(card,6)
-		ui._item_icon(row,it if not it.is_empty() else {"slot":slot},64)
+		ui._item_icon(row,it if not it.is_empty() else {"slot":slot},57)
 		var desc=ui._v(row,2)
 		desc.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		card.set_meta("hero_loadout_slot",slot)
 		ui._text(desc,ui.SLOT_NAMES[slot].to_upper(),13,ui.MUTED)
-		var title=ui._text(desc,str(it.get("name","Не экипировано")),17,ui._rarity_color(ui._rarity(it)) if not it.is_empty() else ui.MUTED,true)
+		var title=ui._text(desc,str(it.get("name","Не экипировано")),16,ui._rarity_color(ui._rarity(it)) if not it.is_empty() else ui.MUTED,true)
 		title.tooltip_text=ui._item_details(it)
 		title.mouse_filter=Control.MOUSE_FILTER_PASS
 		if not it.is_empty():
@@ -155,10 +109,10 @@ func _screen_hero() -> void:
 	var stat_grid=GridContainer.new();stat_grid.columns=3;stat_grid.add_theme_constant_override("h_separation",6);stat_grid.add_theme_constant_override("v_separation",5);loadout.add_child(stat_grid)
 	var stats=ui.Combat.stats(p) if ui.Combat!=null else {}
 	for key in ["hp","atk","matk","def","speed","crit","crit_dmg","dodge","lifesteal"]:
-		var card=ui._panel(stat_grid,Color("1b2931"),Color("495f65"),4);card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		var card=ui._panel(stat_grid,Color("17222d"),Color("36434c"),5);card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		var row=ui._h(card,7)
 		ui._text(row,ui._stat_name(key),15,ui.MUTED).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		ui._text(row,ui._stat_value(key,stats.get(key,0)),18,ui.TEAL if key in ["hp","def","speed"] else ui.GOLD)
+		ui._text(row,ui._stat_value(key,stats.get(key,0)),19,ui.TEAL if key in ["hp","def","speed"] else ui.IVORY)
 	ui._line(loadout)
 	ui._text(loadout,"Способности класса",27,ui.GOLD)
 	var skills=GridContainer.new();skills.columns=2;skills.add_theme_constant_override("h_separation",7);skills.add_theme_constant_override("v_separation",5);loadout.add_child(skills)
@@ -175,7 +129,7 @@ func _screen_hero() -> void:
 				if skill_id.is_empty() and active_index<2:skill_id=["primary","utility"][active_index]
 				active_index+=1
 			elif kind=="basic" and skill_id.is_empty():skill_id="basic"
-			var sc=ui._panel(skills,Color("1d2b34"),Color("64716b"),7);sc.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			var sc=ui._panel(skills,Color("1d2a36"),Color("41505a"),7);sc.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			var skill_row=ui._h(sc,8)
 			if ui.Art!=null and ui.Art.has_method("skill_icon"):
 				var tex:Texture2D=null
@@ -187,9 +141,9 @@ func _screen_hero() -> void:
 				if tex!=null:
 					var icon=ui._texture(skill_row,tex,48,48);icon.set_meta("class_skill_icon_id",skill_id);icon.tooltip_text=str(sk.get("name","Способность"))
 			var sv=ui._v(skill_row,3);sv.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-			ui._text(sv,str(sk.get("name","Способность")),19,ui.GOLD)
+			ui._text(sv,str(sk.get("name","Способность")),18,ui.IVORY)
 			ui._text(sv,{"basic":"Базовая атака","active":"Активная","passive":"Пассивная"}.get(kind,kind),13,ui.TEAL)
-			ui._text(sv,str(sk.get("description","")),16,ui.IVORY,true)
+			ui._text(sv,str(sk.get("description","")),15,ui.MUTED,true)
 
 	ui._formation_selector(ui.center)
 	ui.tier_gallery_view=_visual_tier_gallery(ui.center,p)
@@ -209,7 +163,7 @@ func _screen_hero() -> void:
 
 func _visual_tier_gallery(parent:Control,a:Dictionary)->Control:
 	var current=ui._visual_tier(a)
-	var box=ui._panel(parent,Color("132b3a"),Color("438ca3"),10)
+	var box=ui._panel(parent,Color("17222d"),Color("766044"),10)
 	var body=ui._v(box,7)
 	ui._text(body,"Семь обликов снаряжения · "+ui._class(a),24,ui.GOLD,true)
 	ui._text(body,"Текущий облик: %d/6 · %s. Меняется только от фактически надетых вещей и подтверждённых достижений; ниже — образцы, не экипировка." % [current,ui._visual_tier_name(current)],15,ui.MUTED,true)
@@ -231,7 +185,7 @@ func _visual_tier_gallery(parent:Control,a:Dictionary)->Control:
 	body.add_child(grid)
 	for tier in range(7):
 		var is_current=tier==current
-		var card=ui._panel(grid,Color("193344"),ui.GOLD if is_current else Color("3b7284"),5)
+		var card=ui._panel(grid,Color("26343d") if is_current else Color("1d2a36"),ui.GOLD if is_current else Color("40505a"),6)
 		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		card.set_meta("visual_tier",tier)
 		card.set_meta("active_visual_tier",is_current)
@@ -262,7 +216,7 @@ func _visual_tier_gallery(parent:Control,a:Dictionary)->Control:
 func _screen_inventory() -> void:
 	var p = ui._actor()
 	ui._heading(ui.center,"Инвентарь","%d предметов в сумке. Улучшайте экипировку, сравнивайте находки и продавайте лишнее." % p.get("inventory",[]).size())
-	var tools_panel=ui._panel(ui.center,Color("1a2731"),Color("495c60"),6)
+	var tools_panel=ui._panel(ui.center,Color("15222c"),Color("495c60"),6)
 	_inventory_frame(tools_panel,Color("1b2832"),Color("6c634e"),6)
 	var tools = ui._h(tools_panel,6)
 	var filter = OptionButton.new()
@@ -303,9 +257,9 @@ func _screen_inventory() -> void:
 	next.disabled=ui.inventory_page>=pages-1
 	var body=ui._h(ui.center,12)
 	var grid=GridContainer.new()
-	grid.columns=6
+	grid.columns=4
 	grid.add_theme_constant_override("h_separation",7)
-	grid.add_theme_constant_override("v_separation",8)
+	grid.add_theme_constant_override("v_separation",6)
 	grid.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	body.add_child(grid)
 	var page_items=matching.slice(ui.inventory_page*ui.INVENTORY_PAGE_SIZE,mini(matching.size(),(ui.inventory_page+1)*ui.INVENTORY_PAGE_SIZE))
@@ -321,25 +275,23 @@ func _screen_inventory() -> void:
 		var color=ui._rarity_color(rarity)
 		var selected=str(it.get("id",""))==ui.selected_item
 		var cell=Button.new()
-		cell.custom_minimum_size=Vector2(116,164)
+		cell.custom_minimum_size=Vector2(145,102)
 		cell.set_meta("inventory_item_id",str(it.get("id","")))
 		cell.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		cell.clip_contents=true
 		cell.tooltip_text=ui._item_details(it)
 		var rejection=ui._equip_error(p,it)
 		if not rejection.is_empty():cell.tooltip_text+="\nНе подходит: "+rejection
-		var cell_fill=Color("15222d").lerp(color,.035 if not selected else .075)
+		var cell_fill=Color("17222d").lerp(color,.035 if not selected else .075)
 		var cell_style=ui._style(cell_fill,ui.GOLD if selected else color.darkened(.25 if rarity>=3 else .38),1,0)
-		cell_style.border_width_bottom=3
-		if selected:cell_style.border_width_top=2
-		cell_style.set_corner_radius_all(4)
-		cell_style.shadow_size=2;cell_style.shadow_color=Color(0,0,0,.32);cell_style.shadow_offset=Vector2(0,1)
+		cell_style.border_width_left=3
+		if selected:cell_style.border_width_top=2;cell_style.border_width_bottom=2
+		cell_style.set_corner_radius_all(3)
 		cell.add_theme_stylebox_override("normal",cell_style)
 		cell.add_theme_stylebox_override("hover",ui._style(cell_fill.lightened(.13),color.lightened(.28),2,0))
 		cell.add_theme_stylebox_override("pressed",ui._style(cell_fill.lightened(.09),ui.GOLD,2,0))
 		cell.add_theme_stylebox_override("focus",ui._style(Color(0,0,0,0),ui.GOLD,2,0))
 		grid.add_child(cell)
-		_inventory_surface(cell,rarity,selected)
 		var content=MarginContainer.new()
 		content.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		content.add_theme_constant_override("margin_left",7);content.add_theme_constant_override("margin_right",7)
@@ -347,18 +299,20 @@ func _screen_inventory() -> void:
 		content.mouse_filter=Control.MOUSE_FILTER_IGNORE
 		cell.add_child(content)
 		var col=ui._v(content,2);col.mouse_filter=Control.MOUSE_FILTER_IGNORE
-		var status=ui._text(col,"+%d · %s" % [it.get("upgrade",0),ui._rarity_name(rarity)],13,color)
-		status.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;status.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;status.mouse_filter=Control.MOUSE_FILTER_IGNORE
-		var icon_row=ui._h(col,2);icon_row.alignment=BoxContainer.ALIGNMENT_CENTER;icon_row.mouse_filter=Control.MOUSE_FILTER_IGNORE
-		var icon_art=ui._item_icon(icon_row,it,60);icon_art.mouse_filter=Control.MOUSE_FILTER_IGNORE
-		var name=ui._text(col,str(it.get("name","Предмет")),15,color);name.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;name.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;name.mouse_filter=Control.MOUSE_FILTER_IGNORE
-		var meta=ui._text(col,"Ур. %s · %s" % [it.get("level",1),ui.SLOT_NAMES.get(str(it.get("slot","")),"")],14,ui.MUTED);meta.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;meta.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;meta.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		var title=ui._text(col,str(it.get("name","Предмет")),15,color)
+		title.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;title.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		var row=ui._h(col,5);row.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		var icon_art=ui._item_icon(row,it,56);icon_art.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		var info=ui._v(row,1);info.size_flags_horizontal=Control.SIZE_EXPAND_FILL;info.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		var status=ui._text(info,"+%d · %s" % [it.get("upgrade",0),ui._rarity_name(rarity)],13,color)
+		status.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;status.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		var meta=ui._text(info,"Ур. %s · %s" % [it.get("level",1),ui.SLOT_NAMES.get(str(it.get("slot","")),"")],13,ui.MUTED)
+		meta.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;meta.mouse_filter=Control.MOUSE_FILTER_IGNORE
 		if ui.Economy.has_method("gear_item_score"):
-			var gear_text="ГС "+ui._fmt(ui.Economy.gear_item_score(it))
-			var gear=ui._text(col,gear_text if rejection.is_empty() else "Не подходит",15,ui.TEAL if rejection.is_empty() else ui.RED);gear.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;gear.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;gear.mouse_filter=Control.MOUSE_FILTER_IGNORE
+			var gear=ui._text(info,"ГС "+ui._fmt(ui.Economy.gear_item_score(it)) if rejection.is_empty() else "Не подходит",14,ui.TEAL if rejection.is_empty() else ui.RED)
+			gear.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;gear.mouse_filter=Control.MOUSE_FILTER_IGNORE
 			gear.set_meta("inventory_card_status",true)
-		# The clipped card must retain its GS/eligibility row at native scale.
-		cell.custom_minimum_size.y=maxf(164.0,content.get_combined_minimum_size().y+4.0)
+		cell.custom_minimum_size.y=maxf(102.0,content.get_combined_minimum_size().y+4.0)
 		if selected:cell.set_meta("inventory_selected",true)
 		cell.pressed.connect(func():ui.selected_item=str(it.get("id",""));ui._render_center(true))
 	if matching.is_empty():
@@ -378,7 +332,7 @@ func _screen_inventory() -> void:
 	# Match original horizontal margin (10) and vertical margin (8).
 	var sidebar_style:StyleBoxFlat=sidebar.get_theme_stylebox("panel")
 	sidebar_style.content_margin_left=10;sidebar_style.content_margin_right=10
-	sidebar.custom_minimum_size.x = 475
+	sidebar.custom_minimum_size.x = 426
 	var detail = ui._v(sidebar,7)
 	detail.set_meta("inventory_inspector",true)
 	if found.is_empty():
@@ -387,14 +341,13 @@ func _screen_inventory() -> void:
 	detail.set_meta("inventory_selected_id",str(found.get("id","")))
 	var slot=str(found.get("slot",""))
 	var current:Dictionary=p.get("equipment",{}).get(slot,{})
-	ui._text(detail,str(ui.SLOT_NAMES.get(slot,slot))+" · сравнение",24,ui.GOLD,true)
-	var items=ui._h(detail,7)
+	ui._text(detail,"ОСМОТР · "+str(ui.SLOT_NAMES.get(slot,slot)),21,ui.GOLD,true)
+	var items=ui._h(detail,6)
 	_item_summary(items,current,"НАДЕТО",slot)
 	_item_summary(items,found,"В СУМКЕ",slot)
 	var id = str(found.get("id",""))
 	var rejection=ui._equip_error(p,found)
 	if not rejection.is_empty():ui._text(detail,rejection,16,ui.RED,true)
-	if ui.Economy!=null and rejection.is_empty():_compare_equipment(detail,p,found)
 	var actions=ui._h(detail,6)
 	var equip_button=ui._timed_button("equip",actions,"Надеть" if rejection.is_empty() else "Надеть нельзя",func():ui.selected_item="";ui._action("equip",[id]),0,43,ui.GREEN)
 	equip_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -407,6 +360,7 @@ func _screen_inventory() -> void:
 	if ui.Economy != null:
 		ui._upgrade_button(detail,found,false)
 		if ui.Economy.has_method("upgrade_chance"):ui._text(detail,ui._upgrade_hint(found),15,ui.MUTED,true)
+	if ui.Economy!=null and rejection.is_empty():_compare_equipment(detail,p,found)
 	# Exact source item attributes remain in the inspector and item tooltips.
 	# Place the purchase/equip decision above details rather than below a
 	# duplicate wall of statistics.
@@ -430,14 +384,14 @@ func _item_summary(parent:Control,it:Dictionary,caption:String,slot:String)->voi
 	var color:Color=ui._rarity_color(ui._rarity(it)) if not it.is_empty() else ui.MUTED
 	var card=ui._panel(parent,Color("192631").lerp(color,.04),color.darkened(.30),6)
 	_inventory_frame(card,Color("182630").lerp(color,.05),color.darkened(.28),6)
-	card.custom_minimum_size.x=204
+	card.custom_minimum_size.x=180
 	card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var col=ui._v(card,3)
 	var cap=ui._text(col,caption,13,ui.MUTED)
 	cap.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	var art=ui._h(col,4)
 	art.alignment=BoxContainer.ALIGNMENT_CENTER
-	ui._item_icon(art,it if not it.is_empty() else {"slot":slot},76)
+	ui._item_icon(art,it if not it.is_empty() else {"slot":slot},65)
 	var name=ui._text(col,str(it.get("name","Пустой слот")),16,color,true)
 	name.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	name.tooltip_text=ui._item_details(it)

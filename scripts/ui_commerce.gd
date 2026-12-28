@@ -1,0 +1,361 @@
+extends RefCounted
+## Commerce-only native view controller. Economy, receipts, and actual click actions remain on Game/UI.
+const EMBLEM_PATH="res://assets/art/generated/b11_commerce_collection_emblems.png"
+const EMBLEM_IDS=["boss_relics","vanguard_collection","shadow_collection","arcanum_collection","berserker_collection","archer_collection","legendary_wardrobe","special_affixes"]
+var ui
+var _emblems:Dictionary={}
+var _collection_sheet:Image
+
+func _init(owner)->void:
+	ui=owner
+
+func _slab(bg:Color,accent:Color,pad_x:int,pad_y:int,highlight:bool=false)->StyleBoxFlat:
+	var frame=StyleBoxFlat.new()
+	frame.bg_color=bg;frame.border_color=accent.darkened(.22)
+	frame.set_border_width_all(1);frame.border_width_left=3 if highlight else 1
+	frame.set_corner_radius_all(3)
+	frame.content_margin_left=pad_x;frame.content_margin_right=pad_x
+	frame.content_margin_top=pad_y;frame.content_margin_bottom=pad_y
+	return frame
+
+func _card(parent:Control,accent:Color,pad:int=8)->PanelContainer:
+	var panel=PanelContainer.new()
+	panel.add_theme_stylebox_override("panel",_slab(Color("17222d").lerp(accent,.035),accent.darkened(.24),pad,pad,true))
+	parent.add_child(panel)
+	return panel
+
+func _section(parent:Control,name:String,caption:String)->HBoxContainer:
+	var row=ui._h(parent,8)
+	var title=ui._v(row,1);title.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	ui._text(title,name,20,ui.GOLD)
+	ui._text(title,caption,14,ui.MUTED,true)
+	return row
+
+func _grid(parent:Control,columns:int,gap:int)->GridContainer:
+	var grid=GridContainer.new();grid.columns=columns
+	grid.add_theme_constant_override("h_separation",gap);grid.add_theme_constant_override("v_separation",gap)
+	parent.add_child(grid);return grid
+
+func _center_text(parent:Control,caption:String,sz:int,color:Color)->Label:
+	var label=ui._text(parent,caption,sz,color,true)
+	label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	return label
+
+func _segments(parent:Control,current:int,total:int,accent:Color)->void:
+	var row=ui._h(parent,4)
+	for i in range(total):
+		var segment=ColorRect.new();segment.color=accent if i<current else Color("344650")
+		segment.custom_minimum_size.y=7;segment.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		segment.mouse_filter=Control.MOUSE_FILTER_IGNORE;row.add_child(segment)
+
+func _collection_emblem(id:String)->Texture2D:
+	var index=EMBLEM_IDS.find(id)
+	if index<0:return null
+	if _emblems.has(id):return _emblems[id]
+	if _collection_sheet==null:
+		if not ResourceLoader.exists(EMBLEM_PATH):return null
+		var art:Texture2D=load(EMBLEM_PATH)
+		if art==null:return null
+		_collection_sheet=art.get_image()
+		if _collection_sheet.is_compressed():_collection_sheet.decompress()
+		_collection_sheet.convert(Image.FORMAT_RGBA8)
+	# Exact original, measured 437px row seam. Berserker hilt begins at y438.
+	if _collection_sheet.get_size()!=Vector2i(1774,887):return null
+	var regions=[Rect2i(0,0,443,437),Rect2i(443,0,444,437),Rect2i(887,0,443,437),Rect2i(1330,0,444,437),Rect2i(0,437,443,450),Rect2i(443,437,444,450),Rect2i(887,437,443,450),Rect2i(1330,437,444,450)]
+	var cell:Image=_collection_sheet.get_region(regions[index])
+	var low=cell.get_size();var high=Vector2i(-1,-1)
+	for y in cell.get_height():
+		for x in cell.get_width():
+			if cell.get_pixel(x,y).a>=8.0/255.0:
+				low=low.min(Vector2i(x,y));high=high.max(Vector2i(x,y))
+	if high.x<0:return null
+	var visible=Rect2i(low,high-low+Vector2i.ONE).grow(3).intersection(Rect2i(Vector2i.ZERO,cell.get_size()))
+	var part:Image=cell.get_region(visible)
+	var side=ceili(float(maxi(part.get_width(),part.get_height()))*1.14)
+	var framed=Image.create(side,side,false,Image.FORMAT_RGBA8);framed.fill(Color(0,0,0,0))
+	framed.blit_rect(part,Rect2i(Vector2i.ZERO,part.get_size()),Vector2i((side-part.get_width())/2,(side-part.get_height())/2))
+	framed.resize(144,144,Image.INTERPOLATE_LANCZOS)
+	var texture=ImageTexture.create_from_image(framed)
+	_emblems[id]=texture
+	return texture
+
+func _screen_collection()->void:
+	ui._heading(ui.center,"Книга коллекций","Открытые трофеи остаются в коллекции. Бонусы комплектов зависят от экипированных предметов.")
+	if ui.Economy==null or not ui.Economy.has_method("collection_catalog"):return
+	var p=ui._actor()
+	var title=str(p.get("active_title",""))
+	if not title.is_empty():ui._text(ui.center,"Ваш титул: "+title,22,ui.GOLD,true)
+	var achievements:Array=ui.Economy.collection_catalog(p)
+	var collection_header=_section(ui.center,"КОЛЛЕКЦИОННЫЕ ДОСТИЖЕНИЯ","Награды за уникальные находки")
+	ui._text(collection_header,"Получено: %d / %d"%[achievements.filter(func(a):return bool(a.get("claimed",false))).size(),achievements.size()],16,ui.TEAL)
+	var achievement_grid=GridContainer.new();achievement_grid.columns=2;achievement_grid.add_theme_constant_override("h_separation",7);achievement_grid.add_theme_constant_override("v_separation",6);ui.center.add_child(achievement_grid)
+	for achievement in achievements:
+		var claimed=bool(achievement.get("claimed",false))
+		var can=bool(achievement.get("can_claim",false))
+		var accent=ui.GREEN if claimed else (ui.GOLD if can else Color("5a6970"))
+		var card=_card(achievement_grid,accent,10);card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		card.set_meta("premium_collection_id",str(achievement.get("id","")))
+		var v=ui._v(card,6)
+		var row=ui._h(v,9)
+		var emblem=ui._texture(row,_collection_emblem(str(achievement.get("id",""))),68,68)
+		emblem.set_meta("commerce_collection_emblem",str(achievement.get("id","")))
+		emblem.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+		var text=ui._v(row,2);text.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		ui._text(text,str(achievement.get("name","Коллекция")),21,ui.GREEN if claimed else ui.GOLD,true)
+		ui._text(text,str(achievement.get("description","")),15,ui.MUTED,true)
+		_segments(v,int(achievement.get("progress",0)),int(achievement.get("total",1)),ui.GREEN if claimed or can else ui.TEAL)
+		var reward=achievement.get("rewards",{})
+		var words:PackedStringArray=[]
+		if int(reward.get("gold",0))>0:words.append(ui._fmt(reward.get("gold",0))+" зол.")
+		if int(reward.get("crystals",0))>0:words.append(ui._fmt(reward.get("crystals",0))+" кр.")
+		for key in reward.get("keys",{}):words.append("%s ключей: %d" % [{"normal":"Обычных","elite":"Элитных","legendary":"Легендарных","mythic":"Мифических"}.get(str(key),str(key)),reward.get("keys",{})[key]])
+		if not str(reward.get("title","")).is_empty():words.append("Титул «"+str(reward.get("title",""))+"»")
+		var reward_row=ui._h(v,7)
+		ui._text(reward_row,"%d / %d"%[achievement.get("progress",0),achievement.get("total",1)],17,ui.GREEN if claimed or can else ui.TEAL)
+		ui._text(reward_row,"Награда: "+", ".join(words),15,ui.IVORY,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		var claim=ui._timed_button("claim_collection",v,"Получено" if claimed else "Получить награду",func():ui._action("claim_collection",[str(achievement.get("id",""))]),0,36,ui.GREEN)
+		claim.disabled=claimed or not can or not ui.game.has_method("claim_collection")
+	_section(ui.center,"БОЕВЫЕ КОМПЛЕКТЫ","Активные бонусы на 2 / 4 / 6 предметах")
+	var set_grid=GridContainer.new();set_grid.columns=2;set_grid.add_theme_constant_override("h_separation",7);set_grid.add_theme_constant_override("v_separation",6);ui.center.add_child(set_grid)
+	for status in ui.Economy.set_status(p):
+		var set_active=not status.get("active_tiers",[]).is_empty()
+		var card=_card(set_grid,ui.GREEN if set_active else Color("766044"),10);card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		var v=ui._v(card,4)
+		var top=ui._h(v,8)
+		ui._texture(top,_collection_emblem(str(status.get("id",""))+"_collection"),58,58)
+		var name=ui._v(top,2);name.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		ui._text(name,str(status.get("name","Комплект")),21,ui.GREEN if set_active else ui.GOLD,true)
+		ui._text(name,"%d/%d экипировано"%[status.get("count",0),status.get("total",6)],15,ui.TEAL)
+		var slots=ui._h(v,3)
+		for slot in ui.SLOT_KEYS:
+			var active=slot in status.get("pieces",[])
+			var item:Dictionary=p.get("equipment",{}).get(slot,{}) if active else {"slot":slot}
+			var icon=ui._item_icon(slots,item,32);icon.modulate=Color.WHITE if active else Color(0.65,0.65,0.65,0.65)
+			icon.tooltip_text=str(ui.SLOT_NAMES.get(slot,slot))+ (" · надето" if active else " · не надето")
+		ui._text(v,str(status.get("description","")),15,ui.IVORY,true)
+		for tier in [2,4,6]:
+			var stats=status.get("tiers",{}).get(tier,status.get("tiers",{}).get(str(tier),{}))
+			var words:PackedStringArray=[]
+			for key in stats:words.append(ui._stat_name(str(key))+" "+ui._stat_value(str(key),stats[key]))
+			var active=tier in status.get("active_tiers",[])
+			ui._text(v,"%d части · %s%s" % [tier,"Активно: " if active else "",", ".join(words)],15,ui.GREEN if active else ui.MUTED,true)
+
+func _screen_packs() -> void:
+	ui._scene_banner("packs","Сокровищница","Открытые вероятности и персональный гарант для каждого вида сундуков.",116)
+	var p = ui._actor()
+	if ui.Economy == null: return
+	var balance=ui._h(ui.center,7)
+	ui._metric_panel(balance,"ЗОЛОТО",ui._fmt(p.get("gold",0)),ui.GOLD)
+	ui._metric_panel(balance,"КРИСТАЛЛЫ",ui._fmt(p.get("crystals",0)),ui.TEAL)
+	ui._metric_panel(balance,"БЕСПЛАТНЫЕ СУНДУКИ",ui._fmt(ui.Economy.available_pack_count(p,"free",ui._calendar())),ui.GREEN,"Доступно сегодня")
+	_section(ui.center,"СУНДУКИ И КЛЮЧИ","Шансы следующего открытия")
+	var catalog=_grid(ui.center,2,10)
+	for pack in ui.Economy.pack_catalog():
+		var id = str(pack.get("id","free"))
+		var pity_r = int(pack.get("pity_rarity",2))
+		var card = _card(catalog,ui._rarity_color(pity_r),10)
+		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		var col=ui._v(card,5)
+		var row = ui._h(col,9)
+		card.set_meta("premium_pack_id",id)
+		var chest_tex:Texture2D=ui.Art.chest(ui.RARITY[pity_r],false,125) if ui.Art!=null else null
+		var chest=ui._texture(row,chest_tex,102,102)
+		chest.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+		var title=ui._v(row,3);title.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		ui._text(title,str(pack.get("name","Пак")),24,ui._rarity_color(pity_r),true)
+		ui._text(title,str(pack.get("description","")),15,ui.IVORY,true)
+		var weights = ui.Economy.effective_pack_weights(p,id)
+		var odds=_grid(col,3,4)
+		for idx in range(weights.size()):
+			if float(weights[idx])<=0: continue
+			var chip_panel=_card(odds,ui._rarity_color(idx),4)
+			chip_panel.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			var chip_col=ui._h(chip_panel,4)
+			var chance_name=ui._text(chip_col,ui._rarity_name(idx),14,ui._rarity_color(idx),true)
+			chance_name.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			var chip = ui._text(chip_col,"%s%%" % str(snappedf(float(weights[idx]),0.001)),17,ui.IVORY)
+			chip.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
+			chip.tooltip_text = ui._rarity_name(idx)+" — вероятность следующего открытия"
+		var counter = int(p.get("pity",{}).get(id,0))
+		var threshold=maxi(1,int(pack.get("pity_threshold",1)))
+		var progress_row=ui._h(col,6)
+		var guarantee=ui._text(progress_row,"Гарант %d/%d · %s+" % [counter,threshold,ui._rarity_name(pity_r)],15,ui.MUTED)
+		guarantee.set_meta("pack_pity_caption",true)
+		# Use the full one-line caption minimum; only the progress bar grows.
+		var pity=ProgressBar.new()
+		pity.max_value=threshold;pity.value=counter;pity.show_percentage=false;pity.custom_minimum_size=Vector2(80,10)
+		pity.size_flags_horizontal=Control.SIZE_EXPAND_FILL;pity.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+		progress_row.add_child(pity)
+		if counter+1>=threshold:ui._action_state(col,"Следующий гарантирован",ui.GREEN)
+		var commands=ui._v(col,3)
+		var count = int(ui.Economy.available_pack_count(p,id,ui._calendar()))
+		var currency = str(pack.get("currency","free"))
+		var price = int(pack.get("price",0))
+		ui._text(commands,"%s: %d" % ["Доступно сегодня" if id=="free" else "Ключей",count],17,ui.GOLD)
+		var command_blocks=ui._v(commands,4)
+		if id!="free":
+			var purchases=ui._h(command_blocks,5)
+			purchases.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			var purchase_label=ui._text(purchases,"Купить ключи",14,ui.MUTED);purchase_label.custom_minimum_size.x=96;purchase_label.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+			var buyrow=ui._h(purchases,4);buyrow.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			var unit = "зол." if currency=="gold" else "кр."
+			var constants=ui.Economy.get_script_constant_map()
+			var capacity=maxi(0,int(constants.get("MAX_KEYS",10000))-count)
+			var purchase_limit=int(constants.get("MAX_PURCHASE_COUNT",1000))
+			var buy = ui._timed_button("buy_pack",buyrow,"Ключ · %s %s" % [ui._fmt(price),unit],func():ui._action("buy_pack",[id,1]),0,34)
+			buy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			buy.add_theme_font_size_override("font_size",15)
+			buy.disabled = capacity<1 or int(p.get(currency,0))<price
+			var buy10 = ui._timed_button("buy_pack",buyrow,"×10",func():ui._action("buy_pack",[id,10]),60,34)
+			buy10.disabled = capacity<10 or int(p.get(currency,0))<price*10
+			buy10.tooltip_text = "Купить 10 ключей за %s %s" % [ui._fmt(price*10),unit]
+			var maximum=mini(capacity,mini(purchase_limit,floori(float(int(p.get(currency,0)))/float(maxi(1,price)))))
+			var buyall=ui._timed_button("buy_pack",buyrow,"Все",func():ui._action("buy_pack",[id,-1]),56,34)
+			buyall.disabled=maximum<=0
+			buyall.tooltip_text="Купить до %d ключей за %s %s (ограничено наличной валютой и лимитом ключей)" % [maximum,ui._fmt(maximum*price),unit]
+		var openings=ui._h(command_blocks,5)
+		openings.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		var open_label=ui._text(openings,"Открыть",14,ui.MUTED);open_label.custom_minimum_size.x=96;open_label.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+		var openrow=ui._h(openings,4);openrow.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		for item in [[1,"×1"],[10,"×10"],[-1,"Все"]]:
+			var btn = ui._timed_button("open_pack",openrow,item[1],func():ui._action("open_pack",[id,item[0]]),0,35,ui.GREEN)
+			btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			btn.disabled = count<(item[0] if item[0]>0 else 1)
+			btn.tooltip_text = "Открыть сундук" if item[0]==1 else "Открыть %d доступных ключей" % (count if item[0]==-1 else item[0])
+	ui._text(ui.center,"Для F2P: используйте ежедневный сундук и покупайте обычные ключи за золото, добытое в боях.\n"+ui._free_crystal_note(p),16,ui.MUTED,true)
+
+func _screen_shop() -> void:
+	ui._scene_banner("shop","Торговый квартал","Только игровая валюта. Настоящие деньги никогда не списываются.",116)
+	var p = ui._actor()
+	var wallet = _card(ui.center,ui.GOLD,9)
+	var w = ui._h(wallet,12)
+	var info = ui._v(w,2)
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ui._text(info,"%s" % ui.MODE_NAMES.get(str(p.get("budget_mode","f2p")),"Герой"),20,ui.GOLD,true)
+	ui._text(info,"Всё здесь оплачивается ресурсами мира.",14,ui.MUTED,true)
+	var budget=int(p.get("budget",0))
+	ui._metric_panel(w,"ВИРТУАЛЬНЫЙ БЮДЖЕТ","Без лимита" if budget<0 else ui._fmt(budget)+" ₽",ui.GOLD)
+	ui._metric_panel(w,"ПОТРАЧЕНО",ui._fmt(p.get("donated",0))+" ₽",ui.TEAL)
+	ui._metric_panel(w,"VIP",str(p.get("vip",0)),ui.GOLD)
+	ui._button(w,"Зал VIP",func():ui._go("vip"),125,43)
+	if ui.Economy == null: return
+	_section(ui.center,"КРИСТАЛЛЫ","За виртуальные ₽ · точная цена и объём")
+	var offers = GridContainer.new()
+	offers.columns = 4
+	offers.add_theme_constant_override("h_separation",8)
+	offers.add_theme_constant_override("v_separation",8)
+	ui.center.add_child(offers)
+	for offer in ui.Economy.crystal_offers():
+		var quantity=int(offer.get("crystals",0))
+		var row_card = _card(offers,Color("b28ad9"),9)
+		row_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row_card.set_meta("premium_crystal_offer",str(offer.get("id","")))
+		var card_col=ui._v(row_card,4)
+		var row = ui._v(card_col,2)
+		var bundle=ui.PremiumSkin.crystal_bundle(quantity)
+		if bundle==null and ui.Art!=null:bundle=ui.Art.icon("crystal","epic",64)
+		var icon=ui._texture(row,bundle,104,104)
+		icon.size_flags_horizontal=Control.SIZE_SHRINK_CENTER
+		icon.set_meta("premium_crystal_tier",ui.PremiumSkin.crystal_tier(quantity))
+		var col = ui._v(row,2)
+		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_center_text(col,str(offer.get("name","Кристаллы")),16,ui.MUTED)
+		_center_text(col,"%s кристаллов" % ui._fmt(quantity),23,Color("e2c6fc"))
+		_center_text(col,"+%.1f%% к базовому курсу" % float(offer.get("bonus_percent",0)) if float(offer.get("bonus_percent",0))>0 else "Базовый курс",14,ui.GREEN if float(offer.get("bonus_percent",0))>0 else ui.MUTED)
+		var price = int(offer.get("price",0))
+		if price>0:_center_text(col,"%.2f кр. за виртуальный ₽" % (float(quantity)/float(price)),14,ui.MUTED)
+		var command_row=ui._v(card_col,4)
+		var purchase = ui._timed_button("buy_crystals",command_row,"%s ₽" % ui._fmt(price),func():ui._action("buy_crystals",[str(offer.get("id",""))]),0,41)
+		purchase.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		purchase.disabled = int(p.get("budget",0))>=0 and int(p.get("budget",0))<price
+		purchase.tooltip_text = "Списание только виртуального бюджета; увеличивает реальный в игре счётчик доната и VIP"
+		var ten=ui._timed_button("buy_crystals",command_row,"×10 · %s ₽" % ui._fmt(price*10),func():ui._action("buy_crystals",[str(offer.get("id","")),10]),0,35,ui.TEAL)
+		ten.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		ten.disabled=int(p.get("budget",0))>=0 and int(p.get("budget",0))<price*10
+		ten.tooltip_text="10 наборов: %s виртуальных ₽ · %s кристаллов" % [ui._fmt(price*10),ui._fmt(int(offer.get("crystals",0))*10)]
+	if int(p.get("budget",0))==0:
+		ui._text(ui.center,"F2P: "+ui._free_crystal_note(p)+" Игра остаётся полностью доступной.",16,ui.MUTED,true)
+	if ui.auction_ui!=null:ui._button(ui.center,"Торговать с другими игроками · Аукцион",func():ui._go("auction"),0,44)
+	var gear_title=_section(ui.center,"ОРУЖЕЙНАЯ ЛАВКА","Снаряжение за игровое золото")
+	ui._text(gear_title,"У вас: %s зол." % ui._fmt(p.get("gold",0)),16,ui.TEAL)
+	var gear = GridContainer.new()
+	gear.columns = 4
+	gear.add_theme_constant_override("h_separation",6)
+	gear.add_theme_constant_override("v_separation",6)
+	ui.center.add_child(gear)
+	for product in ui.Economy.shop_catalog(p):
+		var slot = str(product.get("slot","weapon"))
+		var c=_card(gear,ui.GOLD,8)
+		c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var row = ui._h(c,5)
+		var label=str(ui.SLOT_NAMES.get(slot,slot))
+		var icon_item={"slot":slot,"rarity":1}
+		if slot=="weapon":
+			match str(p.get("class_id","")):
+				"berserker":
+					label="Двуручный меч"
+					icon_item.merge({"name":label,"affinity":"berserker","weapon_type":"two_handed_sword"})
+				"archer":
+					label="Лук"
+					icon_item.merge({"name":label,"affinity":"archer","weapon_type":"bow"})
+		ui._item_icon(row,icon_item,58)
+		var col = ui._v(row,2)
+		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ui._text(col,label,16,ui.IVORY,true)
+		var weights:Array=product.get("weights",[])
+		var odds:PackedStringArray=[]
+		for idx in range(weights.size()):
+			if float(weights[idx])<=0:continue
+			odds.append("%s%% %s" % [str(snappedf(float(weights[idx]),.001)),ui._rarity_name(idx)])
+		if not odds.is_empty():ui._text(col," · ".join(odds),13,ui.MUTED,true)
+		var b = ui._timed_button("buy_gear",col,"%s зол." % ui._fmt(product.get("price",0)),func():ui._action("buy_gear",[slot]),0,34)
+		b.disabled = p.get("gold",0)<product.get("price",0)
+		b.tooltip_text = "Случайный товар · "+" · ".join(odds)
+
+func _screen_vip() -> void:
+	ui._scene_banner("shop","Зал привилегий","Привилегии зависят только от виртуальных трат.",116)
+	var p = ui._actor()
+	var vip = int(p.get("vip",0))
+	if ui.Economy == null: return
+	var benefit = ui.Economy.vip_benefits(vip)
+	var current = _card(ui.center,ui.GOLD,10)
+	var v=ui._v(current,5)
+	var current_head=ui._h(v,12)
+	ui._metric_panel(current_head,"УРОВЕНЬ",str(vip),ui.GOLD,ui._fmt(p.get("donated",0))+" виртуальных ₽")
+	ui._metric_panel(current_head,"БОНУС ЗОЛОТА","+%d%%" % roundi(float(benefit.get("gold_bonus",0))*100),ui.GOLD)
+	ui._metric_panel(current_head,"БОНУС ОПЫТА","+%.1f%%" % (float(benefit.get("xp_bonus",0))*100),ui.TEAL)
+	ui._metric_panel(current_head,"БЕСПЛАТНЫЕ СУНДУКИ",str(benefit.get("free_chests",1)),ui.GREEN,"В день")
+	if vip<10:
+		var next = int(benefit.get("next_threshold",1))
+		var prog = ProgressBar.new()
+		prog.max_value = maxi(1,next)
+		prog.value = p.get("donated",0)
+		prog.custom_minimum_size.y = 10
+		prog.show_percentage = false
+		v.add_child(prog)
+		ui._text(v,"До VIP %d: %s виртуальных ₽" % [vip+1,ui._fmt(maxi(0,next-int(p.get("donated",0))))],17,ui.MUTED)
+	var vip_actions=ui._h(v,7)
+	var daily=ui._timed_button("claim_daily",vip_actions,"Получить ежедневный подарок · %s зол. + %s кр." % [ui._fmt(benefit.get("daily_gold",0)),ui._fmt(benefit.get("daily_crystals",0))],func():ui._action("claim_daily"),0,39,ui.GREEN)
+	daily.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	daily.disabled=not ui.Economy.daily_available(p,ui._calendar())
+	if daily.disabled:daily.text="Ежедневный подарок уже получен"
+	ui._button(vip_actions,"Пополнить кристаллы виртуально",func():ui._go("shop"),0,39).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	if ui._has_cosmetics():ui._button(vip_actions,"Косметические награды",func():ui._go("wardrobe"),0,39,ui.TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	_section(ui.center,"ВСЕ УРОВНИ VIP","Сравните ежедневные награды и бонусы")
+	var table=_card(ui.center,Color("766044"),4)
+	var body=ui._v(table,2)
+	var table_header=ui._panel(body,Color("26343d"),Color("76664d"),3)
+	var header = ui._h(table_header,8)
+	for col in [["VIP",85],["Порог, вирт. ₽",155],["Золото",115],["Опыт",115],["Подарок: зол. / кр.",250],["Сундуки",95]]:
+		var lbl = ui._text(header,col[0],15,Color("d0c8b7"))
+		lbl.custom_minimum_size.x=col[1];lbl.size_flags_horizontal=Control.SIZE_EXPAND_FILL;lbl.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	for b in ui.Economy.vip_catalog():
+		var level = int(b.get("level",0))
+		var tier_bg=Color("3c3528") if level==vip else (Color("1d2b31") if level<vip else Color("1b2731") if level%2==0 else Color("17222b"))
+		var card = ui._panel(body,tier_bg,Color("c29d50") if level==vip else Color("45565b"),3)
+		card.add_theme_stylebox_override("panel",_slab(tier_bg,ui.GOLD if level==vip else Color("354651"),4,3,level==vip))
+		var row = ui._h(card,8)
+		card.set_meta("vip_level",level)
+		for col in [["VIP %d" % level,85],[ui._fmt(b.get("threshold",0)),155],["+%d%%" % roundi(float(b.get("gold_bonus",0))*100),115],["+%.1f%%" % (float(b.get("xp_bonus",0))*100),115],["%s / %s" % [ui._fmt(b.get("daily_gold",0)),ui._fmt(b.get("daily_crystals",0))],250],["%d" % b.get("free_chests",1),95]]:
+			var l = ui._text(row,col[0],16,ui.GOLD if level==vip else ui.IVORY)
+			l.custom_minimum_size.x=col[1];l.size_flags_horizontal=Control.SIZE_EXPAND_FILL;l.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER

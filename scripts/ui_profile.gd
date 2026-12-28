@@ -12,19 +12,22 @@ func _init(owner)->void:
 
 func _screen_profile() -> void:
 	var a=ui._find_actor(ui.selected_profile)
-	var head=ui._h(ui.center,8)
+	var head=ui._h(ui.center,10)
 	var origin=ui.profile_return if ui.profile_return!="profile" else "ranking"
 	var origin_label=str({"ranking":"Рейтинг","guilds":"Гильдии","arena":"Арена","city":"Город","party":"Группа","chat":"Чат","auction":"Аукцион","stats":"Статистика","history":"История"}.get(origin,"Назад"))
 	ui._button(head,"‹ "+origin_label,func():ui._back_from_profile(),135,35)
 	if a.is_empty():
 		ui._text(head,"Игрок не найден.",23,ui.RED);return
-	ui._text(head,"Профиль · "+str(a.get("nick","?")),27,ui._nick_color(a),true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var identity=ui._v(head,0)
+	identity.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	ui._text(identity,"ПРОФИЛЬ ГЕРОЯ",13,ui.MUTED)
+	ui._text(identity,str(a.get("nick","?")),30,ui._nick_color(a),true)
 	ui._button(head,"Статистика боёв",func():ui._show_actor_stats(str(a.get("id",""))),165,35,ui.TEAL)
 	if str(a.get("id",""))!=str(ui._actor().get("id","")):
 		var challenge=ui._timed_button("player_arena",head,"Арена · 10 эн.",func():ui._battle_action("player_arena",[ui.selected_profile]),160,38,ui.GREEN)
 		challenge.disabled=ui._energy(ui._actor())<10 or ui._catching_up()
-	var strip=ui._panel(ui.center,Color("1c2a33"),Color("5c6155"),5)
-	var metrics=ui._h(strip,7)
+	var strip=ui._panel(ui.center,Color("17222d"),Color("40515c"),7)
+	var metrics=ui._h(strip,12)
 	for pair in [["КЛАСС",ui._class(a)],["УРОВЕНЬ",str(a.get("level",1))],["ГС",ui._fmt(ui._gear_score(a))],["МОЩЬ",ui._fmt(ui._stat_power(a))],["ELO",ui._fmt(a.get("rating",1000))],["VIP",str(a.get("vip",0))],["ЭНЕРГИЯ","%d/100"%ui._energy(a)],["СВЯЗЬ","В сети" if a.get("online",false) else "Офлайн"]]:
 		var info=ui._v(metrics,1);info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		var cap=ui._text(info,pair[0],13,ui.MUTED)
@@ -32,7 +35,8 @@ func _screen_profile() -> void:
 		if pair[0] in ["ГС","МОЩЬ"]:
 			var kind:String="gs" if pair[0]=="ГС" else "power"
 			ui._attach_rating_hint(cap,kind);ui._attach_rating_hint(value,kind)
-	var nav=ui._h(ui.center,5)
+	var nav_plate=ui._panel(ui.center,Color("10151d"),Color("36434c"),5)
+	var nav=ui._h(nav_plate,8)
 	for pair in [["overview","Обзор"],["gear","Экипировка и сравнение"],["career","Карьера и бюджет"],["identity","Личность и активность"],["history","История боёв"]]:
 		var button=ui._button(nav,pair[1],func():ui.profile_section=pair[0];ui._render_center(),0,38)
 		ui._nav_skin(button);button.toggle_mode=true;button.set_pressed_no_signal(ui.profile_section==pair[0]);button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -53,8 +57,8 @@ func _guild_role_label(module,guild:Dictionary,actor:Dictionary)->String:
 
 func _profile_overview(a:Dictionary)->void:
 	var split=ui._h(ui.center,10)
-	var portrait_card=ui._panel(split,Color("19262f"),Color("6d5f48"),7);portrait_card.custom_minimum_size.x=455
-	var art=ui._v(portrait_card,6);ui._hero_stage(art,a,438,415)
+	var portrait_card=ui._panel(split,Color("17222d"),Color("766044"),10);portrait_card.custom_minimum_size.x=477
+	var art=ui._v(portrait_card,6);ui._text(art,"Облик героя",23,ui.GOLD);ui._hero_stage(art,a,453,468)
 	VisualInspector.add_current_button(ui,art,str(a.get("id","")))
 	ui._text(art,"Облик %d/6 · %s" % [ui._visual_tier(a),ui._visual_tier_name(ui._visual_tier(a))],17,ui.GOLD,true)
 	var outfit_caption:String=ui._outfit_caption(a)
@@ -66,7 +70,7 @@ func _profile_overview(a:Dictionary)->void:
 	for visual_caption in [ui._wing_caption(a),ui._weapon_skin_caption(a)]:
 		if not visual_caption.is_empty():ui._text(art,visual_caption,14,ui.MUTED,true)
 	var right=ui._v(split,7);right.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	var identity_card=ui._panel(right,Color("1c2933"),Color("475650"),7)
+	var identity_card=ui._panel(right,Color("1d2a36"),Color("41515b"),7)
 	var info=ui._v(identity_card,4)
 	ui._text(info,"%s · %s" % [ui._class(a),a.get("archetype","Житель")],23,ui._class_color(str(a.get("class_id","warrior"))),true)
 	ui._text(info,"Активность: "+str(a.get("activity","Отдых")),17,ui.GREEN if a.get("online",false) else ui.MUTED,true)
@@ -93,7 +97,7 @@ func _profile_overview(a:Dictionary)->void:
 		ui._text(col,ui.SLOT_NAMES[slot],13,ui.MUTED)
 		var label=ui._text(col,str(item.get("name","Пусто")),15,ui._rarity_color(ui._rarity(item)));label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;label.tooltip_text=ui._item_details(item)
 	ui._button(info,"Подробная экипировка и сравнение",func():ui.profile_section="gear";ui._render_center(),0,34,ui.TEAL)
-	var recent=ui._panel(right,Color("192630"),Color("4b524f"),6);var chron=ui._v(recent,3)
+	var recent=ui._panel(right,Color("17222d"),Color("40505b"),6);var chron=ui._v(recent,3)
 	ui._text(chron,"Последняя активность",20,ui.GOLD)
 	var memory:Array=a.get("memory",[])
 	if memory.is_empty():ui._text(chron,"В хронике этого игрока ещё нет событий.",16,ui.MUTED)
@@ -104,7 +108,7 @@ func _profile_overview(a:Dictionary)->void:
 
 func _profile_gear(a:Dictionary)->void:
 	var split=ui._h(ui.center,10)
-	var eq=ui._panel(split,Color("1c2933"),Color("5b6052"),7);eq.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var eq=ui._panel(split,Color("1d2a36"),Color("46535b"),7);eq.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var eqv=ui._v(eq,5);ui._text(eqv,"Экипировка · семь слотов",22,ui.GOLD)
 	for slot in ui.SLOT_KEYS:
 		var item=a.get("equipment",{}).get(slot,{})
@@ -114,7 +118,7 @@ func _profile_gear(a:Dictionary)->void:
 		var label=ui._text(info,str(item.get("name","Пусто")),17,ui._rarity_color(ui._rarity(item)),true);label.tooltip_text=ui._item_details(item)
 		if not item.is_empty():
 			ui._text(row,"Ур. %d · +%d · ГС %s" % [item.get("level",1),item.get("upgrade",0),ui._fmt(ui.Economy.gear_item_score(item))],15,ui.TEAL)
-	var compare=ui._panel(split,Color("192732"),Color("4b605f"),7);compare.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var compare=ui._panel(split,Color("17222d"),Color("40505b"),7);compare.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var cv=ui._v(compare,4)
 	ui._text(cv,"Сравнение с вашим героем",22,ui.GOLD)
 	var mine_actor:Dictionary=ui._actor()
@@ -135,7 +139,7 @@ func _profile_gear(a:Dictionary)->void:
 		_compare_cell(heading,"ГЕРОЙ",ui.GOLD,105)
 		_compare_cell(heading,"РАЗНИЦА¹",ui.MUTED,105)
 		for key in ["hp","atk","matk","def","speed","crit","crit_dmg","dodge","lifesteal"]:
-			var panel=ui._panel(cv,Color("1c2a32"),Color("354348"),3)
+			var panel=ui._panel(cv,Color("1d2a36") if ["hp","matk","speed","crit_dmg","lifesteal"].has(key) else Color("17222d"),Color("354348"),3)
 			var row=ui._h(panel,5)
 			ui._text(row,ui._stat_name(key),16,ui.IVORY).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			var own_value=float(own.get(key,0))
@@ -160,7 +164,7 @@ func _compare_cell(parent:Control,value:String,accent:Color,width:int)->void:
 
 func _profile_career(a:Dictionary)->void:
 	var split=ui._h(ui.center,9)
-	var wallet=ui._panel(split,Color("1c2933"),Color("615b4b"),7);wallet.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var wallet=ui._panel(split,Color("1d2a36"),Color("766044"),7);wallet.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var info=ui._v(wallet,5);ui._text(info,"Виртуальный бюджет",23,ui.GOLD)
 	ui._text(info,"Траты: %s ₽ · остаток: %s ₽" % [ui._fmt(a.get("donated",0)),ui._fmt(a.get("budget",0))],20,ui.GOLD,true)
 	ui._text(info,"Стратегия: %s · начальный бюджет %s ₽" % [a.get("spend_style","Без доната"),ui._fmt(a.get("initial_budget",a.get("budget",0)))],16,ui.MUTED,true)
@@ -168,7 +172,7 @@ func _profile_career(a:Dictionary)->void:
 	if a.has("weekly_income"):
 		ui._text(info,"Регулярный виртуальный доход: %s ₽/нед. · получено %s ₽ · лимит кошелька %s ₽" % [ui._fmt(a.get("weekly_income",0)),ui._fmt(a.get("budget_income",0)),ui._fmt(a.get("wallet_cap",0))],16,ui.TEAL,true)
 		if float(a.get("next_income_min",0))>ui.game.time_min and int(a.get("weekly_income",0))>0:ui._text(info,"Следующее начисление: "+ui._time_string(float(ui.game.get("clock_origin_min"))+float(a.get("next_income_min",0))),15,ui.MUTED,true)
-	var career=ui._panel(split,Color("1b2932"),Color("4d5b5e"),7);career.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var career=ui._panel(split,Color("17222d"),Color("40505b"),7);career.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var cv=ui._v(career,5);ui._text(cv,"Карьерные достижения",23,ui.GOLD)
 	var metrics=a.get("metrics",{})
 	ui._text(cv,"Бои арены: %d · победы %d · поражения %d" % [metrics.get("pvp_matches",a.get("wins",0)+a.get("losses",0)),a.get("wins",0),a.get("losses",0)],17,ui.IVORY,true)
@@ -199,7 +203,7 @@ func _profile_career(a:Dictionary)->void:
 
 func _profile_identity(a:Dictionary)->void:
 	var split=ui._h(ui.center,9)
-	var life=ui._panel(split,Color("1c2933"),Color("4c5c58"),7);life.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var life=ui._panel(split,Color("1d2a36"),Color("40505b"),7);life.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var lv=ui._v(life,5);ui._text(lv,"Активность и расписание",23,ui.GOLD)
 	ui._text(lv,"%s · %s" % ["В сети" if a.get("online",false) else "Не в сети",a.get("activity","Отдых")],17,ui.GREEN if a.get("online",false) else ui.MUTED,true)
 	ui._text(lv,"Энергия %d/100 · усталость игровой сессии %d%% · %s" % [ui._energy(a),roundi(float(a.get("fatigue",0))*100),a.get("schedule",{}).get("chronotype","Свой график")],16,ui.MUTED,true)
@@ -208,7 +212,7 @@ func _profile_identity(a:Dictionary)->void:
 		if not str(a.get("burnout_reason","")).is_empty():ui._text(lv,str(a.get("burnout_reason","")),15,ui.MUTED,true)
 	_profile_schedule(lv,a)
 	_profile_status(lv,a)
-	var character=ui._panel(split,Color("1c2933"),Color("4c5c58"),7);character.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var character=ui._panel(split,Color("1d2a36"),Color("40505b"),7);character.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var cv=ui._v(character,5);ui._text(cv,"Личность и игровой стиль",23,ui.GOLD)
 	var identity=a.get("identity",{})
 	if not identity.is_empty():

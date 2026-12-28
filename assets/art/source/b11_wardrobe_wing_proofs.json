@@ -1,0 +1,270 @@
+{
+  "originals_ref": "52aaafcb27c5e4a4bfc1bd5545f2ec631c78f463",
+  "source_branch": "art-source/rubezh-beta11-character-wings-c04-c594b85",
+  "variants": [
+    {
+      "style": "frost",
+      "source": "b11_wardrobe_sheet_a.png",
+      "source_sha256": "3f0ce7772d656d0e99f11b202dc63c20b49db323410228c88a930af403897872",
+      "crop": [
+        0,
+        0,
+        627,
+        627
+      ],
+      "hinge_in_crop": [
+        313,
+        389
+      ],
+      "destination": "b11_wardrobe_wing_frost.png",
+      "sha256": "ce90fe3b97e15812d56b417a4f1b30487cccd828146b3c2c3bbea002c953cd52",
+      "dimensions": [
+        896,
+        896
+      ],
+      "hinge": [
+        448,
+        448
+      ],
+      "edge_alpha_max": 4,
+      "opaque_pixels": 134888,
+      "opaque_box": [
+        9,
+        55,
+        618,
+        574
+      ]
+    },
+    {
+      "style": "storm",
+      "source": "b11_wardrobe_sheet_a.png",
+      "source_sha256": "3f0ce7772d656d0e99f11b202dc63c20b49db323410228c88a930af403897872",
+      "crop": [
+        627,
+        0,
+        1254,
+        627
+      ],
+      "hinge_in_crop": [
+        314,
+        386
+      ],
+      "destination": "b11_wardrobe_wing_storm.png",
+      "sha256": "55e80876ed9a85873be50df203e3c02c3e9e4e9152bdb92331a4401b4b51d65f",
+      "dimensions": [
+        896,
+        896
+      ],
+      "hinge": [
+        448,
+        448
+      ],
+      "edge_alpha_max": 3,
+      "opaque_pixels": 129393,
+      "opaque_box": [
+        9,
+        60,
+        620,
+        570
+      ]
+    },
+    {
+      "style": "sunfire",
+      "source": "b11_wardrobe_sheet_a.png",
+      "source_sha256": "3f0ce7772d656d0e99f11b202dc63c20b49db323410228c88a930af403897872",
+      "crop": [
+        0,
+        627,
+        627,
+        1254
+      ],
+      "hinge_in_crop": [
+        313,
+        378
+      ],
+      "destination": "b11_wardrobe_wing_sunfire.png",
+      "sha256": "e27ef642f08b253e5fc4681e90ddbf5457ec61f40fdce7ad685d9eff3312363b",
+      "dimensions": [
+        896,
+        896
+      ],
+      "hinge": [
+        448,
+        448
+      ],
+      "edge_alpha_max": 4,
+      "opaque_pixels": 147328,
+      "opaque_box": [
+        8,
+        30,
+        620,
+        589
+      ]
+    },
+    {
+      "style": "void",
+      "source": "b11_wardrobe_sheet_a.png",
+      "source_sha256": "3f0ce7772d656d0e99f11b202dc63c20b49db323410228c88a930af403897872",
+      "crop": [
+        627,
+        627,
+        1254,
+        1254
+      ],
+      "hinge_in_crop": [
+        314,
+        385
+      ],
+      "destination": "b11_wardrobe_wing_void.png",
+      "sha256": "4391743dd75341bc055d739ccf3b9d52e36b6bbc7c9e5461c5fdf14606fae3b3",
+      "dimensions": [
+        896,
+        896
+      ],
+      "hinge": [
+        448,
+        448
+      ],
+      "edge_alpha_max": 10,
+      "opaque_pixels": 119398,
+      "opaque_box": [
+        4,
+        57,
+        625,
+        558
+      ]
+    },
+    {
+      "style": "crimson",
+      "source": "b11_wardrobe_sheet_b.png",
+      "source_sha256": "3ab20d3adceeec8e7f7c323f271e0c2c5db64fb50081eb7e846e383d7e12ad7f",
+      "crop": [
+        0,
+        0,
+        627,
+        627
+      ],
+      "hinge_in_crop": [
+        313,
+        321
+      ],
+      "destination": "b11_wardrobe_wing_crimson.png",
+      "sha256": "260344f3988ee8efe0b97cd35c2712810017b2956971be3a602f4842a2fc8cef",
+      "dimensions": [
+        896,
+        896
+      ],
+      "hinge": [
+        448,
+        448
+      ],
+      "edge_alpha_max": 2,
+      "opaque_pixels": 117190,
+      "opaque_box": [
+        6,
+        87,
+        620,
+        571
+      ]
+    },
+    {
+      "style": "celestial",
+      "source": "b11_wardrobe_sheet_b.png",
+      "source_sha256": "3ab20d3adceeec8e7f7c323f271e0c2c5db64fb50081eb7e846e383d7e12ad7f",
+      "crop": [
+        627,
+        0,
+        1254,
+        627
+      ],
+      "hinge_in_crop": [
+        314,
+        325
+      ],
+      "destination": "b11_wardrobe_wing_celestial.png",
+      "sha256": "5db3434bc8f1616442fbd4171288bd492bf0efa3245989f1dd87ce194894e1e7",
+      "dimensions": [
+        896,
+        896
+      ],
+      "hinge": [
+        448,
+        448
+      ],
+      "edge_alpha_max": 2,
+      "opaque_pixels": 164790,
+      "opaque_box": [
+        9,
+        36,
+        617,
+        599
+      ]
+    },
+    {
+      "style": "sovereign",
+      "source": "b11_wardrobe_sheet_b.png",
+      "source_sha256": "3ab20d3adceeec8e7f7c323f271e0c2c5db64fb50081eb7e846e383d7e12ad7f",
+      "crop": [
+        0,
+        627,
+        627,
+        1254
+      ],
+      "hinge_in_crop": [
+        313,
+        247
+      ],
+      "destination": "b11_wardrobe_wing_sovereign.png",
+      "sha256": "79fad3e3000b6d75a01e3082968b317104d8142219d8d23bac3162681877c32c",
+      "dimensions": [
+        896,
+        896
+      ],
+      "hinge": [
+        448,
+        448
+      ],
+      "edge_alpha_max": 1,
+      "opaque_pixels": 160524,
+      "opaque_box": [
+        25,
+        11,
+        605,
+        602
+      ]
+    },
+    {
+      "style": "astral",
+      "source": "b11_wardrobe_sheet_b.png",
+      "source_sha256": "3ab20d3adceeec8e7f7c323f271e0c2c5db64fb50081eb7e846e383d7e12ad7f",
+      "crop": [
+        627,
+        627,
+        1254,
+        1254
+      ],
+      "hinge_in_crop": [
+        314,
+        267
+      ],
+      "destination": "b11_wardrobe_wing_astral.png",
+      "sha256": "624cff7018cc5cdeee635ce15c9ccace8fb8ae7e66bd726c43ad979f1641990d",
+      "dimensions": [
+        896,
+        896
+      ],
+      "hinge": [
+        448,
+        448
+      ],
+      "edge_alpha_max": 1,
+      "opaque_pixels": 166540,
+      "opaque_box": [
+        8,
+        7,
+        619,
+        598
+      ]
+    }
+  ]
+}

@@ -1,0 +1,143 @@
+name: Rubezh Beta11 narrow actual outfit authority acceptance (artifact only)
+'on':
+  push:
+    branches:
+    - qa/solo-beta11-native-final-f7e77ca365f1-outfit
+permissions:
+  contents: read
+concurrency:
+  group: qa-solo-beta11-native-final-f7e77ca365f1-outfit
+  cancel-in-progress: false
+env:
+  CANDIDATE_SHA: f7e77ca365f1692875eecd706459016e1c8207f1
+  CANDIDATE_TREE: ed87988a0013be3087b94f56d114062ee4d400a4
+jobs:
+  native_acceptance:
+    if: github.repository == 'mirsh1b/offline-mmorpg-text-vk' && github.ref == 'refs/heads/qa/solo-beta11-native-final-f7e77ca365f1-outfit'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: f7e77ca365f1692875eecd706459016e1c8207f1
+        path: candidate
+        fetch-depth: 1
+        persist-credentials: false
+    - name: Pin exact reviewed source and disposable paths
+      shell: bash
+      run: |
+        set -euo pipefail
+        cd candidate
+        test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+        test "$(git rev-parse HEAD^{tree})" = "$CANDIDATE_TREE"
+        test -z "$(git status --porcelain --untracked-files=normal)"
+        out="$RUNNER_TEMP/rubezh-beta11-outfit-output"
+        tool="$RUNNER_TEMP/rubezh-beta11-outfit-tools"
+        mkdir -p "$out/logs" "$tool/bin"
+        printf 'OUT=%s\nTOOL=%s\nGODOT=%s\n' "$out" "$tool" "$tool/bin/godot" >> "$GITHUB_ENV"
+        printf 'source=%s\ntree=%s\n' "$CANDIDATE_SHA" "$CANDIDATE_TREE" | tee "$out/logs/exact-source.txt"
+    - name: Verify official Godot 4.8 CLI and Xvfb
+      shell: bash
+      run: |
+        set -euo pipefail
+        base="https://github.com/godotengine/godot-builds/releases/download/4.8-stable"
+        curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --retry 3 "$base/Godot_v4.8-stable_linux.x86_64.zip" -o "$TOOL/godot.zip"
+        printf '%s  %s\n' 'df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893' "$TOOL/godot.zip" | sha256sum --check --
+        unzip -p "$TOOL/godot.zip" Godot_v4.8-stable_linux.x86_64 > "$GODOT"
+        chmod 755 "$GODOT"
+        test "$("$GODOT" --version)" = 4.8.stable.official.6b1d9928d
+        "$GODOT" --version | tee "$OUT/logs/godot-version.txt"
+        if ! command -v xvfb-run >/dev/null || ! command -v xauth >/dev/null; then
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri
+        fi
+    - name: Import exactly once and compile every acceptance script
+      working-directory: candidate
+      shell: bash
+      run: |
+        set -euo pipefail
+        export XDG_DATA_HOME="$TOOL/import-data"
+        export XDG_CONFIG_HOME="$TOOL/import-config"
+        export XDG_CACHE_HOME="$TOOL/import-cache"
+        export TMPDIR="$TOOL/import-tmp"
+        mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR"
+        "$GODOT" --headless --path . --editor --import 2>&1 | tee "$OUT/logs/import.log"
+        if grep -Eq 'SCRIPT ERROR:|Parse Error:|Shader compilation failed|SHADER ERROR' "$OUT/logs/import.log"; then exit 1; fi
+        for s in scripts/game.gd tests/beta11_outfit_precedence_native_qa.gd; do
+          name="${s##*/}"
+          "$GODOT" --headless --path . --check-only --script "res://$s" 2>&1 | tee "$OUT/logs/$name-parse.log"
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:' "$OUT/logs/$name-parse.log"; then exit 1; fi
+        done
+    - name: Actual tier4 wardrobe priority and tier5 original baked wings
+      id: outfit
+      continue-on-error: true
+      timeout-minutes: 12
+      working-directory: candidate
+      shell: bash
+      run: |
+        set -euo pipefail
+        export XDG_DATA_HOME="$TOOL/outfit-data"
+        export XDG_CONFIG_HOME="$TOOL/outfit-config"
+        export XDG_CACHE_HOME="$TOOL/outfit-cache"
+        export TMPDIR="$TOOL/outfit-tmp"
+        export RUBEZH_SOLO_QA_XDG="$XDG_DATA_HOME"
+        export RUBEZH_UI_QA_XDG="$XDG_DATA_HOME"
+        export RUBEZH_B11_QA_XDG="$XDG_DATA_HOME"
+        mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR" "$OUT/outfit-frames"
+        xvfb-run -a -s '-screen 0 1920x1080x24 -nolisten tcp' "$GODOT" --rendering-method gl_compatibility --audio-driver Dummy --resolution 1920x1080 --path . --script res://tests/beta11_outfit_precedence_native_qa.gd -- --out="$OUT/outfit-frames" --source-sha="$CANDIDATE_SHA" 2>&1 | tee "$OUT/logs/outfit.log"
+        if grep -Eq 'SCRIPT ERROR:|Parse Error:|Shader compilation failed|SHADER ERROR|^FAIL |^CHECK FAIL ' "$OUT/logs/outfit.log"; then exit 1; fi
+        python3 - "$OUT/logs/outfit.log" "$OUT/outfit-frames" <<'PY_VERIFY'
+        import pathlib,re,struct,sys,hashlib
+        log=pathlib.Path(sys.argv[1]).read_text(errors="replace")
+        pattern='^B11_OUTFIT_PRECEDENCE_NATIVE PASS checks=\\d+ failures=0 originals=3 source=f7e77ca365f1692875eecd706459016e1c8207f1$'
+        m=re.findall(pattern,log,re.M)
+        assert len(m)==1, ("missing/duplicate actual acceptance summary", m)
+        print("Actual acceptance summary:",m[0])
+        for required_pattern in ['^B11_OUTFIT_PRECEDENCE_GEOMETRY pose=idle original_body_pixels=true exact_blade_footprint=true unchanged_body_scale=true measured_wardrobe_anchor=true planted=true .+$', '^B11_OUTFIT_PRECEDENCE_GEOMETRY pose=attack original_body_pixels=true exact_blade_footprint=true unchanged_body_scale=true measured_wardrobe_anchor=true planted=true .+$', '^BETA6_OUTFIT_PRECEDENCE true tier4_override=actual tier5_baked_one_pair=actual generic_weapon_extra=false live_cache_override=false$']:
+            assert re.search(required_pattern,log,re.M),("missing required actual proof",required_pattern)
+        paths=sorted(pathlib.Path(sys.argv[2]).glob("*.png"))
+        required=['wardrobe-priority-earned-archer.png', 'wardrobe-priority-equipped-archer.png', 'wardrobe-priority-baked-warrior.png']
+        assert set(required)<=set(p.name for p in paths),("missing required native originals",sorted(set(required)-set(p.name for p in paths)))
+        assert len(paths)>=3,("insufficient originals",len(paths))
+        allowed=[[1920, 1080]]
+        manifest=[]
+        for p in paths:
+            data=p.read_bytes(); head=data[:24]
+            assert len(head)==24 and head[:8]==b"\x89PNG\r\n\x1a\n",p
+            dims=struct.unpack(">II",head[16:24])
+            assert dims in map(tuple,allowed), (p,dims)
+            if re.match(r"^\d+x\d+_", p.name):
+                assert dims==tuple(map(int,p.name.split("_",1)[0].split("x"))),p
+            manifest.append(f"{hashlib.sha256(data).hexdigest()}  {p.name}")
+        if 'outfit'=="ui":
+            match=re.search(r"^B11_NATIVE PASS checks=(\d+) clicks=(\d+) failures=0 originals=(\d+) source=[0-9a-f]{40}$",log,re.M)
+            assert match and int(match[1])>=60 and int(match[2])>=60 and int(match[3])==len(paths), (match.groups() if match else None,len(paths))
+            assert re.search(r"B11_POINTER 1024x768 actual create button at 1024x768 dispatch=1",log), "actual small-window create dispatch missing"
+        if manifest:
+            pathlib.Path(sys.argv[1]).with_name('outfit'+"-frames-sha256.txt").write_text("\n".join(manifest)+"\n")
+        PY_VERIFY
+        git diff --exit-code -- .
+    - name: Retain all actual outfit original frames
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: rubezh-beta11-f7e77ca365f1-outfit-originals
+        path: ${{ runner.temp }}/rubezh-beta11-outfit-output/outfit-frames/
+        if-no-files-found: warn
+        retention-days: 7
+    - name: Retain raw logs even if acceptance fails
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      with:
+        name: rubezh-beta11-f7e77ca365f1-native-raw-logs
+        path: ${{ runner.temp }}/rubezh-beta11-outfit-output/logs/
+        if-no-files-found: warn
+        retention-days: 7
+    - name: Require every actual acceptance outcome
+      if: always()
+      env:
+        OUTFIT_OUTCOME: ${{ steps.outfit.outcome }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        printf 'outfit=%s\n' "$OUTFIT_OUTCOME"; test "$OUTFIT_OUTCOME" = success

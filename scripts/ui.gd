@@ -266,6 +266,21 @@ func _coop_open_menu()->void:
 			coop.connect("status_changed",_coop_social_status_changed)
 	coop_ui.open()
 
+func _coop_open_feature(which:String)->void:
+	if not _coop_host_v2():return
+	if coop_ui==null:_coop_open_menu()
+	if coop_ui==null:return
+	match which:
+		"chat":coop_ui.open_host_human_chat()
+		"battle":coop_ui.open_host_battle()
+		"manual":coop_ui.open_host_manual()
+
+func _coop_host_battle_shortcut()->void:
+	if not _coop_host_v2():return
+	var bar:HBoxContainer=_h(center,5)
+	_button(bar,"Совместный бой с гостем",func():_coop_open_feature("battle"),0,39,TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	_button(bar,"Ручное управление",func():_coop_open_feature("manual"),0,39,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+
 func _coop_social_status_changed()->void:
 	if coop_ui!=null and coop_ui.has_method("redact_social_now"):coop_ui.redact_social_now()
 
@@ -1874,7 +1889,8 @@ func _render_center(preserve_scroll: bool = false) -> void:
 		"inventory": _screen_inventory()
 		"dungeon": _screen_dungeon()
 		"tower": _screen_tower()
-		"arena": _screen_arena()
+		"arena":
+			_coop_host_battle_shortcut();_screen_arena()
 		"calendar":calendar_ui.render(self)
 		"boss": _screen_boss()
 		"packs": _screen_packs()
@@ -1882,10 +1898,12 @@ func _render_center(preserve_scroll: bool = false) -> void:
 		"vip": _screen_vip()
 		"ranking": _screen_rank()
 		"guilds":
+			_coop_host_battle_shortcut()
 			if guild_ui!=null:guild_ui.render(self)
 		"auction":
 			if auction_ui!=null:auction_ui.render(self)
 		"party":
+			_coop_host_battle_shortcut()
 			if party_ui!=null:party_ui.render(self)
 		"seasons": _screen_seasons()
 		"collection": _screen_collection()
@@ -1893,6 +1911,7 @@ func _render_center(preserve_scroll: bool = false) -> void:
 		"chronicle":
 			if chronicle_ui!=null:chronicle_ui.render(self)
 		"chat":
+			if _coop_host_v2():_button(center,"Чат реальных игроков",func():_coop_open_feature("chat"),0,40,TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			if chat_ui!=null:chat_ui.render(self)
 		"profile": _screen_profile()
 		"history": _screen_history()

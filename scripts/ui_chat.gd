@@ -1,5 +1,6 @@
 extends RefCounted
 
+const Skin=preload("res://scripts/ui_social_skin.gd")
 const GOLD=Color("e4c28a")
 const IVORY=Color("eee9df")
 const MUTED=Color("adb8bd")
@@ -41,7 +42,7 @@ func build_compact(owner,parent:Control)->void:
 		var button=ui._button(bar,key,func():_switch(key),0,29,TEAL)
 		button.custom_minimum_size.x=76
 		button.add_theme_font_size_override("font_size",15)
-		button.toggle_mode=true
+		ui._nav_skin(button);button.toggle_mode=true
 		button.set_pressed_no_signal(key==channel)
 		compact_tabs[key]=button
 	compact_context=ui._text(bar,"",15,MUTED,true)
@@ -355,13 +356,13 @@ func render(owner)->void:
 		ui._nav_skin(b);b.size_flags_horizontal=Control.SIZE_EXPAND_FILL;b.toggle_mode=true;b.set_pressed_no_signal(channel==key)
 		full_tabs[key]=b
 	ui._button(tabs,"Обновить",_full_refresh,114,34)
-	var body=ui._h(ui.center,10)
-	var timeline=ui._v(body,5);timeline.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	var context=ui._panel(body,Color("1c2933"),Color("665b48"),8)
-	context.custom_minimum_size.x=clampi(roundi(ui.center.size.x*.34),285,355)
+	var body=ui._h(ui.center,12)
+	var timeline=ui._v(body,5);Skin.cols(timeline,460,2.75)
+	var context=Skin.surface(ui,body,GOLD,9)
+	Skin.cols(context,300,1.0)
 	context.size_flags_vertical=Control.SIZE_SHRINK_BEGIN
 	var v=ui._v(context,6)
-	ui._text(v,"Действия собеседника",23,GOLD)
+	Skin.chapter(ui,v,"Действия собеседника")
 	ui._text(v,_context_label(),17,TEAL,true)
 	if not selected_context.is_empty():
 		var a=ui._find_actor(selected_target)
@@ -369,7 +370,7 @@ func render(owner)->void:
 			var who=ui._h(v,7);ui._portrait(who,a,45)
 			ui._text(who,str(a.get("nick","?")),18,ui._nick_color(a),true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			ui._button(who,"Профиль",func():ui._profile(selected_target),90,30)
-		var message=ui._panel(v,Color("111e27"),Color("43535a"),6)
+		var message=Skin.surface(ui,v,TEAL,7)
 		ui._text(message,str(selected_context.get("text","")),16,IVORY,true)
 	var report_context=selected_context.get("context",{})
 	if report_context is Dictionary and str(report_context.get("kind",""))=="combat_report":
@@ -387,10 +388,11 @@ func render(owner)->void:
 				if str(board.get("receipt",""))==receipt:
 					ui._button(v,"Таблица боя",func():ui._show_scoreboard(board),134,34,GOLD);break
 	ui._line(v)
+	Skin.chapter(ui,v,"Доступные реплики")
 	var options=_options(entries)
 	if options.is_empty():ui._text(v,"Выберите сообщение живого NPC. Если действие недоступно, игра не создаёт фиктивный ответ." if channel!="Система" else "Системный канал · только сообщения мира",16,MUTED,true)
 	for option in options:
-		var box=ui._panel(v,Color("14232c"),Color("465553"),5);var choice=ui._v(box,2)
+		var box=Skin.surface(ui,v,TEAL if option.get("enabled",true) else MUTED,3);var choice=ui._v(box,2)
 		ui._text(choice,_purpose(option),14,MUTED,true)
 		_reply_button(choice,option,16)
 		if not bool(option.get("enabled",true)) and not str(option.get("error","")).is_empty():ui._text(choice,str(option["error"]),14,RED,true)
@@ -401,21 +403,26 @@ func render(owner)->void:
 	var page_label=ui._text(nav,"%s · %d/%d · %d сообщений" % [channel,history_page+1,pages,entries.size()],16,MUTED);page_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL;page_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	var older=ui._button(nav,"Старые ›",func():_page_to(mini(pages-1,history_page+1)),104,32);older.disabled=history_page>=pages-1
 	if entries.is_empty():ui._text(timeline,"Нет сообщений в этом канале.",19,MUTED)
-	var history_panel=ui._panel(timeline,Color("17222c"),Color("41505a"),0)
+	var history_panel=Skin.surface(ui,timeline,Color("41505a"),0)
 	var list=ui._v(history_panel,0)
 	var end=maxi(0,entries.size()-history_page*HISTORY_PAGE_SIZE)
 	var mounted_rows:Array=entries.slice(maxi(0,end-HISTORY_PAGE_SIZE),end)
 	if _private_channel(channel):
 		last_full_private_channel=channel
 		last_full_private_entries=mounted_rows.duplicate(true)
-	for msg in mounted_rows:
+	for i in mounted_rows.size():
+		var msg=mounted_rows[i]
 		var actor_id=str(msg.get("actor_id",""));var selected=selected_context==msg
-		var card=PanelContainer.new();card.add_theme_stylebox_override("panel",ui._flat_box(Color("2d3b3d") if selected else Color("1b2932"),GOLD if selected else Color("39454b"),7,3,true));list.add_child(card)
-		var row=ui._h(card,7)
+		var row=Skin.row(ui,list,i,false,GOLD if selected else (GREEN if actor_id==str(ui._actor().get("id","")) else Color(0,0,0,0)))
+		row.set_meta("social_chat_row",actor_id)
 		var actor=ui._find_actor(actor_id)
-		if not actor.is_empty():ui._portrait(row,actor,31)
-		var info=ui._v(row,1);info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		ui._text(info,"%s · %s" % [msg.get("nick","Мир"),ui._short_time(float(msg.get("time",0)))],15,ui._nick_color(actor) if not actor.is_empty() else GOLD)
+		if not actor.is_empty():ui._portrait(row,actor,32)
+		var info=ui._v(row,2);info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		var identity=ui._h(info,6)
+		var speaker=ui._text(identity,str(msg.get("nick","Мир")),16,ui._nick_color(actor) if not actor.is_empty() else GOLD)
+		speaker.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		ui._text(identity,ui._short_time(float(msg.get("time",0))),14,MUTED)
 		ui._text(info,str(msg.get("text","")),16,IVORY,true)
-		if channel!="Система" and actor_id!="player" and not actor.is_empty():ui._button(row,"Действия",func():select_context(msg);ui._render_center(true),96,34,TEAL)
-		if not actor.is_empty():ui._button(row,"Профиль",func():ui._profile(actor_id),88,30)
+		var actions=ui._v(row,2);actions.custom_minimum_size.x=96;actions.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+		if channel!="Система" and actor_id!="player" and not actor.is_empty():ui._button(actions,"Действия",func():select_context(msg);ui._render_center(true),96,31,GOLD if selected else TEAL)
+		if not actor.is_empty():ui._button(actions,"Профиль",func():ui._profile(actor_id),96,30)

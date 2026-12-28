@@ -6,6 +6,9 @@ const Tactics=preload("res://scripts/tactics_experience.gd")
 const Combat=preload("res://scripts/combat.gd")
 const Worker=preload("res://scripts/activity_combat_worker.gd")
 const Physiology=preload("res://scripts/rest_physiology.gd")
+const DueIndex=preload("res://scripts/activity_due_index.gd")
+const DUE_INDEX_META: StringName=&"_rubezh_activity_due_index"
+const DUE_INDEX_MIN_JOBS:int=32
 const VERSION=1
 const MS_PER_MINUTE=60000
 const MS_PER_INITIATIVE=1000 # 1 logical initiative unit = 1 simulated second.
@@ -50,6 +53,13 @@ static func ensure_data(game)->Dictionary:
 	var data:Variant=game.get("activity_data")
 	if data is Dictionary and not data.is_empty():return data
 	var fresh=new_state(int(game.rng.seed));game.set("activity_data",fresh);return fresh
+# Per-Game metadata is private runtime state, never saved or shared with a
+# pure Worker. Keep all ordering/settlement checks on the canonical job map.
+static func _sync_due_index(game,data:Dictionary,id:String)->void:
+	if not game.has_meta(DUE_INDEX_META):return
+	var index:Variant=game.get_meta(DUE_INDEX_META)
+	if not index is DueIndex or not index.sync(data["jobs"],id):game.remove_meta(DUE_INDEX_META)
+
 static func _rng(data:Dictionary)->RandomNumberGenerator:
 	var rng=RandomNumberGenerator.new();rng.seed=int(data["rng_seed"]);rng.state=int(data["rng_state"]);return rng
 static func _ref(data:Dictionary,id:String)->Dictionary:return data["jobs"].get(id,{})
@@ -219,6 +229,7 @@ static func _commit_reservation(game,data:Dictionary,j:Dictionary)->Dictionary:
 		a["energy"]=entry["reserved_energy"];a["energy_time"]=entry["reserved_time"]
 	data["seq"]=j["seq"];data["rng_state"]=j["rng_after"]
 	data["jobs"][j["id"]]=j
+	_sync_due_index(game,data,str(j["id"]))
 	for id in j["real_ids"]:
 		if id in _passives(j):
 			if not data.has("defense_busy"):data["defense_busy"]={}
@@ -309,6 +320,7 @@ static func rollback_start(game,id:String)->bool:
 		if not bool(j.get("physiology_had_map",false)) and data["physiology"].is_empty():data.erase("physiology")
 	if not bool(j.get("defense_had_map",false)) and data.get("defense_busy",{}).is_empty():data.erase("defense_busy")
 	data["jobs"].erase(id);data["seq"]=int(data["seq"])-1;data["rng_state"]=j["rng_before"]
+	_sync_due_index(game,data,id)
 	return true
 
 static func _worker_request(j:Dictionary)->Dictionary:
@@ -410,6 +422,7 @@ static func finish_compute(game,bundle:Dictionary,wait:bool=false)->Dictionary:
 		if bool(row["session"].get("finished",false)):_set_result(j,row["result"])
 		else:
 			j["session"]=row["session"];j["digest"]=Worker.digest(j["session"]);j["status"]="manual_turn";j["due_ms"]=_boundary(j,duration_ms(j["session"]))
+		_sync_due_index(game,data,str(j["id"]))
 		results.append({"job_id":j["id"],"status":j["status"],"due_ms":j["due_ms"],"end_ms":j["end_ms"],"digest":j["digest"]})
 	return _ok({"jobs":results,"workers":batch.get("workers",1),"logical_processors":batch.get("logical_processors",OS.get_processor_count()),"serial_fallback":batch.get("serial_fallback",false)})
 static func resolve_batch(game,job_ids:Array,workers:int=0)->Dictionary:
@@ -428,16 +441,17 @@ static func recover_computations(game)->void:
 # Once the boundary is reached, a 60-second canonical deadline starts. Offline
 # catch-up sees the same deadline and auto-resolves the remaining legal fight.
 static func activate_manual_turn(game,id:String)->Dictionary:
-	var j=_ref(ensure_data(game),id)
+	var data:Dictionary=ensure_data(game);var j=_ref(data,id)
 	if j.is_empty() or j["status"]!="manual_turn" or not bool(j["manual"]) or now_ms(game)!=int(j["due_ms"]):return _bad("Ещё не время ручного хода или пропущена точная граница.")
 	j["turn_ms"]=j["due_ms"];j["deadline_ms"]=int(j["turn_ms"])+MANUAL_GRACE_MS
 	j["due_ms"]=j["deadline_ms"];j["status"]="manual_wait"
+	_sync_due_index(game,data,id)
 	return _ok({"job_id":id,"turn_ms":j["turn_ms"],"deadline_ms":j["deadline_ms"],"choice":Combat.battle_choice(j["session"])})
 static func manual_choice(game,id:String)->Dictionary:
 	var j=_ref(ensure_data(game),id)
 	if j.is_empty() or j["status"]!="manual_wait" or now_ms(game)>=int(j["deadline_ms"]):return {"waiting":false,"skills":[],"targets":[]}
 	var choice=Combat.battle_choice(j["session"]);choice["deadline_ms"]=j["deadline_ms"];choice["remaining_ms"]=maxi(0,int(j["deadline_ms"])-now_ms(game));return choice
-static func _manual_advance(j:Dictionary,session:Dictionary,at:int,result:Dictionary={}) ->Dictionary:
+static func _manual_advance(game,j:Dictionary,session:Dictionary,at:int,result:Dictionary={}) ->Dictionary:
 	# Cumulative quantization, not rounding every action: the exact same
 	# decisions with immediate input have the same canonical combat duration
 	# as auto. Only deliberate waiting adds actual occupation time.
@@ -445,6 +459,7 @@ static func _manual_advance(j:Dictionary,session:Dictionary,at:int,result:Dictio
 	if not result.is_empty():_set_result(j,result)
 	else:
 		j["session"]=session;j["digest"]=Worker.digest(session);j["status"]="manual_turn";j["due_ms"]=_boundary(j,duration_ms(session));j["turn_ms"]=-1;j["deadline_ms"]=-1
+	_sync_due_index(game,ensure_data(game),str(j["id"]))
 	return _ok({"job_id":j["id"],"status":j["status"],"due_ms":j["due_ms"],"end_ms":j["end_ms"],"duration_ms":j["duration_ms"],"manual_wait_ms":j["manual_wait_ms"]})
 # A user decision only advances one already-reserved combat session. Capture
 # that exact job and its clock instead of duplicating every NPC job/receipt.
@@ -463,6 +478,7 @@ static func restore_manual_checkpoint(game,id:String,checkpoint:Dictionary)->boo
 	for key in old:
 		if not current.has(key) or (not key in mutable and current[key]!=old[key]):return false
 	data["jobs"][id]=old.duplicate(true)
+	_sync_due_index(game,data,id)
 	return true
 
 static func manual_step(game,id:String,target_index:int,skill_id:String)->Dictionary:
@@ -476,7 +492,7 @@ static func manual_step(game,id:String,target_index:int,skill_id:String)->Dictio
 	if not _session_matches(j,session):return _bad("Некорректное состояние ручного боя.")
 	var result:Dictionary=Combat.battle_result(session) if bool(session.get("finished",false)) else {}
 	if not result.is_empty() and not _result_matches(j,result):return _bad("Некорректный результат ручного боя.")
-	return _manual_advance(j,session,at,result)
+	return _manual_advance(game,j,session,at,result)
 static func manual_auto(game,id:String,timeout:bool=false)->Dictionary:
 	var j=_ref(ensure_data(game),id);var at=now_ms(game)
 	if j.is_empty() or j["status"]!="manual_wait" or at<int(j["turn_ms"]):return _bad("Нет ожидающего ручного хода.")
@@ -484,13 +500,13 @@ static func manual_auto(game,id:String,timeout:bool=false)->Dictionary:
 	if not timeout and at>=int(j["deadline_ms"]):return _bad("Время решения истекло; действует авторасчёт.")
 	var session:Dictionary=j["session"].duplicate(true);var result=Combat.battle_auto(session,"timeout" if timeout else "auto")
 	if not _session_matches(j,session) or not _result_matches(j,result):return _bad("Не удалось законно завершить бой автоматически.")
-	var advanced=_manual_advance(j,session,at,result);advanced["timeout"]=timeout;return advanced
+	var advanced=_manual_advance(game,j,session,at,result);advanced["timeout"]=timeout;return advanced
 static func manual_forfeit(game,id:String)->Dictionary:
 	var j=_ref(ensure_data(game),id);var at=now_ms(game)
 	if j.is_empty() or j["status"]!="manual_wait" or at<int(j["turn_ms"]) or at>=int(j["deadline_ms"]):return _bad("Нет ожидающего ручного хода.")
 	var session:Dictionary=j["session"].duplicate(true);var result=Combat.battle_forfeit(session)
 	if not _session_matches(j,session) or not _result_matches(j,result):return _bad("Не удалось сохранить сдачу отряда.")
-	return _manual_advance(j,session,at,result)
+	return _manual_advance(game,j,session,at,result)
 
 # Stable event ordering is independent of workers or external update chunks.
 # Game processes completions before conflicting fresh activity at the same
@@ -515,20 +531,34 @@ static func due_jobs(game,at_ms:int=-1)->Array:
 		return int(a["seq"])<int(b["seq"]))
 	return out
 static func next_due_ms(game)->int:
+	var jobs:Dictionary=ensure_data(game)["jobs"]
+	if jobs.size()>=DUE_INDEX_MIN_JOBS:
+		var index:Variant=game.get_meta(DUE_INDEX_META) if game.has_meta(DUE_INDEX_META) else null
+		if not index is DueIndex or not index.matches(jobs):
+			index=DueIndex.new(jobs)
+			if index.matches(jobs):game.set_meta(DUE_INDEX_META,index)
+		if index.matches(jobs):
+			var indexed_nearest:int=index.nearest_ms()
+			if index.healthy():return indexed_nearest
+	# Direct authoritative fallback for tiny sets, a new/replaced save, or
+	# any derived index inconsistency. due_jobs() STILL scans all live jobs
+	# for exact completion-first/sequence ordering and receipt validation.
+	if game.has_meta(DUE_INDEX_META):game.remove_meta(DUE_INDEX_META)
 	var nearest:int=-1
-	for j in ensure_data(game)["jobs"].values():
+	for j in jobs.values():
 		var due:int=int(j["due_ms"])
 		if nearest<0 or due<nearest:nearest=due
 	return nearest
 static func interrupt_sleep(game,id:String)->Dictionary:
 	# Optional explicit wake-up, not a way to receive long sleep credit early.
 	# The elapsed rest is real; no full sleep completion counter is granted.
-	var j=_ref(ensure_data(game),id);var at=now_ms(game)
+	var data:Dictionary=ensure_data(game);var j=_ref(data,id);var at=now_ms(game)
 	if j.is_empty() or j["category"]!="noncombat" or j["kind"]!="sleep" or j["status"]!="timed" or bool(j["result"].get("interrupted",false)) or at>=int(j["end_ms"]):return _bad("Нет продолжающегося сна.")
 	var elapsed=maxi(1,at-int(j["start_ms"]))
 	if elapsed>=int(j["duration_ms"]):return _bad("Сон уже завершён.")
 	j["result"]={"interaction_units":j["result"]["interaction_units"],"interrupted":true,"elapsed_ms":elapsed}
 	j["duration_ms"]=elapsed;j["end_ms"]=int(j["start_ms"])+elapsed;j["due_ms"]=j["end_ms"];j["digest"]=Worker.digest(j["result"])
+	_sync_due_index(game,data,id)
 	return _ok({"job_id":id,"due_ms":j["due_ms"],"elapsed_ms":elapsed})
 static func _completion_physiology(game,data:Dictionary,j:Dictionary)->Dictionary:
 	var projected:Dictionary={}
@@ -579,6 +609,7 @@ static func complete(game,id:String,settler:Callable)->Dictionary:
 		data["physiology"][aid]=Physiology.transition(projected,at,_origin_ms(game),_presence_mode(game,aid))
 	_release_locks(data,j)
 	data["jobs"].erase(id);data["last_completed_ms"]=j["end_ms"]
+	_sync_due_index(game,data,id)
 	var receipt:Dictionary={"id":id,"seq":j["seq"],"kind":j["kind"],"end_ms":j["end_ms"],"digest":j["digest"]}
 	# Both direct Guild fixture settlement and Game's combat envelope return
 	# the same canonical XP receipt. Bind issuer/seal/source/XP into the

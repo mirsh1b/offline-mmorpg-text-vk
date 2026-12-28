@@ -3305,8 +3305,11 @@ func _prepare_offline(elapsed_seconds: float, async_catchup: bool) -> void:
 		else:offline_summary["error"]="Не удалось подтвердить дальнейшую офлайн-симуляцию. Предыдущее сохранение защищено."
 
 func _process_offline() -> void:
-	# 1–3 minutes per frame, up to 22 ms before yielding to the UI.
 	if not _activity_clock_error.is_empty() or offline_summary.has("error"):return
+	if activity_scheduler_enabled() and not _coop_v5:
+		_process_canonical_offline_frame()
+		return
+	# Retain the previous immediate-mode compatibility path.
 	var start := Time.get_ticks_usec()
 	var remaining := int(offline_summary.get("remaining_minutes", 0))
 	var count := 0
@@ -3326,6 +3329,40 @@ func _process_offline() -> void:
 		_finish_offline()
 	elif _offline_refresh >= 10:
 		_offline_refresh = 0
+		changed.emit()
+
+func _process_canonical_offline_frame() -> void:
+	# A complete simulated minute can take far longer than the frame budget.
+	# Advance the exact same chronological world in three-second slices, as
+	# with the existing sleep-forward UI. Never skip or pre-credit any slice.
+	var frame_started:int=Time.get_ticks_usec()
+	var begin:int=ActivityScheduler.to_ms(_offline_started_at)
+	var total:int=int(offline_summary["simulated_minutes"])
+	var goal:int=begin+total*ActivityScheduler.MS_PER_MINUTE
+	var now:int=ActivityScheduler.now_ms(self)
+	var old_completed:int=int(offline_summary["completed_minutes"])
+	World.begin_sleep_decision_scope(self)
+	while now<goal:
+		var step:int=mini(3000,goal-now)
+		var expected:int=now+step
+		_advance_world(ActivityScheduler.to_minutes(step),false)
+		now=ActivityScheduler.now_ms(self)
+		if not _activity_clock_error.is_empty() or now!=expected:
+			offline_summary["error"]="Не удалось подтвердить дальнейшую офлайн-симуляцию. Предыдущее сохранение защищено."
+			break
+		# Soft wall-time budget; one indivisible canonical event may be longer.
+		if Time.get_ticks_usec()-frame_started>=22000:break
+	World.end_sleep_decision_scope(self)
+	var completed:int=clampi((now-begin)/ActivityScheduler.MS_PER_MINUTE,0,total)
+	offline_summary["completed_minutes"]=completed
+	offline_summary["remaining_minutes"]=total-completed
+	_offline_refresh+=completed-old_completed
+	if offline_summary.has("error"):
+		changed.emit()
+	elif now==goal:
+		_finish_offline()
+	elif _offline_refresh>=10:
+		_offline_refresh=0
 		changed.emit()
 
 func _finish_offline() -> void:

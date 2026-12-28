@@ -622,8 +622,16 @@ static func complete(game,id:String,settler:Callable)->Dictionary:
 	# timeline. The Game stamps the defined completion instant when invoking
 	# the real mode handler, even in a long offline catch-up.
 	if at!=int(j["end_ms"]):return _bad("Часы должны быть установлены в точное время завершения.")
-	var due=due_jobs(game,at)
-	if due.is_empty() or due[0]["event"]!="complete" or due[0]["job_id"]!=id:return _bad("Сначала завершите более раннее действие.")
+	# Independently certify the same earliest-completion order against the
+	# entire authoritative job map; no heap trust or sorted row allocations.
+	# An earlier due time always wins; at this exact timestamp completion
+	# precedes every other event, then the lower unique sequence wins.
+	if j["id"]!=id or not j.get("due_ms") is int or int(j["due_ms"])!=at:return _bad("Некорректная граница завершения.")
+	var sequence:int=int(j["seq"])
+	for other in data["jobs"].values():
+		var other_due:int=int(other["due_ms"])
+		if other_due<at or (other_due==at and other["status"]=="timed" and int(other["seq"])<=sequence and not is_same(other,j)):
+			return _bad("Сначала завершите более раннее действие.")
 	if int(j["end_ms"])<int(data["last_completed_ms"]):return _bad("Нарушена хронология завершений.")
 	if not _locks_match(data,j):return _bad("Состав или блокировка действия нарушены.")
 	for aid in j["real_ids"]:

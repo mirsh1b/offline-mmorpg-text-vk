@@ -5,7 +5,8 @@ const CoopEconomy=preload("res://scripts/coop_economy.gd")
 const Economy=preload("res://scripts/economy.gd")
 const CoopSocial=preload("res://scripts/coop_social.gd")
 const CoopBattle=preload("res://scripts/coop_battle_contract.gd")
-const ACTIONS=["rest","sleep","dungeon","tower","pack_open","pack_buy","equip","quick_equip","unequip","upgrade","sell","sell_rarity","buy_gear","buy_crystals","daily","collection_claim","tower_claim","auction_list","auction_buy","auction_bid","auction_cancel","auction_claim","cosmetic_equip","title_equip"]+CoopSocial.ACTIONS+CoopBattle.KINDS
+const CoopPersonal=preload("res://scripts/coop_personal.gd")
+const ACTIONS=["rest","sleep","dungeon","tower","boss","formation","pack_open","pack_buy","equip","quick_equip","unequip","upgrade","sell","sell_rarity","buy_gear","buy_crystals","daily","collection_claim","tower_claim","auction_list","auction_buy","auction_bid","auction_cancel","auction_claim","cosmetic_equip","title_equip"]+CoopSocial.ACTIONS+CoopBattle.KINDS
 const CLASSES=["warrior","assassin","mage","berserker","archer"]
 const MAX_PEERS=1
 static func hex(value:Variant,length:int)->bool:
@@ -35,12 +36,14 @@ static func _receipt_valid(r:Variant,actor_id:String,activity:Dictionary,clock_m
 	elif result.has("viewer_side") or r["kind"] in ["party_dungeon","guild_raid","guild_war","guild_mass_war"]:return false
 	# Only the explicit guest result projection may survive a restart.
 	for key in result:
-		if not key in ["ok","won","winner","rounds","minutes","restored","canonical_job_id","canonical_duration_ms","ended_ms","title","reward","event_count","events","events_digest","events_omitted","count","gold","crystals","budget","remaining","fee","price","cost","rank_after","upgraded","item_count","listing_id","message","error","joined","pending","accepted","disbanded","viewer_side"]:return false
+		if not key in ["ok","won","winner","rounds","minutes","restored","canonical_job_id","canonical_duration_ms","ended_ms","title","reward","event_count","events","events_digest","events_omitted","count","gold","crystals","budget","remaining","fee","price","cost","rank_after","upgraded","item_count","listing_id","message","error","joined","pending","accepted","disbanded","viewer_side","formation"]:return false
 		if key in ["message","error","joined","pending","accepted","disbanded"] and not r["kind"] in CoopSocial.ACTIONS:return false
 	for key in ["ok","won","upgraded","joined","pending","accepted","disbanded"]:
 		if result.has(key) and not result[key] is bool:return false
 	for key in ["winner","rounds","minutes","restored","canonical_duration_ms","ended_ms","event_count","count","gold","crystals","budget","remaining","fee","price","cost","rank_after","item_count"]:
 		if result.has(key) and not result[key] is int:return false
+	if result.has("formation") and (r["kind"]!="formation" or not result["formation"] in ["auto","front","back"]):return false
+	if r["kind"]=="formation" and not result.has("formation"):return false
 	if result.has("title") and not result["title"] is String:return false
 	for key in ["message","error"]:
 		if result.has(key) and (not result[key] is String or str(result[key]).length()>500):return false
@@ -96,7 +99,7 @@ static func validate(peers:Variant,accounts:Variant,activity:Variant,clock_ms:in
 			if not id is String or not bind is Dictionary or not bind.size() in [3,4] or bind.get("actor_id")!=actor["id"] or not bind.get("request_seq") is int or int(bind["request_seq"])<1 or not bind.get("kind") in ACTIONS or not job is Dictionary or job.get("kind")!=bind["kind"] or not job.get("context") is Dictionary:return false
 			if job["context"].has(CoopBattle.KEY):
 				if bind!=CoopBattle.binding(job,str(actor["id"])) or job["context"][CoopBattle.KEY].get("world")!=world_nonce or job["context"][CoopBattle.KEY]["scopes"].get(actor["id"])!=CoopBattle.actor_scope(actor):return false
-			elif bind.size()!=3 or not CoopSocial.owned_job(job,str(actor["id"])):return false
+			elif bind.size()!=3 or not (CoopSocial.owned_job(job,str(actor["id"])) or CoopPersonal.owned_job(job,str(actor["id"]))) or not CoopPersonal.boss_bound(job,actor):return false
 			if acc["receipt"].get("id")==id:return false
 	for id in activity.get("jobs",{}):
 		var job:Variant=activity["jobs"][id]

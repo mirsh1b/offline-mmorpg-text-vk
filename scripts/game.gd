@@ -28,6 +28,7 @@ const CoopSocial=preload("res://scripts/coop_social.gd")
 const PeerTrade=preload("res://scripts/peer_trade.gd")
 const CoopTrade=preload("res://scripts/coop_trade_adapter.gd")
 const CoopBattle=preload("res://scripts/coop_battle_contract.gd")
+const CoopPersonal=preload("res://scripts/coop_personal.gd")
 # Integration branch only: all mode adapters and global chronology must pass
 # before this constant becomes true in a user-facing build. Tests explicitly
 # enable the staged bridge; there is no production UI toggle for partial timing.
@@ -359,6 +360,7 @@ func coop_allows_reservation(ids:Array,passive:Array=[],kind:String="",context:D
 	if context.has(CoopBattle.KEY):
 		var seal:Variant=context[CoopBattle.KEY]
 		return _coop_v5 and _coop_battle_scope.get("phase")=="reserve" and seal is Dictionary and seal==_coop_battle_scope.get("seal") and seal.get("world")==world_nonce and seal.get("kind")==kind and seal.get("humans")==CoopBattle.human_ids(ids) and passive.is_empty()
+	if _coop_v5 and kind=="arena" and _coop_dispatch_actor_id==_coop_controlled_actor_id and not _coop_dispatch_actor_id.is_empty() and CoopPersonal.passive_arena_scope(self,kind,context,ids,passive,_coop_dispatch_actor_id):return true
 	# One explicit exception to individual guest custody: the real party
 	# leader accepts the exact applicant\u0027s already-submitted request.
 	# No auto human consent, no shared combat or passive enrollment here.
@@ -1332,6 +1334,9 @@ func activity_start_solo(actor: Dictionary, kind: String, parameters: Dictionary
 	# promises; do not steal them for a new incompatible personal activity.
 	if energy_of(actor) - reserved_group_energy(actor) < cost: return _actor_error(actor, "Не хватает свободной энергии.")
 	ctx["actor_id"] = id;ctx["kind"] = kind
+	if _coop_v5 and coop_real_human(id) and kind=="boss":
+		ctx["coop_boss_previous_cycle"]=int(actor.get("boss_cycle_attempted",-1))
+		ctx["coop_boss_had_cycle"]=actor.has("boss_cycle_attempted")
 	ctx["auto_farm"] = bool(parameters.get("auto_farm",false)) and kind == "dungeon" and id == "player" and not manual
 	var opts := {"detailed": detailed or manual, "controlled_ids": ["player"] if manual else [], "previous_speed": time_scale}
 	if kind == "arena": opts["passive_ids"] = [str(enemy["id"])]

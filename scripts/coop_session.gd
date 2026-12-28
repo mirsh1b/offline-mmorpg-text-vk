@@ -8,7 +8,8 @@ const PROTOCOL:int=3
 const CoopSocial=preload("res://scripts/coop_social.gd")
 const CoopBattle=preload("res://scripts/coop_battle_contract.gd")
 const SharedBattle=preload("res://scripts/coop_shared_battle.gd")
-const ACTIONS:Array=["rest","sleep","dungeon","tower","pack_open","pack_buy","equip","quick_equip","unequip","upgrade","sell","sell_rarity","buy_gear","buy_crystals","daily","collection_claim","tower_claim","auction_list","auction_buy","auction_bid","auction_cancel","auction_claim","cosmetic_equip","title_equip"]+CoopSocial.ACTIONS
+const CoopPersonal=preload("res://scripts/coop_personal.gd")
+const ACTIONS:Array=["rest","sleep","dungeon","tower","boss","arena","formation","pack_open","pack_buy","equip","quick_equip","unequip","upgrade","sell","sell_rarity","buy_gear","buy_crystals","daily","collection_claim","tower_claim","auction_list","auction_buy","auction_bid","auction_cancel","auction_claim","cosmetic_equip","title_equip"]+CoopSocial.ACTIONS
 const CoopEconomy=preload("res://scripts/coop_economy.gd")
 const CoopTrade=preload("res://scripts/coop_trade_adapter.gd")
 const Accounts=preload("res://scripts/coop_accounts.gd")
@@ -318,7 +319,7 @@ func _rpc_create(session:String,epoch:String,candidate:String,token:String,nick:
 		_rpc_registration_denied.rpc_id(sender,_session_id,_epoch,str(result.get("error","Не удалось создать героя.")));return
 	# The actual atomic writer must have committed this account, not just
 	# a newly constructed actor dictionary or a free-form return value.
-	if _committed_generation!=int(game._save_committed_generation) or _committed_proof.get("world_nonce")!=_host_world_nonce or _committed_proof.get("accounts",{}).get(candidate)!=game.coop_account(candidate) or not candidate in _committed_proof.get("peer_ids",[]):
+	if _committed_generation!=expected or _committed_generation!=int(game._save_committed_generation) or _committed_proof.get("world_nonce")!=_host_world_nonce or _committed_proof.get("accounts",{}).get(candidate)!=game.coop_account(candidate) or not candidate in _committed_proof.get("peer_ids",[]):
 		game._activity_clock_error="Не подтверждено сохранение нового героя."
 		_rpc_registration_denied.rpc_id(sender,_session_id,_epoch,game._activity_clock_error);return
 	_welcome_actor(candidate)
@@ -394,6 +395,8 @@ func _rpc_snapshot(session:String,epoch:String,revision:int,info:Dictionary)->vo
 	if not info.get("trade_revision") is int or info["trade_revision"]<0 or not info.get("trade_available") is bool:return
 	if bool(info.get("social_blocked",true)) or int(info.get("social_revision",-1))!=int(_mirror.get("social_revision",-1)):
 		for which in CoopSocial.SECTIONS:_views.erase(which);_view_revisions.erase(which)
+	if bool(info.get("pending_save",true)) or bool(info.get("social_blocked",true)) or int(info.get("economy_revision",-1))!=int(_mirror.get("economy_revision",-2)):
+		_views.erase("personal");_view_revisions.erase("personal")
 	# A revoked/stale proposal response is not a cache of current terms.
 	if _trade_response.has("offer") and (not info["trade_available"] or info["trade_revision"]!=_trade_response_revision):
 		_trade_response.clear();_trade_response_revision=-1
@@ -404,7 +407,7 @@ func _valid_action(action:String,args:Dictionary)->bool:
 	if action in CoopTrade.Commands:return CoopTrade.valid_command(action,args)
 	if action=="rest":return args.size()==1 and args.get("minutes") is int and int(args["minutes"]) in range(5,16)
 	if action=="sleep":return args.size()==1 and args.get("minutes") is int and int(args["minutes"]) in range(360,481)
-	if action in ["dungeon","tower"]:return args.is_empty()
+	if action in CoopPersonal.COMMANDS:return CoopPersonal.valid_command(action,args)
 	if action in SharedBattle.COMMANDS:return SharedBattle.valid_command(action,args)
 	if action in CoopSocial.ACTIONS:return CoopSocial.valid_command(action,args)
 	return CoopEconomy.valid_command(action,args)
@@ -465,8 +468,7 @@ func _rpc_command(session:String,epoch:String,seq:int,action:String,args:Diction
 	var started:Dictionary={}
 	match action:
 		"rest","sleep":started=game.activity_start_rest(a,action,int(args["minutes"]))
-		"dungeon":started=game.activity_start_solo(a,"dungeon",{"dungeon_id":0,"stage":1,"difficulty":"normal"},true,false)
-		"tower":started=game.activity_start_solo(a,"tower",{"floor":int(a.get("tower",0))+1},true,false)
+		"dungeon","tower","boss","arena","formation":started=CoopPersonal.start(game,_guest_actor_id,action,args)
 		_:
 			started=CoopSocial.start(game,_guest_actor_id,action,args) if action in CoopSocial.ACTIONS else CoopEconomy.start(game,_guest_actor_id,action,args)
 	game.coop_set_dispatch_actor("")
@@ -475,7 +477,7 @@ func _rpc_command(session:String,epoch:String,seq:int,action:String,args:Diction
 	if not started.get("ok",false) or not started.get("pending",false) or not started.get("job_id") is String:
 		_ack(seq,false,str(started.get("error","Действие недоступно.")));return
 	var id:String=started["job_id"];var job:Dictionary=Scheduler.job(game,id)
-	if job.is_empty() or not CoopSocial.owned_job(job,_guest_actor_id):
+	if job.is_empty() or not (CoopSocial.owned_job(job,_guest_actor_id) or CoopPersonal.owned_job(job,_guest_actor_id)) or not CoopPersonal.boss_bound(job,a):
 		if not _rollback_job(game,id,action):game._activity_clock_error="Не удалось вернуть неверный резерв гостя."
 		_ack(seq,false,"Не удалось подтвердить реальный резерв.");return
 	# Persist the real job binding in the same immutable host generation.
@@ -485,7 +487,11 @@ func _rpc_command(session:String,epoch:String,seq:int,action:String,args:Diction
 		if not _rollback_job(game,id,action):game._activity_clock_error="Не удалось вернуть резерв гостя."
 		_ack(seq,false,"Нет подтверждённого владельца героя.");return
 	_guest_jobs=account["jobs"];_guest_jobs[id]={"actor_id":_guest_actor_id,"request_seq":seq,"kind":str(job["kind"])}
+	var prior:int=int(game._save_committed_generation);var prior_hash:String=str(game._save_expected_hash);var expected:int=int(game._save_generation)+1
 	if not game.save_enabled or not game.save_game():
+		if int(game._save_committed_generation)!=prior or str(game._save_expected_hash)!=prior_hash or game._file_identity(game._save_absolute())!=prior_hash:
+			game._activity_clock_error="Не подтверждено атомарное сохранение резерва гостя."
+			_ack(seq,false,game._activity_clock_error);return
 		_guest_jobs.erase(id)
 		if not _rollback_job(game,id,action):game._activity_clock_error="Не удалось вернуть резерв гостя."
 		_ack(seq,false,"Не удалось сохранить резерв гостя.");return
@@ -495,6 +501,7 @@ func _rpc_command(session:String,epoch:String,seq:int,action:String,args:Diction
 	_ack(seq,true,"",id);_send_snapshot()
 func _rollback_job(game,id:String,action:String)->bool:
 	if action in CoopSocial.ACTIONS:return CoopSocial.rollback(game,id,action)
+	if action in CoopPersonal.COMMANDS:return CoopPersonal.rollback(game,id)
 	return CoopEconomy.rollback(game,id,action) if action in CoopEconomy.COMMANDS else Scheduler.rollback_start(game,id)
 @rpc("authority","call_remote","reliable")
 func _rpc_ack(session:String,epoch:String,ack:Dictionary)->void:
@@ -601,6 +608,9 @@ func observe_guest_completion(completion:Dictionary)->bool:
 	var projected:Dictionary={}
 	for key in ["ok","won","winner","rounds","minutes","restored","canonical_job_id","canonical_duration_ms","ended_ms","title"]:
 		if actual.has(key):projected[key]=actual[key]
+	if str(held["kind"])=="formation":
+		if not actual.get("formation") in ["auto","front","back"]:game._activity_clock_error="Не подтверждена позиция героя.";return true
+		projected["formation"]=actual["formation"]
 	if str(held["kind"]) in CoopSocial.ACTIONS:
 		for key in ["message","error","joined","pending","accepted","disbanded"]:
 			if actual.has(key):projected[key]=actual[key]
@@ -787,21 +797,22 @@ func _publish_committed_views(snapshot:Dictionary)->void:
 		_confirmed_market_events[aid]=snapshot["accounts"][aid].get("market_events",[]).duplicate(true)
 
 func request_view(section:String)->Dictionary:
-	if mode!="guest" or _peer==null or _epoch.is_empty() or not section in ["economy","market"]+CoopSocial.SECTIONS:return _fail("Этот раздел недоступен.")
-	if section=="market" and bool(_mirror.get("pending_save",false)):return _fail("Рынок ожидает подтверждённого сохранения.")
+	if mode!="guest" or _peer==null or _epoch.is_empty() or not section in ["economy","market","personal"]+CoopSocial.SECTIONS:return _fail("Этот раздел недоступен.")
+	if section in ["market","personal"] and bool(_mirror.get("pending_save",false)):return _fail("Рынок ожидает подтверждённого сохранения.")
 	if section in CoopSocial.SECTIONS and bool(_mirror.get("social_blocked",true)):return _fail("Состав ожидает подтверждённого сохранения.")
 	_rpc_view_request.rpc_id(1,_session_id,_epoch,section)
 	return {"ok":true,"pending":true}
 @rpc("any_peer","call_remote","reliable")
 func _rpc_view_request(session:String,epoch:String,section:String)->void:
 	var sender:int=multiplayer.get_remote_sender_id()
-	if not _authority() or _registering_peer or sender!=_guest_peer_id or session!=_session_id or epoch!=_epoch or not section in ["economy","market"]+CoopSocial.SECTIONS:return
+	if not _authority() or _registering_peer or sender!=_guest_peer_id or session!=_session_id or epoch!=_epoch or not section in ["economy","market","personal"]+CoopSocial.SECTIONS:return
 	if section!="economy" and _custody_blocked():return
 	var confirmed:Dictionary=_confirmed_views.get(_guest_actor_id,{})
 	if confirmed.is_empty():return
 	var view:Dictionary={}
 	var revision:int=_view_revision
 	if section=="economy":view=confirmed.get("economy",{}).duplicate(true)
+	elif section=="personal":view=CoopPersonal.view(_g(),_guest_actor_id,confirmed)
 	elif section in CoopSocial.SECTIONS:view=CoopSocial.public_view(_g(),_guest_actor_id,section,confirmed.get(section,{}))
 	else:
 		view=CoopEconomy.market_view(_g(),_guest_actor_id,confirmed);revision=_market_revision+_view_revision
@@ -811,7 +822,8 @@ func _rpc_view_request(session:String,epoch:String,section:String)->void:
 
 @rpc("authority","call_remote","reliable")
 func _rpc_view(session:String,epoch:String,section:String,revision:int,view:Dictionary)->void:
-	if mode!="guest" or multiplayer.get_remote_sender_id()!=1 or session!=_session_id or epoch!=_epoch or not section in ["economy","market"]+CoopSocial.SECTIONS or view.get("actor_id")!=_guest_actor_id or revision<int(_view_revisions.get(section,-1)):return
+	if mode!="guest" or multiplayer.get_remote_sender_id()!=1 or session!=_session_id or epoch!=_epoch or not section in ["economy","market","personal"]+CoopSocial.SECTIONS or view.get("actor_id")!=_guest_actor_id or revision<int(_view_revisions.get(section,-1)):return
+	if section=="personal" and (bool(_mirror.get("pending_save",true)) or bool(_mirror.get("social_blocked",true)) or revision!=int(_mirror.get("economy_revision",-1))):return
 	if section in CoopSocial.SECTIONS and (bool(_mirror.get("social_blocked",true)) or revision!=int(_mirror.get("social_revision",-1))):return
 	_view_revisions[section]=revision;_views[section]=view.duplicate(true);status_changed.emit()
 
@@ -842,6 +854,7 @@ func status()->Dictionary:
 			info["trade_actions"]=CoopTrade.Commands.duplicate()
 			if game._coop_trade_indeterminate:info["message"]=game._activity_clock_error
 			info["battle_actions"]=SharedBattle.COMMANDS.duplicate()
+			info["shared_choices"]=CoopPersonal.shared_choices(game,"player") if not _custody_blocked() else {}
 			info["battle_offer"]=_shared_battle.view("player") if _shared_battle!=null and not _custody_blocked() else {}
 			info["battle_revision"]=int(_shared_battle.revision) if _shared_battle!=null else 0
 		if mode=="host" and not _guest_actor_id.is_empty():

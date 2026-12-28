@@ -7,6 +7,8 @@ static var _warned_missing_heroes:Dictionary={}
 const HERO_CLASSES:Array[String]=["warrior","assassin","mage","berserker","archer"]
 const HERO_TIER_SUFFIXES:Array[String]=["_novice","_mid","","_prestige_1","_prestige_2","_prestige_3","_prestige_4"]
 const HERO_BODY_HEIGHT_RATIO:float=.88
+const EarnedOutfit=preload("res://scripts/earned_outfit_art.gd")
+const EnchantStyle=preload("res://scripts/weapon_upgrade_visual.gd")
 const BodyAnchors=preload("res://scripts/art_body_anchors.gd")
 static var _dynamic_cache_order:Array[String]=[]
 const DYNAMIC_CACHE_LIMIT:int=384
@@ -450,6 +452,12 @@ static func _appearance_tier(actor:Variant)->int:
 	if actor.has("gear_visual_tier"):
 		return clampi(int(actor.gear_visual_tier),0,HERO_TIER_SUFFIXES.size()-1)
 	return 0
+
+static func outfit_caption(actor:Dictionary)->String:
+	return EarnedOutfit.caption(_class_key(actor),_appearance_tier(actor))
+
+static func enchant_caption(actor:Dictionary)->String:
+	return EnchantStyle.caption(EnchantStyle.level(actor))
 
 static func _base_actor(actor:Variant)->Dictionary:
 	var key:String=_class_key(actor)
@@ -2391,7 +2399,15 @@ static func _hero_layout(name:String,source_size:Vector2,size:int)->Dictionary:
 	var right:float=(crop.end.x-float(a.body_x))*k
 	var expandable:bool=name.begins_with("hero_berserker") or name.begins_with("hero_archer")
 	var padx:int=0
-	if expandable:padx=maxi(0,ceili(maxf(left,right)-float(size)*.5))
+	if expandable:
+		# The original source crop stays identical so the body and its weapon
+		# mask still share an exact transform. Reserve symmetric space only
+		# when the silhouette actually grows left/right of the original atlas.
+		var span:float=maxf(left,right)
+		var garment:Rect2i=EarnedOutfit.placement(name)
+		if garment.has_area():
+			span=maxf(span,maxf(float(a.body_x)-garment.position.x,garment.end.x-float(a.body_x))*k+1.0)
+		padx=maxi(0,ceili(span-float(size)*.5))
 	var cw:int=size+2*padx
 	var px:int=roundi(float(cw)*.5-left)
 	if wh.x<=cw:px=clampi(px,0,cw-wh.x)
@@ -2462,6 +2478,8 @@ static func _fit_generated(tex:Texture2D,size:int,skin:int,source_name:String=""
 	_recolor_avatar(image,skin)
 	var canvas:Vector2i=layout.get("canvas_size",Vector2i(size,size))
 	var dest:Image=_img(canvas.x,canvas.y)
+	var layer_key:String=EarnedOutfit.asset_key(source_name)
+	if not layer_key.is_empty():EarnedOutfit.draw_behind(dest,_asset(layer_key),source_name,layout)
 	dest.blend_rect(image,Rect2i(Vector2i.ZERO,wh),pos)
 	return ImageTexture.create_from_image(dest)
 

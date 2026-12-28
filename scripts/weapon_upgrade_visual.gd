@@ -18,6 +18,11 @@ static func level(actor: Variant) -> int:
 	var snapshot: Variant = actor.get("weapon_upgrade", 0)
 	return clampi(int(snapshot), 0, Economy.MAX_UPGRADE) if snapshot is int else 0
 
+static func caption(upgrade:int)->String:
+	var n:=clampi(upgrade,0,Economy.MAX_UPGRADE)
+	if n<4:return "Без свечения"
+	return ["Серебро","Аквамарин","Лазурь","Сапфир","Аметист","Гранат","Алый огонь"][n-4]
+
 static func style(upgrade: int) -> Dictionary:
 	var n := clampi(upgrade, 0, Economy.MAX_UPGRADE)
 	if n < 4: return {"color": Color.TRANSPARENT, "intensity": 0.0, "radius": 0.0}
@@ -28,6 +33,8 @@ static func style(upgrade: int) -> Dictionary:
 		var strength: float = [.78, 1.05, 1.27, 1.4125, 1.67][n-4]
 		var radius: float = [1.8, 2.2, 2.9, 3.225, 3.8][n-4]
 		var tint := Color("#d9f6ff").lerp(Color("#124bff"),t)
-		if n == 8: tint=Color("#4148ff") # deeper slight violet-blue at +8
+		if n == 5: tint=Color("#4de9d2")
+		if n == 6: tint=Color("#44b5ff")
+		if n == 8: tint=Color("#7954ff") # violet-blue, still distinct from reserved crimson/red
 		return {"color":tint, "intensity":strength, "radius":radius}
 	return {"color":Color("#ef465a") if n == 9 else Color("#ff2938"), "intensity":1.85 if n == 9 else 2.50, "radius":4.4 if n == 9 else 5.5}

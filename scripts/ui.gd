@@ -562,6 +562,29 @@ func _heading(parent: Control, title: String, desc: String = "") -> void:
 	if not desc.is_empty():_text(parent,desc,16,MUTED,true)
 	_line(parent)
 
+# Shared native controls for compact current-value / status panels. All
+# captions remain ordinary labels, never baked into the background art.
+func _metric_panel(parent:Control,caption:String,value:String,accent:Color=GOLD,hint:String="")->Label:
+	var card=_panel(parent,Color("192831").lerp(accent,.04),accent.darkened(.60),6)
+	card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var col=_v(card,1)
+	var cap=_text(col,caption,13,MUTED,true)
+	cap.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	var number=_text(col,value,22,accent,true)
+	number.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	if not hint.is_empty():
+		var note=_text(col,hint,14,MUTED,true)
+		note.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	return number
+
+func _action_state(parent:Control,caption:String,accent:Color)->void:
+	var tag=PanelContainer.new()
+	tag.add_theme_stylebox_override("panel",_flat_box(Color("18232c").lerp(accent,.09),accent.darkened(.43),7,3))
+	parent.add_child(tag)
+	var label=_text(tag,caption,14,accent)
+	label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+
 func _line(parent: Control) -> void:
 	var line=HSeparator.new()
 	line.add_theme_stylebox_override("separator",_flat_box(Color("3c4246"),Color("3c4246"),0,0))
@@ -822,9 +845,13 @@ func _go(tab: String, detail_parent:Dictionary={}) -> void:
 	# Ordinary navigation must not accidentally revive a previous profile.
 	profile_detail_parent=detail_parent
 	current_tab = tab
+	# Keep the parent visibly selected on ordinary secondary screens.
+	# Profile/history return context remains governed by their existing route.
+	var nav_tab:String=str({"calendar":"city","chronicle":"city","collection":"hero","wardrobe":"hero"}.get(tab,tab))
+	if tab=="profile" and nav_buttons.has(profile_return):nav_tab=profile_return
 	for key in nav_buttons:
 		var button = nav_buttons[key]
-		if is_instance_valid(button): button.set_pressed_no_signal(key == tab)
+		if is_instance_valid(button): button.set_pressed_no_signal(key == nav_tab)
 	_render_center()
 
 func _class_color(class_id:String)->Color:
@@ -843,6 +870,14 @@ func _visual_tier(a:Dictionary)->int:
 func _visual_tier_name(tier:int)->String:
 	if Economy!=null and Economy.has_method("gear_visual_name"):return str(Economy.gear_visual_name(tier))
 	return VISUAL_TIER_NAMES[clampi(tier,0,6)]
+
+# Art may expose more specific presentation captions without altering the
+# actor, its real equipment, or the progression rules.
+func _outfit_caption(a:Dictionary)->String:
+	return str(Art.outfit_caption(a)) if Art!=null and Art.has_method("outfit_caption") else ""
+
+func _enchant_caption(a:Dictionary)->String:
+	return str(Art.enchant_caption(a)) if Art!=null and Art.has_method("enchant_caption") else ""
 
 func _hero_art_key(a:Dictionary)->String:
 	var variant=str(a.get("art_variant",""))
@@ -1713,7 +1748,7 @@ func _activity_render_signature()->String:
 func _base_view_signature() -> String:
 	var p = _actor()
 	match current_tab:
-		"hero": return str([p.get("equipment",{}),p.get("gold",0),p.get("level",1),p.get("rating",0),p.get("vip",0),_visual_tier(p),hash(p.get("cosmetic_equipped",{}))])
+		"hero": return str([p.get("equipment",{}),p.get("gold",0),p.get("level",1),p.get("xp",0),p.get("rating",0),p.get("wins",0),p.get("losses",0),p.get("vip",0),p.get("active_title",""),_visual_tier(p),hash(p.get("cosmetic_equipped",{}))])
 		"inventory": return str([hash(p.get("inventory",[])),hash(p.get("equipment",{})),p.get("gold",0),p.get("level",1),_visual_tier(p)])
 		"dungeon": return str([p.get("progress",{}),p.get("level",1),_energy(p)])
 		"tower": return str([p.get("tower",0),p.get("level",1),_stat_power(p),_energy(p)])
@@ -1722,7 +1757,7 @@ func _base_view_signature() -> String:
 		"arena":
 			if arena_ui!=null and arena_ui.mode in [2,5] and game.has_method("team_arena_state"):return arena_ui.signature()
 			return str([p.get("rating",0),p.get("wins",0),p.get("losses",0),_energy(p)])
-		"packs": return str([p.get("gold",0),p.get("crystals",0),p.get("keys",{}),p.get("pity",{}),p.get("last_free_chest",-1),p.get("free_chests_used",0),int(_calendar()/1440)])
+		"packs": return str([p.get("gold",0),p.get("crystals",0),p.get("keys",{}),p.get("pity",{}),p.get("vip",0),p.get("last_free_chest",-1),p.get("free_chests_used",0),int(_calendar()/1440)])
 		"shop": return str([p.get("gold",0),p.get("budget",0),p.get("donated",0),p.get("vip",0),p.get("level",1)])
 		"vip": return str([p.get("vip",0),p.get("donated",0),p.get("last_daily",0),int(_calendar()/1440)])
 		"collection": return str([hash(p.get("collections",{})),hash(p.get("inventory",[])),hash(p.get("equipment",{})),p.get("titles",[]),p.get("active_title","")])
@@ -2108,20 +2143,36 @@ func _screen_dungeon() -> void:
 		b.tooltip_text = str(d.get("description",""))
 	var dungeon: Dictionary = ds[clampi(selected_dungeon,0,ds.size()-1)]
 	var cleared = int(p.get("progress",{}).get(key_progress,0))
-	_text(center,"%s · этапы %d/%d" % [dungeon.get("name",""),cleared,dungeon.get("stages",[]).size()],24,GOLD)
-	_text(center,str(dungeon.get("description","")),17,MUTED,true)
+	var overview=_h(center,12)
+	var info=_v(overview,2);info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	_text(info,str(dungeon.get("name","")),24,GOLD,true)
+	_text(info,str(dungeon.get("description","")),16,MUTED,true)
+	var progress_card=_panel(overview,Color("192a32"),Color("4e6669"),6)
+	progress_card.custom_minimum_size.x=300
+	var progress_col=_v(progress_card,2)
+	var total_stages:int=dungeon.get("stages",[]).size()
+	_text(progress_col,"ПРОЙДЕНО · %d / %d" % [cleared,total_stages],15,TEAL)
+	var campaign_progress=ProgressBar.new()
+	campaign_progress.max_value=maxi(1,total_stages);campaign_progress.value=cleared;campaign_progress.show_percentage=false;campaign_progress.custom_minimum_size.y=12
+	progress_col.add_child(campaign_progress)
 	for i in range(dungeon.get("stages",[]).size()):
 		var stage = dungeon.stages[i]
 		var stage_num = i+1
 		var unlocked = unlocked_mode and stage_num<=cleared+1 and int(p.get("level",1))>=maxi(int(stage.get("min_level",1)),int(dungeon.get("min_level",1)))
-		var card = _panel(center,Color("221e2a"),Color("a48146") if unlocked else Color("534b48"),7)
+		var completed=unlocked and stage_num<=cleared
+		var stage_color=TEAL if unlocked and not completed else (GREEN if completed else MUTED)
+		var card = _panel(center,Color("192931") if unlocked and not completed else Color("1c252c"),stage_color.darkened(.42),7)
+		card.set_meta("campaign_stage",stage_num)
 		var row = _h(card,10)
 		var enemy = Combat.enemy(selected_dungeon,stage_num,selected_difficulty) if Combat.has_method("mode_unlocked") else Combat.enemy(selected_dungeon,stage_num)
-		_portrait(row,enemy,55)
-		var col = _v(row,3)
+		_portrait(row,enemy,50)
+		var col = _v(row,2)
 		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_text(col,"%02d · %s" % [stage_num,stage.get("name","Этап")],20,GOLD if unlocked else MUTED)
-		_text(col,"Ур. %s · %s зол. / %s опыта · Мощь %s · Лут %.0f%%" % [stage.get("min_level",1),_fmt(stage.get("gold",0)),_fmt(stage.get("xp",0)),_fmt(_stat_power(enemy)),float(stage.get("loot_chance",0))*100.0],15,MUTED,true)
+		var stage_head=_h(col,8)
+		_text(stage_head,"%02d · %s" % [stage_num,stage.get("name","Этап")],19,GOLD if unlocked else MUTED,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		_action_state(stage_head,"Пройден" if completed else ("Следующий бой" if unlocked else "Закрыт"),stage_color)
+		_text(col,"Требуется ур. %s · мощь врага %s" % [maxi(int(stage.get("min_level",1)),int(dungeon.get("min_level",1))),_fmt(_stat_power(enemy))],15,MUTED,true)
+		_text(col,"%s зол. · %s опыта · трофей %.0f%%" % [_fmt(stage.get("gold",0)),_fmt(stage.get("xp",0)),float(stage.get("loot_chance",0))*100.0],15,IVORY,true)
 		if not str(stage.get("trait_description","")).is_empty():_text(col,"Особенность: "+str(stage.get("trait_description","")),14,TEAL,true)
 		if stage.has("set_chance") and float(stage.get("set_chance",0))>0:
 			var set_label=str(stage.get("set_description",stage.get("set_family","Комплект")))
@@ -2140,20 +2191,24 @@ func _screen_dungeon() -> void:
 	_text(center,"Пройденные этапы доступны для повторного боя и автоматического фарма. Каждый бой — 12 энергии.",15,MUTED,true)
 
 func _screen_tower() -> void:
-	_scene_banner("tower","Башня испытаний","Каждая новая ступень — более сильный противник.",220)
+	_scene_banner("tower","Башня испытаний","Каждая новая ступень — более сильный противник.",112)
 	var p = _actor()
 	var reached = int(p.get("tower",0))
-	_text(center,"Покорено этажей: %d" % reached,26,GOLD)
 	var floor_next = reached+1
 	var enemy = Combat.tower_enemy(floor_next) if Combat != null else {}
-	var card = _panel(center,Color("27212a"),Color("a68752"),13)
+	var tower_stats=_h(center,7)
+	_metric_panel(tower_stats,"ПОКОРЕНО",str(reached),TEAL,"Этажей")
+	_metric_panel(tower_stats,"СЛЕДУЮЩИЙ ЭТАЖ",str(floor_next),GOLD)
+	_metric_panel(tower_stats,"ВАША МОЩЬ",_fmt(_stat_power(p)),TEAL)
+	_metric_panel(tower_stats,"МОЩЬ ПРОТИВНИКА",_fmt(_stat_power(enemy)),GOLD)
+	var card = _panel(center,Color("222c32"),Color("a68752"),10)
 	var row = _h(card,15)
 	_portrait(row,enemy,100)
 	var v = _v(row,7)
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_text(v,"Этаж %d · %s" % [floor_next,enemy.get("nick",enemy.get("name","Страж башни"))],23,GOLD)
-	_text(v,"Мощь противника %s · ваша мощь %s" % [_fmt(_stat_power(enemy)),_fmt(_stat_power(p))],17,MUTED)
 	_text(v,"Победа открывает следующую ступень и приносит награды.",17,IVORY,true)
+	_text(v,"Энергия %d / 100 · требуется 15" % _energy(p),15,GREEN if _energy(p)>=15 else RED)
 	var challenge = _timed_button("player_tower",row,"Испытать силу · 15 эн.",func():_battle_action("player_tower",[floor_next]),210,52,GREEN)
 	challenge.disabled=_energy(p)<15 or _catching_up()
 	if Economy!=null and Economy.has_method("tower_milestone_catalog"):
@@ -2185,14 +2240,12 @@ func _screen_arena() -> void:
 func _screen_arena_solo()->void:
 	var p = _actor()
 	var bar = _h(center,8)
-	for data in [["Ваш рейтинг",str(p.get("rating",1000))],["Лига",game.league(int(p.get("rating",1000)))],["Победы",str(p.get("wins",0))],["Поражения",str(p.get("losses",0))]]:
-		var card = _panel(bar,Color("231f2b"),Color("776346"),7)
-		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var v = _v(card,1)
-		_text(v,data[0],14,MUTED)
-		_text(v,data[1],22,GOLD)
+	_metric_panel(bar,"ВАШ ELO",_fmt(p.get("rating",1000)),GOLD,game.league(int(p.get("rating",1000))))
+	_metric_panel(bar,"Победы / поражения","%d / %d" % [p.get("wins",0),p.get("losses",0)],TEAL)
+	_metric_panel(bar,"ЭНЕРГИЯ","%d / 100" % _energy(p),GREEN if _energy(p)>=10 else RED,"10 за вызов")
 	var h = _h(center,10)
 	_text(h,"Соперники",22,GOLD).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_button(h,"Рейтинг Elo",func():ranking_by="rating";ranking_page=0;ranking_query="";_go("ranking"),128,35,TEAL)
 	_button(h,"Обновить список",_render_center,155,35)
 	var opponents = game.arena_opponents()
 	var grid=GridContainer.new()
@@ -2208,6 +2261,8 @@ func _screen_arena_solo()->void:
 		_roster_card(card,a,"VIP %d" % a.get("vip",0),str(a.get("nick","Воин")),"Ур. %d · %s" % [a.get("level",1),_class(a)],"Elo %d" % a.get("rating",1000),func():_profile(id),false,260)
 		var challenge=_timed_button("player_arena",card,"Вызвать · 10 энергии",func():_battle_action("player_arena",[id]),0,39,GREEN)
 		challenge.disabled=_energy(p)<10 or _catching_up()
+		challenge.tooltip_text="Недостаточно энергии для вызова" if _energy(p)<10 else "Рейтинговый бой против настоящего жителя мира"
+		_action_state(card,"Elo соперника: %+d к вашему" % (int(a.get("rating",1000))-int(p.get("rating",1000))),MUTED)
 
 	_line(center)
 	_text(center,"История боёв",22,GOLD)
@@ -2480,6 +2535,10 @@ func _screen_wardrobe()->void:
 	_text(showcase,str(p.get("nick","Герой")),25,_nick_color(p),true)
 	_text(showcase,"%s · VIP %d" % [_power_line(p),p.get("vip",0)],18,GOLD,true)
 	_text(showcase,"Облик снаряжения %d/6 · %s" % [_visual_tier(p),_visual_tier_name(_visual_tier(p))],16,TEAL,true)
+	var outfit_caption=_outfit_caption(p)
+	if not outfit_caption.is_empty():_text(showcase,outfit_caption,17,GOLD,true)
+	var enchant_caption=_enchant_caption(p)
+	if not enchant_caption.is_empty():_text(showcase,enchant_caption,15,TEAL,true)
 	var names=_cosmetic_names(p)
 	_text(showcase,"Надето: "+(names if not names.is_empty() else "Без особых обликов"),16,TEAL,true)
 	if game.has_method("select_title"):
@@ -2531,12 +2590,17 @@ func _screen_packs() -> void:
 	_scene_banner("packs","Сокровищница","Каждый предмет генерируется по общим правилам мира. Вероятности открыты, гарант виден.",155)
 	var p = _actor()
 	if Economy == null: return
+	var balance=_h(center,7)
+	_metric_panel(balance,"ЗОЛОТО",_fmt(p.get("gold",0)),GOLD)
+	_metric_panel(balance,"КРИСТАЛЛЫ",_fmt(p.get("crystals",0)),TEAL)
+	_metric_panel(balance,"БЕСПЛАТНЫЕ СУНДУКИ",_fmt(Economy.available_pack_count(p,"free",_calendar())),GREEN,"Доступно сегодня")
 	for pack in Economy.pack_catalog():
 		var id = str(pack.get("id","free"))
 		var pity_r = int(pack.get("pity_rarity",2))
 		var card = _panel(center,Color("231e2a"),_rarity_color(pity_r),8)
 		var row = _h(card,11)
-		_texture(row,Art.icon("pack",RARITY[pity_r],66) if Art != null else null,66,66)
+		var chest_tex:Texture2D=Art.chest(RARITY[pity_r],false,125) if Art!=null else null
+		_texture(row,chest_tex,86,86)
 		var col = _v(row,2)
 		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_text(col,str(pack.get("name","Пак")),21,_rarity_color(pity_r))
@@ -2545,10 +2609,23 @@ func _screen_packs() -> void:
 		var odds = _h(col,6)
 		for idx in range(weights.size()):
 			if float(weights[idx])<=0: continue
-			var chip = _text(odds,"%s%%" % str(snappedf(float(weights[idx]),0.001)),14,_rarity_color(idx))
+			var chip_panel=_panel(odds,Color("17242c").lerp(_rarity_color(idx),.07),_rarity_color(idx).darkened(.38),3)
+			chip_panel.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			var chip_col=_v(chip_panel,0)
+			var chance_name=_text(chip_col,_rarity_name(idx),13,_rarity_color(idx),true)
+			chance_name.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+			var chip = _text(chip_col,"%s%%" % str(snappedf(float(weights[idx]),0.001)),15,IVORY)
+			chip.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 			chip.tooltip_text = _rarity_name(idx)+" — вероятность следующего открытия"
 		var counter = int(p.get("pity",{}).get(id,0))
-		_text(col,"Гарант %d/%d · %s или выше" % [counter,pack.get("pity_threshold",1),_rarity_name(pity_r)],15,MUTED,true)
+		var threshold=maxi(1,int(pack.get("pity_threshold",1)))
+		var progress_row=_h(col,6)
+		_text(progress_row,"Гарант %d/%d · %s+" % [counter,threshold,_rarity_name(pity_r)],15,MUTED,true)
+		var pity=ProgressBar.new()
+		pity.max_value=threshold;pity.value=counter;pity.show_percentage=false;pity.custom_minimum_size=Vector2(80,10)
+		pity.size_flags_horizontal=Control.SIZE_EXPAND_FILL;pity.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+		progress_row.add_child(pity)
+		if counter+1>=threshold:_action_state(progress_row,"Следующий гарантирован",GREEN)
 		var commands = _v(row,3)
 		commands.custom_minimum_size.x = 267
 		var count = int(Economy.available_pack_count(p,id,_calendar()))
@@ -2556,19 +2633,24 @@ func _screen_packs() -> void:
 		var price = int(pack.get("price",0))
 		_text(commands,"%s: %d" % ["Доступно сегодня" if id=="free" else "Ключей",count],16,GOLD)
 		if id!="free":
+			_text(commands,"Купить ключи",13,MUTED)
 			var buyrow = _h(commands,4)
 			var unit = "зол." if currency=="gold" else "кр."
+			var constants=Economy.get_script_constant_map()
+			var capacity=maxi(0,int(constants.get("MAX_KEYS",10000))-count)
+			var purchase_limit=int(constants.get("MAX_PURCHASE_COUNT",1000))
 			var buy = _timed_button("buy_pack",buyrow,"Ключ · %s %s" % [_fmt(price),unit],func():_action("buy_pack",[id,1]),0,34)
 			buy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			buy.add_theme_font_size_override("font_size",15)
-			buy.disabled = int(p.get(currency,0))<price
+			buy.disabled = capacity<1 or int(p.get(currency,0))<price
 			var buy10 = _timed_button("buy_pack",buyrow,"×10",func():_action("buy_pack",[id,10]),60,34)
-			buy10.disabled = int(p.get(currency,0))<price*10
+			buy10.disabled = capacity<10 or int(p.get(currency,0))<price*10
 			buy10.tooltip_text = "Купить 10 ключей за %s %s" % [_fmt(price*10),unit]
-			var maximum=mini(1000,int(p.get(currency,0))/maxi(1,price))
+			var maximum=mini(capacity,mini(purchase_limit,floori(float(int(p.get(currency,0)))/float(maxi(1,price)))))
 			var buyall=_timed_button("buy_pack",buyrow,"Все",func():_action("buy_pack",[id,-1]),56,34)
 			buyall.disabled=maximum<=0
 			buyall.tooltip_text="Купить до %d ключей за %s %s (ограничено наличной валютой и лимитом ключей)" % [maximum,_fmt(maximum*price),unit]
+		_text(commands,"Открыть сундуки",13,MUTED)
 		var openrow = _h(commands,3)
 		for item in [[1,"×1"],[10,"×10"],[-1,"Все"]]:
 			var btn = _timed_button("open_pack",openrow,item[1],func():_action("open_pack",[id,item[0]]),0,35,GREEN)
@@ -2580,12 +2662,16 @@ func _screen_packs() -> void:
 func _screen_shop() -> void:
 	_scene_banner("shop","Торговый квартал","Только виртуальные средства. Настоящие деньги никогда не списываются.",155)
 	var p = _actor()
-	var wallet = _panel(center,Color("211a2d"),Color("a46f9c"),9)
-	var w = _h(wallet,16)
+	var wallet = _panel(center,Color("192a33"),Color("7d6a4e"),7)
+	var w = _h(wallet,12)
 	var info = _v(w,2)
 	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_text(info,"%s" % MODE_NAMES.get(str(p.get("budget_mode","f2p")),"Герой"),22,GOLD)
-	_text(info,"Виртуальный бюджет: %s ₽ · потрачено: %s ₽ · VIP %s" % [_fmt(p.get("budget",0)),_fmt(p.get("donated",0)),p.get("vip",0)],19,Color("e0a4f5"),true)
+	_text(info,"%s" % MODE_NAMES.get(str(p.get("budget_mode","f2p")),"Герой"),20,GOLD,true)
+	_text(info,"Всё здесь оплачивается ресурсами мира.",14,MUTED,true)
+	var budget=int(p.get("budget",0))
+	_metric_panel(w,"ВИРТУАЛЬНЫЙ БЮДЖЕТ","Без лимита" if budget<0 else _fmt(budget)+" ₽",GOLD)
+	_metric_panel(w,"ПОТРАЧЕНО",_fmt(p.get("donated",0))+" ₽",TEAL)
+	_metric_panel(w,"VIP",str(p.get("vip",0)),GOLD)
 	_button(w,"Зал VIP",func():_go("vip"),125,43)
 	if Economy == null: return
 	_text(center,"Кристаллы за виртуальные рубли",22,GOLD)
@@ -2595,26 +2681,34 @@ func _screen_shop() -> void:
 	offers.add_theme_constant_override("v_separation",8)
 	center.add_child(offers)
 	for offer in Economy.crystal_offers():
-		var row_card = _panel(offers,Color("221a30"),Color("966bb1"),8)
+		var row_card = _panel(offers,Color("1c2a35"),Color("7c638c"),8)
 		row_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var row = _h(row_card,8)
-		_texture(row,Art.icon("crystal","epic",55) if Art != null else null,55,55)
+		var card_col=_v(row_card,5)
+		var row = _h(card_col,8)
+		_texture(row,Art.icon("crystal","epic",64) if Art != null else null,64,64)
 		var col = _v(row,2)
 		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_text(col,str(offer.get("name","Кристаллы")),17,GOLD,true)
-		_text(col,"%s кристаллов" % _fmt(offer.get("crystals",0)),19,Color("cba9f1"))
+		var quantity=int(offer.get("crystals",0))
+		_text(col,"%s кристаллов" % _fmt(quantity),21,Color("cba9f1"),true)
 		if float(offer.get("bonus_percent",0))>0:_text(col,"+%.1f%% к базовому курсу" % float(offer.get("bonus_percent",0)),14,GREEN)
 		var price = int(offer.get("price",0))
-		var purchase = _timed_button("buy_crystals",row,"%s ₽" % _fmt(price),func():_action("buy_crystals",[str(offer.get("id",""))]),110,46)
+		if price>0:_text(col,"%.2f кр. за виртуальный ₽" % (float(quantity)/float(price)),14,MUTED,true)
+		var command_row=_h(card_col,6)
+		var purchase = _timed_button("buy_crystals",command_row,"%s ₽" % _fmt(price),func():_action("buy_crystals",[str(offer.get("id",""))]),0,41)
+		purchase.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		purchase.disabled = int(p.get("budget",0))>=0 and int(p.get("budget",0))<price
 		purchase.tooltip_text = "Списание только виртуального бюджета; увеличивает реальный в игре счётчик доната и VIP"
-		var ten=_timed_button("buy_crystals",row,"×10",func():_action("buy_crystals",[str(offer.get("id","")),10]),56,46)
+		var ten=_timed_button("buy_crystals",command_row,"×10 · %s ₽" % _fmt(price*10),func():_action("buy_crystals",[str(offer.get("id","")),10]),0,41)
+		ten.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		ten.disabled=int(p.get("budget",0))>=0 and int(p.get("budget",0))<price*10
 		ten.tooltip_text="10 наборов: %s виртуальных ₽ · %s кристаллов" % [_fmt(price*10),_fmt(int(offer.get("crystals",0))*10)]
 	if int(p.get("budget",0))==0:
 		_text(center,"F2P: "+_free_crystal_note(p)+" Игра остаётся полностью доступной.",16,MUTED,true)
 	if auction_ui!=null:_button(center,"Торговать с другими игроками · Аукцион",func():_go("auction"),0,44)
-	_text(center,"Оружейная лавка за золото",22,GOLD)
+	var gear_title=_h(center,8)
+	_text(gear_title,"Оружейная лавка за золото",22,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	_text(gear_title,"У вас: %s зол." % _fmt(p.get("gold",0)),16,TEAL)
 	var gear = GridContainer.new()
 	gear.columns = 4
 	gear.add_theme_constant_override("h_separation",6)
@@ -2639,9 +2733,15 @@ func _screen_shop() -> void:
 		var col = _v(row,2)
 		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_text(col,label,16,IVORY,true)
+		var weights:Array=product.get("weights",[])
+		var odds:PackedStringArray=[]
+		for idx in range(weights.size()):
+			if float(weights[idx])<=0:continue
+			odds.append("%s%% %s" % [str(snappedf(float(weights[idx]),.001)),_rarity_name(idx)])
+		if not odds.is_empty():_text(col," · ".join(odds),13,MUTED,true)
 		var b = _timed_button("buy_gear",col,"%s зол." % _fmt(product.get("price",0)),func():_action("buy_gear",[slot]),0,34)
 		b.disabled = p.get("gold",0)<product.get("price",0)
-		b.tooltip_text = "70% необычный, 27% редкий, 3% эпический предмет"
+		b.tooltip_text = "Случайный товар · "+" · ".join(odds)
 
 func _screen_vip() -> void:
 	_scene_banner("shop","Зал привилегий","VIP — следствие виртуальных трат, не чит-код победы.",155)
@@ -2652,8 +2752,10 @@ func _screen_vip() -> void:
 	var current = _panel(center,Color("2a1c2a"),Color("c4975a"),11)
 	var v=_v(current,5)
 	var current_head=_h(v,12)
-	_text(current_head,"VIP %d · %s виртуальных ₽" % [vip,_fmt(p.get("donated",0))],26,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	_text(current_head,"Бонус золота +%d%% · бонус опыта +%.1f%%" % [roundi(float(benefit.get("gold_bonus",0))*100),float(benefit.get("xp_bonus",0))*100],18,IVORY)
+	_metric_panel(current_head,"УРОВЕНЬ",str(vip),GOLD,_fmt(p.get("donated",0))+" виртуальных ₽")
+	_metric_panel(current_head,"БОНУС ЗОЛОТА","+%d%%" % roundi(float(benefit.get("gold_bonus",0))*100),GOLD)
+	_metric_panel(current_head,"БОНУС ОПЫТА","+%.1f%%" % (float(benefit.get("xp_bonus",0))*100),TEAL)
+	_metric_panel(current_head,"БЕСПЛАТНЫЕ СУНДУКИ",str(benefit.get("free_chests",1)),GREEN,"В день")
 	if vip<10:
 		var next = int(benefit.get("next_threshold",1))
 		var prog = ProgressBar.new()
@@ -2677,8 +2779,9 @@ func _screen_vip() -> void:
 		lbl.custom_minimum_size.x=col[1];lbl.size_flags_horizontal=Control.SIZE_EXPAND_FILL;lbl.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	for b in Economy.vip_catalog():
 		var level = int(b.get("level",0))
-		var card = _panel(center,Color("342c29") if level==vip else Color("201c27"),Color("c29d50") if level==vip else Color("61503b"),4)
+		var card = _panel(center,Color("342e26") if level==vip else (Color("1d2b31") if level<vip else Color("18232c")),Color("c29d50") if level==vip else Color("4d5758"),4)
 		var row = _h(card,8)
+		card.set_meta("vip_level",level)
 		for col in [["VIP %d" % level,85],[_fmt(b.get("threshold",0)),155],["+%d%%" % roundi(float(b.get("gold_bonus",0))*100),115],["+%.1f%%" % (float(b.get("xp_bonus",0))*100),115],["%s / %s" % [_fmt(b.get("daily_gold",0)),_fmt(b.get("daily_crystals",0))],250],["%d" % b.get("free_chests",1),95]]:
 			var l = _text(row,col[0],16,GOLD if level==vip else IVORY)
 			l.custom_minimum_size.x=col[1];l.size_flags_horizontal=Control.SIZE_EXPAND_FILL;l.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER

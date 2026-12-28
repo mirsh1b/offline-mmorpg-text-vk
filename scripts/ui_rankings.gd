@@ -33,16 +33,43 @@ func _screen_rank() -> void:
 		if ui.ranking_query.is_empty() or str(a.get("nick","")).to_lower().contains(ui.ranking_query.to_lower()): matching.append(i)
 	var pages = maxi(1,ceili(float(matching.size())/ui.RANK_PAGE_SIZE))
 	ui.ranking_page=clampi(ui.ranking_page,0,pages-1)
-	var search = ui._h(ui.center,6)
-	ui._text(search,"Ваше место: #%d из %d" % [your_rank,board.size()],21,ui.GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	# Pin the player's actual standing even if search hides that row. The
+	# selected metric and the same underlying world leaderboard drive both
+	# table and portraits, with no manufactured changes or scores.
+	var summary=ui._panel(ui.center,Color("192a32"),Color("7d6a4e"),6)
+	var summary_row=ui._h(summary,12)
+	var own=ui._v(summary_row,1)
+	own.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	ui._text(own,"ВАШЕ МЕСТО",13,ui.MUTED)
+	var rank_text="#%d из %d" % [your_rank,board.size()] if your_rank>0 else "Нет места"
+	ui._text(own,rank_text,25,ui.GOLD).set_meta("ranking_own_place",your_rank)
+	var metric=ui._v(summary_row,1)
+	metric.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	ui._text(metric,_metric_title(ui.ranking_by).to_upper(),13,ui.MUTED)
+	ui._text(metric,_metric_value(ui._actor(),ui.ranking_by),23,ui.TEAL).set_meta("ranking_own_metric",ui.ranking_by)
+	var leader=ui._v(summary_row,1)
+	leader.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	ui._text(leader,"ЛИДЕР РЕЙТИНГА",13,ui.MUTED)
+	if not board.is_empty():
+		var top:Dictionary=board[0]
+		var leader_button=ui._button(leader,"%s · %s" % [top.get("nick","—"),_metric_value(top,ui.ranking_by)],func():ui._profile(str(top.get("id",""))),0,31,ui.TEAL)
+		leader_button.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	var pager_col=ui._v(summary_row,1)
+	ui._text(pager_col,"СТРАНИЦА %d / %d" % [ui.ranking_page+1,pages],13,ui.MUTED).horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	var fast_pager=ui._h(pager_col,4)
+	ui._button(fast_pager,"‹",func():ui.ranking_page=maxi(0,ui.ranking_page-1);ui._render_center(),47,30,ui.TEAL).disabled=ui.ranking_page<=0
+	ui._button(fast_pager,"›",func():ui.ranking_page=mini(pages-1,ui.ranking_page+1);ui._render_center(),47,30,ui.TEAL).disabled=ui.ranking_page>=pages-1
+	var search_col=ui._v(summary_row,2)
+	ui._text(search_col,"Найдено: %d / %d" % [matching.size(),board.size()],13,ui.MUTED)
+	var search=ui._h(search_col,4)
 	var input = LineEdit.new()
 	input.placeholder_text = "Поиск по нику"
 	input.text = ui.ranking_query
-	input.custom_minimum_size = Vector2(220,36)
+	input.custom_minimum_size = Vector2(200,34)
 	input.text_submitted.connect(func(value):ui.ranking_query=value.strip_edges();ui.ranking_page=0;ui._render_center())
 	search.add_child(input)
-	ui._button(search,"Найти",func():ui.ranking_query=input.text.strip_edges();ui.ranking_page=0;ui._render_center(),83,36)
-	ui._button(search,"Моё место",func():ui.ranking_query="";ui.ranking_page=maxi(0,your_rank-1)/ui.RANK_PAGE_SIZE;ui._render_center(),118,36)
+	ui._button(search,"Найти",func():ui.ranking_query=input.text.strip_edges();ui.ranking_page=0;ui._render_center(),70,34)
+	ui._button(search,"Моё место",func():ui.ranking_query="";ui.ranking_page=maxi(0,your_rank-1)/ui.RANK_PAGE_SIZE;ui._render_center(),105,34)
 	if not ui.ranking_query.is_empty(): ui._button(search,"Сброс",func():ui.ranking_query="";ui.ranking_page=0;ui._render_center(),87,36)
 	ui._button(search,"Таблица" if ui.ranking_portraits else "Портреты",func():ui.ranking_portraits=not ui.ranking_portraits;ui._render_center(),118,34,ui.TEAL)
 	if not ui.ranking_portraits:
@@ -59,19 +86,26 @@ func _screen_rank() -> void:
 	for index in matching.slice(ui.ranking_page*ui.RANK_PAGE_SIZE,mini(matching.size(),(ui.ranking_page+1)*ui.RANK_PAGE_SIZE)):
 		var a=board[index]
 		var id=str(a.get("id",""))
-		var value="Elo %d" % a.get("rating",1000)
-		if ui.ranking_by=="donated":value="Донат %s ₽" % ui._fmt(a.get("donated",0))
-		elif ui.ranking_by=="vip":value="Траты %s ₽" % ui._fmt(a.get("donated",0))
-		elif ui.ranking_by=="wins":value="Побед %d · Elo %d" % [a.get("wins",0),a.get("rating",1000)]
-		elif ui.ranking_by=="gear_score":value="Elo %d" % a.get("rating",1000)
-		elif ui.ranking_by=="season_rating":value="Сезон Elo %d · побед %d" % [a.get("season",{}).get("rating",1000),a.get("season",{}).get("wins",0)]
+		var value="%s · %s" % [_metric_title(ui.ranking_by),_metric_value(a,ui.ranking_by)]
 		ui._roster_card(grid,a,"#%d · VIP %d" % [index+1,a.get("vip",0)],str(a.get("nick","?"))+(" (вы)" if id==player_id else ""),"Ур. %d · %s" % [a.get("level",1),ui._class(a)],value,func():ui._profile(id),id==player_id,245)
 
 	_rank_pager(ui.center,pages,matching.size())
 
+func _metric_title(key:String)->String:
+	return str({"rating":"Elo","season_rating":"Сезонный Elo","power":"Мощь","level":"Уровень","donated":"Вирт. донат","vip":"VIP","wins":"Победы","gear_score":"ГС"}.get(key,key))
+
+func _metric_value(a:Dictionary,key:String)->String:
+	match key:
+		"season_rating":return ui._fmt(a.get("season",{}).get("rating",1000))
+		"power":return ui._fmt(ui._stat_power(a))
+		"gear_score":return ui._fmt(ui._gear_score(a))
+		"donated":return ui._fmt(a.get("donated",0))+" ₽"
+		"rating":return ui._fmt(a.get("rating",1000))
+		_:return ui._fmt(a.get(key,0))
+
 func _rank_table(board:Array,matching:Array,player_id:String)->void:
 	var surface=ui._panel(ui.center,Color("18232c"),Color("414a4d"),0);var table=ui._v(surface,0)
-	var header=PanelContainer.new();header.add_theme_stylebox_override("panel",ui._flat_box(Color("29343a"),Color("6e614e"),6,2,true));table.add_child(header)
+	var header=PanelContainer.new();var header_style=ui._flat_box(Color("29343a"),Color("6e614e"),6,2,true);header_style.border_width_left=3;header.add_theme_stylebox_override("panel",header_style);table.add_child(header)
 	var h=ui._h(header,8)
 	_rank_cell(h,"#",48,13,ui.MUTED,true)
 	_rank_cell(h,"ГЕРОЙ",255,13,ui.MUTED,false,true)
@@ -83,7 +117,7 @@ func _rank_table(board:Array,matching:Array,player_id:String)->void:
 		var award=ui.GOLD if index==0 else (Color("c2d2db") if index==1 else (Color("caa17b") if index==2 else Color("39454a")))
 		var tone=Color("373a32") if own else (Color("1d2931") if index%2==0 else Color("18232c"))
 		if index<3:tone=tone.lerp(award,.08)
-		var style=ui._flat_box(tone,ui.GOLD if own else award,6,2,true);style.border_width_bottom=1;style.border_width_left=3 if index<3 or own else 0
+		var style=ui._flat_box(tone,ui.GOLD if own else award,6,2,true);style.border_width_bottom=1;style.border_width_left=3
 		card.add_theme_stylebox_override("panel",style)
 		table.add_child(card);card.set_meta("rank_actor_id",id)
 		var row=ui._h(card,8)

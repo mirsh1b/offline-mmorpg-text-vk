@@ -8,8 +8,11 @@ const Art=preload("res://scripts/art.gd")
 const Grounded=preload("res://scripts/grounded_actor_visual.gd")
 const Worker=preload("res://scripts/activity_combat_worker.gd")
 const TeamArcher=preload("res://scripts/team_archer_release.gd")
+const ArenaFloor=preload("res://scripts/arena_floor_projection.gd")
+const Presentation=preload("res://scripts/ability_event_presentation.gd")
 var full_path:String=""
 var release_path:String=""
+var duel_path:String=""
 var source_sha:String=""
 var offscreen_window:bool=false
 var errors:Array[String]=[]
@@ -75,14 +78,85 @@ func _inspect_prefix(arena:TeamBattleView,actual:Array)->bool:
 		if meter.dps(side)!=expected:return false
 	return elapsed>0.0 and damage[0]+damage[1]>0
 
+# Reuse this same isolated, already-created real world. The UI receives an
+# actual settled dungeon result through Game, never an assembled test event
+# or an artificial animation step. Stage one is the genuine goblin pack.
+func _capture_pve_motion(qa:Variant,ui:Control,game:Node)->void:
+	var old_view:Variant=ui.get("active_battle")
+	if is_instance_valid(old_view):old_view.skip()
+	ui.call("_go","dungeon")
+	await _frames(2)
+	# The mass fixture had 100 energy before the accepted guild war. If
+	# more recovery is needed, use canonical clock (no custom HP/events).
+	if game.energy_of(game.player)<15:game.advance_minutes(60,false)
+	var settled:Dictionary=qa._qa_finish(game.player_dungeon(0,1,false))
+	var actual:Dictionary=ui.get("battle_result")
+	if not settled.get("ok",false) or not actual.get("ok",false) or str(actual.get("kind",""))!="dungeon" or actual.get("initial_units",[]).size()!=2:
+		_check(false,"canonical current PvE result available: "+str(settled.get("error","")));return
+	var initial:Array=actual["initial_units"]
+	var recorded:Array=actual["events"]
+	var raw_digest:String=Worker.digest(actual)
+	var pack_count:int=int(initial[1].get("group_size",1))
+	_check(pack_count>1 and bool(initial[1].get("is_enemy",false)),"real first-stage enemy pack, not synthetic units")
+	var rows:Dictionary=Presentation.initial_rows(actual);var named_player:Dictionary={}
+	for i in recorded.size():
+		var ev:Dictionary=recorded[i]
+		var cue:Dictionary=Presentation.describe(ev,rows[ev.actor],rows[ev.target])
+		if int(ev.actor)==0 and bool(cue.get("direct",false)) and Presentation.DIRECT.has(cue.get("skill")):
+			named_player[i]=cue
+		Presentation.observe(rows,ev)
+	_check(not named_player.is_empty(),"real named direct player skills in canonical PvE")
+	var deadline:int=Time.get_ticks_msec()+30000
+	var phase_by_event:Dictionary={}
+	var moved:float=0.0;var floor_error:float=0.0;var position_count:bool=false
+	var captured:bool=false;var recovered:bool=false;var seen_event:int=-1;var slowed:bool=false
+	while Time.get_ticks_msec()<deadline:
+		await process_frame
+		var view:Variant=ui.get("active_battle")
+		if not is_instance_valid(view):continue
+		var field:TeamBattleView=view.team_view as TeamBattleView
+		if not is_instance_valid(field) or not field._is_duel() or field._ground_scene!="forest":continue
+		if not slowed:
+			view.set_speed(.50);slowed=true
+		var pack:Array[Sprite2D]=field._pack_sprites(1)
+		position_count=pack.size()==pack_count and field.bodies.size()==2
+		for id in field.bodies:
+			for sp in field._pack_sprites(int(id)):
+				floor_error=maxf(floor_error,Grounded.planted_error(sp))
+				if int(id)==0:floor_error=maxf(floor_error,0.0 if ArenaFloor.duel_corridor(field.bodies[id].position,field.arena_dimensions(),field._ground_scene) else 999.0)
+		moved=maxf(moved,field.bodies[0].position.distance_to(field.positions[0]))
+		if captured and not field._named_motion_actors.has(0) and field.bodies[0].position.distance_to(field.positions[0])<.05:recovered=true
+		if is_instance_valid(field._team_visual_layer):
+			for clip in field._team_visual_layer.clips:
+				var index:int=int(clip.get("index",-1))
+				if not named_player.has(index):continue
+				if not phase_by_event.has(index):phase_by_event[index]=[]
+				var phase:String=str(clip.phase)
+				if not phase_by_event[index].has(phase):phase_by_event[index].append(phase)
+				if captured or phase!="impact" or index>=field._preview_meter.consumed or not phase_by_event[index].has("anticipation") or not phase_by_event[index].has("windup"):continue
+				# This is the committed impact frame of the same original
+				# entered event. Its target/source/amount are not manufactured.
+				await RenderingServer.frame_post_draw
+				if is_instance_valid(field) and not field.complete and field._preview_meter.consumed>index:
+					captured=_snapshot(duel_path);seen_event=index
+				break
+		if captured and recovered:break
+		if field.complete:break
+	_check(position_count,"canonical pack figure count and only two real indexed bodies")
+	_check(captured and seen_event>=0,"actual PvE anticipation → strike → committed impact raw native frame")
+	_check(recovered and moved>4.0 and floor_error<=.05,"actual planar advance and grounded soles through recovery")
+	_check(Worker.digest(actual)==raw_digest and not game.save_enabled,"duel playback leaves canonical result and save isolation unchanged")
+	print("SOLO_VISUAL_PVE event=",seen_event," phases=",phase_by_event.get(seen_event,[])," pack=",pack_count," distance=",moved," floor_error=",floor_error," recovery=",recovered)
 func _run()->void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--full="):full_path=arg.trim_prefix("--full=")
 		if arg.begins_with("--release="):release_path=arg.trim_prefix("--release=")
+		if arg.begins_with("--duel="):duel_path=arg.trim_prefix("--duel=")
 		if arg.begins_with("--source-sha="):source_sha=arg.trim_prefix("--source-sha=")
 		if arg=="--offscreen-window":offscreen_window=true
 	if DisplayServer.get_name()=="headless" or full_path.is_empty() or release_path.is_empty() or source_sha.length()!=40:
 		printerr("SOLO_VISUAL: live renderer, exact source SHA and two raw PNG paths required");quit(2);return
+	if duel_path.is_empty():duel_path=full_path.get_base_dir().path_join("beta5-solo-pve.png")
 	# Native GPU viewport only; never screenshot the user's desktop. Optional
 	# non-focus offscreen position affects this QA window exclusively, not
 	# display resolution or foreground applications. Fail rather than forcing
@@ -172,5 +246,6 @@ func _run()->void:
 	_check(found_full,"real native mass full frame with positive canonical prefix")
 	_check(found_release,"actual owner Archer draw followed by exactly one verified released shaft")
 	_check(Worker.digest(actual)==hash_before and Worker.digest(result["initial_units"])==formation_before and not game.save_enabled,"visual playback never rewrites canonical actual events/roster or enables live saves")
+	await _capture_pve_motion(qa,ui,game)
 	print("SOLO_VISUAL_ACCEPTANCE passed=",errors.is_empty()," errors=",errors.size()," source=",source_sha," total_events=",actual.size())
 	quit(0 if errors.is_empty() else 1)

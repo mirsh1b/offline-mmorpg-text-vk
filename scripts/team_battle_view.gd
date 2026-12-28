@@ -607,7 +607,7 @@ func _layout(initial:Array)->void:
 		var x:float=325.0 if side==0 else 635.0
 		var y:float=365.0
 		var sp_size:float=188.0 if bool(row.get("boss",false)) else (145.0 if initial.size()==2 and int(row.get("group_size",1))==1 else 132.0)
-		var pack_size:int=clampi(int(row.get("group_size",1)),1,4) if not mass_mode else 1
+		var pack_size:int=clampi(int(row.get("group_size",1)),1,5) if not mass_mode else 1
 		if pack_size>1:sp_size=114.0
 		var mirror:float=1.0 if side==0 else -1.0
 		if mass_mode:

@@ -218,7 +218,7 @@ func _finish(result:Dictionary,status:String="")->void:
 	if bool(result.get("ok",false)):
 		_error="";_state="running" if _game_running else "ready";_status=status
 	elif bool(result.get("canceled",false)):
-		_error="";_state="canceled";_status="Операция отменена. Проверенная версия игры не изменена."
+		_error="";_state="canceled";_status="Операция отменена. Установленные проверенные файлы сохранены."
 	else:
 		_error=str(result.get("error","Операция не выполнена."));_state="error";_status=_error
 	_emit_state()

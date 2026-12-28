@@ -699,13 +699,24 @@ static func set_loot_policy(game,actor:Dictionary,policy:String,settling_job_id:
 	_log(game,guild,"Трофеи","Объявлено правило трофеев: %s."%loot_policy_name(policy))
 	return _ok({"message":"Правило трофеев обновлено."})
 
-static func loot_candidates(game,guild_id:String,item_id:String)->Array:
+static func loot_candidates(game,guild_id:String,item_id:String,settling_job_id:String="")->Array:
 	var guild:Dictionary=get_guild(game,guild_id)
 	if guild.is_empty():return []
 	var item:Dictionary={}
 	for candidate in guild.get("bank",[]):
 		if str(candidate.get("id",""))==item_id:item=candidate;break
 	if item.is_empty():return []
+	# The allocator was available when its own one-second action was
+	# reserved. During this exact authenticated settlement, that active lock
+	# must not erase its real score; every other lock remains authoritative.
+	var allocator_id:String=""
+	if _timed(game) and not settling_job_id.is_empty():
+		var job:Dictionary=Scheduler.job(game,settling_job_id)
+		var ctx:Dictionary=job.get("context",{})
+		var id:String=str(ctx.get("actor_id",""))
+		var distributor:Dictionary=_actor(game,id)
+		if not distributor.is_empty() and guild_of(game,distributor)==guild and ctx.get("args",{}).get("item_id")==item_id and job.get("real_ids")==[id] and _action_execution_allowed(game,distributor,settling_job_id,"guild_allocate_loot") and Scheduler.active_busy(game,id) and Scheduler.busy_job(game,id)==settling_job_id:
+			allocator_id=id
 	var c:Dictionary=item.get("guild_contributors",{})
 	var total:float=0.0
 	for value in c.values():total+=Career.combat_value(value)
@@ -718,7 +729,7 @@ static func loot_candidates(game,guild_id:String,item_id:String)->Array:
 		if a.is_empty():continue
 		var member:bool=guild_of(game,a)==guild
 		var eligible:bool=member and Economy.can_equip_item(a,item) and Career.combat_value(c[id])>0.0
-		var busy:bool=(game.has_method("actor_in_manual_battle") and game.actor_in_manual_battle(str(id))) or (_timed(game) and Scheduler.is_busy(game,str(id)))
+		var busy:bool=(game.has_method("actor_in_manual_battle") and game.actor_in_manual_battle(str(id))) or (_timed(game) and (Scheduler.is_defense_busy(game,str(id)) or (Scheduler.active_busy(game,str(id)) and str(id)!=allocator_id)))
 		var absent:bool=str(id)=="player" and (game.offline_catchup_active or game.player_resting)
 		var available:bool=eligible and not busy and not absent
 		var value:float=0.0;var need:float=0.0
@@ -756,7 +767,7 @@ static func allocate_loot(game, actor: Dictionary, item_id: String, target_id: S
 		return _bad("Трофеи распределяет глава или заместитель.")
 	if target.is_empty() or guild_of(game,target)!=guild:
 		return _bad("Получатель не состоит в гильдии.")
-	var considered:Array=loot_candidates(game,str(guild["id"]),item_id)
+	var considered:Array=loot_candidates(game,str(guild["id"]),item_id,settling_job_id)
 	var owner: Dictionary=_bank_owner(guild)
 	var moved: Dictionary=Economy.transfer_owned_item(owner,target,item_id)
 	if not bool(moved.get("ok",false)):

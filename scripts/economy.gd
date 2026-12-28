@@ -1285,7 +1285,27 @@ static func npc_collection_interest(actor: Dictionary, item: Dictionary) -> bool
 		return true
 	return int(item.get("rarity",0)) >= 4 and not book.get("legendary",{}).has(slot)
 
-static func npc_loot_intent(actor: Dictionary, item: Dictionary) -> String:
+static func npc_set_choices(actor:Dictionary)->Dictionary:
+	# Bounded one-pass selection of actual usable pieces by set and slot.
+	# Equal scoring pieces prefer the worn item, then stable physical ID;
+	# never count an incompatible future-level item or invent a set piece.
+	var choices:Dictionary={}
+	var equipment:Dictionary=actor.get("equipment",{})
+	for item in equipment.values()+actor.get("inventory",[]):
+		var family:String=str(item.get("set_id",""))
+		var slot:String=str(item.get("slot",""))
+		var id:String=str(item.get("id",""))
+		if not SET_DEFINITIONS.has(family) or id.is_empty() or not can_equip_item(actor,item):continue
+		if item.has("owner_id") and str(item["owner_id"])!=str(actor.get("id","")):continue
+		var worn:bool=str(equipment.get(slot,{}).get("id",""))==id
+		var score:float=item_score(item,str(actor.get("class_id","warrior")))
+		var key:String=family+":"+slot
+		var prior:Dictionary=choices.get(key,{})
+		if prior.is_empty() or score>float(prior["score"])+0.001 or (absf(score-float(prior["score"]))<=0.001 and ((worn and not prior["worn"]) or (worn==prior["worn"] and id<str(prior["id"])))):
+			choices[key]={"id":id,"score":score,"worn":worn,"item":item}
+	return choices
+
+static func npc_loot_intent(actor: Dictionary, item: Dictionary, set_choices:Variant=null) -> String:
 	# Return an intent, not an action: "equip" is a candidate for the real
 	# class/build comparison; "market" can only go through Auction custody.
 	# Holding a trophy gives no combat stats and does not create duplicates.
@@ -1323,6 +1343,18 @@ static func npc_loot_intent(actor: Dictionary, item: Dictionary) -> String:
 		return "hold" if collector else "market"
 	if not eligible:
 		return "market" if cash_goal and cash_need and int(item.get("level",1)) > int(actor.get("level",1))+3 else "hold"
+	# A weaker redundant piece of the very same family+slot can never add
+	# another set bonus. Offer it to the real market, not the vendor; keep
+	# collector trophies and a first physical legendary/mythic preference.
+	if not family.is_empty() and not trophy and not (collector and int(item.get("rarity",0))==5):
+		var choices:Dictionary=set_choices if set_choices is Dictionary else npc_set_choices(actor)
+		var winner:Dictionary=choices.get(family+":"+slot,{})
+		if not winner.is_empty() and winner["id"]!=str(item.get("id","")):
+			var better:Dictionary=winner["item"]
+			var score:float=item_score(item,class_id)
+			var exact_tie:bool=absf(float(winner["score"])-score)<=0.001 and item.get("stats") == better.get("stats") and int(item.get("rarity",0))==int(better.get("rarity",0)) and int(item.get("upgrade",0))==int(better.get("upgrade",0))
+			var collector_keeps:bool=collector and (int(item.get("rarity",0))>=4 and int(better.get("rarity",0))<4 or not winner["worn"] and (bool(better.get("unique",false)) or not better.get("special_affix",{}).is_empty() or int(better.get("rarity",0))==5))
+			if not collector_keeps and (float(winner["score"])>score+0.001 or exact_tie):return "market"
 	# Competitive builds equip even a small real gain instead of cashing it
 	# out; a cash-strapped trader sells marginal non-favorite upgrades.
 	if gain > 0.001:
@@ -1359,6 +1391,8 @@ static func quick_equip(p: Dictionary) -> Dictionary:
 	var independent: Dictionary = equipment.duplicate()
 	var best_by_set: Dictionary = {}
 	var has_set: bool = false
+	var npc:bool=p.has("archetype") and str(p.get("id",""))!="player"
+	var set_choices:Dictionary=npc_set_choices(p) if npc else {}
 	for item in equipment.values():
 		var set_id: String = str(item.get("set_id",""))
 		var slot: String = str(item.get("slot",""))
@@ -1370,7 +1404,7 @@ static func quick_equip(p: Dictionary) -> Dictionary:
 	for item in p["inventory"]:
 		if not can_equip_item(p,item):
 			continue
-		if p.has("archetype") and str(p.get("id","")) != "player" and npc_protected_loot(item) and npc_loot_intent(p,item) != "equip":
+		if npc and npc_protected_loot(item) and npc_loot_intent(p,item,set_choices) != "equip":
 			continue
 		var slot: String = str(item.get("slot", ""))
 		var score: float = item_score(item, class_id)

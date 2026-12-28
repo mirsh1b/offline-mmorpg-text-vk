@@ -8,6 +8,7 @@ const CameraMemory=preload("res://scripts/mass_camera_memory.gd")
 var _tactical_camera=CameraMemory.new()
 const AbilityPresentation=preload("res://scripts/ability_event_presentation.gd")
 const ChoicePresentation=preload("res://scripts/manual_choice_presentation.gd")
+const CombatantCard=preload("res://scripts/manual_combatant_card.gd")
 var _ability_prefix=AbilityPresentation.new()
 const GOLD=Color("d8ac69")
 const IVORY=Color("e6e0d0")
@@ -23,6 +24,7 @@ var action_buttons:Array[Button]=[]
 var skill_targets:Dictionary={}
 var selected_label:Label
 var target_detail:Label
+var _target_card:Dictionary={}
 var legal_targets:Dictionary={}
 var _selection_session:String=""
 var _render_epoch:int=0
@@ -116,14 +118,23 @@ func render(owner,snapshot:Dictionary)->void:
 	if tactical and tactical_visible:_turn_order(choice,valid,available)
 	var meter_button=ui._button(header,"Показатели",func():meter_visible=not meter_visible;ui._render_center(true),126,33,TEAL)
 	meter_button.toggle_mode=true;meter_button.set_pressed_no_signal(meter_visible)
+	var acting:Dictionary={}
+	for unit in state.get("units",[]):
+		if int(unit.get("index",-1))==int(choice.get("actor_index",-2)):acting=unit;break
 	var arena_row=ui._h(ui.center,7)
+	arena_row.name="BattleArenaRow"
+	# Let the same VBox that owns the actual command dock give its remaining
+	# height to the arena. Never size it from the previous tab's scroll rect.
+	arena_row.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	var field_height:int=420 if tactical else 460
+	var side_cards:bool=not mass and not meter_visible
+	_target_card={}
+	if side_cards:
+		var actor_card:Dictionary=CombatantCard.create(ui,arena_row,"ТЕКУЩИЙ ХОД",TEAL,"manual_actor_card")
+		CombatantCard.present(ui,actor_card,acting)
 	var field=ui._panel(arena_row,Color("10151d"),Color("766044"),3)
+	field.name="BattleArenaField"
 	field.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	# Reserve room for the actual skill descriptions, target and action dock
-	# even when rage becomes available; keep every action visible in 1080p.
-	var logical_height=maxf(980.0,ui.center_scroll.size.y)
-	var tactical_height=(58 if tactical and tactical_visible else 0)+(33 if tactical and tactical_visible and not choice.get("cooldowns",[]).is_empty() else 0)+(25 if tactical and hint_visible else 0)
-	var field_height=clampi(int(logical_height)-365-tactical_height-(22 if not recap.is_empty() else 0),510 if tactical else 560,710)
 	field.custom_minimum_size.y=field_height
 	var script=load("res://scripts/battle_view.gd")
 	visual=script.new() if script!=null and (not mass or mass_visual) else null
@@ -133,6 +144,7 @@ func render(owner,snapshot:Dictionary)->void:
 	elif is_instance_valid(visual) and visual.has_method("show_snapshot"):
 		visual.custom_minimum_size.y=field_height
 		visual.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		visual.size_flags_vertical=Control.SIZE_EXPAND_FILL
 		field.add_child(visual)
 		if mass:
 			visual.set_actor_presentation(MassPresentation.build(ui.game,state.get("initial_units",[])))
@@ -163,6 +175,9 @@ func render(owner,snapshot:Dictionary)->void:
 			else:right.append(unit)
 		_put_side(scene,left,0,valid,available,int(choice.get("actor_index",-1)))
 		_put_side(scene,right,1,valid,available,int(choice.get("actor_index",-1)))
+	if side_cards:
+		_target_card=CombatantCard.create(ui,arena_row,"ВЫБРАННАЯ ЦЕЛЬ",GOLD,"manual_target_card")
+		_refresh_target_card()
 	battle_meter=null
 	if meter_visible:
 		battle_meter=BattleMetrics.make_dock(arena_row,ui.center,state,true)
@@ -172,9 +187,6 @@ func render(owner,snapshot:Dictionary)->void:
 	var choice_box=ui._panel(ui.center,Color("17222d"),Color("766044"),6)
 	var body=ui._v(choice_box,4)
 	choice_box.name="BattleDecisionDock"
-	var acting={}
-	for unit in state.get("units",[]):
-		if int(unit.get("index",-1))==int(choice.get("actor_index",-2)):acting=unit;break
 	acting_name=str(acting.get("nick","Герой"))
 	acting_class=ui._class(acting) if acting.has("class_id") else ""
 	if str(acting.get("class_id",""))=="berserker" and (acting.has("rage") or choice.has("rage")):
@@ -248,6 +260,7 @@ func render(owner,snapshot:Dictionary)->void:
 		var hint=ui._text(body,str(choice.get("recommendation_reason","")),15,GOLD,true)
 		hint.set_meta("tactic_recommendation",true);hint.tooltip_text="Рекомендация текущей логики автобоя, не обещание результата и не обязательное действие."
 	var skill_row=ui._h(body,7)
+	var single_ability:bool=choice.get("skills",[]).size()==1
 	action_buttons.clear()
 	skill_targets.clear()
 	for skill in choice.get("skills",[]):
@@ -256,10 +269,12 @@ func render(owner,snapshot:Dictionary)->void:
 		skill_targets[id]=legal
 		var card=ui._panel(skill_row,Color("1d2a36"),Color("52606b"),5)
 		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		var v=ui._v(card,3)
-		var b=ui._button(v,str(skill.get("name","Атака")),func():
+		# One available action should be an obvious compact CTA, not a
+		# full-width button with its description on another wasted line.
+		var lane:Control=ui._h(card,10) if single_ability else ui._v(card,3)
+		var b=ui._button(lane,str(skill.get("name","Атака")),func():
 			if epoch==_render_epoch and actions_available and selected_target in skill_targets.get(id,[]):ui._action("manual_step",[selected_target,id],false);refresh_timing()
-		,0,43,GOLD)
+		,240 if single_ability else 0,43,GOLD)
 		b.add_theme_font_size_override("font_size",17)
 		if ui.Art!=null and ui.Art.has_method("skill_icon"):
 			b.icon=ui.Art.skill_icon(str(acting.get("class_id","warrior")),id,36)
@@ -268,7 +283,10 @@ func render(owner,snapshot:Dictionary)->void:
 		b.set_meta("skill_description",str(skill.get("description","")))
 		b.set_meta("skill_name",str(skill.get("name","Атака")))
 		action_buttons.append(b)
-		ui._text(v,str(skill.get("description","")),14,MUTED,true)
+		var description:Label=ui._text(lane,str(skill.get("description","")),14,MUTED,true)
+		if single_ability:
+			description.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			description.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
 		b.tooltip_text=str(skill.get("description",""))
 	_refresh_target_skills()
 	var commands=ui._h(body,6)
@@ -550,7 +568,17 @@ func _select_target(id:int,epoch:int=-1)->void:
 		selected_label.text=_choice_title()
 		selected_label.set_meta("manual_selected_target",id)
 	if is_instance_valid(target_detail):target_detail.text=_target_details()
+	_refresh_target_card()
 	_refresh_target_skills()
+
+func _refresh_target_card()->void:
+	if _target_card.is_empty():return
+	var row:Dictionary={}
+	# The unit row carries actual appearance, side and class, while the legal
+	# selected target row is the source of the decision detail.
+	for unit in state.get("units",[]):
+		if int(unit.get("index",-1))==selected_target:row=unit;break
+	CombatantCard.present(ui,_target_card,row)
 
 func _refresh_target_skills()->void:
 	var choice:Dictionary=state.get("choice",{})

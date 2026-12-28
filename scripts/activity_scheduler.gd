@@ -442,6 +442,25 @@ static func _manual_advance(j:Dictionary,session:Dictionary,at:int,result:Dictio
 	else:
 		j["session"]=session;j["digest"]=Worker.digest(session);j["status"]="manual_turn";j["due_ms"]=_boundary(j,duration_ms(session));j["turn_ms"]=-1;j["deadline_ms"]=-1
 	return _ok({"job_id":j["id"],"status":j["status"],"due_ms":j["due_ms"],"end_ms":j["end_ms"],"duration_ms":j["duration_ms"],"manual_wait_ms":j["manual_wait_ms"]})
+# A user decision only advances one already-reserved combat session. Capture
+# that exact job and its clock instead of duplicating every NPC job/receipt.
+static func manual_checkpoint(game,id:String)->Dictionary:
+	var data:Dictionary=ensure_data(game);var j:Dictionary=_ref(data,id);var at:int=now_ms(game)
+	if j.is_empty() or j["status"]!="manual_wait" or not bool(j["manual"]) or at<int(j["turn_ms"]) or at>=int(j["deadline_ms"]) or not _locks_match(data,j) or j["digest"]!=Worker.digest(j["session"]):return {}
+	return {"clock_ms":at,"job":j.duplicate(true)}
+
+static func restore_manual_checkpoint(game,id:String,checkpoint:Dictionary)->bool:
+	# Called synchronously ONLY after a verified unsuccessful atomic save.
+	# Restore no other occupation, RNG, actor, job or past receipt.
+	var data:Dictionary=ensure_data(game);var current:Dictionary=_ref(data,id)
+	var old:Variant=checkpoint.get("job")
+	if checkpoint.get("clock_ms")!=now_ms(game) or not old is Dictionary or old.get("id")!=id or old.get("status")!="manual_wait" or old.get("digest")!=Worker.digest(old.get("session",{})) or current.is_empty() or current.size()!=old.size() or not current.get("status") in ["manual_turn","timed"] or not _locks_match(data,current) or not _session_matches(old,old["session"]):return false
+	var mutable:Array=["status","manual_wait_ms","due_ms","end_ms","duration_ms","turn_ms","deadline_ms","session","result","digest"]
+	for key in old:
+		if not current.has(key) or (not key in mutable and current[key]!=old[key]):return false
+	data["jobs"][id]=old.duplicate(true)
+	return true
+
 static func manual_step(game,id:String,target_index:int,skill_id:String)->Dictionary:
 	var j=_ref(ensure_data(game),id);var at=now_ms(game)
 	if j.is_empty() or j["status"]!="manual_wait" or at<int(j["turn_ms"]) or at>=int(j["deadline_ms"]):return _bad("Ручное решение ещё недоступно или время хода истекло.")

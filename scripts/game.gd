@@ -324,10 +324,14 @@ func _activity_service_boundary(allow_farm: bool) -> void:
 	# A fixed one-game-minute epoch, independent of x1/x20/offline chunks.
 	# Auction expiry/credits already use their own exact due clock.
 	TournamentAdapter.tick(self)
+	if not _activity_clock_error.is_empty():return
 	if not guilds.is_empty(): Guild.tick(self,1.0)
+	if not _activity_clock_error.is_empty():return
 	var party: Variant = _party_script()
 	if party != null: party.tick(self,1.0)
+	if not _activity_clock_error.is_empty():return
 	TeamArena.tick(self,1.0)
+	if not _activity_clock_error.is_empty():return
 	_boss_clock()
 	if allow_farm and farm_enabled and not activity_busy("player") and time_min >= _next_farm: _run_farm()
 
@@ -1227,9 +1231,14 @@ func _activity_sync_manual(job_id: String, waiting: bool) -> void:
 
 func activity_manual_action(job_id: String, action: String, target_index: int = -1, skill_id: String = "") -> Dictionary:
 	if not activity_scheduler_enabled(): return _reject("Единый планировщик ещё не активирован.")
-	var old_jobs: Dictionary = activity_data.duplicate(true)
+	if offline_catchup_active or not _activity_clock_error.is_empty() or not _activity_unsaved.is_empty():return _reject("Сначала завершите сохранение или загрузку мира.")
+	if not action in ["step","auto","forfeit"]:return _reject("Неизвестное решение.")
+	var checkpoint:Dictionary=ActivityScheduler.manual_checkpoint(self,job_id)
+	if checkpoint.is_empty() or checkpoint["job"].get("options",{}).get("controlled_ids")!=["player"]:return _reject("Нет вашего ожидающего ручного хода.")
 	var old_manual: Dictionary = manual_pending.duplicate(true)
 	var old_sequence := manual_sequence
+	var old_generation:int=_save_committed_generation
+	var old_hash:String=_save_expected_hash
 	var result: Dictionary = {}
 	match action:
 		"step": result = ActivityScheduler.manual_step(self, job_id, target_index, skill_id)
@@ -1240,8 +1249,13 @@ func activity_manual_action(job_id: String, action: String, target_index: int = 
 	_activity_sync_manual(job_id, false)
 	# Full atomic snapshot is the correctness-first path for new timed manual
 	# decisions; an old session-only journal cannot encode elapsed world time.
-	if save_enabled and not offline_catchup_active and not save_game():
-		activity_data = old_jobs;manual_pending = old_manual;manual_sequence = old_sequence
+	if save_enabled and not save_game():
+		# Never roll the in-memory combat behind an already-renamed file.
+		if _save_committed_generation!=old_generation or _save_expected_hash!=old_hash or _file_identity(_save_absolute())!=old_hash or not ActivityScheduler.restore_manual_checkpoint(self,job_id,checkpoint):
+			_activity_clock_error="Не подтверждено атомарное сохранение ручного решения."
+			time_scale=0;changed.emit()
+			return _reject(_activity_clock_error)
+		manual_pending = old_manual;manual_sequence = old_sequence
 		manual_updated.emit(manual_state());changed.emit()
 		return _reject("Не удалось записать ручное решение. Ход не изменён.")
 	return result

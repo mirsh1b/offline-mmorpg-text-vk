@@ -10,6 +10,7 @@ const Finance = preload("res://scripts/world_finance.gd")
 const Relations = preload("res://scripts/world_relations.gd")
 const Burnout = preload("res://scripts/world_burnout.gd")
 const Scheduler=preload("res://scripts/activity_scheduler.gd")
+const DecisionHeap=preload("res://scripts/world_event_queue.gd")
 const Availability=preload("res://scripts/world_availability.gd")
 const HISTORY_LIMIT = 120
 const MEMORY_LIMIT = 60
@@ -500,21 +501,20 @@ static func tick(game, minutes: float) -> void:
 	# Temporarily stamp each event with the exact due time, then restore the clock.
 	var end = float(game.time_min)
 	if game.season_state.is_empty():Seasons.ensure(game)
-	# Only the due actors enter this local event queue. Sorting once per game
-	# minute is O(N + due*log(due)), rather than scanning the entire population
-	# after every decision. The persistent clock and per-actor schedules remain
-	# the single source of truth; this temporary queue is never saved.
-	var due: Array = []
+	# Only due actors enter this local min-heap. Build once from the actual
+	# world, then process each event with logarithmic pop/push instead of
+	# sorting the full queue after every decision. Never persist the heap.
+	var initial: Array = []
 	for i in game.npcs.size():
 		var a: Dictionary = game.npcs[i]
 		var t = float(a.get("next_action", end + 1.0))
 		if t <= end:
-			due.append([t,i,a,1])
-		if Finance.due(a,end):due.append([float(a["next_income_min"]),i,a,0])
-	due.sort_custom(_due_order)
+			initial.append([t,i,a,1])
+		if Finance.due(a,end):initial.append([float(a["next_income_min"]),i,a,0])
+	var due:=DecisionHeap.new(initial)
 	var processed = 0
 	while not due.is_empty() and processed < 100000:
-		var entry: Array = due.pop_back()
+		var entry: Array = due.pop_earliest()
 		var earliest: float = entry[0]
 		var selected: Dictionary = entry[2]
 		Seasons.roll_to(game,earliest)
@@ -523,7 +523,7 @@ static func tick(game, minutes: float) -> void:
 			var credited=Finance.credit(game,selected)
 			if credited>0:_metric(selected,"income_received",credited)
 			if Finance.due(selected,end):
-				due.append([float(selected["next_income_min"]),entry[1],selected,0]);due.sort_custom(_due_order)
+				due.push([float(selected["next_income_min"]),entry[1],selected,0])
 			processed+=1
 			continue
 		_process_actor(game, selected)
@@ -533,8 +533,7 @@ static func tick(game, minutes: float) -> void:
 			next = earliest + 1.0
 			selected["next_action"] = next
 		if next <= end:
-			due.append([next,entry[1],selected,1])
-			due.sort_custom(_due_order)
+			due.push([next,entry[1],selected,1])
 		processed += 1
 	Seasons.roll_to(game,end)
 	game.time_min = end
@@ -546,7 +545,7 @@ static func _tick_timed(game,minutes:float)->void:
 	var end:int=Scheduler.to_ms(float(game.time_min))
 	var start:int=Scheduler.to_ms(maxf(0.0,float(game.time_min)-minutes))
 	game.time_min=Scheduler.to_minutes(start)
-	var queue:Array=[]
+	var initial:Array=[]
 	for i in game.npcs.size():
 		var a:Dictionary=game.npcs[i]
 		var at:float=float(a.get("next_action",INF))
@@ -554,13 +553,13 @@ static func _tick_timed(game,minutes:float)->void:
 		# remains in the same canonical queue; do not modify NPC stats/schedule.
 		if is_finite(at) and not (game.has_method("coop_controls_actor") and game.coop_controls_actor(str(a.get("id","")))):
 			var due:int=maxi(start,ceili(at*60000.0-0.00001))
-			if due<=end:queue.append([due,i,a,1])
+			if due<=end:initial.append([due,i,a,1])
 		if Finance.due(a,Scheduler.to_minutes(end)):
-			queue.append([maxi(start,ceili(float(a["next_income_min"])*60000.0-0.00001)),i,a,0])
-	queue.sort_custom(_due_order)
+			initial.append([maxi(start,ceili(float(a["next_income_min"])*60000.0-0.00001)),i,a,0])
+	var queue:=DecisionHeap.new(initial)
 	var steps:int=0;var stamp:int=-1
 	while not queue.is_empty() and steps<100000:
-		var entry:Array=queue.pop_back()
+		var entry:Array=queue.pop_earliest()
 		var at:int=int(entry[0]);var a:Dictionary=entry[2]
 		if at!=stamp:
 			var before:Dictionary=game.activity_process_due_until(at)
@@ -571,17 +570,20 @@ static func _tick_timed(game,minutes:float)->void:
 			if credited>0:_metric(a,"income_received",credited)
 			if Finance.due(a,Scheduler.to_minutes(end)):
 				var payday:int=maxi(at+1,ceili(float(a["next_income_min"])*60000.0-0.00001))
-				queue.append([payday,entry[1],a,0])
+				queue.push([payday,entry[1],a,0])
 		else:
 			var controlled:bool=game.has_method("coop_controls_actor") and game.coop_controls_actor(str(a.get("id","")))
 			if not controlled and float(a.get("next_action",INF))<=Scheduler.to_minutes(at)+0.0000001:_process_actor(game,a)
 			var next_time:float=INF if controlled else float(a.get("next_action",INF))
 			if is_finite(next_time):
 				var next:int=maxi(at+1,ceili(next_time*60000.0-0.00001))
-				if next<=end:queue.append([next,entry[1],a,1])
-		queue.sort_custom(_due_order)
+				if next<=end:queue.push([next,entry[1],a,1])
+		var fault:Variant=game.get("_activity_clock_error")
+		if fault is String and not fault.is_empty():return
 		steps+=1
-	if not queue.is_empty():push_error("World canonical decision limit exceeded.");return
+	if not queue.is_empty():
+		game._activity_clock_error="Превышено безопасное число решений NPC."
+		push_error("World canonical decision limit exceeded.");return
 	var final:Dictionary=game.activity_process_due_until(end)
 	if not final.get("ok",false):push_error("World canonical dispatch: "+str(final))
 
@@ -773,8 +775,9 @@ static func _process_actor(game, a: Dictionary) -> void:
 	var timed:bool=_timed(game)
 	var actor_id:String=str(a["id"])
 	if timed and Scheduler.active_busy(game,actor_id):
-		var pending:Dictionary=Scheduler.job(game,Scheduler.busy_job(game,actor_id))
-		var due:int=int(pending.get("due_ms",-1))
+		# Do not deep-copy a potentially 60-fighter replay just to read
+		# its next timestamp. Active-busy guarantees the active job wins.
+		var due:int=Scheduler.busy_until_ms(game,actor_id)
 		a["next_action"]=maxf(now+0.001,Scheduler.to_minutes(due)) if due>=0 else now+1.0
 		return
 	if game.has_method("actor_in_manual_battle") and game.actor_in_manual_battle(str(a["id"])) and (not timed or not Scheduler.is_defense_busy(game,actor_id)):

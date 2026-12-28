@@ -4,6 +4,7 @@ extends RefCounted
 const Bracket=preload("res://scripts/season_tournament.gd")
 const Guild=preload("res://scripts/guilds.gd")
 const Scheduler=preload("res://scripts/activity_scheduler.gd")
+const World=preload("res://scripts/world.gd")
 const Worker=preload("res://scripts/activity_combat_worker.gd")
 const Tactics=preload("res://scripts/tactics_experience.gd")
 
@@ -84,31 +85,58 @@ static func rsvp_player(game,kind:String,match_id:String,yes:bool)->Dictionary:
 	game.changed.emit()
 	return {"ok":true}
 
+# A three-day bracket window is not a three-day energy hold or sleep block.
+# Screen the immediate real opportunity, just as ordinary guild attendance
+# does. A prior exact team/guild promise gets priority; later opportunities
+# remain possible without changing any stored yes/no consent.
+static func _immediate_available(game,a:Dictionary,g:Dictionary,kind:String)->bool:
+	if not _eligible(a,g,kind) or not Guild._available(game,a,20 if kind=="guild_mass_war" else 1,25 if kind=="guild_mass_war" else 15,true):return false
+	if not World.session_available_now(game,a,5.0):return false
+	var now:float=float(game.time_min)
+	if Guild._team_conflict(game,a,now):return false
+	if Guild._plan_valid(g,now):
+		var plan:Dictionary=g["activity_plan"];var id:String=str(a["id"])
+		if (id==str(plan.get("manager_id","")) or id in plan.get("reserved_ids",[])) and float(plan["at"])-5.0<now+5.0 and float(plan["expires"])>=now:
+			return false
+	return true
+
 static func _npc_rsvp(game,row:Dictionary,g:Dictionary,kind:String)->void:
 	var decisions:Dictionary=row["rsvp"].get(g["id"],{})
 	for a in Guild.members(game,str(g["id"])):
 		var aid:String=str(a["id"])
-		if aid=="player" or (decisions.has(aid) and decisions[aid].get("joined_ms")==_joined_ms(a)) or not _eligible(a,g,kind) or not bool(a.get("online",false)) or Scheduler.is_busy(game,aid):continue
+		if aid=="player" or (decisions.has(aid) and decisions[aid].get("joined_ms")==_joined_ms(a)) or not _immediate_available(game,a,g,kind):continue
 		# Independent deterministic response; not a captain's implicit opt-in.
 		var profile:Dictionary=a.get("profile",{})
 		var chance:float=clampf(0.55+0.20*float(profile.get("sociability",0.5))+0.18*float(a.get("identity",{}).get("ambition",0.5))+(0.08 if Guild._can_manage(g,a) else 0.0),0.05,0.98)
 		var roll:float=float((str(row["id"])+":"+aid+":"+str(_joined_ms(a))).sha256_text().substr(0,7).hex_to_int())/268435455.0
 		rsvp_actor(game,row,kind,str(g["id"]),a,roll<chance)
 
-static func _ready(game,row:Dictionary,g:Dictionary,kind:String)->Array:
-	var roster:Array=[]
-	var managers:Array=[]
-	var energy:int=25 if kind=="guild_mass_war" else 15
-	var level:int=20 if kind=="guild_mass_war" else 1
+static func _ready_candidates(game,row:Dictionary,g:Dictionary,kind:String)->Array:
+	var candidates:Array=[]
 	for a in Guild.members(game,str(g["id"])):
-		if not Bracket.consented(row,str(g["id"]),str(a["id"]),_joined_ms(a)) or not _eligible(a,g,kind) or not Guild._available(game,a,level,energy,true):continue
-		if Guild._can_manage(g,a):managers.append(str(a["id"]))
-		else:roster.append(str(a["id"]))
-	managers.sort();roster.sort()
-	if managers.is_empty():return []
-	managers.append_array(roster)
+		if Bracket.consented(row,str(g["id"]),str(a["id"]),_joined_ms(a)) and _immediate_available(game,a,g,kind):
+			candidates.append(a)
+	return candidates
+
+static func _ready(game,row:Dictionary,g:Dictionary,kind:String)->Array:
+	var candidates:Array=_ready_candidates(game,row,g,kind)
 	var needed:int=Bracket.MODES[kind]
-	return managers.slice(0,needed) if managers.size()>=needed else []
+	if candidates.size()<needed:return []
+	var managers:Array=[];var manager:Dictionary={}
+	for a in candidates:
+		if not Guild._can_manage(g,a):continue
+		managers.append(a)
+		if a["id"]==g.get("leader_id"):manager=a
+	if manager.is_empty():
+		for a in managers:
+			if Guild.leader_operations(g,a):manager=a;break # actual eligible deputy
+	if manager.is_empty():
+		var ranked:Array=Guild._ranked_roster(game,managers,[],1)
+		if ranked.is_empty():return []
+		manager=ranked[0]
+	var others:Array=candidates.filter(func(a):return a["id"]!=manager["id"])
+	var roster:Array=Guild._ranked_roster(game,others,[manager],needed)
+	return Guild._ids(roster) if roster.size()==needed else []
 
 static func _start(game,c:Dictionary,kind:String,row:Dictionary,left:Array,right:Array)->bool:
 	# Guild still validates roles, membership, cooldown, energy and lock state.
@@ -256,10 +284,10 @@ static func _ready_count(game,row:Dictionary,gid:String,kind:String)->Dictionary
 	var g:=Guild.get_guild(game,gid)
 	var count:=0;var manager:=false
 	if not g.is_empty():
-		for a in Guild.members(game,gid):
-			if Bracket.consented(row,gid,str(a["id"]),_joined_ms(a)) and _eligible(a,g,kind) and Guild._available(game,a,20 if kind=="guild_mass_war" else 1,25 if kind=="guild_mass_war" else 15,true):
-				count+=1
-				if Guild._can_manage(g,a):manager=true
+		var candidates:Array=_ready_candidates(game,row,g,kind)
+		count=candidates.size()
+		for a in candidates:
+			if Guild._can_manage(g,a):manager=true;break
 	return {"count":count,"manager":manager}
 
 static func status(game,kind:String,epoch_id:String="")->Dictionary:

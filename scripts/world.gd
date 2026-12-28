@@ -318,6 +318,23 @@ static func availability_profile(a:Dictionary)->Dictionary:
 static func _timed(game)->bool:return game.has_method("activity_scheduler_enabled") and bool(game.activity_scheduler_enabled())
 static func _physiology(game)->bool:return _timed(game) and game.has_method("activity_physiology_enabled") and bool(game.activity_physiology_enabled())
 
+# Current hard absence constraints, separate from a planned natural window.
+# An old actor without a validated work profile does not acquire invented work.
+static func current_hard_conflict(game,a:Dictionary,duration:float=0.0)->String:
+	if str(a.get("id",""))=="player":return ""
+	var now:float=float(game.time_min)
+	if float(a.get("break_until",0.0))>now:return "Длительный перерыв"
+	var origin:float=float(game.clock_origin_min)
+	if Availability.valid(a.get("time_profile")) and Availability.work_conflict(a,origin+now,origin+now+maxf(duration,1.0/60000.0)):
+		return "Рабочее время"
+	return ""
+
+# Current online session is evidence, not a promise to wake or extend it.
+static func session_available_now(game,a:Dictionary,duration:float=5.0)->bool:
+	if str(a.get("id",""))=="player":return true
+	var until:float=float(a.get("session_end",-1.0))
+	return bool(a.get("online",false)) and is_finite(until) and until>=float(game.time_min)+duration and current_hard_conflict(game,a,duration).is_empty()
+
 # Read-only actual feasibility, not a promise or a fake attendance action.
 # All times are relative game minutes; hard work and a started sleep cannot
 # be overridden by willingness, VIP, or the user's own presence.
@@ -899,6 +916,20 @@ static func _process_actor(game, a: Dictionary) -> void:
 	a["last_online_update"] = now
 	a["playtime_min"] = float(a.get("playtime_min", 0.0)) + elapsed_online
 	a["fatigue"] = clampf(float(a.get("fatigue", 0.0)) + elapsed_online / float(sch["max_session"]),0.0,1.0)
+	# A season transition can assign a genuine long break while the actor
+	# still has a current reserved job. That job has already finished above;
+	# stop before any new decision, without rerolling burnout or adding a
+	# second break metric. The next actual window still honors work and RSVP.
+	var hard_conflict:String=current_hard_conflict(game,a)
+	if not hard_conflict.is_empty():
+		a["online"]=false
+		_presence(game,a,false)
+		a["last_logout"]=now
+		var real_window:Dictionary=_next_window(game,a,now)
+		a["next_action"]=maxf(now+0.001,float(real_window["start"]))
+		a["activity"]="Длительный перерыв" if hard_conflict=="Длительный перерыв" else "Не в сети"
+		if timed:_try_sleep(game,a,float(real_window["start"]))
+		return
 	var long_break=Burnout.should_break(game,a)
 	var need_sleep:bool=_physiology(game) and not Scheduler.physiology_view(game,actor_id).get("can_active",true)
 	if long_break or need_sleep or now >= float(a.get("session_end", 0.0)) or float(a["fatigue"]) >= 0.99:

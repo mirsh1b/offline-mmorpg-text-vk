@@ -1122,6 +1122,7 @@ func sleep_player(minutes: int = 420, advance_until_wake: bool = false) -> Dicti
 
 func activity_advance_until_wake() -> Dictionary:
 	if _coop_v5:return _reject("В совместном мире сон идёт по общим часам хоста.")
+	if not _activity_clock_error.is_empty():return _reject("Мир приостановлен. Требуется восстановить сохранение.")
 	var active:Dictionary=activity_status().get("active",{})
 	if str(active.get("kind",""))!="sleep" or offline_catchup_active or not _activity_unsaved.is_empty():return _reject("Нет начатого сна, который можно промотать.")
 	if not _sleep_fast_forward:
@@ -1133,11 +1134,17 @@ func activity_advance_until_wake() -> Dictionary:
 
 func activity_cancel_fast_forward() -> void:
 	if not _sleep_fast_forward:return
-	_sleep_fast_forward=false;time_scale=_sleep_restore_speed;changed.emit()
+	# Cancelling a user-requested skip may restore the old speed only in
+	# a healthy world; a fatal chronological error remains paused.
+	_sleep_fast_forward=false
+	time_scale=0 if not _activity_clock_error.is_empty() else _sleep_restore_speed
+	changed.emit()
 
 func _process_sleep_forward() -> void:
 	# Real canonical world advances in small chunks; no multi-hour UI freeze
 	# or fabricated skip. The same scheduler processes every intervening job.
+	if not _activity_clock_error.is_empty():
+		activity_cancel_fast_forward();return
 	var frame_started:=Time.get_ticks_usec()
 	for _i in range(20):
 		var active:Dictionary=activity_status().get("active",{})
@@ -1145,9 +1152,17 @@ func _process_sleep_forward() -> void:
 			activity_cancel_fast_forward();return
 		var left:=int(active.get("remaining_ms",0))
 		if left<=0:
-			ActivityGameClock.process_until(self,ActivityScheduler.now_ms(self))
+			# Even this zero-distance settlement goes through the Game fault
+			# boundary. An unconfirmed receipt must never be retried each frame.
+			var due:=activity_process_due_until(ActivityScheduler.now_ms(self))
+			if not bool(due.get("ok",false)):
+				activity_cancel_fast_forward()
+				notice.emit("Мир приостановлен: не удалось подтвердить следующее действие.")
+				return
 			break
 		_advance_world(ActivityScheduler.to_minutes(mini(3000,left)),false)
+		if not _activity_clock_error.is_empty():
+			activity_cancel_fast_forward();return
 		if Time.get_ticks_usec()-frame_started>=16000:break
 	changed.emit()
 

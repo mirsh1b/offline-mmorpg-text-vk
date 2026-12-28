@@ -1235,6 +1235,7 @@ func activity_manual_action(job_id: String, action: String, target_index: int = 
 	var old_sequence := manual_sequence
 	var old_generation:int=_save_committed_generation
 	var old_hash:String=_save_expected_hash
+	var old_journal:String=_journal_expected_hash;var old_path:String=_save_absolute()
 	var result: Dictionary = {}
 	match action:
 		"step": result = ActivityScheduler.manual_step(self, job_id, target_index, skill_id)
@@ -1247,7 +1248,7 @@ func activity_manual_action(job_id: String, action: String, target_index: int = 
 	# decisions; an old session-only journal cannot encode elapsed world time.
 	if save_enabled and not save_game():
 		# Never roll the in-memory combat behind an already-renamed file.
-		if _save_committed_generation!=old_generation or _save_expected_hash!=old_hash or _file_identity(_save_absolute())!=old_hash or not ActivityScheduler.restore_manual_checkpoint(self,job_id,checkpoint):
+		if _save_committed_generation!=old_generation or _save_expected_hash!=old_hash or _save_absolute()!=old_path or _save_expected_path!=old_path or _save_conflict_path==old_path or not _save_lease.held(old_path) or _journal_expected_hash!=old_journal or _file_identity(old_path)!=old_hash or _file_identity(old_path+".manual")!=old_journal or not ActivityScheduler.restore_manual_checkpoint(self,job_id,checkpoint):
 			_activity_clock_error="Не подтверждено атомарное сохранение ручного решения."
 			_save_conflict_path=_save_absolute();time_scale=0;changed.emit()
 			return _reject(_activity_clock_error)
@@ -2251,16 +2252,17 @@ func _guild_action(method: String, args: Array, success: String = "") -> Diction
 		var actor_ids: Array = own.get("members", []) if method in ["leave", "grant_treasury", "allocate_loot"] else []
 		var before := _economy_checkpoint(actor_ids, affected, true)
 		return _finish_durable_economy(module.callv(method, full_args), before, success)
-	if method in ["tactics_offer","tactics_revoke","tactics_respond","tactics_resign","respond_deputy"]:
+	if method in ["tactics_offer","tactics_revoke","tactics_respond","tactics_resign","respond_deputy","resign_deputy"]:
 		if not _activity_clock_error.is_empty():return _reject("Игровые часы остановлены из-за ошибки.")
 		var own:Dictionary=Guild.guild_of(self,player)
 		var before:=_economy_checkpoint([],[own],true)
 		var old_generation:int=_save_committed_generation;var old_hash:String=_save_expected_hash;var expected:int=_save_generation+1
+		var old_journal:String=_journal_expected_hash;var old_path:String=_save_absolute()
 		var role_result:Dictionary=module.callv(method,full_args)
 		if not role_result.get("ok",false):return _finish_economy(role_result)
 		if save_enabled:
 			if not save_game():
-				if _save_committed_generation!=old_generation or _save_expected_hash!=old_hash or _file_identity(_save_absolute())!=old_hash:
+				if _save_committed_generation!=old_generation or _save_expected_hash!=old_hash or _save_absolute()!=old_path or _save_expected_path!=old_path or _save_conflict_path==old_path or not _save_lease.held(old_path) or _journal_expected_hash!=old_journal or _file_identity(old_path)!=old_hash or _file_identity(old_path+".manual")!=old_journal:
 					_activity_clock_error="Не подтверждено атомарное изменение гильдейской должности."
 					_save_conflict_path=_save_absolute();time_scale=0
 					return _reject(_activity_clock_error)
@@ -2310,6 +2312,9 @@ func guild_set_deputy(target_id:String,appoint:bool)->Dictionary:
 
 func guild_respond_deputy(offer_id:String,accept:bool)->Dictionary:
 	return _guild_action("respond_deputy",[offer_id,accept],"Вы стали заместителем." if accept else "Предложение отклонено.")
+
+func guild_resign_deputy(expected_revision:int)->Dictionary:
+	return _guild_action("resign_deputy",[expected_revision],"Вы сложили полномочия заместителя.")
 
 func guild_contribute(gold: int) -> Dictionary:
 	return _guild_action("contribute", [gold], "Золото внесено в казну.")

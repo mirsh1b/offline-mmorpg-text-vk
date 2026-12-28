@@ -1425,7 +1425,8 @@ func _activity_after_complete(completion: Dictionary) -> void:
 		market_completion=bool(coop.observe_market_completion(completion,market_before))
 	var guest_completion:bool=coop!=null and coop.has_method("observe_guest_completion") and bool(coop.observe_guest_completion(completion))
 	var positive_npc:bool=not human and not affects_human and category=="combat" and _activity_positive_npc_tactic_award(completion,action,result)
-	var external_due:bool=positive_npc or guest_completion or market_completion
+	var deputy_change:bool=bool(result.get("deputy_changed",false))
+	var external_due:bool=positive_npc or deputy_change or guest_completion or market_completion
 	if external_due and save_enabled and not offline_catchup_active and not _activity_unsaved.is_empty():
 		# Another real award, peer receipt or market event belongs in the
 		# newest frozen generation. Never let an older async write clear it.
@@ -2266,6 +2267,9 @@ func guild_kick(target_id: String) -> Dictionary:
 
 func guild_set_rank(target_id: String, rank: String) -> Dictionary:
 	return _guild_action("set_rank", [target_id, rank], "Ранг обновлён.")
+
+func guild_set_deputy(target_id:String,appoint:bool)->Dictionary:
+	return _guild_action("set_deputy",[target_id,appoint],"Заместитель назначен." if appoint else "Полномочия заместителя отозваны.")
 
 func guild_contribute(gold: int) -> Dictionary:
 	return _guild_action("contribute", [gold], "Золото внесено в казну.")

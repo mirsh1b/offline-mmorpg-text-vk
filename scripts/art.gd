@@ -10,6 +10,8 @@ const HERO_BODY_HEIGHT_RATIO:float=.88
 const EarnedOutfit=preload("res://scripts/earned_outfit_art.gd")
 const EnchantStyle=preload("res://scripts/weapon_upgrade_visual.gd")
 const BodyAnchors=preload("res://scripts/art_body_anchors.gd")
+const WornSlotProof=preload("res://scripts/worn_slot_appearance.gd")
+const WornSlotCompositor=preload("res://scripts/worn_slot_compositor.gd")
 static var _dynamic_cache_order:Array[String]=[]
 const DYNAMIC_CACHE_LIMIT:int=384
 static var _theme: Theme
@@ -461,7 +463,7 @@ static func enchant_caption(actor:Dictionary)->String:
 
 static func _base_actor(actor:Variant)->Dictionary:
 	var key:String=_class_key(actor)
-	return {"class_id":key,"art_variant":key,"gear_visual_tier":_appearance_tier(actor)}
+	return {"class_id":key,"art_variant":key,"gear_visual_tier":_appearance_tier(actor),"worn_slot_appearance":WornSlotProof.proof(actor)}
 
 static func _has_worn_wardrobe_wing(actor:Variant)->bool:
 	var row:Variant=_cosmetic_visuals(actor).get("wing",{})
@@ -507,7 +509,7 @@ static func sprite(class_id: Variant, size: int=144, skin: int=0) -> Texture2D:
 	var signature:String=_cosmetic_signature(visuals)
 	var wing:String=_gear_wing_variant(class_id,_hero_source_name(key,tier,skin,"idle"))
 	if not signature.is_empty():
-		var ck:String="cosmetic_sprite_%s_%d_%d_%d_%s_%s"%[key,size,skin,tier,wing,signature]
+		var ck:String="cosmetic_sprite_%s_%d_%d_%d_%s_%s_%d"%[key,size,skin,tier,wing,signature,WornSlotProof.proof(class_id)]
 		if _cache.has(ck):return _cache[ck]
 		var base:Texture2D=_base_sprite_render(class_id,size,skin)
 		# Wide original feathers remain at true body scale even with equipped
@@ -528,12 +530,13 @@ static func _base_sprite_render(actor:Variant,size:int,skin:int)->Texture2D:
 	var tier:int=_appearance_tier(actor)
 	var source_name:String=_hero_source_name(key,tier,skin,"idle")
 	var wing:String=_gear_wing_variant(actor,source_name)
-	var k: String = "sprite_%s_%d_%d_%d_%s" % [key,size,skin,tier,wing]
+	var worn:int=WornSlotProof.proof(actor)
+	var k: String = "sprite_%s_%d_%d_%d_%s_%d" % [key,size,skin,tier,wing,worn]
 	if _cache.has(k):
 		return _cache[k]
 	var generated:Texture2D=_generated_unit(key,skin,"idle",tier)
 	if generated!=null:
-		var texture:Texture2D=_fit_generated(generated,size,skin,source_name,wing)
+		var texture:Texture2D=_fit_generated(generated,size,skin,source_name,wing,worn)
 		_put_dynamic(k,texture)
 		return texture
 	var i: Image
@@ -560,7 +563,7 @@ static func portrait(class_id: Variant, size: int=96, skin: int=0) -> Texture2D:
 	var visuals:Dictionary=_cosmetic_visuals(class_id)
 	var frame:Texture2D=_cosmetic_layer(visuals,"frame",size)
 	if frame!=null:
-		var ck:String="cosmetic_portrait_%s_%d_%d_%d_%s"%[key,size,skin,tier,_cosmetic_signature(visuals)]
+		var ck:String="cosmetic_portrait_%s_%d_%d_%d_%s_%d"%[key,size,skin,tier,_cosmetic_signature(visuals),WornSlotProof.proof(class_id)]
 		if _cache.has(ck):return _cache[ck]
 		var merged:Image=_img(size,size)
 		_blend_texture(merged,portrait(_base_actor(class_id),size,skin))
@@ -568,7 +571,8 @@ static func portrait(class_id: Variant, size: int=96, skin: int=0) -> Texture2D:
 		var result:Texture2D=ImageTexture.create_from_image(merged)
 		_put_dynamic(ck,result)
 		return result
-	var k: String = "portrait_%s_%d_%d_%d" % [key,size,skin,tier]
+	var worn:int=WornSlotProof.proof(class_id)
+	var k: String = "portrait_%s_%d_%d_%d_%d" % [key,size,skin,tier,worn]
 	if _cache.has(k):
 		return _cache[k]
 	# Hero portraits derive from the same exact-tier outfit as the full figure.
@@ -582,7 +586,7 @@ static func portrait(class_id: Variant, size: int=96, skin: int=0) -> Texture2D:
 			return tx
 	var hero_tex:Texture2D=_generated_unit(key,skin,"idle",tier)
 	if hero_tex!=null:
-		var tx:Texture2D=_portrait_generated(hero_tex,size,key,skin,_hero_source_name(key,tier,skin,"idle"))
+		var tx:Texture2D=_portrait_generated(hero_tex,size,key,skin,_hero_source_name(key,tier,skin,"idle"),worn)
 		_put_dynamic(k,tx)
 		return tx
 	if key in HERO_CLASSES:
@@ -2514,11 +2518,13 @@ static func _recolor_avatar(img:Image,skin:int)->void:
 			if c.a>.025 and c.s>.26 and c.h>.38 and c.h<.85:
 				img.set_pixel(x,y,Color.from_hsv(fposmod(c.h+hue_add,1.0),c.s,c.v,c.a))
 
-static func _fit_generated(tex:Texture2D,size:int,skin:int,source_name:String="",wing_key:String="")->Texture2D:
+static func _fit_generated(tex:Texture2D,size:int,skin:int,source_name:String="",wing_key:String="",worn:int=0)->Texture2D:
 	var image:Image=tex.get_image()
 	if image==null or image.is_empty():return tex
 	if image.is_compressed():image.decompress()
+	image=image.duplicate()
 	image.convert(Image.FORMAT_RGBA8)
+	WornSlotCompositor.apply(image,source_name,worn)
 	var layout:Dictionary=_hero_layout(source_name,image.get_size(),size) if not source_name.is_empty() else {}
 	var wh:Vector2i
 	var pos:Vector2i
@@ -2553,11 +2559,13 @@ static func _hero_portrait_rect(source:Image,name:String)->Rect2i:
 	var y:int=clampi(roundi(float(a.head_top)-h*.025),0,source.get_height()-size)
 	return Rect2i(x,y,size,size)
 
-static func _portrait_generated(tex:Texture2D,size:int,key:String,skin:int,source_name:String="")->Texture2D:
+static func _portrait_generated(tex:Texture2D,size:int,key:String,skin:int,source_name:String="",worn:int=0)->Texture2D:
 	var source:Image=tex.get_image()
-	if source==null or source.is_empty():return _fit_generated(tex,size,skin,source_name)
+	if source==null or source.is_empty():return _fit_generated(tex,size,skin,source_name,"",worn)
 	if source.is_compressed():source.decompress()
+	source=source.duplicate()
 	source.convert(Image.FORMAT_RGBA8)
+	WornSlotCompositor.apply(source,source_name,worn)
 	var crop:Rect2i=_hero_portrait_rect(source,source_name)
 	if not crop.has_area():
 		var r:Rect2i=source.get_used_rect()
@@ -2655,11 +2663,12 @@ static func sprite_pose(class_id:Variant,pose:String,size:int=144,skin:int=0)->T
 	var tier:int=_appearance_tier(class_id)
 	var source_name:String=_hero_source_name(key,tier,skin,pose)
 	var wing:String=_gear_wing_variant(class_id,source_name)
-	var k:String="pose_%s_%s_%d_%d_%d_%s"%[key,pose,size,skin,tier,wing]
+	var worn:int=WornSlotProof.proof(class_id)
+	var k:String="pose_%s_%s_%d_%d_%d_%s_%d"%[key,pose,size,skin,tier,wing,worn]
 	if _cache.has(k):return _cache[k]
 	var t:Texture2D=_generated_unit(key,skin,pose,tier)
 	if t==null:return _base_sprite_render(class_id,size,skin)
-	var fitted:Texture2D=_fit_generated(t,size,skin,source_name,wing)
+	var fitted:Texture2D=_fit_generated(t,size,skin,source_name,wing,worn)
 	_put_dynamic(k,fitted)
 	return fitted
 
@@ -2667,7 +2676,7 @@ static func has_pose(class_id:Variant,pose:String,skin:int=0)->bool:
 	return _generated_unit(_class_key(class_id),skin,pose,_appearance_tier(class_id))!=null
 
 static func full_hero(class_id:Variant,skin:int=0)->Texture2D:
-	if not _cosmetic_signature(_cosmetic_visuals(class_id)).is_empty():return sprite(class_id,520,skin)
+	if WornSlotProof.proof(class_id)>0 or not _cosmetic_signature(_cosmetic_visuals(class_id)).is_empty():return sprite(class_id,520,skin)
 	var key:String=_class_key(class_id)
 	var t:Texture2D=_generated_unit(key,skin,"idle",_appearance_tier(class_id))
 	if t!=null and posmod(skin,4)==0:return t
@@ -2685,14 +2694,17 @@ static func _portrait_center(key:String)->float:
 static func roster_portrait(actor:Variant,size:int=420,skin:int=0)->Texture2D:
 	var key:String=_class_key(actor)
 	var tier:int=_appearance_tier(actor)
-	var ck:String="roster_%s_%d_%d_%d"%[key,size,skin,tier]
+	var worn:int=WornSlotProof.proof(actor)
+	var ck:String="roster_%s_%d_%d_%d_%d"%[key,size,skin,tier,worn]
 	if _cache.has(ck):return _cache[ck]
 	var source_tex:Texture2D=_generated_unit(key,skin,"idle",tier)
 	if source_tex==null:return portrait(actor,size,skin)
 	var source:Image=source_tex.get_image()
 	if source==null or source.is_empty():return portrait(actor,size,skin)
 	if source.is_compressed():source.decompress()
+	source=source.duplicate()
 	source.convert(Image.FORMAT_RGBA8)
+	WornSlotCompositor.apply(source,_hero_source_name(key,tier,skin,"idle"),worn)
 	var region:Rect2i=_hero_portrait_rect(source,_hero_source_name(key,tier,skin,"idle"))
 	if not region.has_area():
 		var used:Rect2i=source.get_used_rect()

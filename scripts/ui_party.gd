@@ -1,6 +1,8 @@
 extends RefCounted
 
 const Timing=preload("res://scripts/ui_group_timing.gd")
+const GroupTiming=preload("res://scripts/group_timing.gd")
+const Locks=preload("res://scripts/group_activity_lock.gd")
 const GOLD=Color("e4c28a")
 const IVORY=Color("eee9df")
 const MUTED=Color("adb8bd")
@@ -12,9 +14,18 @@ const EDGE=Color("485751")
 const MODES={"normal":"Обычный","elite":"Элитный","heroic":"Героический"}
 var ui
 var Party
-var goal_id=0
-var goal_stage=1
-var goal_mode="normal"
+# Local, unsaved input state; the engine still chooses a real creation goal.
+var create_name:String="Отряд Рубежа"
+var create_size:int=3
+var create_open:bool=true
+var create_goal:Array=[]
+var draft_job_id:String=""
+var draft_party_id:String=""
+var edit_party_id:String=""
+var edit_goal:Array=[]
+var edit_dirty:bool=false
+var goal_apply_job:String=""
+var world_token:String=""
 var filter_query=""
 var page=0
 var draft_goal:Array=[]
@@ -25,7 +36,12 @@ func render(owner)->void:
 	Party=load("res://scripts/parties.gd")
 	if Party==null:return
 	var p=ui._actor()
+	var token:String=str(ui.game.world_nonce)
+	if token!=world_token:
+		world_token=token;create_name="Отряд Рубежа";create_size=3;create_open=true;create_goal.clear()
+		draft_goal.clear();draft_job_id="";draft_party_id="";edit_goal.clear();edit_party_id="";edit_dirty=false;goal_apply_job=""
 	var party=Party.party_of(ui.game,p)
+	if str(party.get("id",""))!=draft_party_id and not draft_party_id.is_empty():draft_goal.clear();draft_party_id=""
 	ui._scene_banner("dungeon","Группы и поиск союзников","Соберите настоящих бойцов сервера. Каждый член группы должен соответствовать требованиям этапа; награды и энергия честные.",180)
 	Timing.mount(ui,ui.center,party)
 	if party.is_empty():_browse(p)
@@ -58,43 +74,131 @@ func _goal_text(mode:String,id:int,stage:int)->String:
 	if id<0 or id>=ds.size():return "Неизвестная цель"
 	return "%s · %s · этап %d" % [MODES.get(mode,mode),ds[id].get("name","Подземелье"),stage]
 
+func _goal_options(actor:Dictionary)->Array:
+	var options:Array=[]
+	for difficulty in ui.Combat.available_difficulties(actor):
+		for dungeon in ui.Combat.dungeons(difficulty):
+			for stage in range(1,dungeon.get("stages",[]).size()+1):
+				if Party._gate(actor,str(difficulty),int(dungeon.id),stage).is_empty():options.append([int(dungeon.id),stage,str(difficulty)])
+	return options
+
+func _goal_picker(parent:Control,actor:Dictionary,desired:Array,automatic:bool,changed:Callable)->OptionButton:
+	var choices:Array=_goal_options(actor)
+	var picker=OptionButton.new();picker.size_flags_horizontal=Control.SIZE_EXPAND_FILL;picker.custom_minimum_size.x=260
+	if automatic:
+		var natural:Dictionary=Party._goal(ui.game,actor)
+		picker.add_item("Авто · "+_goal_text(str(natural.difficulty),int(natural.dungeon_id),int(natural.stage)))
+		picker.set_item_metadata(0,[])
+		picker.tooltip_text="Автоматическая цель выбирается движком при создании; явная цель подтверждается после создания."
+	for option in choices:
+		var idx:int=picker.item_count
+		picker.add_item(_goal_text(option[2],option[0],option[1]));picker.set_item_metadata(idx,option)
+	var selected:int=choices.find(desired)
+	picker.select(selected+1 if automatic else selected)
+	picker.item_selected.connect(func(index):
+		if index<0 or index>=picker.item_count:return
+		var goal:Variant=picker.get_item_metadata(index)
+		if goal is Array:changed.call(goal.duplicate())
+	)
+	parent.add_child(picker)
+	return picker
+
+func on_activity_completed(outcome:Dictionary)->void:
+	if not outcome.get("durable",false) or outcome.get("actor_id")!="player":return
+	var kind:String=str(outcome.get("action",{}).get("kind",""));var job:String=str(outcome.get("job_id",""))
+	var result:Dictionary=outcome.get("result",{})
+	if kind=="party_create" and not draft_job_id.is_empty() and job==draft_job_id:
+		draft_job_id=""
+		var actual:Dictionary=Party.party_of(ui.game,ui._actor())
+		var created:Dictionary=result.get("party",{})
+		if result.get("ok",false) and not actual.is_empty() and actual.get("id")==created.get("id") and actual.get("leader_id")==ui._actor().get("id"):
+			draft_party_id=str(actual.id) if not draft_goal.is_empty() else ""
+			create_goal.clear()
+		else:draft_goal.clear();draft_party_id=""
+	if kind=="party_set_goal" and not goal_apply_job.is_empty() and job==goal_apply_job:
+		goal_apply_job=""
+		if result.get("ok",false):edit_dirty=false;draft_goal.clear();draft_party_id=""
+
+func _invite_reason(party:Dictionary,actor:Dictionary,accept:bool)->String:
+	var actor_id:String=str(actor.get("id",""))
+	if party.is_empty() or Party._find(party.get("invitations",[]),actor_id)<0:return "Приглашение больше недоступно."
+	if not Party._online(ui.game,actor) or not _available():return "Герой занят; дождитесь завершения текущего действия."
+	if _pending(party) or Timing.group_locked(ui.game,party):return "Группа занята или согласует состав."
+	if Locks.enabled(ui.game):
+		var args:Dictionary={"party_id":str(party.id),"accept":accept}
+		var scope:Dictionary=GroupTiming._scope("party_respond_invite",actor_id,args,ui.game.parties,ui.game.team_arena_data,GroupTiming._actor_ids(ui.game,actor_id,args))
+		if not scope.get("ok",false):return str(scope.get("error","Приглашение недоступно."))
+		for key in scope.get("group_keys",[]):
+			if Locks.occupied(ui.game,key):return "Другая групповая операция ещё выполняется."
+	if accept:
+		if not Party._free_member(ui.game,actor) or party.get("members",[]).size()>=int(party.get("target_size",3)):return "Группа заполнена или герой уже в пати."
+		return Party._gate(actor,str(party.get("difficulty","normal")),int(party.get("dungeon_id",0)),int(party.get("stage",1)))
+	return ""
+
+func _respond_invite(id:String,accept:bool)->void:
+	var actual:Dictionary=Party.get_party(ui.game,id)
+	var reason:String=_invite_reason(actual,ui._actor(),accept)
+	if not reason.is_empty():ui._show_notice(reason);ui._render_center(true);return
+	ui._action("party_respond_invite",[id,accept])
+
+func _party_invitations(p:Dictionary)->void:
+	var invitations:Array=[]
+	for g in ui.game.parties:
+		for invitation in g.get("invitations",[]):
+			if str(invitation.get("actor_id",""))==str(p.get("id","")):invitations.append([g,invitation])
+	ui._text(ui.center,"Приглашения · %d"%invitations.size(),20,GOLD)
+	if invitations.is_empty():ui._text(ui.center,"Нет входящих приглашений",15,MUTED);return
+	for pair in invitations:
+		var g:Dictionary=pair[0];var request:Dictionary=pair[1];var id:String=str(g.id)
+		var card=ui._panel(ui.center,PANEL,EDGE,4);var row=ui._h(card,7)
+		var leader:Dictionary=ui._find_actor(str(g.get("leader_id","")))
+		if not leader.is_empty():ui._portrait(row,leader,35)
+		var info=ui._v(row,2);info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		ui._text(info,"%s · %d/%d · Лидер: %s"%[g.get("name","Группа"),g.get("members",[]).size(),g.get("target_size",3),leader.get("nick","—")],17,GOLD,true)
+		var sender:Dictionary=ui._find_actor(str(request.get("by","")))
+		var caption:String=_goal_text(str(g.get("difficulty","normal")),int(g.get("dungeon_id",0)),int(g.get("stage",1)))
+		if not sender.is_empty():caption+=" · От "+str(sender.get("nick",""))
+		var reason:String=_invite_reason(g,p,true)
+		var detail=ui._text(info,caption+" · "+("Можно вступить" if reason.is_empty() else reason),15,GREEN if reason.is_empty() else MUTED,true)
+		detail.set_meta("party_invitation_detail",id)
+		var yes=ui._button(row,"Вступить",func():_respond_invite(id,true),116,34,GREEN)
+		yes.disabled=not reason.is_empty();yes.tooltip_text=reason;yes.set_meta("party_invite_accept",id)
+		var refuse:String=_invite_reason(g,p,false)
+		var no=ui._button(row,"Отклонить",func():_respond_invite(id,false),126,34,RED)
+		no.disabled=not refuse.is_empty();no.tooltip_text=refuse;no.set_meta("party_invite_decline",id)
+
 func _browse(p:Dictionary)->void:
 	var create_card=ui._panel(ui.center,PANEL,EDGE,6)
 	var v=ui._v(create_card,4);var row=ui._h(v,8)
 	ui._text(row,"Создать группу",21,GOLD)
-	var name=LineEdit.new();name.text="Отряд Рубежа";name.max_length=28;name.custom_minimum_size=Vector2(220,32);name.size_flags_horizontal=Control.SIZE_EXPAND_FILL;row.add_child(name)
+	var name=LineEdit.new();name.text=create_name;name.max_length=28;name.custom_minimum_size=Vector2(220,32);name.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	name.text_changed.connect(func(value):create_name=value);name.set_meta("party_create_name",true);row.add_child(name)
 	ui._text(row,"Бойцов",15,MUTED)
-	var target=SpinBox.new();target.min_value=2;target.max_value=5;target.value=3;target.custom_minimum_size.x=92;row.add_child(target)
-	var open=CheckButton.new();open.text="Открытая";open.button_pressed=true;row.add_child(open)
+	var target=SpinBox.new();target.min_value=2;target.max_value=5;target.value=create_size;target.custom_minimum_size.x=92
+	target.value_changed.connect(func(value):create_size=int(value));target.set_meta("party_create_size",true);row.add_child(target)
+	var open=CheckButton.new();open.text="Открытая";open.button_pressed=create_open
+	open.toggled.connect(func(value):create_open=value);open.set_meta("party_create_open",true);row.add_child(open)
 	var create=ui._button(row,"Основать группу",func():
 		if not _available():return
-		if Timing.status(ui.game).get("ok",false):
-			# Creation and changing the goal are separate canonical activities.
-			# Retain a visible draft, never submit the second job before the
-			# first is saved or report its desired goal as a completed change.
-			draft_goal=[goal_id,goal_stage,goal_mode,int(target.value),open.button_pressed]
-			ui._action("party_create",[name.text.strip_edges(),open.button_pressed,int(target.value)])
-		else:
-			var result=ui.game.party_create(name.text.strip_edges(),open.button_pressed,int(target.value))
-			if result is Dictionary and result.get("ok",false):ui.game.party_set_goal(goal_id,goal_stage,goal_mode,int(target.value),open.button_pressed)
-			elif result is Dictionary:ui._show_notice(str(result.get("error","Не удалось создать группу")))
-			ui._render_center()
-	,174,35,GREEN)
-	create.disabled=not _available()
-	ui._text(v,("Черновик цели (примените после создания): " if Timing.status(ui.game).get("ok",false) else "Цель: ")+_goal_text(goal_mode,goal_id,goal_stage),15,TEAL,true)
-	var invitations:Array=[]
-	for g in ui.game.parties:
-		for invitation in g.get("invitations",[]):
-			if str(invitation.get("actor_id",""))==str(p.get("id","")):invitations.append(g)
-	var invite_row=ui._h(ui.center,8)
-	ui._text(invite_row,"Приглашения · %d"%invitations.size(),20,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	if invitations.is_empty():ui._text(invite_row,"Нет входящих приглашений",15,MUTED)
-	else:
-		var list=OptionButton.new();list.custom_minimum_size.x=220
-		for g in invitations:list.add_item(str(g.get("name","Группа")))
-		invite_row.add_child(list)
-		ui._button(invite_row,"Вступить",func():ui._action("party_respond_invite",[str(invitations[list.selected].get("id","")),true]),105,32,GREEN).disabled=not _available()
-		ui._button(invite_row,"Отклонить",func():ui._action("party_respond_invite",[str(invitations[list.selected].get("id","")),false]),110,32,RED).disabled=not _available()
+		var explicit:Array=create_goal.duplicate()
+		if not explicit.is_empty() and not Party._gate(p,explicit[2],explicit[0],explicit[1]).is_empty():
+			ui._show_notice("Выбранная цель больше недоступна.");ui._render_center(true);return
+		var result:Variant=ui._action("party_create",[create_name.strip_edges(),create_open,create_size],false)
+		if not result is Dictionary or not result.get("ok",false):return
+		draft_goal=[] if explicit.is_empty() else explicit+[create_size,create_open]
+		draft_party_id="";draft_job_id=str(result.get("job_id",""))
+		if draft_job_id.is_empty() and result.get("party") is Dictionary:
+			var actual:Dictionary=Party.party_of(ui.game,p)
+			if actual.get("id")==result["party"].get("id") and not draft_goal.is_empty():draft_party_id=str(actual.id)
+		ui._render_center(true)
+		,174,35,GREEN)
+	create.disabled=not _available();create.set_meta("party_create_submit",true)
+	var goal_row=ui._h(v,6);ui._text(goal_row,"Цель",15,MUTED)
+	if not create_goal.is_empty() and not create_goal in _goal_options(p):create_goal.clear()
+	var pick=_goal_picker(goal_row,p,create_goal,true,func(value):create_goal=value)
+	pick.set_meta("party_create_goal",true)
+	ui._text(v,"Авто — текущая цель движка. Явную цель подтвердите отдельно после создания.",15,TEAL,true)
+	_party_invitations(p)
 	var title=ui._h(ui.center,7)
 	ui._text(title,"Действующие группы",23,GOLD)
 	var q=LineEdit.new();q.placeholder_text="Поиск группы, лидера или цели";q.text=filter_query;q.size_flags_horizontal=Control.SIZE_EXPAND_FILL;q.custom_minimum_size.y=32
@@ -161,15 +265,29 @@ func _members(party:Dictionary,p:Dictionary)->void:
 			var row=ui._h(ui.center,8);ui._text(row,"%s · ур. %d" % [a.get("nick","?"),a.get("level",1)],17,IVORY,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			ui._button(row,"Принять",func():ui._action("party_decide_application",[id,true]),105,35,GREEN).disabled=not _available(party)
 			ui._button(row,"Отклонить",func():ui._action("party_decide_application",[id,false]),111,35,RED).disabled=not _available(party)
+		var pending_ids:Array=[]
+		for invite_record in party.get("invitations",[]):
+			var pending_id:String=str(invite_record.get("actor_id",""))
+			var invited:Dictionary=ui._find_actor(pending_id)
+			if invited.is_empty():continue
+			pending_ids.append(pending_id)
+			var waiting_row=ui._h(ui.center,7);ui._portrait(waiting_row,invited,32)
+			var pending_line=ui._text(waiting_row,"%s · %s · Ожидает ответа"%[invited.get("nick","?"),Party.role(invited)],16,MUTED,true)
+			pending_line.set_meta("party_outgoing_pending",pending_id)
 		var candidates=Party.lfg_candidates(ui.game,p,str(party.get("difficulty","normal")),int(party.get("dungeon_id",0)),int(party.get("stage",1)),10)
 		for c in candidates:
 			var a=c.get("actor",{});var id=str(a.get("id",""))
-			if id.is_empty():continue
+			if id.is_empty() or id in pending_ids:continue
 			var row=ui._h(ui.center,7);ui._portrait(row,a,32)
 			var v=ui._v(row,2);v.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			ui._text(v,"%s · %s · ур. %d" % [a.get("nick","?"),c.get("role",ui._class(a)),a.get("level",1)],17,ui._nick_color(a),true)
 			ui._text(v,"%s · %s (×%.2f) · дружба %d%% · вклад %d%%" % [("Подходит" if str(c.get("reason","")).is_empty() else str(c.get("reason",""))),ui._power_line(a),float(c.get("power_ratio",1.0)),roundi(100.0*float(c.get("friendship",0))),roundi(100.0*float(c.get("real_merit",0)))],15,MUTED,true)
-			var invite=ui._button(row,"Пригласить",func():ui._action("party_invite",[id]),128,38,GREEN)
+			var invite=ui._button(row,"Пригласить",func():
+				var current:Dictionary=Party.party_of(ui.game,ui._actor())
+				if current.get("id")!=party.get("id") or Party._find(current.get("invitations",[]),id)>=0:return
+				ui._action("party_invite",[id])
+			,128,38,GREEN)
+			invite.set_meta("party_outgoing_invite",id)
 			invite.disabled=not _available(party) or not bool(c.get("eligible",false)) or party.get("members",[]).size()>=party.get("target_size",3)
 	else:
 		ui._text(ui.center,"Лидер группы выбирает цель. Вы можете начать назначенный поход вместе с готовыми членами.",18,MUTED,true)
@@ -189,31 +307,44 @@ func _members(party:Dictionary,p:Dictionary)->void:
 			if entry is Dictionary:ui._text(ui.center,ui._short_time(float(entry.get("time",0)))+" · "+str(entry.get("text","")),16,MUTED,true)
 
 func _goal_controls(party:Dictionary)->void:
-	var card=ui._panel(ui.center,PANEL,EDGE,6)
-	var row=ui._h(card,7)
-	ui._text(row,"Цель группы",21,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	var has_draft=draft_goal.size()==5
-	if has_draft and draft_goal==[party.get("dungeon_id",0),party.get("stage",1),party.get("difficulty","normal"),party.get("target_size",3),party.get("open",true)]:
-		draft_goal.clear();has_draft=false
-	if has_draft:
-		ui._text(ui.center,"Черновик выбран до создания группы. Примените его отдельным действием.",15,TEAL,true)
-	var mode=OptionButton.new()
-	for k in MODES:mode.add_item(MODES[k])
-	mode.select(maxi(0,MODES.keys().find(str(draft_goal[2] if has_draft else party.get("difficulty","normal")))));row.add_child(mode)
-	var dungeon=OptionButton.new()
-	for d in ui.Combat.dungeons():dungeon.add_item(str(d.get("name","Подземелье")))
-	dungeon.select(clampi(int(draft_goal[0] if has_draft else party.get("dungeon_id",0)),0,dungeon.item_count-1));row.add_child(dungeon)
-	ui._text(row,"Этап",15,MUTED)
-	var stage=SpinBox.new();stage.min_value=1;stage.max_value=4;stage.value=int(draft_goal[1] if has_draft else party.get("stage",1));stage.custom_minimum_size.x=80;row.add_child(stage)
+	var actual:Array=[int(party.get("dungeon_id",0)),int(party.get("stage",1)),str(party.get("difficulty","normal")),int(party.get("target_size",3)),bool(party.get("open",true))]
+	var id:String=str(party.get("id",""))
+	if edit_party_id!=id or not edit_dirty:
+		edit_party_id=id;edit_goal=actual.duplicate();edit_dirty=false
+		if draft_party_id==id and draft_goal.size()==5 and draft_goal!=actual:
+			edit_goal=draft_goal.duplicate();edit_dirty=true
+	if edit_goal.size()!=5:edit_goal=actual.duplicate()
+	if edit_goal==actual:edit_dirty=false;draft_goal.clear();draft_party_id=""
+	var card=ui._panel(ui.center,PANEL,EDGE,6);var body=ui._v(card,4);var row=ui._h(body,7)
+	ui._text(row,"Цель группы",19,GOLD)
+	var picker=_goal_picker(row,ui._actor(),edit_goal.slice(0,3),false,func(value):
+		edit_goal[0]=value[0];edit_goal[1]=value[1];edit_goal[2]=value[2];edit_dirty=true
+	)
+	picker.set_meta("party_edit_goal",true)
 	ui._text(row,"Бойцов",15,MUTED)
-	var size=SpinBox.new();size.min_value=2;size.max_value=5;size.value=int(draft_goal[3] if has_draft else party.get("target_size",3));size.custom_minimum_size.x=80;row.add_child(size)
-	var open=CheckButton.new();open.text="Открытая";open.button_pressed=bool(draft_goal[4] if has_draft else party.get("open",true));row.add_child(open)
+	var size=SpinBox.new();size.min_value=maxi(2,party.get("members",[]).size());size.max_value=5;size.value=clampi(int(edit_goal[3]),int(size.min_value),5);size.custom_minimum_size.x=80
+	size.value_changed.connect(func(value):edit_goal[3]=int(value);edit_dirty=true);row.add_child(size)
+	var open=CheckButton.new();open.text="Открытая";open.button_pressed=bool(edit_goal[4])
+	open.toggled.connect(func(value):edit_goal[4]=value;edit_dirty=true);row.add_child(open)
 	var apply=ui._button(row,"Применить",func():
-		if not _available(party):return
-		draft_goal=[dungeon.selected,int(stage.value),MODES.keys()[mode.selected],int(size.value),open.button_pressed]
-		ui._action("party_set_goal",draft_goal.duplicate())
-	,120,34)
-	apply.disabled=not _available(party)
+		if not _available(party) or picker.selected<0:return
+		var fresh:Dictionary=Party.party_of(ui.game,ui._actor())
+		if str(fresh.get("id",""))!=id or not _is_leader(fresh,ui._actor()):return
+		var selected:Variant=picker.get_item_metadata(picker.selected)
+		if not selected is Array or selected.size()!=3:return
+		edit_goal=selected.duplicate()+[int(size.value),open.button_pressed];edit_dirty=true
+		if not Party._gate(ui._actor(),str(edit_goal[2]),int(edit_goal[0]),int(edit_goal[1])).is_empty():
+			ui._show_notice("Цель больше недоступна.");return
+		var result:Variant=ui._action("party_set_goal",edit_goal.duplicate(),false)
+		if result is Dictionary and result.get("ok",false):goal_apply_job=str(result.get("job_id",""))
+		ui._render_center(true)
+		,120,34)
+	apply.disabled=not _available(party) or picker.selected<0;apply.set_meta("party_apply_goal",true)
+	picker.item_selected.connect(func(_index):apply.disabled=not _available(party) or picker.selected<0)
+	if draft_party_id==id and draft_goal.size()==5 and draft_goal!=actual:
+		var hint=ui._text(body,"Черновик выбран до создания именно этой группы. Текущая цель ещё не изменена.",15,TEAL,true)
+		hint.set_meta("party_explicit_draft",id)
+	elif picker.selected<0:ui._text(body,"Текущая цель недоступна. Выберите допустимый этап.",15,MUTED,true)
 
 func _start_controls(parent:Control,party:Dictionary)->void:
 	ui._formation_selector(parent)

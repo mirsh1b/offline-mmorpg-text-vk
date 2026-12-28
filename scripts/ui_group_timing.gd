@@ -2,7 +2,7 @@ extends RefCounted
 
 # Presentation only. Never look at worker packets, seeds, future results or
 # mutate the scheduler. A due date is not a claim that the action succeeded.
-const Skin=preload("res://scripts/ui_social_skin.gd")
+const SocialSkin=preload("res://scripts/ui_social_skin.gd")
 const Locks=preload("res://scripts/group_activity_lock.gd")
 const GOLD=Color("e4c28a")
 const MUTED=Color("adb8bd")
@@ -90,9 +90,9 @@ static func mount(ui,parent:Control,record:Dictionary={},match_kind:String="")->
 	if not initial.get("ok",false):return
 	var first=group_job(ui.game,record,match_kind)
 	if first.is_empty() and not group_locked(ui.game,record,match_kind) and not initial.get("busy",false) and str(initial.get("clock_error","")).is_empty():return
-	var box=Skin.surface(ui,parent,TEAL,3)
+	var box=SocialSkin.surface(ui,parent,TEAL,3)
 	var row=ui._h(box,8)
-	Skin.marker(row,TEAL,14,3)
+	SocialSkin.marker(row,TEAL,14,3)
 	var text=ui._text(row,"",15,TEAL)
 	text.set_meta("group_timing_status",true);text.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var progress=ProgressBar.new();progress.custom_minimum_size=Vector2(105,10);progress.show_percentage=false;progress.max_value=100.0

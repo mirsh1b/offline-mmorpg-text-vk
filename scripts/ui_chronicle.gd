@@ -1,6 +1,6 @@
 extends RefCounted
 
-const Skin=preload("res://scripts/ui_social_skin.gd")
+const SocialSkin=preload("res://scripts/ui_social_skin.gd")
 const GOLD=Color("e4c28a")
 const IVORY=Color("eee9df")
 const MUTED=Color("adb8bd")
@@ -53,7 +53,7 @@ static func filtered(events:Array,kind:String)->Array:
 func render(owner)->void:
 	ui=owner
 	ui._heading(ui.center,"Хроника мира","События происходят только из действительной симуляции. Один пакет наград — одна запись; трофеи доступны в деталях.")
-	var controls=ui._h(Skin.surface(ui,ui.center,GOLD,4),7)
+	var controls=ui._h(SocialSkin.surface(ui,ui.center,GOLD,4),7)
 	var options=OptionButton.new()
 	var filters=["Всё","Важное","Лут","Арена","VIP","Гильдии","Торговля","PvE","Сервер","Мир"]
 	for k in filters:options.add_item(k)
@@ -72,7 +72,7 @@ func render(owner)->void:
 		var cat=category(e)
 		var key=str([e.get("time",0),e.get("batch_id",""),e.get("text","")])
 		var accent:Color={"Арена":Color("d8ac69"),"Гильдии":Color("c5b194"),"Лут":Color("c0a3de"),"Торговля":Color("8abf96"),"PvE":Color("69bfc4"),"VIP":Color("d8ac69"),"Сервер":Color("69bfc4")}.get(cat,MUTED)
-		var card=Skin.surface(ui,ui.center,accent,4);card.set_meta("social_chronicle_event",key)
+		var card=SocialSkin.surface(ui,ui.center,accent,4);card.set_meta("social_chronicle_event",key)
 		var v=ui._v(card,3)
 		var row=ui._h(v,8)
 		var stamp_col=ui._v(row,0);stamp_col.custom_minimum_size.x=110

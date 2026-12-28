@@ -2,7 +2,7 @@ extends RefCounted
 
 # Unified world calendar. Planned rows are sourced only from authoritative
 # Guild/TeamArena APIs and the existing world cycle, never invented NPC dates.
-const Skin=preload("res://scripts/ui_social_skin.gd")
+const SocialSkin=preload("res://scripts/ui_social_skin.gd")
 const Timing=preload("res://scripts/ui_group_timing.gd")
 const GOLD=Color("e4c28a")
 const IVORY=Color("eee9df")
@@ -22,7 +22,7 @@ func render(owner)->void:
 	ui._scene_banner("city","Календарь Рубежа","Подтверждённые планы, личные действия и реальные окна мира. Время в игре, не реальные часы.",86)
 	var all:Array=_collect()
 	var rows:Array=all.filter(func(row):return filter=="all" or filter==str(row.get("group","")))
-	var toolbar=ui._h(Skin.surface(ui,ui.center,TEAL,4),8)
+	var toolbar=ui._h(SocialSkin.surface(ui,ui.center,TEAL,4),8)
 	var clock=ui._v(toolbar,1);clock.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	ui._text(clock,"ИГРОВОЕ ВРЕМЯ · ×%s"%ui.game.time_scale,14,MUTED)
 	ui._text(clock,ui._time_string(ui._display_time()),22,GOLD)
@@ -38,12 +38,12 @@ func render(owner)->void:
 	if filter in ["all","guild"]:_tournament_calendar()
 	var count:int=rows.size();var limit:int=9 if ui.chat_expanded else 12
 	var pages:int=maxi(1,ceili(float(count)/float(limit)));page=clampi(page,0,pages-1)
-	Skin.chapter(ui,ui.center,"Расписание","%d событий в выбранном периоде"%count)
-	var table=ui._v(Skin.surface(ui,ui.center,EDGE,0),0)
+	SocialSkin.chapter(ui,ui.center,"Расписание","%d событий в выбранном периоде"%count)
+	var table=ui._v(SocialSkin.surface(ui,ui.center,EDGE,0),0)
 	var header=_row(table,0,true)
-	Skin.cell_label(_cell(header,"КОГДА",155,14,MUTED),155,.9)
-	Skin.cell_label(_cell(header,"СОБЫТИЕ",190,14,MUTED),190,2.1)
-	Skin.cell_label(_cell(header,"СОСТОЯНИЕ",146,14,MUTED),146,1.0)
+	SocialSkin.cell_label(_cell(header,"КОГДА",155,14,MUTED),155,.9)
+	SocialSkin.cell_label(_cell(header,"СОБЫТИЕ",190,14,MUTED),190,2.1)
+	SocialSkin.cell_label(_cell(header,"СОСТОЯНИЕ",146,14,MUTED),146,1.0)
 	_cell(header,"УЧАСТИЕ",270,14,MUTED)
 	if rows.is_empty():_cell(_row(table,0),"В этом периоде нет доступных или подтверждённых событий.",0,17,MUTED,true)
 	for i in range(page*limit,mini(count,(page+1)*limit)):_event_row(table,rows[i],i)
@@ -71,14 +71,14 @@ func _summary(all:Array)->void:
 			if event.get("conflict",false):conflicts+=1
 			if event.get("reserved",false):marked+=1
 			if next.is_empty() and float(event.get("calendar_min",0))>=float(ui._calendar()):next=event
-	var card=Skin.surface(ui,ui.center,TEAL,6)
+	var card=SocialSkin.surface(ui,ui.center,TEAL,6)
 	var line=ui._h(card,14)
-	var lead=ui._v(line,1);Skin.cols(lead,220,2.7)
+	var lead=ui._v(line,1);SocialSkin.cols(lead,220,2.7)
 	ui._text(lead,"БЛИЖАЙШЕЕ ПОДТВЕРЖДЁННОЕ ОКНО",14,MUTED,true)
 	ui._text(lead,"Нет запланированного окна" if next.is_empty() else str(next.get("title","Событие")),18,IVORY,true)
 	if not next.is_empty():ui._text(lead,ui._time_string(float(next["calendar_min"]))+" · "+_relative(next),16,TEAL,true)
 	for pair in [["ПЛАНЫ",str(choices),IVORY],["ОТМЕЧЕНО",str(marked),GREEN],["С ОТМЕЧЕННЫМ",str(conflicts),RED if conflicts>0 else MUTED]]:
-		Skin.metric(ui,line,pair[0],pair[1],pair[2])
+		SocialSkin.metric(ui,line,pair[0],pair[1],pair[2])
 
 func _relative(event:Dictionary)->String:
 	if not event.get("deadline_known",true):return "Время пока неизвестно"
@@ -89,12 +89,12 @@ func _relative(event:Dictionary)->String:
 
 func _event_row(table:Control,event:Dictionary,index:int)->void:
 	var hue:Color=RED if event.get("conflict",false) or event.get("sleep_conflict",false) else (GREEN if event.get("reserved",false) else (TEAL if event.get("state","")=="planned" else Color(0,0,0,0)))
-	var r=Skin.row(ui,table,index,false,hue);r.set_meta("calendar_event",str(event.get("id","")))
-	var when=ui._v(r,1);Skin.cols(when,155,.9)
+	var r=SocialSkin.row(ui,table,index,false,hue);r.set_meta("calendar_event",str(event.get("id","")))
+	var when=ui._v(r,1);SocialSkin.cols(when,155,.9)
 	var time:String=ui._time_string(float(event.get("calendar_min",ui._calendar()))) if event.get("deadline_known",true) else "Без срока"
 	ui._text(when,time,16,IVORY,true)
 	ui._text(when,_relative(event),14,TEAL,true)
-	var description=ui._v(r,1);Skin.cols(description,190,2.1)
+	var description=ui._v(r,1);SocialSkin.cols(description,190,2.1)
 	var kind:String=str(event.get("group",""))
 	ui._text(description,str(event.get("title","Событие")),17,GOLD,true)
 	var note:String=str(event.get("detail",""))
@@ -104,7 +104,7 @@ func _event_row(table:Control,event:Dictionary,index:int)->void:
 		var warning=ui._text(description,"Сон: "+", ".join(titles.slice(0,2))+(" и ещё %d"%[titles.size()-2] if titles.size()>2 else ""),14,RED,true)
 		warning.tooltip_text=", ".join(titles)
 	var state:String=str(event.get("state",""))
-	var readiness=ui._v(r,1);Skin.cols(readiness,146,1.0)
+	var readiness=ui._v(r,1);SocialSkin.cols(readiness,146,1.0)
 	var state_text:String=str({"planned":"Запланировано","available":"Доступно не раньше","active":"Активно","world_cycle":"Цикл мира","season_end":"Конец сезона","due":"Выполняется","decision":"До решения","turn":"До хода","save":"Ожидает сохранения"}.get(state,"—"))
 	ui._text(readiness,state_text,15,GREEN if state in ["planned","active"] else TEAL,true)
 	if event.has("rsvp_count"):
@@ -151,7 +151,7 @@ func _attendance(previous:Dictionary,desired:bool)->void:
 	ui._render_center()
 
 func _row(parent:Control,i:int,header:bool=false)->HBoxContainer:
-	return Skin.row(ui,parent,i,header)
+	return SocialSkin.row(ui,parent,i,header)
 
 func _cell(parent:Control,text:String,width:int,size:int,color:Color,expand:bool=false)->Label:
 	var label=ui._text(parent,text,size,color);label.custom_minimum_size.x=width;label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;label.tooltip_text=text;label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;label.vertical_alignment=VERTICAL_ALIGNMENT_CENTER

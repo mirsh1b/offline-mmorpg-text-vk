@@ -1,7 +1,7 @@
 extends RefCounted
 ## Compact seasons workspace. Reads only Game.tournament_status; submits
 ## only Game.tournament_register / tournament_rsvp and re-renders committed state.
-const Skin=preload("res://scripts/ui_social_skin.gd")
+const SocialSkin=preload("res://scripts/ui_social_skin.gd")
 const Heraldry=preload("res://scripts/ui_heraldry.gd")
 const GOLD=Color("dfc18d")
 const IVORY=Color("eae7df")
@@ -30,7 +30,7 @@ func _short(s:String,parent:Control,sz:int,color:Color)->Label:
 	return label
 
 func _stat(parent:Control,caption:String,value:String,tone:Color=GOLD)->void:
-	Skin.metric(ui,parent,caption,value,tone)
+	SocialSkin.metric(ui,parent,caption,value,tone)
 
 func _action_register(kind:String)->void:
 	var result:Dictionary=ui.game.tournament_register(kind)
@@ -78,7 +78,7 @@ func _status(row:Dictionary)->String:
 
 func _match(parent:Control,row:Dictionary,kind:String,now:int,size:int)->void:
 	var hue:Color=GOLD if row["own"] else EDGE
-	var plate=Skin.surface(ui,parent,hue,7)
+	var plate=SocialSkin.surface(ui,parent,hue,7)
 	plate.set_meta("tournament_match_id",row["id"])
 	var column=ui._v(plate,4)
 	var line=ui._h(column,8)
@@ -125,7 +125,7 @@ func _standings(parent:Control,data:Dictionary,key:String)->void:
 	if entries.is_empty():
 		ui._text(parent,"Ни одна подходящая гильдия ещё не зарегистрирована.",15,MUTED,true)
 		return
-	var surface=Skin.surface(ui,parent,EDGE,0)
+	var surface=SocialSkin.surface(ui,parent,EDGE,0)
 	var body=ui._v(surface,2)
 	var headers=ui._h(body,8)
 	_short("ГИЛЬДИЯ",headers,13,MUTED).size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -134,7 +134,7 @@ func _standings(parent:Control,data:Dictionary,key:String)->void:
 	for i in mini(entries.size(),entries.size() if standings_expanded.get(key,false) else 8):
 		var e:Dictionary=entries[i]
 		var accent:Color=GOLD if e["id"]==data["own_id"] else EDGE
-		var row=Skin.row(ui,body,i,false,accent if e["id"]==data["own_id"] else Color(0,0,0,0))
+		var row=SocialSkin.row(ui,body,i,false,accent if e["id"]==data["own_id"] else Color(0,0,0,0))
 		if not str(e.get("id","")).is_empty():ui._texture(row,Heraldry.crest(str(e["id"])),30,30)
 		_short(str(e["name"])+((" · ваша" if data["current"] else " · ваша нынешняя") if e["id"]==data["own_id"] else ""),row,15,IVORY).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		for value in [str(e["seed"]) if int(e["seed"])>0 else "—",str(e["seed_rating"]),str(e["played"]),"%d / %d"%[e["wins"],e["losses"]]]:
@@ -148,7 +148,7 @@ func render(kind:String)->void:
 		ui._text(v,"Новая 30-дневная эпоха начинается после прежнего календаря: "+_date(int(data.get("season_end_ms",-1)))+". Исторические результаты не создаются задним числом.",16,MUTED,true)
 		return
 	var key:String=str(data["epoch_id"])+":"+kind
-	var hero=Skin.surface(ui,ui.center,GOLD,7)
+	var hero=SocialSkin.surface(ui,ui.center,GOLD,7)
 	var h=ui._v(hero,6)
 	var headline=ui._h(h,8)
 	ui._text(headline,"Гильдейский турнир %d×%d · Сезон %d"%[data["size"],data["size"],int(data["index"])+1],24,GOLD,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -169,7 +169,7 @@ func render(kind:String)->void:
 			register.disabled=not bool(data["can_register"]);register.set_meta("tournament_register",kind)
 	var next:Dictionary=data.get("next",{})
 	if not next.is_empty():
-		var n=Skin.surface(ui,ui.center,TEAL,6);var v=ui._v(n,3)
+		var n=SocialSkin.surface(ui,ui.center,TEAL,6);var v=ui._v(n,3)
 		ui._text(v,"Ближайший матч вашей гильдии" if next["own"] and data["current"] else "Ближайший матч турнира",18,TEAL)
 		ui._text(v,"%s  ·  %s"%next["names"],18,IVORY,true)
 		ui._text(v,_window(next,int(data["now_ms"])),15,MUTED,true)

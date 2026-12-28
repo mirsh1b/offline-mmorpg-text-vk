@@ -1,7 +1,7 @@
 extends RefCounted
 
 # Guild interface exclusively presents and invokes the persistent Guild/Game API.
-const Skin=preload("res://scripts/ui_social_skin.gd")
+const SocialSkin=preload("res://scripts/ui_social_skin.gd")
 const Timing=preload("res://scripts/ui_group_timing.gd")
 const Heraldry=preload("res://scripts/ui_heraldry.gd")
 const GOLD = Color("e4c28a")
@@ -82,7 +82,7 @@ func render(owner) -> void:
 		return
 	# Compact identity plate, then one persistent tab strip. Each panel below
 	# is a real workspace: no giant decorative repeat or empty half-card.
-	var header=Skin.surface(ui,ui.center,GOLD,5)
+	var header=SocialSkin.surface(ui,ui.center,GOLD,5)
 	var v=ui._v(header,4)
 	var row=ui._h(v,14)
 	ui._texture(row,Heraldry.crest(str(guild.get("id",""))),54,54)
@@ -152,16 +152,16 @@ func timing_signature()->String:
 	return str([guild.get("id",""),Timing.group_signature(ui.game,guild),guild.get("level",0),guild.get("treasury",0),hash(guild.get("applications",[])),hash(guild.get("log",[])),hash(guild.get("activity_plan",{})),hash(guild.get("members",[])),guild.get("deputy_revision",0),hash(guild.get("tactics_appointment",{})),int(Time.get_ticks_msec()/5000.0)])
 
 func _guild_stat(parent:Control,caption:String,value:String,tip:String)->void:
-	Skin.metric(ui,parent,caption,value,GOLD,tip,108)
+	SocialSkin.metric(ui,parent,caption,value,GOLD,tip,108)
 
 func _catalog_rows_per_page()->int:
 	return PAGE_SIZE-3 if bool(ui.chat_expanded) else PAGE_SIZE
 
 func _table(parent:Control)->VBoxContainer:
-	return ui._v(Skin.surface(ui,parent,Color("53615e"),0),0)
+	return ui._v(SocialSkin.surface(ui,parent,Color("53615e"),0),0)
 
 func _table_row(parent:Control,index:int,header:bool=false,accent:Color=Color(0,0,0,0))->HBoxContainer:
-	return Skin.row(ui,parent,index,header,accent)
+	return SocialSkin.row(ui,parent,index,header,accent)
 
 func _column(parent:Control,value:String,width:int,sz:int=16,color:Color=IVORY,expand:bool=false,center:bool=false,ratio:float=1.0)->Label:
 	var label=ui._text(parent,value,sz,color)
@@ -230,8 +230,8 @@ func _render_catalog(actor:Dictionary)->void:
 		order[id]=i+1
 		snapshots[id]=_public_metrics(g)
 	var open_count=all_guilds.filter(func(g):return bool(g.get("open",false))).size()
-	Skin.hall_banner(ui,ui.center,"Братства Рубежа","%d гильдий · открытый набор в %d. Вступите в живое братство или основайте своё." % [all_guilds.size(),open_count])
-	var controls=Skin.surface(ui,ui.center,GOLD,4)
+	SocialSkin.hall_banner(ui,ui.center,"Братства Рубежа","%d гильдий · открытый набор в %d. Вступите в живое братство или основайте своё." % [all_guilds.size(),open_count])
+	var controls=SocialSkin.surface(ui,ui.center,GOLD,4)
 	var action_body=ui._v(controls,5)
 	var action_row=ui._h(action_body,9)
 	var own=Guild.guild_of(ui.game,actor)
@@ -240,7 +240,7 @@ func _render_catalog(actor:Dictionary)->void:
 		ui._button(action_row,"Моя гильдия",func():browse_mode=false;public_guild_id="";ui._render_center(),155,34,GOLD)
 	else:
 		_render_catalog_join(action_row,actor,all_guilds)
-	var filters=Skin.chapter(ui,ui.center,"Реестр гильдий")
+	var filters=SocialSkin.chapter(ui,ui.center,"Реестр гильдий")
 	var q=LineEdit.new();q.placeholder_text="Поиск: гильдия или глава";q.text=catalog_query;q.custom_minimum_size=Vector2(225,32);q.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	q.text_submitted.connect(func(value):catalog_query=value.strip_edges();catalog_page=0;ui._render_center())
 	filters.add_child(q)
@@ -289,10 +289,10 @@ func _render_catalog(actor:Dictionary)->void:
 	catalog_page=clampi(catalog_page,0,pages-1)
 	var table=_table(ui.center)
 	var header=_table_row(table,0,true)
-	Skin.cell_label(_column(header,"# / БРАТСТВО И ГЛАВА",195,14,MUTED),195,2.4)
-	Skin.cell_label(_column(header,"СОСТАВ",124,14,MUTED),124,1.0)
-	Skin.cell_label(_column(header,"УР. / ГС / ELO",156,14,MUTED),156,1.75)
-	Skin.cell_label(_column(header,"НАБОР",120,14,MUTED),120,1.0)
+	SocialSkin.cell_label(_column(header,"# / БРАТСТВО И ГЛАВА",195,14,MUTED),195,2.4)
+	SocialSkin.cell_label(_column(header,"СОСТАВ",124,14,MUTED),124,1.0)
+	SocialSkin.cell_label(_column(header,"УР. / ГС / ELO",156,14,MUTED),156,1.75)
+	SocialSkin.cell_label(_column(header,"НАБОР",120,14,MUTED),120,1.0)
 	_column(header,"ДЕЙСТВИЕ",268 if own.is_empty() else 140,14,MUTED,false,true)
 	for idx in range(catalog_page*page_size,mini(guilds.size(),(catalog_page+1)*page_size)):
 		var g:Dictionary=guilds[idx];var id:String=str(g.get("id",""))
@@ -302,7 +302,7 @@ func _render_catalog(actor:Dictionary)->void:
 		var accent:Color=GOLD if rank==1 else (Color("c2d2db") if rank==2 else (Color("cca77e") if rank==3 else Color(0,0,0,0)))
 		var row=_table_row(table,idx,false,accent);row.custom_minimum_size.y=51
 		row.set_meta("guild_directory_row",id)
-		var who=ui._h(row,5);Skin.cols(who,195,2.4)
+		var who=ui._h(row,5);SocialSkin.cols(who,195,2.4)
 		if rank<=3:_chip(who,str(rank),30,accent)
 		else:_column(who,str(rank),30,15,MUTED,false,true)
 		ui._texture(who,Heraldry.crest(id),36,36)
@@ -312,11 +312,11 @@ func _render_catalog(actor:Dictionary)->void:
 		profile.tooltip_text="Открыть публичный профиль «%s»"%g.get("name","");profile.set_meta("guild_profile_id",id)
 		var chief=ui._button(identity,"Глава: "+str(leader.get("nick","—")),func():ui._profile(str(g.get("leader_id",""))),0,23,TEAL)
 		chief.flat=true;chief.alignment=HORIZONTAL_ALIGNMENT_LEFT;chief.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;chief.tooltip_text="Глава: %s"%leader.get("nick","—");chief.disabled=leader.is_empty()
-		var base=ui._v(row,1);Skin.cols(base,124,1.0)
+		var base=ui._v(row,1);SocialSkin.cols(base,124,1.0)
 		ui._text(base,"%d/%d · %d онлайн"%[metrics.count,Guild.capacity(g),metrics.online],16,IVORY,true)
 		ui._text(base,"Гильдия ур. %d"%g.get("level",1),14,MUTED,true)
-		Skin.segment_slots(ui,base,int(metrics.count),int(Guild.capacity(g)),TEAL)
-		var power=ui._v(row,0);Skin.cols(power,156,1.75)
+		SocialSkin.segment_slots(ui,base,int(metrics.count),int(Guild.capacity(g)),TEAL)
+		var power=ui._v(row,0);SocialSkin.cols(power,156,1.75)
 		ui._text(power,"Глава: ур. %d / %s ГС"%[metrics.leader_level,ui._fmt(metrics.leader_gs)],15,TEAL,true)
 		ui._text(power,"Ср.: %.1f / %s ГС"%[metrics.avg_level,ui._fmt(metrics.avg_gs)],15,IVORY,true)
 		ui._text(power,"Elo %s · ср. %s"%[ui._fmt(g.get("rating",1000)),ui._fmt(metrics.avg_rating)],15,GOLD,true)
@@ -327,7 +327,7 @@ func _render_catalog(actor:Dictionary)->void:
 		var status="Заявка" if pending else ("По отбору" if eligible and selective else ("Открытый" if eligible else str(admission.get("reason","Недоступно"))))
 		if str(actor.get("guild_id",""))==id:status="Ваше братство"
 		var status_label=ui._text(row,status,15,GREEN if eligible else MUTED,true)
-		Skin.cols(status_label,120,1.0);status_label.vertical_alignment=VERTICAL_ALIGNMENT_CENTER;status_label.tooltip_text=_admission_detail(admission)+" · цель набора %d" % g.get("recruit_target",Guild.capacity(g))
+		SocialSkin.cols(status_label,120,1.0);status_label.vertical_alignment=VERTICAL_ALIGNMENT_CENTER;status_label.tooltip_text=_admission_detail(admission)+" · цель набора %d" % g.get("recruit_target",Guild.capacity(g))
 		var actions=ui._h(row,5);actions.custom_minimum_size.x=268 if own.is_empty() else 140;actions.size_flags_vertical=Control.SIZE_SHRINK_CENTER
 		ui._button(actions,"Открыть состав",func():_open_public(id),140,31,TEAL)
 		if own.is_empty():
@@ -425,7 +425,7 @@ func _confirm_leave()->void:
 
 func _render_members(guild:Dictionary,actor:Dictionary)->void:
 	_deputy_controls(guild,actor)
-	var tools=Skin.chapter(ui,ui.center,"Состав братства")
+	var tools=SocialSkin.chapter(ui,ui.center,"Состав братства")
 	var q=LineEdit.new();q.placeholder_text="Поиск участника";q.text=member_query;q.custom_minimum_size=Vector2(210,32);q.size_flags_horizontal=Control.SIZE_EXPAND_FILL;tools.add_child(q)
 	q.text_submitted.connect(func(value):member_query=value.strip_edges();member_page=0;ui._render_center())
 	ui._button(tools,"Найти",func():member_query=q.text.strip_edges();member_page=0;ui._render_center(),82,32,TEAL)
@@ -477,7 +477,7 @@ func _render_members(guild:Dictionary,actor:Dictionary)->void:
 		_roster_identity(row,member,id,actor,false)
 		_roster_rank(row,guild,member,rank)
 		_roster_stats(row,member)
-		var resources=ui._v(row,1);Skin.cols(resources,124,1.15)
+		var resources=ui._v(row,1);SocialSkin.cols(resources,124,1.15)
 		var energy:int=ui._energy(member)
 		ui._text(resources,"Энергия %d"%energy,15,GREEN if energy>=50 else (GOLD if energy>=20 else RED),true)
 		ui._text(resources,"Взнос "+ui._fmt(member.get("guild_contrib",0)),15,IVORY,true)
@@ -490,14 +490,14 @@ func _render_members(guild:Dictionary,actor:Dictionary)->void:
 	_pager(ui.center,member_page,pages,members.size(),limit,func(page):member_page=page;ui._render_center())
 
 func _roster_header(header:Control,public_view:bool)->void:
-	Skin.cell_label(_column(header,"ГЕРОЙ · КЛАСС",180,14,MUTED),180,2.2)
-	Skin.cell_label(_column(header,"РОЛЬ · СТАТУС",128,14,MUTED),128,1.15)
-	Skin.cell_label(_column(header,"УР. · ГС · МОЩЬ",125,14,MUTED),125,1.15)
-	Skin.cell_label(_column(header,"ELO · СТРОЙ" if public_view else "ЭНЕРГИЯ · ВЗНОС",124,14,MUTED),124,1.15)
+	SocialSkin.cell_label(_column(header,"ГЕРОЙ · КЛАСС",180,14,MUTED),180,2.2)
+	SocialSkin.cell_label(_column(header,"РОЛЬ · СТАТУС",128,14,MUTED),128,1.15)
+	SocialSkin.cell_label(_column(header,"УР. · ГС · МОЩЬ",125,14,MUTED),125,1.15)
+	SocialSkin.cell_label(_column(header,"ELO · СТРОЙ" if public_view else "ЭНЕРГИЯ · ВЗНОС",124,14,MUTED),124,1.15)
 	_column(header,"ДЕЙСТВИЯ",240,14,MUTED,false,true)
 
 func _roster_identity(row:Control,a:Dictionary,id:String,viewer:Dictionary,public_view:bool)->void:
-	var who=ui._h(row,5);Skin.cols(who,180,2.2)
+	var who=ui._h(row,5);SocialSkin.cols(who,180,2.2)
 	ui._portrait(who,a,36)
 	var identity=ui._v(who,1);identity.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var name=ui._button(identity,str(a.get("nick","?"))+(" · вы" if id==str(viewer.get("id","")) else ""),func():
@@ -509,7 +509,7 @@ func _roster_identity(row:Control,a:Dictionary,id:String,viewer:Dictionary,publi
 	ui._text(identity,ui._class(a)+" · ур. %s"%a.get("level",1),15,ui._class_color(str(a.get("class_id","warrior"))),true)
 
 func _roster_rank(row:Control,guild:Dictionary,a:Dictionary,rank:String)->void:
-	var col=ui._v(row,0);Skin.cols(col,128,1.15)
+	var col=ui._v(row,0);SocialSkin.cols(col,128,1.15)
 	var rank_label=ui._text(col,_role_name(rank),16,RANK_COLOR.get(rank,MUTED),true);rank_label.tooltip_text=str(RANK_INFO.get(rank,""))
 	if rank=="deputy":ui._text(col,"Звание: "+Guild.rank_name(str(a.get("guild_rank","member"))),14,MUTED,true)
 	var id:String=str(a.get("id",""))
@@ -521,7 +521,7 @@ func _roster_rank(row:Control,guild:Dictionary,a:Dictionary,rank:String)->void:
 		if active.get("npc_id",active.get("actor_id",""))==id:ui._text(col,"Тактик",14,TEAL,true)
 
 func _roster_stats(row:Control,a:Dictionary)->void:
-	var col=ui._v(row,0);Skin.cols(col,125,1.15)
+	var col=ui._v(row,0);SocialSkin.cols(col,125,1.15)
 	ui._text(col,"Ур. %s · ГС %s"%[a.get("level",1),ui._fmt(ui._gear_score(a))],16,TEAL,true)
 	ui._text(col,"Мощь "+ui._fmt(ui._stat_power(a)),15,IVORY,true)
 
@@ -1482,7 +1482,7 @@ func public_signature()->String:
 
 func _render_public(guild:Dictionary,actor:Dictionary)->void:
 	var m=_public_metrics(guild)
-	var header=Skin.surface(ui,ui.center,GOLD,5)
+	var header=SocialSkin.surface(ui,ui.center,GOLD,5)
 	var v=ui._v(header,4)
 	var row=ui._h(v,13)
 	ui._texture(row,Heraldry.crest(str(guild.get("id",""))),54,54)
@@ -1536,7 +1536,7 @@ func _class_filter_label(class_id:String)->String:
 	return str({"warrior":"Воины","assassin":"Убийцы","mage":"Маги","berserker":"Берсерки","archer":"Лучники"}.get(class_id,ui.CLASS_NAMES.get(class_id,"Герои")))
 
 func _public_roster(guild:Dictionary,actor:Dictionary)->void:
-	var tools=Skin.chapter(ui,ui.center,"Участники")
+	var tools=SocialSkin.chapter(ui,ui.center,"Участники")
 	var q=LineEdit.new();q.placeholder_text="Ник, класс, звание, роль";q.text=public_query;q.custom_minimum_size=Vector2(230,32);q.size_flags_horizontal=Control.SIZE_EXPAND_FILL;tools.add_child(q)
 	q.text_submitted.connect(func(value):public_query=value.strip_edges();public_page=0;ui._render_center())
 	ui._button(tools,"Найти",func():public_query=q.text.strip_edges();public_page=0;ui._render_center(),82,32,TEAL)
@@ -1583,7 +1583,7 @@ func _public_roster(guild:Dictionary,actor:Dictionary)->void:
 		_roster_identity(row,member,id,actor,true)
 		_roster_rank(row,guild,member,rank)
 		_roster_stats(row,member)
-		var role=ui._v(row,1);Skin.cols(role,124,1.15)
+		var role=ui._v(row,1);SocialSkin.cols(role,124,1.15)
 		ui._text(role,"Elo "+ui._fmt(member.get("rating",1000)),16,IVORY)
 		ui._text(role,_public_role(member),15,MUTED,true)
 		var actions=ui._h(row,4);actions.custom_minimum_size.x=240;actions.size_flags_vertical=Control.SIZE_SHRINK_CENTER

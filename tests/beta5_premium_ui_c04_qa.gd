@@ -174,6 +174,10 @@ func _run()->void:
 		root.size=size
 		await frames(5)
 		for tab in TAB_LIST:
+			if tab=="inventory":
+				ui.inventory_page=0;ui.inventory_query="";ui.inventory_filter=-1;ui.selected_item=""
+			if tab=="ranking":
+				ui.ranking_page=0;ui.ranking_query="";ui.ranking_by="rating";ui.ranking_portraits=false
 			var button:Button=ui.nav_buttons.get(tab)
 			if button!=null:
 				if not await click(button,"actual "+tab+" navigation"):continue

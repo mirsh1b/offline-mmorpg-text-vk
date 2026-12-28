@@ -8,7 +8,9 @@ var mock_mode:String="ok"
 var mock_running:bool=false
 var spawned_path:String=""
 var spawned_args:PackedStringArray=[]
+var test_completion_args:PackedStringArray=[]
 
+func _completion_args()->PackedStringArray:return super._completion_args() if test_completion_args.is_empty() else test_completion_args
 func _runtime_root()->String:return test_root
 func _release_channel()->String:return test_channel
 func _local_launcher_version()->String:return "1.0.0-beta.1" if test_channel=="beta" else "1.0.0"

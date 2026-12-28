@@ -133,8 +133,10 @@ func initialize()->void:
 	if _is_completion_startup() and not launcher_recovery["ok"]:get_tree().quit(4);return
 	call_deferred("check_updates")
 
+func _completion_args()->PackedStringArray:return OS.get_cmdline_user_args()
+
 func _is_completion_startup()->bool:
-	var args:PackedStringArray=OS.get_cmdline_user_args()
+	var args:PackedStringArray=_completion_args()
 	return not args.is_empty() and args[0]==COMPLETE_ARG
 
 func _claim_channel()->Dictionary:
@@ -392,7 +394,7 @@ static func _matches_ready(root:String,nonce:String,phase:String,pid:int)->bool:
 	return ready.get("nonce")==nonce and ready.get("phase")==phase and Storage._pid_value(ready.get("pid"))==pid
 
 func _complete_self_startup()->Dictionary:
-	var args:PackedStringArray=OS.get_cmdline_user_args()
+	var args:PackedStringArray=_completion_args()
 	if not args.is_empty() and args[0]==COMPLETE_ARG:
 		var intent:Dictionary=_intent(_root)
 		if args.size()!=2 or intent.is_empty() or intent["nonce"]!=args[1] or intent["new"]["version"]!=_launcher_version or intent["channel"]!=_channel or not _self_supported() or not Security.same_bytes(Storage.live_path(_root,"launcher"),intent["new"]):
@@ -403,10 +405,14 @@ func _complete_self_startup()->Dictionary:
 		# The new process is running and consented to its exact verified bytes.
 		# A cleanup failure must not make it quit after reporting readiness;
 		# leave the transaction/backup for the next ordinary startup instead.
+		# The old intent can remain after a successful cleanup. Resume play
+		# only once, while the exact replacement transaction and previous
+		# fingerprint still exist; repeating an old completion argument
+		# must never start the game.
+		var txn:Dictionary=Storage._read_txn(_root,"launcher")
+		var can_resume:bool=bool(intent.get("play_after",false)) and bool(txn.get("old_exists",false)) and Storage._meta_same(txn.get("new",{}),intent["new"]) and txn.get("old",{})==intent["original"]
 		var cleaned:Dictionary=Storage.recover(_root,"launcher")
-		# Resume only this nonce-bound, verified, successfully recovered
-		# self-update. A manual update / ordinary start never auto-launches.
-		if cleaned["ok"]:_play_pending=bool(intent.get("play_after",false))
+		_play_pending=cleaned["ok"] and can_resume
 		return cleaned if cleaned["ok"] else Storage.ok({"cleanup_warning":cleaned.get("error","")})
 	return Storage.recover(_root,"launcher")
 

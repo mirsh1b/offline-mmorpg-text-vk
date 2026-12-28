@@ -229,6 +229,25 @@ func _check_update_and_play()->void:
 	check(Storage.write_json(root_dir,"self-intent.json",intent) and updater._intent(root_dir).get("play_after")==true,"actual typed self-update intent retains requested continuation")
 	intent["play_after"]="true"
 	check(Storage.write_json(root_dir,"self-intent.json",intent) and updater._intent(root_dir).is_empty(),"malformed continuation flag fails closed")
+	# Actual persisted replacement through the unchanged storage transaction,
+	# then invoke the production startup verifier with simulated CLI arguments.
+	# No actual Windows helper or EXE spawning is claimed.
+	var old_launcher:PackedByteArray=_bytes(87)
+	var new_launcher:PackedByteArray=_bytes(88)
+	_install(root_dir,"launcher",_asset("launcher","1.0.0",old_launcher),old_launcher)
+	intent["original"]=Security.file_fingerprint(Storage.live_path(root_dir,"launcher"))
+	intent["play_after"]=true
+	_fixture_stage(root_dir,"launcher",new_launcher)
+	check(Storage.begin_swap(root_dir,"launcher",intent["new"])["ok"],"verified launcher stage creates exact replacement transaction")
+	check(Storage.write_json(root_dir,"self-intent.json",intent),"write nonce-bound local play continuation")
+	updater._launcher_version="1.1.0"
+	updater.test_completion_args=PackedStringArray([updater.COMPLETE_ARG,"fedcba9876543210fedcba9876543210"])
+	check(not updater._complete_self_startup()["ok"] and not updater._play_pending and Storage.has_transaction(root_dir,"launcher"),"wrong completion nonce cannot resume or consume transaction")
+	updater.test_completion_args=PackedStringArray([updater.COMPLETE_ARG,intent["nonce"]])
+	check(updater._complete_self_startup()["ok"] and updater._play_pending and not Storage.has_transaction(root_dir,"launcher") and Security.same_bytes(Storage.live_path(root_dir,"launcher"),intent["new"]),"verified exact nonce and actual replacement recovery allow requested play continuation")
+	updater._play_pending=false
+	check(updater._complete_self_startup()["ok"] and not updater._play_pending,"replayed completion without exact transaction cannot auto-launch")
+	updater.test_completion_args=PackedStringArray()
 	updater.queue_free();await process_frame
 
 func _initialize()->void:

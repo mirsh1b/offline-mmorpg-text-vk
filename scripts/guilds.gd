@@ -1499,9 +1499,13 @@ static func _choose_offer(game,actor:Dictionary,current:Dictionary)->Dictionary:
 static func _dispute_exit_chance(game,actor:Dictionary,guild:Dictionary)->float:
 	if guild.is_empty() or _is_leader(guild,actor) or float(game.time_min)-float(actor.get("guild_joined_at",0.0))<120.0:return 0.0
 	var severe:bool=false
-	for key in ["guild_loot_dispute","guild_treasury_dispute"]:
-		var dispute:Dictionary=actor.get(key,{})
-		if str(dispute.get("guild_id",""))==str(guild["id"]) and int(dispute.get("count",0))>=3 and float(dispute.get("severity",0.0))>=0.60:severe=true;break
+	# A later dispute against a deputy used to overwrite the actor's shortcut
+	# for the chief (or vice versa), hiding an unresolved genuine grievance.
+	# Read the actual relationship toward each current managing member.
+	for manager_id in [str(guild.get("leader_id","")),str(guild.get("deputy_id",""))]:
+		var manager:Dictionary=_actor(game,manager_id)
+		if not Authority.operational(guild,manager):continue
+		if float(Relations.repeated_grievance(actor,manager)["severity"])>=0.60:severe=true;break
 	if not severe:return 0.0
 	var loyalty:int=int(_guild_fit(game,actor,guild)["components"]["loyalty"])
 	return 0.018+0.022*clampf(float(actor.get("profile",{}).get("aggression",0.5)),0.0,1.0) if loyalty<75 else 0.0

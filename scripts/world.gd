@@ -403,34 +403,9 @@ static func discuss_battle(game,result:Dictionary,kind:String,receipt:String)->v
 	WorldChat.discuss_battle(game,result,kind,receipt)
 
 static func _bond(game, a: Dictionary, other: Dictionary, kind: String, won: bool = false) -> void:
-	if str(a.get("id",""))==str(other.get("id","")) or other.is_empty():return
-	if not a.has("relations"): a["relations"]={}
-	var links: Dictionary = a["relations"]
-	var id = str(other["id"])
-	if not links.has(id):
-		links[id]={"nick":str(other.get("nick","")),"kind":kind,"trust":0.0,"rivalry":0.0,"matches":0,"wins":0,"losses":0,"last_time":float(game.time_min)}
-	var bond: Dictionary=links[id]
-	bond["last_time"]=float(game.time_min)
-	if kind=="Арена":
-		bond["matches"]=int(bond["matches"])+1
-		var k="wins" if won else "losses"
-		bond[k]=int(bond[k])+1
-		bond["rivalry"]=minf(1.0,float(bond["rivalry"])+(0.10 if won else 0.18))
-		if float(bond["rivalry"])>0.45 and float(bond.get("trust",0.0))<0.45: bond["kind"]="Соперник"
-	else:
-		bond["trust"]=minf(1.0,float(bond["trust"])+0.12)
-		if float(bond["trust"])>0.45: bond["kind"]="Соратник"
-		elif str(bond["kind"])!="Соперник":bond["kind"]=kind
-	if links.size()>36:
-		var weakest=""
-		var weakness=INF
-		for key in links:
-			var entry: Dictionary=links[key]
-			var value=float(entry["trust"])+float(entry["rivalry"])+(float(entry["last_time"])-float(game.time_min))/144000.0
-			if value<weakness and key!=id:
-				weakest=key
-				weakness=value
-		if not weakest.is_empty():links.erase(weakest)
+	# Only the arena completion path calls this method; keep its direction and
+	# shared bounded relation storage rather than another incompatible cache.
+	if kind=="Арена":Relations.record_arena(game,a,other,won)
 
 static func _refresh_goals(a: Dictionary) -> void:
 	var goals: Array = []

@@ -8,20 +8,35 @@ const MAX_LINKS=48
 const DAY_CAP=0.10
 const PARTY_DAY_CAP=0.19
 
-static func _link(a:Dictionary,b:Dictionary,now:float)->Dictionary:
+# Every social and arena writer uses the same bounded relation book. Protect
+# genuine long-term ties and unresolved directional disputes ahead of casual
+# single encounters, without making the book unbounded.
+static func _retention(e:Dictionary,now:float)->float:
+	var trust:float=clampf(float(e.get("trust",0.0)),0.0,1.0)
+	var grievance:float=maxf(float(e.get("loot_grievance",0.0)),float(e.get("treasury_grievance",0.0)))
+	var journey:int=int(e.get("shared_wins",0))+int(e.get("shared_losses",0))
+	var lasting:float=1.5 if float(e.get("friend_since",-1.0))>=0.0 and trust>=0.45 else 0.0
+	return trust+float(e.get("rivalry",0.0))*0.5+minf(1.0,float(journey)*0.035)+grievance*2.0+lasting-maxf(0.0,now-float(e.get("last_time",now)))/144000.0
+
+static func _evict_one(links:Dictionary,now:float)->void:
+	var weakest:String="";var low:float=INF
+	for key in links:
+		var score:float=_retention(links[key],now)
+		if score<low:low=score;weakest=str(key)
+	if not weakest.is_empty():links.erase(weakest)
+
+static func _relation_slot(a:Dictionary,b:Dictionary,now:float)->Dictionary:
 	if not a.has("relations"):a["relations"]={}
 	var id=str(b.get("id",""))
 	var links:Dictionary=a["relations"]
 	if not links.has(id):
-		if links.size()>=MAX_LINKS:
-			var weakest="";var low=INF
-			for key in links:
-				var e:Dictionary=links[key]
-				var score=float(e.get("trust",0))+float(e.get("rivalry",0))*0.5+float(e.get("shared_wins",0))*0.03+maxf(float(e.get("loot_grievance",0.0)),float(e.get("treasury_grievance",0.0)))*0.8+(float(e.get("last_time",now))-now)/144000.0
-				if score<low:low=score;weakest=str(key)
-			if not weakest.is_empty():links.erase(weakest)
+		while links.size()>=MAX_LINKS:
+			_evict_one(links,now)
 		links[id]={"nick":str(b.get("nick","")),"kind":"Знакомый","trust":0.0,"rivalry":0.0,"matches":0,"wins":0,"losses":0,"last_time":now}
-	var e:Dictionary=links[id]
+	return links[id]
+
+static func _link(a:Dictionary,b:Dictionary,now:float)->Dictionary:
+	var e:Dictionary=_relation_slot(a,b,now)
 	# Preserve old genuine raid alliances when the expanded schema is first
 	# opened; no artificial interaction day or shared-win receipt is added.
 	if not e.has("interaction_days") and float(e.get("trust",0.0))>=0.45 and str(e.get("kind","")) in ["Соратник","Рейдовый союзник","Соратник пати","Друг"]:e["legacy_confirmed"]=true
@@ -46,6 +61,19 @@ static func friendship(a:Dictionary,b:Dictionary)->float:
 	if days<2 and joint<2 and not legacy:mutual=minf(mutual,0.44)
 	var grievance:float=maxf(guild_grievance(a,b),guild_grievance(b,a))
 	return clampf(mutual-grievance*0.20,0.0,1.0)
+
+# Called by actual arena settlement, once per active direction. A passive
+# defense does not create an invented interaction for its absent defender.
+static func record_arena(game,a:Dictionary,b:Dictionary,won:bool)->void:
+	if not _is_real(game,a) or not _is_real(game,b) or a["id"]==b["id"]:return
+	var now:float=float(game.time_min)
+	var e:Dictionary=_relation_slot(a,b,now)
+	e["matches"]=int(e.get("matches",0))+1
+	var key:String="wins" if won else "losses"
+	e[key]=int(e.get(key,0))+1
+	e["rivalry"]=clampf(float(e.get("rivalry",0.0))+(0.10 if won else 0.18),0.0,1.0)
+	e["last_time"]=now
+	if float(e["rivalry"])>0.45 and float(e.get("trust",0.0))<0.45:e["kind"]="Соперник"
 
 static func _day(e:Dictionary,day:int)->void:
 	var days:Array=e["interaction_days"]
@@ -169,6 +197,18 @@ static func treasury_grievance(a:Dictionary,b:Dictionary)->float:
 	return clampf(float(a.get("relations",{}).get(str(b.get("id","")),{}).get("treasury_grievance",0.0)),0.0,1.0)
 
 static func guild_grievance(a:Dictionary,b:Dictionary)->float:return maxf(loot_grievance(a,b),treasury_grievance(a,b))
+
+# Keep counts and severity tied to the SAME actual directional ledger and
+# distributor. Two different managers or two different types of dispute do
+# not fabricate three offenses or turn the innocent recipient into a culprit.
+static func repeated_grievance(a:Dictionary,b:Dictionary,minimum:int=3)->Dictionary:
+	var e:Dictionary=a.get("relations",{}).get(str(b.get("id","")),{})
+	var result:Dictionary={"count":0,"severity":0.0,"kind":""}
+	for key in ["loot","treasury"]:
+		var count:int=int(e.get(key+"_unfair_count",0))
+		var severity:float=clampf(float(e.get(key+"_grievance",0.0)),0.0,1.0)
+		if count>=minimum and severity>float(result["severity"]):result={"count":count,"severity":severity,"kind":key}
+	return result
 
 static func journey(a:Dictionary,b:Dictionary)->Dictionary:
 	var e:Dictionary=a.get("relations",{}).get(str(b.get("id","")),{})

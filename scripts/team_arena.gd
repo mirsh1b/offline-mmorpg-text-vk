@@ -977,7 +977,7 @@ static func attendance_conflict(game,actor_id:String,start_min:float,end_min:flo
 		var t=_team_of(data,size,actor_id)
 		if t.is_empty() or str(t["id"])==except_team_id:continue
 		var entry:Dictionary=t.get("rsvp",{}).get(actor_id,{})
-		if not _valid_rsvp_span(t,entry,_effective_schedule(game,t).get("slots",[])):continue
+		if entry.is_empty() or not _valid_rsvp_span(t,entry,_effective_schedule(game,t).get("slots",[])):continue
 		var span=_rsvp_interval(game,entry)
 		if float(span[1])<=_now(game):continue
 		if maxf(start_min,float(span[0]))<minf(end_min,float(span[1])):return true
@@ -1051,7 +1051,7 @@ static func reserved_energy(game,actor:Dictionary,except_team_id:String="")->int
 		var t=_team_of(data,size,id)
 		if t.is_empty() or str(t["id"])==except_team_id:continue
 		var entry:Dictionary=t.get("rsvp",{}).get(id,{})
-		if not _valid_rsvp_span(t,entry,_effective_schedule(game,t).get("slots",[])):continue
+		if entry.is_empty() or not _valid_rsvp_span(t,entry,_effective_schedule(game,t).get("slots",[])):continue
 		var span=_rsvp_interval(game,entry)
 		if float(span[1])>now and float(span[0])-now<=15.0:held+=ENERGY
 	return held
@@ -1061,7 +1061,7 @@ static func _clear_rsvp_evidence(t:Dictionary,id:String)->void:
 	if session.has("rsvp_evidence"):session["rsvp_evidence"].erase(id)
 static func _rsvp_covers(game,t:Dictionary,id:String,at:float) ->bool:
 	var entry:Dictionary=t.get("rsvp",{}).get(id,{})
-	if not _valid_rsvp_span(t,entry,_effective_schedule(game,t).get("slots",[])):return false
+	if entry.is_empty() or not _valid_rsvp_span(t,entry,_effective_schedule(game,t).get("slots",[])):return false
 	var span=_rsvp_interval(game,entry)
 	return float(span[0])<=at and at<float(span[1])
 static func _prune_rsvp(game,t:Dictionary)->void:

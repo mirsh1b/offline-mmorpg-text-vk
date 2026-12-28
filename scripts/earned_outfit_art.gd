@@ -29,8 +29,8 @@ const WINGS := {
 	"hero_mage_prestige_2": ["b6_wing_arcanum", Rect2i(-75,-35,970,560)],
 	"hero_archer_prestige_2": ["b6_wing_archer", Rect2i(-30,-45,1130,770)],
 	"hero_archer_prestige_2_attack": ["b6_wing_archer", Rect2i(-72,180,1050,700)],
-	"hero_berserker_prestige_2": ["b6_wing_astral", Rect2i(18,-50,1114,680)],
-	"hero_berserker_prestige_2_attack": ["b6_wing_astral", Rect2i(117,-128,1180,623)]
+	"hero_berserker_prestige_2": ["b7_berserker_wing_steel", Rect2i(-345,-184,1335,672)],
+	"hero_berserker_prestige_2_attack": ["b7_berserker_wing_steel", Rect2i(-210,-235,1135,500)]
 }
 const WING_TITLES := {
 	"b6_wing_knight":"Крылья стального ордена",
@@ -38,7 +38,9 @@ const WING_TITLES := {
 	"b6_wing_arcanum":"Крылья арканум-кристалла",
 	"b6_wing_archer":"Крылья лесного рассвета",
 	"b6_wing_astral":"Крылья небесной стали",
-	"b6_wing_crimson":"Багряные крылья клинка +10"
+	"b6_wing_crimson":"Багряные крылья клинка +10",
+	"b7_berserker_wing_steel":"Крылья небесной стали",
+	"b7_berserker_wing_crimson":"Багряные крылья клинка"
 }
 const TITLES := {
 	"warrior":["Дорожные доспехи","Стальной щит","Доспех стражи","Плащ коронной стражи","Мантия северного ордена","Доспех красного дракона","Крылья звёздного стража"],
@@ -64,9 +66,10 @@ static func wing_placement(name: String) -> Rect2i:
 
 static func wing_key(name: String,upgrade:int=0) -> String:
 	if not WINGS.has(name):return ""
-	# Distinct crimson variant only for the actual maximum-rank greatsword.
-	# The weapon glow stays independent and from its exact weapon mask.
-	if name.begins_with("hero_berserker") and upgrade==10:return "b6_wing_crimson"
+	# The broad feather pair is remounted against both immutable poses.
+	# Only the genuine +9/+10 blade earns the crimson material; its
+	# weapon glow stays independent and from the exact authored mask.
+	if name.begins_with("hero_berserker") and upgrade>=9:return "b7_berserker_wing_crimson"
 	return str(WINGS[name][0])
 
 static func wing_title(key:String)->String:

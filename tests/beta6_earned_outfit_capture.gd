@@ -15,9 +15,11 @@ static func _upgrade_to(a:Dictionary,id:String,rank:int,rng:RandomNumberGenerato
 		var current:Dictionary=Economy.find_item(a,id)
 		if current.is_empty():return false
 		if int(current.get("upgrade",0))>=rank:return int(current.get("upgrade",0))==rank
-		if check_crimson and int(current.get("upgrade",0))==9:
+		if check_crimson and int(current.get("upgrade",0)) in [8,9]:
 			var name:String=Art.hero_asset_key(a,4)
-			if Enchant.level(a)!=9 or Art._gear_wing_variant(a,name)!="b6_wing_astral":return false
+			var actual_rank:int=int(current.get("upgrade",0))
+			var expected:String="b7_berserker_wing_steel" if actual_rank==8 else "b7_berserker_wing_crimson"
+			if Enchant.level(a)!=actual_rank or Art._gear_wing_variant(a,name)!=expected:return false
 		if not Economy.upgrade(a,id,rng).get("ok",false):return false
 	return false
 

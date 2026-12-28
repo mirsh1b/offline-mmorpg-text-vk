@@ -5,6 +5,11 @@ extends "res://tests/post_beta_provenance_pointer_qa.gd"
 const A=preload("res://scripts/auction.gd")
 const E=preload("res://scripts/economy.gd")
 const WorldAI=preload("res://scripts/world.gd")
+const G=preload("res://scripts/guilds.gd")
+const Relations=preload("res://scripts/world_relations.gd")
+const MarketFacts=preload("res://scripts/market_provenance.gd")
+class LegacyCache extends RefCounted:
+	var auction_state:Dictionary={}
 var seller_id:String=""
 var rival_id:String=""
 var lot_id:String=""
@@ -63,6 +68,107 @@ func _mythic_ai_check(mode:String)->bool:
 	if not _advance(int(job["end_ms"])):return false
 	actor=game.get_actor(id)
 	return check(actor.get("mode")==mode and int(actor["keys"]["mythic"])==1 and int(actor["crystals"])==0 and [actor["budget"],actor["donated"],actor["vip"],actor["inventory"].size()]==before,"actual "+mode+" settlement grants only purchased key, no rubles, VIP or fabricated item")
+
+func _weapon_sale(affinity:String,price:int)->String:
+	# Two distinct real items and canonical transactions in this same isolated
+	# world, not a manufactured price history. Common rarity avoids special
+	# affix differences in the exact affinity-only comparison.
+	var seller:Dictionary=game.get_actor(seller_id)
+	var item:Dictionary=E.generate_item(1,[0,100,0,0,0,0],game.rng,"QA exact weapon comparator","weapon",affinity)
+	if not check(E.assign_reward_item(seller,item).get("ok",false),"actual fixture owns "+affinity):return ""
+	var id:String=str(item["id"]);var lot:String=""
+	if not _settle(game.activity_start_economy(seller,"auction_list",{"item_id":id,"start_price":price,"buy_now":price,"duration":180})):return ""
+	for row in A.catalog(game):
+		if row.get("item",{}).get("id")==id:lot=str(row["id"]);break
+	if not check(not lot.is_empty() and A.catalog_terms(game,game.player).get(lot)==A.lot_terms(game,game.player,lot),"canonical batch matches single live quote "+affinity):return ""
+	if not _settle(game.activity_start_economy(game.player,"auction_buy",{"listing_id":lot})):return ""
+	if not check(E.find_item(game.player,id).get("owner_id")=="player" and E.find_item(seller,id).is_empty(),"real settled exclusive weapon custody "+affinity):return ""
+	return id
+
+func _market_affinity_check()->bool:
+	var bow_id:String=_weapon_sale("archer",400)
+	if bow_id.is_empty():return false
+	var sword_id:String=_weapon_sale("berserker",800)
+	if sword_id.is_empty():return false
+	var bow:Dictionary=E.find_item(game.player,bow_id)
+	var sword:Dictionary=E.find_item(game.player,sword_id)
+	var bm:Dictionary=game.market_observation(bow_id)
+	var sm:Dictionary=game.market_observation(sword_id)
+	var bp:Dictionary=A.market_insights(game,bow)
+	var sp:Dictionary=A.market_insights(game,sword)
+	if not check(A._market_base_key(bow)==A._market_base_key(sword) and A._market_key(bow)!=A._market_key(sword) and bm.get("comparison_kind")=="weapon_archer" and sm.get("comparison_kind")=="weapon_berserker" and bm.get("sale_count")==1 and sm.get("sale_count")==1 and bm.get("sold",[])[0].get("price")==400 and sm.get("sold",[])[0].get("price")==800 and bp.get("count")==1 and sp.get("count")==1 and bp.get("median")==400 and sp.get("median")==800,"two actual affinity-separated raw sales and cached estimates"):return false
+	# Detached representation of the same actually completed sales before v3.
+	# Omit only affinity metadata that old history never recorded; do not
+	# mint an item, change price, overwrite game state or infer old affinity.
+	var legacy:=LegacyCache.new()
+	legacy.auction_state=game.auction_state.duplicate(true)
+	var old_cache:Dictionary=legacy.auction_state["market_samples"]
+	var mixed:Array=[]
+	for key in old_cache.keys():
+		if str(key).begins_with("weapon:"):
+			mixed.append_array(old_cache[key]);old_cache.erase(key)
+	old_cache[A._market_base_key(bow)]=mixed
+	for row in legacy.auction_state["history"]:
+		if row.get("slot")=="weapon":row.erase("affinity")
+	legacy.auction_state["market_version"]=2
+	var old_history:Array=legacy.auction_state["history"].duplicate(true)
+	var seen:Dictionary=legacy.auction_state["market_seen_items"].duplicate(true)
+	var ring_key:String=A._market_key(E.find_item(game.player,item_id))
+	var old_ring:Array=old_cache.get(ring_key,[]).duplicate(true)
+	var migrated:Dictionary=A.ensure_state(legacy)
+	var actors:Dictionary={"player":game.player}
+	for npc in game.npcs:actors[str(npc["id"])]=npc
+	var observed:Dictionary=MarketFacts.observe(actors,game.guilds,migrated,bow,game.time_min)
+	return check(migrated.get("market_version")==3 and migrated["history"]==old_history and migrated["market_seen_items"]==seen and migrated["market_samples"].get(ring_key,[])==old_ring and not migrated["market_samples"].has(A._market_base_key(bow)) and observed.get("ok",false) and observed.get("sale_count")==0 and observed.get("unknown_affinity_sales")==2,"detached legacy cache preserves real history and armor sample; unknown weapon sales are not falsely compared")
+
+func _set_surplus_check()->bool:
+	var actor:Dictionary=game.get_actor(seller_id)
+	actor["level"]=75
+	var strong:Dictionary=E.generate_item(75,[0,0,100,0,0,0],game.rng,"QA stronger set","helmet","","vanguard",1.0)
+	var weak:Dictionary=E.generate_item(1,[0,0,100,0,0,0],game.rng,"QA redundant set","helmet","","vanguard",1.0)
+	if not check(strong.get("set_id")=="vanguard" and weak.get("set_id")=="vanguard" and weak.get("special_affix",{}).is_empty() and strong.get("special_affix",{}).is_empty() and E.assign_reward_item(actor,strong).get("ok",false) and E.assign_reward_item(actor,weak).get("ok",false),"actual controlled legal set pieces assigned"):return false
+	if not _settle(game.activity_start_economy(actor,"equip",{"item_id":str(strong["id"])})):return false
+	var choices:Dictionary=E.npc_set_choices(actor)
+	var snapshot:Dictionary=actor.duplicate(true)
+	if not check(E.item_score(strong,str(actor["class_id"]))>E.item_score(weak,str(actor["class_id"])) and choices.get("vanguard:helmet",{}).get("id")==strong["id"] and E.npc_loot_intent(actor,weak,choices)=="market" and E.npc_protected_loot(weak) and actor==snapshot,"dominated protected set duplicate can enter real market, no automatic vendor, item or stat mutation"):return false
+	var price:int=A.estimate_price(weak,game)
+	return check(A.listing_terms(game,actor,str(weak["id"]),price,price,180).get("allowed",false),"actual surplus has a lawful affordable listing quote")
+
+func _guild_loot_case(guild:Dictionary,member:Dictionary,chief_best:bool)->bool:
+	var aid:String=str(member["id"])
+	var item:Dictionary=E.generate_item(1,[0,0,0,0,0,100],game.rng,"QA recorded contribution fixture","ring")
+	# Explicit historic contribution setup, not a claimed raid victory.
+	# The ownership, timed allocation, receipt and grievance change are real.
+	item["guild_source"]=str(guild["id"]);item["guild_loot_policy"]="need_contribution"
+	item["guild_contributors"]={"player":{"damage":1000 if chief_best else 1,"turns":1},aid:{"damage":1 if chief_best else 1000,"turns":1}}
+	var owner:Dictionary=G._bank_owner(guild)
+	if not check(E.assign_reward_item(owner,item).get("ok",false),"actual controlled guild-bank item custody"):return false
+	guild["bank"]=owner["inventory"];guild["item_seq"]=owner["item_seq"];guild["reward_receipts"]=owner["reward_receipts"]
+	var id:String=str(item["id"]);var rows:Array=G.loot_candidates(game,str(guild["id"]),id)
+	if not check(rows.size()==2 and rows[0]["available"] and rows[1]["available"] and rows[0]["actor_id"]==("player" if chief_best else aid) and float(rows[0]["score"])-float(rows[1]["score"])>=0.18 and float(rows[0 if not chief_best else 1]["need"])>=0.08,"explicit genuine best-candidate score before allocation"):return false
+	var prior:float=Relations.loot_grievance(member,game.player)
+	var ticket:Dictionary=game.guild_allocate_loot(id,"player")
+	if not check(ticket.get("ok",false) and ticket.get("pending",false),"real timed guild self-allocation"):return false
+	var pending:Array=G.loot_candidates(game,str(guild["id"]),id,str(ticket["job_id"]))
+	var chief_pending:Array=pending.filter(func(row):return row["actor_id"]=="player")
+	if not check(chief_pending.size()==1 and not chief_pending[0]["available"],"timed but uncommitted allocation cannot ignore own lock"):return false
+	if not _advance(int(S.job(game,str(ticket["job_id"]))["end_ms"])):return false
+	var actual:float=Relations.loot_grievance(member,game.player)
+	return check(E.find_item(game.player,id).get("owner_id")=="player" and G._find_bank_item(guild,id).is_empty() and (is_equal_approx(actual,prior) if chief_best else actual>prior),"actual self allocation yields "+("no false grievance" if chief_best else "genuine unfair grievance")+" and one physical transfer")
+
+func _guild_loot_check()->bool:
+	if not check(G.guild_of(game,game.player).is_empty(),"fresh player can found controlled guild"):return false
+	if not _settle(game.guild_create("QA экономика трофеев",true)):return false
+	var guild:Dictionary=G.guild_of(game,game.player)
+	var member:Dictionary={}
+	for candidate in game.npcs:
+		if G.guild_of(game,candidate).is_empty() and not S.is_busy(game,str(candidate["id"])) and str(candidate["id"]) not in [seller_id,rival_id]:
+			member=candidate;break
+	if not check(not guild.is_empty() and not member.is_empty(),"real guild and eligible independent NPC member"):return false
+	_prepare_actor(member)
+	if not _settle(G.apply(game,member,str(guild["id"]))):return false
+	if not check(G.guild_of(game,member)==guild,"actual open-guild member joined"):return false
+	return _guild_loot_case(guild,member,true) and _guild_loot_case(guild,member,false)
 
 func _finish()->void:
 	game.save_enabled=false
@@ -132,4 +238,7 @@ func _run()->void:
 	game.save_enabled=false
 	if not _mythic_ai_check("f2p"):_finish();return
 	if not _mythic_ai_check("small"):_finish();return
+	if not _market_affinity_check():_finish();return
+	if not _set_surplus_check():_finish();return
+	if not _guild_loot_check():_finish();return
 	_finish()

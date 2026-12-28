@@ -1577,7 +1577,12 @@ func _update_rows(snap:Array,instant:bool=false)->void:
 		var id:int=int(row.get("index",-1))
 		if not rows.has(id):continue
 		var prior:int=int(rows[id].get("hp",0))
-		rows[id].merge(row.duplicate(true),true)
+		# Frozen visual identity comes only from the detailed initial row.
+		# Compact events/final updates must never replace it or add a new proof
+		# to a historic no-proof battle. Do not recover from current live gear.
+		var mutable:Dictionary=row.duplicate(true)
+		mutable.erase("worn_slot_appearance")
+		rows[id].merge(mutable,true)
 		var hp:int=int(rows[id].get("hp",0))
 		_sync_pack(id)
 		if instant:shown_hp[id]=float(hp)

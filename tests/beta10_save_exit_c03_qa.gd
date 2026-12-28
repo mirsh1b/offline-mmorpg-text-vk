@@ -20,7 +20,9 @@ func done(phase:String)->void:
 
 func button(node:Node,caption:String)->Button:
 	if node is Button and node.is_visible_in_tree() and not node.disabled and node.text==caption:return node
-	for child in node.get_children():
+	# AcceptDialog owns an internal HBox, including its custom exit button.
+	# Inspect the actual live internal controls as well as ordinary Main nodes.
+	for child in node.get_children(true):
 		var found:=button(child,caption)
 		if found!=null:return found
 	return null
@@ -112,7 +114,14 @@ func _run()->void:
 	var dlg:ConfirmationDialog=game.get_node_or_null("SaveExitConfirmation")
 	if not check(is_instance_valid(dlg) and dlg.visible and game._window_close_pending,"failed actual close request leaves visible risk dialog and live world"):done("close");return
 	check(game.time_min==held_time and game.world_nonce==nonce and game.player==hero and game._file_identity(game._save_absolute())==old_hash,"failed close leaves live hero time and durable bytes unchanged")
-	check(button(dlg,"Выйти без сохранения")!=null and "могут быть потеряны" in dlg.dialog_text,"deliberate unsaved exit explicitly labeled with risk")
+	var discard_button:Button=button(dlg,"Выйти без сохранения")
+	check(is_instance_valid(discard_button) and "могут быть потеряны" in dlg.dialog_text,"deliberate unsaved exit explicitly labeled with risk")
+	if is_instance_valid(discard_button):
+		var local_center:Vector2=discard_button.get_global_rect().get_center()
+		var actual_center:Vector2=local_center+Vector2(dlg.position)
+		print("BETA10_CLOSE_DISCARD visible=",discard_button.is_visible_in_tree()," caption=",discard_button.text," dialog=",dlg.size," button=",discard_button.get_global_rect()," root_pointer=",actual_center)
+		check(dlg.get_visible_rect().has_point(local_center) and root.get_visible_rect().has_point(actual_center),"discard control actually fits visible dialog/root pointer region")
+	else:check(false,"discard control actually fits visible dialog/root pointer region")
 	if not await click(dlg,dlg.get_cancel_button(),"stay in game"):done("close");return
 	await frames(3)
 	check(not game._window_close_pending and not dlg.visible and game.world_nonce==nonce and game.time_min==held_time and game.player==hero and game._file_identity(game._save_absolute())==old_hash,"actual cancellation preserves full world and disk")

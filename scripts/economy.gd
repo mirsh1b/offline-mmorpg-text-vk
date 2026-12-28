@@ -1507,6 +1507,20 @@ static func upgrade_chance(item: Dictionary) -> float:
 		return 0.0
 	return UPGRADE_CHANCES[rank]
 
+static func upgrade_preview(item: Dictionary) -> Dictionary:
+	# One genuine next-rank quote from the same existing stats transform.
+	# Copy only; no RNG, item mutation, wallet debit or guaranteed success.
+	var cost: int = upgrade_cost(item)
+	var chance: float = upgrade_chance(item)
+	var rank: int = int(item.get("upgrade",0))
+	if item.is_empty() or cost<=0 or chance<=0.0: return {}
+	var improved: Dictionary = item.duplicate(true)
+	improved["upgrade"]=rank+1
+	_recompute_item(improved)
+	return {"rank_before":rank,"rank_after":rank+1,"cost":cost,"chance":chance,
+		"gear_score_gain":gear_item_score(improved)-gear_item_score(item),
+		"expected_gold":ceili(float(cost)/chance)}
+
 static func upgrade(p: Dictionary, item_id: String, rng: RandomNumberGenerator = null) -> Dictionary:
 	_ensure_actor(p)
 	var item := find_item(p, item_id)

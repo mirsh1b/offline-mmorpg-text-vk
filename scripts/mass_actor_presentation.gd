@@ -7,7 +7,7 @@ const Economy=preload("res://scripts/economy.gd")
 const Guild=preload("res://scripts/guilds.gd")
 const Heraldry=preload("res://scripts/ui_heraldry.gd")
 const World=preload("res://scripts/world.gd")
-const GUILD_COLORS={"leader":"e4c28a","officer":"9bcecc","veteran":"c1b2dc","member":"d7d1c5","recruit":"a9b5b9"}
+const GUILD_COLORS={"leader":"e4c28a","deputy":"f2cc7d","officer":"9bcecc","veteran":"c1b2dc","member":"d7d1c5","recruit":"a9b5b9"}
 const LEAGUE_COLORS=["b78d67","c1cbd2","e0c58d","b8d5d9","b8dcf3","d1bbe8","edd8a5"]
 static func build(game,initial:Array)->Dictionary:
 	var out:Dictionary={}
@@ -26,7 +26,13 @@ static func build(game,initial:Array)->Dictionary:
 		if not g.is_empty() and g.get("id") is String and not str(g["id"]).is_empty():
 			m["guild_id"]=g["id"];m["guild_name"]=str(g.get("name",""));m["guild_crest"]=Heraldry.crest(g["id"])
 			var rank:String=str(actor.get("guild_rank",""))
-			if rank in Guild.RANKS:
+			# Optional reviewed single-deputy authority in the integrated
+			# solo branch. Use its actual role, never infer from a raw name.
+			var role:Callable=Callable(Guild,"member_role")
+			if role.is_valid():
+				var resolved:Variant=role.call(g,actor)
+				if resolved is String:rank=resolved
+			if rank in GUILD_COLORS:
 				m["guild_rank"]=Guild.rank_name(rank);m["guild_rank_color"]=Color(GUILD_COLORS[rank]);m["guild_rank_id"]=rank
 		if actor.get("rating") is int and int(actor["rating"])>=0:
 			var rating:int=actor["rating"];var league:String=game.league(rating);var tier:int=World.LEAGUES.find(league)

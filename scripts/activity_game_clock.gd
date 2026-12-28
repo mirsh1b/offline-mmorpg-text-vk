@@ -9,10 +9,16 @@ const World=preload("res://scripts/world.gd")
 const SERVICE_MS=60000
 const MAX_EVENTS:=100000
 
+static func _fault(game)->String:
+	var value:Variant=game.get("_activity_clock_error")
+	return value if value is String else ""
+
 static func process_until(game,target_ms:int)->Dictionary:
 	if target_ms<Scheduler.now_ms(game):return {"ok":false,"error":"Некорректная граница времени."}
 	var processed:=0
 	while processed<MAX_EVENTS:
+		var fault:String=_fault(game)
+		if not fault.is_empty():return {"ok":false,"error":fault,"time_ms":Scheduler.now_ms(game)}
 		var nearest:int=Scheduler.next_due_ms(game)
 		var market_ms:int=TimedEconomy.next_passive_ms(game)
 		# Passive expiry/prune/claims are an exact independent event. Same-ms
@@ -80,6 +86,8 @@ static func validate_loaded(data:Dictionary,clock_ms:int)->bool:
 
 static func advance_world(game,minutes:float,allow_farm:bool)->Dictionary:
 	if not is_finite(minutes) or minutes<=0.0:return {"ok":false,"error":"Некорректный интервал мира."}
+	var fault:String=_fault(game)
+	if not fault.is_empty():return {"ok":false,"error":fault,"time_ms":Scheduler.now_ms(game)}
 	var current:int=Scheduler.now_ms(game)
 	var end:int=current+Scheduler.to_ms(minutes)
 	var data:Dictionary=Scheduler.ensure_data(game)
@@ -94,6 +102,8 @@ static func advance_world(game,minutes:float,allow_farm:bool)->Dictionary:
 			# its chronological actor/finance queue from the preceding instant.
 			game.time_min=Scheduler.to_minutes(boundary)
 			World.tick(game,Scheduler.to_minutes(boundary-current))
+			var world_fault:String=_fault(game)
+			if not world_fault.is_empty():return {"ok":false,"error":world_fault,"time_ms":Scheduler.now_ms(game)}
 			if Scheduler.now_ms(game)!=boundary:return {"ok":false,"error":"Не подтверждён переход очереди NPC.","time_ms":Scheduler.now_ms(game)}
 		var prior:=process_until(game,boundary)
 		if not bool(prior.get("ok",false)):return prior
@@ -102,6 +112,8 @@ static func advance_world(game,minutes:float,allow_farm:bool)->Dictionary:
 			# Advance the durable service marker before any start may save.
 			data["service_next_ms"]=epoch+SERVICE_MS
 			game._activity_service_boundary(allow_farm)
+			var service_fault:String=_fault(game)
+			if not service_fault.is_empty():return {"ok":false,"error":service_fault,"time_ms":Scheduler.now_ms(game)}
 			var after:=process_until(game,current)
 			if not bool(after.get("ok",false)):return after
 	return {"ok":true,"time_ms":current}

@@ -117,6 +117,89 @@ static func catalog(game) -> Array:
 	result.sort_custom(func(a,b): return float(a["created_at"]) > float(b["created_at"]))
 	return result
 
+# Read-only current lot terms for presentation and NPC decisions. Existing
+# bid/list/buy and the real Scheduler still perform all final validation and
+# custody; this never reserves a lot or changes another actor's wallet.
+static func _reserved_lots(game) -> Dictionary:
+	var reserved: Dictionary = {}
+	if not _timing_enabled(game): return reserved
+	var data: Variant = game.get("activity_data")
+	if not data is Dictionary or not data.get("jobs",{}) is Dictionary: return reserved
+	for job in data.get("jobs",{}).values():
+		var ctx: Dictionary = job.get("context",{})
+		if ctx.get("adapter")!="economy_v1": continue
+		var id: String = str(ctx.get("lot",{}).get("id",""))
+		if not id.is_empty(): reserved[id]=true
+	return reserved
+
+static func _lot_terms(game, actor: Dictionary, state: Dictionary, lot: Dictionary, reserved: Dictionary, bidder_count: int) -> Dictionary:
+	if lot.is_empty() or not _active(lot) or _is_expired(game,lot) or not _valid_wallet(actor) or not _real_actor(game,actor): return {}
+	var aid: String = str(actor["id"])
+	var id: String = str(lot["id"])
+	var seller_id: String = str(lot["seller_id"])
+	var previous_id: String = str(lot.get("bidder_id",""))
+	var high: int = int(lot.get("highest_bid",0))
+	var buy: int = int(lot.get("buy_now",0))
+	var item: Dictionary = lot.get("item",{})
+	var credit: int = high if previous_id==aid else 0
+	var next_bid: int = _next_bid(lot)
+	var max_bid: int = mini(MAX_PRICE,int(actor["gold"])+credit)
+	if buy>0: max_bid=mini(max_bid,buy-1)
+	var out: Dictionary = {"terms":[id,seller_id,previous_id,high,lot.get("start_price"),buy,lot.get("expires_at"),item.get("id")],
+		"bid_min":next_bid,"bid_max":maxi(0,max_bid),"bid_credit":credit,"buy_debit":maxi(0,buy-credit) if buy>0 else 0,
+		"can_bid":false,"can_buy":false,"can_cancel":false,"reason":""}
+	if reserved.has(id): out["reason"]="Лот занят другим действием."; return out
+	if _timing_enabled(game) and roundi(float(game.time_min)*60000.0)+1000>=roundi(float(lot["expires_at"])*60000.0):
+		out["reason"]="Лот истечёт до завершения действия."; return out
+	if not _valid_wallet(_actor(game,seller_id)) or item.is_empty() or item.get("owner_id")!=_escrow_id(id) or (high>0 and not _valid_wallet(_actor(game,previous_id))):
+		out["reason"]="Лот или участник сделки недоступен."; return out
+	if seller_id==aid:
+		out["can_cancel"]=high==0 and not Economy._has_owned_id(actor,str(item.get("id","")))
+		if not out["can_cancel"]: out["reason"]="Лот с действующей ставкой нельзя снять."
+		return out
+	if int(state.get("pending_gold",{}).get(aid,0))>0:
+		out["reason"]="Сначала получите ожидающие выплаты."; return out
+	out["can_bid"]=(previous_id==aid or bidder_count<MAX_PER_BIDDER) and next_bid<=max_bid
+	out["can_buy"]=buy>0 and buy>=credit and buy-credit<=int(actor["gold"]) and not Economy._has_owned_id(actor,str(item.get("id","")))
+	if not out["can_bid"] and not out["can_buy"]: out["reason"]="Недостаточно золота, достигнут лимит ставок или следующий шаг превышает цену выкупа."
+	return out
+
+static func lot_terms(game, actor: Dictionary, listing_id: String) -> Dictionary:
+	var state: Variant = game.get("auction_state")
+	if not state is Dictionary or not state.get("listings") is Array or not state.get("pending_gold") is Dictionary: return {}
+	return _lot_terms(game,actor,state,_find(state,listing_id),_reserved_lots(game),_count_bidder(state,str(actor.get("id",""))))
+
+static func listing_terms(game, actor: Dictionary, item_id: String, start: int, buy: int, duration: int) -> Dictionary:
+	# Quote exact fee and net seller proceeds only for this actual bag item.
+	# Revalidation at click cannot silently substitute a different bag index.
+	var out: Dictionary = {"allowed":false,"reason":"Предмет или условия недоступны.","fee":listing_fee(start),"buy_fee":sale_fee(buy),"buy_net":maxi(0,buy-sale_fee(buy))}
+	if not _valid_wallet(actor) or not _real_actor(game,actor) or item_id.is_empty() or start<1 or start>MAX_PRICE or buy<0 or buy>MAX_PRICE or (buy>0 and buy<start) or duration<MIN_DURATION or duration>MAX_DURATION: return out
+	var item: Dictionary = {}
+	for held in actor.get("inventory",[]):
+		if held.get("id")==item_id:
+			if not item.is_empty(): return out
+			item=held
+	if item.is_empty() or (item.has("owner_id") and item["owner_id"]!=actor.get("id")) or (not item.has("owner_id") and not item_id.begins_with(str(actor["id"])+":")): return out
+	for worn in actor.get("equipment",{}).values():
+		if worn.get("id")==item_id: return out
+	if item.has("auction_last_trade_at") and float(game.time_min)-float(item["auction_last_trade_at"])<RELIST_COOLDOWN:
+		out["reason"]="Недавно купленный предмет нельзя сразу перепродать."; return out
+	var state: Variant = game.get("auction_state")
+	if not state is Dictionary or not state.get("listings") is Array or not state.get("pending_gold") is Dictionary: return out
+	if int(state.get("pending_gold",{}).get(actor["id"],0))>0: out["reason"]="Сначала получите ожидающие выплаты."; return out
+	var pending_lists: int = 0
+	if _timing_enabled(game):
+		var data: Variant = game.get("activity_data")
+		if data is Dictionary:
+			for job in data.get("jobs",{}).values():
+				var ctx: Dictionary=job.get("context",{})
+				if ctx.get("adapter")=="economy_v1" and ctx.get("kind")=="auction_list": pending_lists+=1
+	if state["listings"].size()+pending_lists>=MAX_LISTINGS or _count_seller(state,str(actor["id"]))>=MAX_PER_SELLER:
+		out["reason"]="Достигнут лимит активных лотов."; return out
+	if int(state.get("next_id",0))<1 or int(state["next_id"])>=Economy.MAX_BALANCE: return out
+	if int(actor["gold"])<int(out["fee"]): out["reason"]="Не хватает золота на комиссию выставления."; return out
+	out["allowed"]=true; out["reason"]=""; return out
+
 static func history(game, actor_id: String = "", limit: int = 100) -> Array:
 	var result: Array = []
 	var log: Array = ensure_state(game)["history"]
@@ -134,6 +217,9 @@ static func _market_key(item: Dictionary) -> String:
 	var rank_band: int = floori(float(clampi(int(item.get("upgrade",0)),0,Economy.MAX_UPGRADE))/2.0)
 	var special: bool = bool(item.get("special",false)) if item.has("special") else not item.get("special_affix",{}).is_empty()
 	return "%s:%d:%d:%d:%d:%d:%s" % [str(item.get("slot","")),int(item.get("rarity",0)),level_band,rank_band,int(bool(item.get("unique",false))),int(special),str(item.get("set_id",""))]
+
+static func _same_pair(a: Dictionary,b: Dictionary) -> bool:
+	return (a.get("seller_id")==b.get("seller_id") and a.get("buyer_id")==b.get("buyer_id")) or (a.get("seller_id")==b.get("buyer_id") and a.get("buyer_id")==b.get("seller_id"))
 
 static func _add_market_sample(state: Dictionary, row: Dictionary) -> void:
 	var item_id: String = str(row.get("item_id",""))
@@ -153,7 +239,7 @@ static func _add_market_sample(state: Dictionary, row: Dictionary) -> void:
 		state["market_samples"][key] = []
 	var sample: Array = state["market_samples"][key]
 	for old in sample:
-		if old is Dictionary and at-float(old.get("time",0))<60.0 and str(old.get("seller_id",""))==str(row.get("seller_id","")) and str(old.get("buyer_id",""))==str(row.get("buyer_id","")):
+		if old is Dictionary and at-float(old.get("time",0))<60.0 and _same_pair(old,row):
 			return
 	sample.append({"price":price,"time":at,"item_id":item_id,"id":str(row.get("id","")),
 		"seller_id":str(row.get("seller_id","")),"buyer_id":str(row.get("buyer_id",""))})
@@ -188,8 +274,13 @@ static func market_insights(game,item: Dictionary) -> Dictionary:
 		var state: Dictionary=ensure_state(game)
 		var now: float=float(game.time_min)
 		for row in state["market_samples"].get(_market_key(item),[]):
-			if row is Dictionary and float(row["time"])<=now and now-float(row["time"])<=float(MARKET_DAYS)*1440.0:
-				recent.append(row.duplicate(true))
+			if not row is Dictionary or float(row["time"])>now or now-float(row["time"])>float(MARKET_DAYS)*1440.0: continue
+			# Old cache entries could count a reverse-direction repeat. Keep
+			# factual history intact, but do not use that repeat as a price fact.
+			var repeat: bool = false
+			for old in recent:
+				if float(row["time"])-float(old["time"])<60.0 and _same_pair(old,row): repeat=true; break
+			if not repeat: recent.append(row.duplicate(true))
 	var prices: Array[int]=[]
 	for row in recent:prices.append(int(row["price"]))
 	prices.sort()
@@ -203,7 +294,7 @@ static func market_insights(game,item: Dictionary) -> Dictionary:
 	return {"count":count,"median":median,"low":prices[0] if count>0 else 0,"high":prices[-1] if count>0 else 0,
 		"range":[prices[0],prices[-1]] if count>0 else [],"last_price":int(recent[-1]["price"]) if count>0 else 0,
 		"last_time":float(recent[-1]["time"]) if count>0 else 0.0,"estimate":clampi(roundi(estimate),1,MAX_PRICE),
-		"source":"actual" if count>0 else "base","sample_days":MARKET_DAYS,"samples":recent}
+		"source":"actual" if count>0 else "base","estimate_uses_sales":count>=2,"sample_days":MARKET_DAYS,"samples":recent}
 
 static func estimate_price(item: Dictionary, game = null) -> int:
 	if item.is_empty():return 0
@@ -581,6 +672,7 @@ static func actor_action(game, actor: Dictionary) -> bool:
 		var best: float = -INF
 		for i in range(mini(16,inventory.size())):
 			var item: Dictionary = inventory[rng.randi_range(0,inventory.size()-1)]
+			if item.has("auction_last_trade_at") and float(game.time_min)-float(item["auction_last_trade_at"])<RELIST_COOLDOWN: continue
 			if int(item.get("rarity",0)) < 1 and not Economy.npc_protected_loot(item):
 				continue
 			if Economy.npc_protected_loot(item):
@@ -623,7 +715,9 @@ static func actor_action(game, actor: Dictionary) -> bool:
 			if competing>0 and (cash_need or gold<500 or risk<0.5):
 				buy_price=clampi(mini(buy_price,maxi(start_price,roundi(float(competing)*0.97))),start_price,MAX_PRICE)
 			if gold >= listing_fee(start_price):
-				var posted: Dictionary = _market_action(game,actor,"auction_list",{"item_id":str(selected["id"]),"start_price":start_price,"buy_now":buy_price,"duration":180 if rng.randf()<0.65 else 360})
+				var duration: int = 180 if rng.randf()<0.65 else 360
+				var quote: Dictionary = listing_terms(game,actor,str(selected["id"]),start_price,buy_price,duration)
+				var posted: Dictionary = _market_action(game,actor,"auction_list",{"item_id":str(selected["id"]),"start_price":start_price,"buy_now":buy_price,"duration":duration}) if quote.get("allowed",false) else {}
 				if posted.get("ok",false):
 					actor["activity"] = "Продаёт редкий трофей ради золота" if rare and cash_need else "Выставляет трофей на аукцион"
 					return true
@@ -636,10 +730,14 @@ static func actor_action(game, actor: Dictionary) -> bool:
 	var chosen_bid: int = 0
 	var should_buy: bool = false
 	var best_value: float = 0.0
+	var reserved: Dictionary = _reserved_lots(game)
+	var bidder_count: int = _count_bidder(state,actor_id)
 	for i in range(mini(26,listings.size())):
 		var listing: Dictionary = listings[rng.randi_range(0,listings.size()-1)]
 		if not _active(listing) or _is_expired(game,listing) or str(listing["seller_id"]) == actor_id or str(listing["bidder_id"]) == actor_id:
 			continue
+		var terms: Dictionary = _lot_terms(game,actor,state,listing,reserved,bidder_count)
+		if not terms.get("can_bid",false) and not terms.get("can_buy",false): continue
 		var item: Dictionary = listing["item"]
 		var collection: bool = Economy.npc_collection_interest(actor,item)
 		if not Economy.can_equip_item(actor,item) and not collection:
@@ -662,11 +760,11 @@ static func actor_action(game, actor: Dictionary) -> bool:
 			cap = mini(cap,maxi(0,rare_money))
 			if collection:
 				delta = maxf(delta, maxf(4.0,Economy.item_score(old,cls)*0.18))
-		var bid_amount: int = _next_bid(listing)
-		var buy_price: int = int(listing["buy_now"])
-		var buy: bool = buy_price > 0 and buy_price <= cap and (rng.randf()<0.65 or bid_amount >= buy_price)
+		var bid_amount: int = int(terms["bid_min"])
+		var buy_price: int = int(terms["buy_debit"])
+		var buy: bool = terms["can_buy"] and buy_price <= cap and (not terms["can_bid"] or rng.randf()<0.65 or bid_amount >= buy_price)
 		var cost: int = buy_price if buy else bid_amount
-		if cost <= 0 or cost > cap or (not buy and buy_price > 0 and cost >= buy_price):
+		if cost <= 0 or cost > cap or (not buy and not terms["can_bid"]):
 			continue
 		var value: float = delta/pow(float(cost),0.60)
 		if value > best_value:

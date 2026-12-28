@@ -163,16 +163,36 @@ func run()->void:
 	check(option_contains(ui.center,"Клятва сокрушителя"),"berserker set filter in actual auction")
 	check(not buttons(ui.center,"Применить фильтры").is_empty(),"auction filter remains usable")
 	check(ui.center.get_combined_minimum_size().x<=ui.center_scroll.size.x+4,"auction width fits at requested resolution")
-	# UI-only listing fixture exercises how incompatible lots are represented;
-	# it must not block their separate legal trade/purchase actions.
-	var fixture_holder=VBoxContainer.new()
-	ui.center.add_child(fixture_holder)
-	var fixture={"id":"ui_qa_lot_fixture","item":forbidden,"seller_id":str(game.npcs.front().id),"seller_nick":"QA Другой продавец","buy_now":1,"start_price":1,"next_bid":1,"remaining":180}
-	ui.auction_ui._listing(fixture_holder,fixture,p)
-	var buy=buttons(fixture_holder,"Выкупить: 1 зол.")
-	check(not labels(fixture_holder,"Нельзя надеть").is_empty(),"auction warns of class/level incompatibility")
-	check(buy.size()==1 and not buy.front().disabled,"trade is allowed although equip is not")
-	fixture_holder.queue_free()
+	# Use actual canonical escrow instead of asserting an enabled purchase
+	# button for a fictitious UI-only lot. The preceding forbidden gear is
+	# an isolated fixture; register its actual ownership with a real NPC.
+	p.inventory.erase(forbidden)
+	var seller:Dictionary={}
+	for actor in game.npcs:
+		if not game.activity_busy(str(actor["id"])):seller=actor;break
+	check(not seller.is_empty(),"available real NPC seller for incompatible item")
+	if not seller.is_empty():
+		check(econ.assign_reward_item(seller,forbidden,"qa:ui:incompatible_market").get("ok",false),"real seller owns fixture item")
+		var auction=load("res://scripts/auction.gd")
+		var posted:Dictionary={}
+		if game.activity_scheduler_enabled():
+			posted=game.activity_start_economy(seller,"auction_list",{"item_id":str(forbidden.id),"start_price":1,"buy_now":1,"duration":180})
+			if posted.get("pending",false):
+				var scheduler=load("res://scripts/activity_scheduler.gd")
+				var job:Dictionary=scheduler.job(game,str(posted["job_id"]))
+				check(game.activity_process_due_until(int(job["end_ms"])).get("ok",false),"canonical listing completes")
+		else:posted=auction.list_item(game,seller,str(forbidden.id),1,1,180)
+		var fixture:Dictionary={}
+		for lot in auction.catalog(game):
+			if lot.get("item",{}).get("id")==forbidden.id:fixture=lot;break
+		check(posted.get("ok",false) and not fixture.is_empty(),"real incompatible lot in escrow")
+		if not fixture.is_empty():
+			var fixture_holder=VBoxContainer.new();ui.center.add_child(fixture_holder)
+			ui.auction_ui._listing(fixture_holder,fixture,p)
+			var buy=buttons(fixture_holder,"Выкупить: 1 зол.")
+			check(not labels(fixture_holder,"Нельзя надеть").is_empty(),"auction warns of class/level incompatibility")
+			check(buy.size()==1 and not buy.front().disabled,"real trade allowed although equip is not")
+			fixture_holder.queue_free()
 	ui._go("shop")
 	await process_frame
 	if not isolated:

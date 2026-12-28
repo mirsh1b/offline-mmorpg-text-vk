@@ -48,6 +48,7 @@ static func project_actor(actor:Dictionary)->Dictionary:
 
 static func valid_request(request:Variant)->bool:
 	if not request is Dictionary:return false
+	if request.has("combat_ruleset") and (not request["combat_ruleset"] is int or request["combat_ruleset"]!=2):return false
 	if not request.get("id") is String or str(request["id"]).is_empty() or not request.get("seed") is int:return false
 	if not request.get("left") is Array or not request.get("right") is Array:return false
 	if request["left"].is_empty() or request["right"].is_empty() or request["left"].size()>30 or request["right"].size()>30:return false
@@ -72,7 +73,7 @@ static func valid_request(request:Variant)->bool:
 static func solve(request:Dictionary)->Dictionary:
 	if not valid_request(request):return {"ok":false,"id":str(request.get("id","")),"error":"Некорректный снимок боя."}
 	var rng=RandomNumberGenerator.new();rng.seed=int(request["seed"])
-	var session=Combat.begin_battle(request["left"],request["right"],rng,request["controlled_ids"],bool(request["detailed"]),str(request["rule"]),request["starting_hp"],request.get("tactic_plan",{}))
+	var session=Combat.begin_battle(request["left"],request["right"],rng,request["controlled_ids"],bool(request["detailed"]),str(request["rule"]),request["starting_hp"],request.get("tactic_plan",{}),int(request.get("combat_ruleset",1)))
 	if not bool(session.get("ok",false)):return {"ok":false,"id":request["id"],"error":str(session.get("error","Движок отклонил бой."))}
 	var result:Dictionary=Combat.battle_result(session) if bool(session.get("finished",false)) else {}
 	if not plain(session) or not plain(result):return {"ok":false,"id":request["id"],"error":"Движок вернул непереносимое состояние."}

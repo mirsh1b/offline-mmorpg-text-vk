@@ -5,6 +5,7 @@ extends RefCounted
 const TacticExperience=preload("res://scripts/tactics_experience.gd")
 const Economy = preload("res://scripts/economy.gd")
 const WeaponUpgradeVisual = preload("res://scripts/weapon_upgrade_visual.gd")
+const WornSlotAppearance = preload("res://scripts/worn_slot_appearance.gd")
 const STAT_KEYS = ["hp", "atk", "matk", "def", "speed", "crit", "crit_dmg", "dodge", "lifesteal"]
 const MAX_ACTIONS: int = 72
 const TACTICS_VERSION: int = 1
@@ -432,9 +433,9 @@ static func _make_enemy(actor_id: String, data: Dictionary) -> Dictionary:
 		"traits":data.get("traits",[]).duplicate(),"difficulty":str(data.get("difficulty","normal")),
 	}
 
-static func _summary(actor: Dictionary, st: Dictionary, include_visuals: bool=true) -> Dictionary:
+static func _summary(actor: Dictionary, st: Dictionary, include_visuals: bool=true, combat_ruleset:int=1) -> Dictionary:
 	var nick: String = str(actor.get("nick", actor.get("name", "Неизвестный")))
-	return {
+	var summary:Dictionary={
 		"id": actor.get("id", ""), "nick": nick, "name": nick, "class_id": _class_id(actor.get("class_id", "warrior")),
 		"level": maxi(1, int(actor.get("level", 1))), "avatar": int(actor.get("avatar", 0)),
 		"art_variant": str(actor.get("art_variant", "")), "is_enemy": bool(actor.get("is_enemy", false)),
@@ -446,6 +447,10 @@ static func _summary(actor: Dictionary, st: Dictionary, include_visuals: bool=tr
 		"gear_score":Economy.gear_score(actor),"power":_power_from_stats(actor,st),"gear_visual_tier":Economy.gear_visual_tier(actor),
 		"stats": st.duplicate(true),
 	}
+	if include_visuals and combat_ruleset==2:
+		var proof:int=WornSlotAppearance.capture(actor)
+		if proof>0:summary["worn_slot_appearance"]=proof
+	return summary
 
 ## Stable decision tendencies of this identity, not character stats. Separate
 ## hash lanes deliberately have no mode, spending, VIP, gear, class or speed
@@ -453,9 +458,9 @@ static func _summary(actor: Dictionary, st: Dictionary, include_visuals: bool=tr
 static func tactical_profile(actor:Dictionary)->Dictionary:
 	return TacticExperience.profile(actor)
 
-static func _state(actor: Dictionary, st: Dictionary, initiative: float, include_visuals: bool=true) -> Dictionary:
+static func _state(actor: Dictionary, st: Dictionary, initiative: float, include_visuals: bool=true, combat_ruleset:int=1) -> Dictionary:
 	var result: Dictionary = {
-		"summary": _summary(actor, st, include_visuals), "stats": st, "hp": int(st["hp"]), "max_hp": int(st["hp"]),
+		"summary": _summary(actor, st, include_visuals, combat_ruleset), "stats": st, "hp": int(st["hp"]), "max_hp": int(st["hp"]),
 		"next_time": initiative, "actions": 0, "next_primary":3, "next_utility":5, "side":0,
 		"tactics":tactical_profile(actor),
 		"shield": roundi(float(st["hp"])*0.22) if "bulwark" in actor.get("traits",[]) else 0,
@@ -564,6 +569,7 @@ static func _unit_row(fighter: Dictionary, index: int, include_stats: bool = fal
 	_rage_view(fighter,row)
 	_aim_view(fighter,row)
 	if include_stats:
+		if summary.has("worn_slot_appearance"):row["worn_slot_appearance"]=summary["worn_slot_appearance"]
 		row["stats"]=summary["stats"].duplicate(true)
 		row["report"]=_fighter_report(fighter,index,-1)
 	return row
@@ -616,7 +622,7 @@ static func _event_side_totals(fighters:Array)->Array:
 			if not total["effects"].has(effect):total["effects"].append(effect)
 	return sides
 
-static func _event(ctx: Dictionary, actor: int, target: int, kind: String, skill: String, amount: int, crit: bool, message: String, absorbed: int = 0) -> void:
+static func _event(ctx: Dictionary, actor: int, target: int, kind: String, skill: String, amount: int, crit: bool, message: String, absorbed: int = 0, affected:Array=[]) -> void:
 	if not bool(ctx["detailed"]):
 		return
 	var fighters: Array=ctx["fighters"]
@@ -631,6 +637,8 @@ static func _event(ctx: Dictionary, actor: int, target: int, kind: String, skill
 		else:
 			snapshots.append(_compact_row(fighters[actor],actor))
 			if target!=actor:snapshots.append(_compact_row(fighters[target],target))
+			for index in affected:
+				if index!=actor and index!=target:snapshots.append(_compact_row(fighters[index],int(index)))
 	else:
 		snapshots=_unit_rows(ctx)
 	ctx["events"].append({
@@ -667,16 +675,25 @@ static func _deal(ctx: Dictionary, source_id: int, target_id: int, points: int, 
 	source["shield_damage"]+=blocked
 	target["shield_absorbed"]+=blocked
 	source["overkill"]+=maxi(0,amount-blocked-dealt)
+	var affected:Array=[]
 	if before_hp>0 and int(target["hp"])==0:
 		source["kills"]+=1
 		target["deaths"]+=1
+		# An actual death expires every opposing shooter's personal aim on
+		# that identity, including kills by an ally, DoT or reflection.
+		if ctx.get("combat_ruleset",1)==2:
+			var dead_id:String=str(target["summary"]["id"])
+			for i in fighters.size():
+				var archer:Dictionary=fighters[i]
+				if int(archer["side"])!=int(target["side"]) and _is_archer(archer) and not dead_id.is_empty() and str(archer.get("aim_target_id",""))==dead_id:
+					_clear_aim(archer);affected.append(i)
 	var suffix: String = ""
 	if crit:
 		suffix += " (критический)"
 	if blocked > 0:
 		suffix += " · щит поглотил %d" % blocked
 	var msg: String = "%s: %s → %s: %d урона%s" % [_nick(source), skill, _nick(target), dealt, suffix]
-	_event(ctx, source_id, target_id, kind, skill, dealt, crit, msg, blocked)
+	_event(ctx, source_id, target_id, kind, skill, dealt, crit, msg, blocked,affected)
 	if _trait(target,"phase") and not bool(target.get("phase_used",false)) and int(target["hp"])>0 and float(target["hp"])<=float(target["max_hp"])*0.50:
 		target["phase_used"]=true
 		var barrier: int=roundi(float(target["max_hp"])*0.16)
@@ -902,7 +919,52 @@ static func _attack_multiplier(f:Dictionary,t:Dictionary,skill:String)->float:
 			"archer":return ARCHER_VOLLEY
 	return 1.0
 
-static func _hit_estimate(f:Dictionary,t:Dictionary,skill:String)->Dictionary:
+# Rule 2 shares the exact active-slot replacement predicate between
+# strike resolution and the decision estimate. No stacking or source theft.
+static func _dot_refresh_allowed(t:Dictionary,dot:String,source_id:int,damage:int,turns:int)->bool:
+	var remaining:int=int(t.get(dot+"_turns",0))
+	var previous:int=int(t.get(dot+"_damage",0))
+	return remaining<=0 or damage>previous or (damage==previous and int(t.get(dot+"_source",-1))==source_id and turns>remaining)
+
+static func _apply_dot(ctx:Dictionary,actor_id:int,target_id:int,dot:String,damage:int,skill:String,message:String)->void:
+	var actor:Dictionary=ctx["fighters"][actor_id];var target:Dictionary=ctx["fighters"][target_id]
+	if not _dot_refresh_allowed(target,dot,actor_id,damage,2):return
+	target[dot+"_turns"]=2
+	target[dot+"_damage"]=damage
+	target[dot+"_source"]=actor_id
+	actor["bleeds" if dot=="bleed" else "burns"]+=1
+	_status(ctx,actor_id,target_id,skill,message)
+
+# Expected incremental future DoT damage, conditional on actual possible
+# surviving HP contact. Uniform strike scalar 90..110%, exact rounded
+# shield/lethal thresholds, continuous remaining-HP mean. No extra rolls.
+static func _dot_segment_mean(lo:float,hi:float,t:Dictionary,pool:Vector2)->float:
+	if hi<=lo or int(t["hp"])<=1:return 0.0
+	var shield:float=float(t["shield"]);var total:float=shield+float(t["hp"])
+	var low:float=maxf(lo,shield+0.5 if shield>0.0 else 0.0)
+	var high:float=minf(hi,total-0.5)
+	if high<=low:return 0.0
+	# Integrate the positive NEW damage only: clamp(remaining-old,0,new-old).
+	var added:float=pool.y-pool.x;var end:float=total-pool.x
+	var flat_end:float=end-added
+	var area:float=added*maxf(0.0,minf(high,flat_end)-low)
+	var a:float=maxf(low,flat_end);var b:float=minf(high,end)
+	if b>a:area+=(b-a)*(end-a+end-b)*0.5
+	return area/(hi-lo)
+
+static func _dot_roll_mean(raw:float,t:Dictionary,pool:Vector2)->float:
+	if raw<=0.0:return 0.0
+	var lo:float=raw*0.90;var hi:float=raw*1.10
+	var exposure:float=1.0+BERSERKER_EXPOSURE if int(t.get("exposed_turns",0))>0 else 1.0
+	if not _trait(t,"stone_skin"):return _dot_segment_mean(lo*exposure,hi*exposure,t,pool)
+	var threshold:float=float(t["max_hp"])*0.15
+	if hi<=threshold:return _dot_segment_mean(lo*exposure,hi*exposure,t,pool)
+	if lo>=threshold:return _dot_segment_mean((threshold+(lo-threshold)*0.65)*exposure,(threshold+(hi-threshold)*0.65)*exposure,t,pool)
+	var lower:float=_dot_segment_mean(lo*exposure,threshold*exposure,t,pool)
+	var upper:float=_dot_segment_mean(threshold*exposure,(threshold+(hi-threshold)*0.65)*exposure,t,pool)
+	return (lower*(threshold-lo)+upper*(hi-threshold))/(hi-lo)
+
+static func _hit_estimate(f:Dictionary,t:Dictionary,skill:String,dot_pool:Vector2=Vector2.ZERO)->Dictionary:
 	var cls:String=str(f["summary"]["class_id"])
 	var st:Dictionary=f["stats"];var dst:Dictionary=t["stats"]
 	var mult:float=_attack_multiplier(f,t,skill)
@@ -919,6 +981,8 @@ static func _hit_estimate(f:Dictionary,t:Dictionary,skill:String)->Dictionary:
 	var crit:float=minf(0.83,float(st["crit"])+(BERSERKER_BURST_CRIT if cls=="berserker" and skill=="utility" else 0.0))
 	if _aim_matches(f,t,int(f["actions"])+1):crit=minf(0.79,crit+ARCHER_AIM_CRIT)
 	var critical:float=normal*float(st["crit_dmg"])
+	var dot_gain:float=0.0
+	if dot_pool.y>dot_pool.x:dot_gain=hit*((1.0-crit)*_dot_roll_mean(normal,t,dot_pool)+crit*_dot_roll_mean(critical,t,dot_pool))
 	if _trait(t,"stone_skin"):
 		var threshold:float=float(t["max_hp"])*0.15
 		if normal>threshold:normal=threshold+(normal-threshold)*0.65
@@ -931,7 +995,9 @@ static func _hit_estimate(f:Dictionary,t:Dictionary,skill:String)->Dictionary:
 	var mean_shield:float=hit*((1.0-crit)*minf(normal,shield)+crit*minf(critical,shield))
 	var total_pool:float=hp+shield
 	var kill:float=hit*((1.0-crit)*clampf((1.10-total_pool/maxf(0.01,normal))/0.20,0.0,1.0)+crit*clampf((1.10-total_pool/maxf(0.01,critical))/0.20,0.0,1.0))
-	return {"hp":mean_hp,"shield":mean_shield,"raw":hit*((1.0-crit)*normal+crit*critical),"hit":hit,"kill":kill}
+	var estimate:Dictionary={"hp":mean_hp,"shield":mean_shield,"raw":hit*((1.0-crit)*normal+crit*critical),"hit":hit,"kill":kill}
+	if dot_pool.y>dot_pool.x:estimate["dot_gain"]=dot_gain
+	return estimate
 
 static func _ready_skill_ids(f:Dictionary)->Array:
 	var ids:Array=["basic"]
@@ -1002,8 +1068,16 @@ static func _shortlist(ctx:Dictionary,actor_id:int,legal:Array,limit:int,legacy_
 static func _action_value(ctx:Dictionary,actor_id:int,target_id:int,skill:String,legal_count:int,enemy_count:int,incoming:Vector2,ordinary_reachable:bool=true)->Dictionary:
 	var f:Dictionary=ctx["fighters"][actor_id];var t:Dictionary=ctx["fighters"][target_id]
 	var cls:String=str(f["summary"]["class_id"])
-	var e:Dictionary=_hit_estimate(f,t,skill)
 	var base:float=maxf(1.0,_attack_base(f))
+	var dot_pool:=Vector2.ZERO
+	if ctx.get("combat_ruleset",1)==2 and skill=="primary" and cls in ["mage","assassin"]:
+		var dot:String="burn" if cls=="mage" else "bleed"
+		var raw_base:float=float(f["stats"]["matk"] if cls=="mage" else f["stats"]["atk"])
+		var group_ratio:float=float(_alive_count(f))/float(f["summary"]["group_size"])
+		var tick_damage:int=maxi(1,roundi(raw_base*(0.18 if cls=="mage" else 0.26)*group_ratio))
+		if _dot_refresh_allowed(t,dot,actor_id,tick_damage,2):
+			dot_pool=Vector2(float(int(t.get(dot+"_turns",0))*int(t.get(dot+"_damage",0))),float(tick_damage*2))
+	var e:Dictionary=_hit_estimate(f,t,skill,dot_pool)
 	var damage:float=float(e["hp"])+float(e["shield"])*0.72
 	var kill:float=float(e["kill"])
 	var enemy_threat:float=clampf(_attack_base(t),0.0,base*2.7)
@@ -1025,11 +1099,13 @@ static func _action_value(ctx:Dictionary,actor_id:int,target_id:int,skill:String
 			tactical_gain=enemy_threat*potency*float(e["hit"])*(1.0-kill)*(1.04 if imminent else 0.70)*(1.2 if ready else 1.0)
 			if tactical_gain>base*0.15:reason="Контроль опасного следующего хода врага."
 		elif cls in ["mage","assassin"]:
-			var dot:String="burn" if cls=="mage" else "bleed"
-			var add:float=base*(0.18 if cls=="mage" else 0.26)*2.0
-			var existing:float=float(t.get(dot+"_turns",0))*float(t.get(dot+"_damage",0))
-			var survival:float=maxf(0.0,float(t["hp"])-float(e["hp"]))
-			tactical_gain=clampf(add-existing,0.0,survival)*float(e["hit"])*(1.0-kill)*0.78
+			if ctx.get("combat_ruleset",1)==2:tactical_gain=float(e.get("dot_gain",0.0))*0.78
+			else:
+				var dot:String="burn" if cls=="mage" else "bleed"
+				var add:float=base*(0.18 if cls=="mage" else 0.26)*2.0
+				var existing:float=float(t.get(dot+"_turns",0))*float(t.get(dot+"_damage",0))
+				var survival:float=maxf(0.0,float(t["hp"])-float(e["hp"]))
+				tactical_gain=clampf(add-existing,0.0,survival)*float(e["hit"])*(1.0-kill)*0.78
 			if tactical_gain>base*0.10:reason="Время для нового периодического урона, без лишнего обновления."
 		elif cls=="archer" and float(e["hp"])>0.0:
 			# A real surviving mark now permits one basic follow-through at
@@ -1220,14 +1296,18 @@ static func _strike(ctx: Dictionary, actor_id: int, target_id: int, rng: RandomN
 				target["cc_received"]+=1
 				_status(ctx,actor_id,target_id,"Оглушение","%s оглушён на один ход." % _nick(target))
 		"bleed":
-			if dealt>0:
+			if dealt>0 and ctx.get("combat_ruleset",1)==2:
+				_apply_dot(ctx,actor_id,target_id,"bleed",maxi(1,roundi(base*0.26*group_ratio*effect_scale)),"Кровотечение","%s истекает кровью." % _nick(target))
+			elif dealt>0:
 				target["bleed_turns"]=2
 				target["bleed_damage"]=maxi(1,roundi(base*0.26*group_ratio*effect_scale))
 				target["bleed_source"]=actor_id
 				actor["bleeds"]+=1
 				_status(ctx,actor_id,target_id,"Кровотечение","%s истекает кровью." % _nick(target))
 		"burn":
-			if dealt>0:
+			if dealt>0 and ctx.get("combat_ruleset",1)==2:
+				_apply_dot(ctx,actor_id,target_id,"burn",maxi(1,roundi(base*0.18*group_ratio*effect_scale)),"Горение","%s охвачен пламенем." % _nick(target))
+			elif dealt>0:
 				target["burn_turns"]=2
 				target["burn_damage"]=maxi(1,roundi(base*0.18*group_ratio*effect_scale))
 				target["burn_source"]=actor_id
@@ -1239,7 +1319,8 @@ static func _strike(ctx: Dictionary, actor_id: int, target_id: int, rng: RandomN
 		_status(ctx,actor_id,target_id,"Ослабление","%s проклят: исцеление вдвое слабее." % _nick(target))
 	if dealt>0 and _trait(actor,"cinder") and int(actor["actions"])%2==0:
 		var burn: int=maxi(1,roundi(base*0.14*group_ratio))
-		if int(target["burn_turns"])==0 or burn>=int(target["burn_damage"]):
+		if ctx.get("combat_ruleset",1)==2:_apply_dot(ctx,actor_id,target_id,"burn",burn,"Угли","%s охвачен тлеющими углями." % _nick(target))
+		elif int(target["burn_turns"])==0 or burn>=int(target["burn_damage"]):
 			target["burn_damage"]=burn
 			target["burn_turns"]=2
 			target["burn_source"]=actor_id
@@ -1463,7 +1544,8 @@ static func _advance_battle(ctx: Dictionary, rng: RandomNumberGenerator) -> void
 		_auto_act(ctx,actor_id,rng)
 	ctx["rng_state"]=rng.state
 
-static func begin_battle(left: Array, right: Array, rng: RandomNumberGenerator, controlled_ids: Array = [], detailed: bool = true, rule: String = "normal", starting_hp: Array = [], tactic_plan: Dictionary = {}) -> Dictionary:
+static func begin_battle(left: Array, right: Array, rng: RandomNumberGenerator, controlled_ids: Array = [], detailed: bool = true, rule: String = "normal", starting_hp: Array = [], tactic_plan: Dictionary = {}, combat_ruleset:int=2) -> Dictionary:
+	if not combat_ruleset in [1,2]:return {"ok":false,"error":"Неизвестная версия правил боя.","finished":true}
 	if not TacticExperience.valid(tactic_plan,left,right):return {"ok":false,"error":"Некорректный план командования.","finished":true}
 	if left.is_empty() or right.is_empty() or left.size()>30 or right.size()>30:
 		return {"ok":false,"error":"Нужны два отряда по 1–30 бойцов.","finished":true}
@@ -1481,7 +1563,7 @@ static func begin_battle(left: Array, right: Array, rng: RandomNumberGenerator, 
 		var team: Array=left if side==0 else right
 		for actor in team:
 			var st: Dictionary=stats(actor)
-			var state: Dictionary=_state(actor,st,100.0/float(st["speed"])+rng.randf_range(0.0,0.035),detailed)
+			var state: Dictionary=_state(actor,st,100.0/float(st["speed"])+rng.randf_range(0.0,0.035),detailed,combat_ruleset)
 			state["side"]=side
 			var index: int=fighters.size()
 			if index<starting_hp.size() and int(starting_hp[index])>=0:
@@ -1497,6 +1579,7 @@ static func begin_battle(left: Array, right: Array, rng: RandomNumberGenerator, 
 		"rng_state":rng.state,"rng_seed":rng.seed,
 		"tactics_version":TACTICS_VERSION,
 	}
+	if combat_ruleset==2:ctx["combat_ruleset"]=2
 	if not tactic_plan.is_empty():
 		ctx["tactic_plan"]=tactic_plan.duplicate(true);ctx["tactic_events"]=[]
 	ctx["initial_units"]=_unit_rows(ctx,true)
@@ -1697,6 +1780,7 @@ static func battle_result(session: Dictionary) -> Dictionary:
 		"left_defeated":int(a_stats["unit_count"])-int(a_stats["alive_units"]),"right_defeated":int(b_stats["unit_count"])-int(b_stats["alive_units"]),
 		"left_remaining":a_stats["alive_units"],"right_remaining":b_stats["alive_units"],"contributions":contributions,
 	}
+	if session.get("combat_ruleset",1)==2:result["combat_ruleset"]=2
 	var start_a: int=0
 	var start_b: int=0
 	for unit in session["initial_units"]:
@@ -1716,12 +1800,12 @@ static func battle_result(session: Dictionary) -> Dictionary:
 		result["participants_fought"]=left.size()
 	return result
 
-static func fight(a: Dictionary,b: Dictionary,rng: RandomNumberGenerator,detailed: bool=true,a_start_hp: int=-1,b_start_hp: int=-1)->Dictionary:
+static func fight(a: Dictionary,b: Dictionary,rng: RandomNumberGenerator,detailed: bool=true,a_start_hp: int=-1,b_start_hp: int=-1,combat_ruleset:int=2)->Dictionary:
 	# Player PvP/PvE and NPC fights use precisely the same session engine.
-	return battle_result(begin_battle([a],[b],rng,[],detailed,"normal",[a_start_hp,b_start_hp]))
+	return battle_result(begin_battle([a],[b],rng,[],detailed,"normal",[a_start_hp,b_start_hp],{},combat_ruleset))
 
-static func team_fight(left: Array,right: Array,rng: RandomNumberGenerator,detailed: bool=false)->Dictionary:
-	return battle_result(begin_battle(left,right,rng,[],detailed))
+static func team_fight(left: Array,right: Array,rng: RandomNumberGenerator,detailed: bool=false,combat_ruleset:int=2)->Dictionary:
+	return battle_result(begin_battle(left,right,rng,[],detailed,"normal",[],{},combat_ruleset))
 
 static func raid_boss(config: Dictionary) -> Dictionary:
 	return _make_enemy("raid_%s" % str(config.get("id",0)),{
@@ -1732,9 +1816,9 @@ static func raid_boss(config: Dictionary) -> Dictionary:
 		"traits":config.get("boss_traits",[]),"difficulty":"raid",
 	})
 
-static func raid_fight(members: Array,boss: Dictionary,rng: RandomNumberGenerator,detailed: bool=false)->Dictionary:
+static func raid_fight(members: Array,boss: Dictionary,rng: RandomNumberGenerator,detailed: bool=false,combat_ruleset:int=2)->Dictionary:
 	if boss.is_empty():return {"ok":false,"error":"Рейдовый босс не найден."}
-	return battle_result(begin_battle(members,[boss],rng,[],detailed,"raid"))
+	return battle_result(begin_battle(members,[boss],rng,[],detailed,"raid",[],{},combat_ruleset))
 
 ## Fixed group dungeon encounter at the same actual level/prerequisite as its
 ## corresponding solo stage. No enemy is generated to match a player's power.

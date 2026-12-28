@@ -133,7 +133,9 @@ func _screen_hero() -> void:
 		ui._text(desc,ui.SLOT_NAMES[slot].to_upper(),13,ui.MUTED)
 		var title=ui._text(desc,str(it.get("name","Не экипировано")),17,ui._rarity_color(ui._rarity(it)) if not it.is_empty() else ui.MUTED,true)
 		title.tooltip_text=ui._item_details(it)
+		title.mouse_filter=Control.MOUSE_FILTER_PASS
 		if not it.is_empty():
+			title.text+=" ⓘ"
 			var gear_note="Ур. %d · +%d" % [it.get("level",1),it.get("upgrade",0)]
 			if ui.Economy.has_method("gear_item_score"):gear_note+=" · ГС "+ui._fmt(ui.Economy.gear_item_score(it))
 			ui._text(desc,gear_note,15,ui.TEAL)

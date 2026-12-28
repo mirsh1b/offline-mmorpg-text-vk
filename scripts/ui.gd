@@ -2016,7 +2016,7 @@ func _screen_city() -> void:
 		_activity_tile(grid,data[0],data[1],data[2])
 	_line(center)
 	var donor_title=_h(center,10)
-	_text(donor_title,"Властители сервера",27,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	_text(donor_title,"Лидеры виртуального доната",27,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	_button(donor_title,"Рейтинг доната",func():ranking_by="donated";ranking_page=0;ranking_query="";_go("ranking"),166,32)
 	city_donors=_h(center,7)
 	city_note=_text(center,"",15,MUTED,true)

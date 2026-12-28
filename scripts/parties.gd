@@ -74,11 +74,17 @@ static func _find(records:Array,id:String)->int:
 	for i in range(records.size()):
 		if str(records[i].get("actor_id",""))==id:return i
 	return -1
-static func _clear_requests(game,actor_id:String)->void:
+static func _clear_requests(game,actor_id:String)->bool:
+	var player_changed:bool=false
 	for p in game.parties:
 		for key in ["applications","invitations"]:
 			for i in range(p[key].size()-1,-1,-1):
-				if str(p[key][i].get("actor_id",""))==actor_id:p[key].remove_at(i)
+				if str(p[key][i].get("actor_id",""))==actor_id:
+					player_changed=player_changed or actor_id=="player" or "player" in p["members"]
+					p[key].remove_at(i)
+	return player_changed
+static func _player_has_request(p:Dictionary)->bool:
+	return _find(p.get("applications",[]),"player")>=0 or _find(p.get("invitations",[]),"player")>=0
 static func _gate(a:Dictionary,difficulty:String,dungeon_id:int,stage:int)->String:
 	if a.is_empty():return "Герой не найден."
 	if not Combat.mode_unlocked(a,difficulty):return Combat.mode_restriction(a,difficulty)
@@ -195,9 +201,10 @@ static func create(game,actor:Dictionary,name:String,open_party:bool=true,target
 	var p:Dictionary={"id":id,"name":clean,"leader_id":str(actor["id"]),"members":[str(actor["id"])],"open":open_party,"target_size":clampi(target_size,2,5),
 		"difficulty":goal["difficulty"],"dungeon_id":goal["dungeon_id"],"stage":goal["stage"],"applications":[],"invitations":[],"pending_battle":"",
 		"next_action":float(game.time_min)+game.rng.randf_range(1.5,4.0),"next_dungeon_at":float(game.time_min),"last_result":{},"log":[],"created_min":float(game.time_min),"last_active":float(game.time_min),"fights":0,"wins":0,"member_since":{str(actor["id"]):float(game.time_min)}}
-	game.parties.append(p);actor["party_id"]=id;_clear_requests(game,str(actor["id"]))
+	game.parties.append(p);actor["party_id"]=id
+	var cleared_player_request:bool=_clear_requests(game,str(actor["id"]))
 	_log(game,p,"Состав","%s создал группу «%s»." % [_nick(actor),p["name"]])
-	return _ok({"party":p,"message":"Группа создана."})
+	return _ok({"party":p,"message":"Группа создана.","player_group_changed":cleared_player_request})
 static func set_goal(game,actor:Dictionary,dungeon_id:int,stage:int,difficulty:String="normal",target_size:int=3,open_party:bool=true,jid:String="")->Dictionary:
 	if jid.is_empty() and Locks.enabled(game):return Locks.request(game,actor,"party_set_goal",{"dungeon_id":dungeon_id,"stage":stage,"difficulty":difficulty,"target_size":target_size,"open_party":open_party})
 	if not jid.is_empty() and not Locks.authorized_action(game,str(actor.get("id","")),jid,"party_set_goal",{"dungeon_id":dungeon_id,"stage":stage,"difficulty":difficulty,"target_size":target_size,"open_party":open_party}):return _bad("Действие группы не подтверждено.")
@@ -247,9 +254,9 @@ static func _join(game,a:Dictionary,p:Dictionary,jid:String="")->Dictionary:
 	if not reason.is_empty():return _bad(reason)
 	var since:Dictionary=_member_since(game,p)
 	p["members"].append(str(a["id"]));since[str(a["id"])]=float(game.time_min);a["party_id"]=str(p["id"]);p["last_active"]=float(game.time_min)
-	_clear_requests(game,str(a["id"]))
+	var cleared_player_request:bool=_clear_requests(game,str(a["id"]))
 	_log(game,p,"Состав","%s вступил в группу." % _nick(a))
-	return _ok({"party":p,"joined":true,"message":"Участник вступил в группу.","player_group_changed":"player" in p["members"]})
+	return _ok({"party":p,"joined":true,"message":"Участник вступил в группу.","player_group_changed":cleared_player_request or "player" in p["members"]})
 static func join(game,actor:Dictionary,party_id:String,jid:String="")->Dictionary:
 	if jid.is_empty() and Locks.enabled(game):return Locks.request(game,actor,"party_join",{"party_id":party_id})
 	if not jid.is_empty() and not Locks.authorized_action(game,str(actor.get("id","")),jid,"party_join",{"party_id":party_id}):return _bad("Действие группы не подтверждено.")
@@ -311,7 +318,7 @@ static func disband(game,actor:Dictionary,jid:String="")->Dictionary:
 	if not p.is_empty() and Locks.occupied(game,Locks.party_key(str(p["id"])),jid):return _bad("Другая групповая операция ещё выполняется.")
 	if not _leader(p,actor):return _bad("Распускает лидер.")
 	if not str(p["pending_battle"]).is_empty():return _bad("Групповой бой ещё идёт.")
-	var player_changed:bool="player" in p["members"]
+	var player_changed:bool="player" in p["members"] or _player_has_request(p)
 	_dissolve(game,p)
 	return _ok({"message":"Группа распущена.","player_group_changed":player_changed})
 static func leave(game,actor:Dictionary,jid:String="")->Dictionary:
@@ -321,7 +328,7 @@ static func leave(game,actor:Dictionary,jid:String="")->Dictionary:
 	if not p.is_empty() and Locks.occupied(game,Locks.party_key(str(p["id"])),jid):return _bad("Другая групповая операция ещё выполняется.")
 	if p.is_empty():return _bad("Вы не в группе.")
 	if not str(p["pending_battle"]).is_empty():return _bad("Групповой бой ещё идёт.")
-	var player_changed:bool="player" in p["members"]
+	var player_changed:bool="player" in p["members"] or (p["members"].size()==1 and _player_has_request(p))
 	var disagreement:Dictionary=_roster_grievance(actor,members(game,str(p["id"])))
 	_member_since(game,p).erase(str(actor["id"]))
 	p["members"].erase(str(actor["id"]));actor["party_id"]="";p["last_active"]=float(game.time_min)
@@ -621,7 +628,10 @@ static func finish_friend_offer(game,a:Dictionary,jid:String="")->Dictionary:
 	if not made["ok"]:return made
 	a["party_help_next_at"]=float(game.time_min)+20.0
 	set_goal(game,a,int(goal["dungeon_id"]),int(goal["stage"]),str(goal["difficulty"]),3,true,jid)
-	return invite(game,a,str(game.player["id"]),jid)
+	var offered:Dictionary=invite(game,a,str(game.player["id"]),jid)
+	if not offered.get("ok",false) and made.get("player_group_changed",false):
+		return _ok({"accepted":false,"party_id":str(made["party"]["id"]),"message":str(offered.get("error","Приглашение не отправлено.")),"player_group_changed":true})
+	return offered
 static func _candidate_sample(game,leader:Dictionary,p:Dictionary)->Array:
 	var rows:Array=[];var seen:Dictionary={};var roster:Array=members(game,str(p["id"]))
 	var ids:Array=[]

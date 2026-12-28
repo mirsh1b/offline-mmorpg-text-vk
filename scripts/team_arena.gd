@@ -287,20 +287,29 @@ static func create(game,actor:Dictionary,size:int,name:String,jid:String="")->Di
 		"pending_match":"","next_match_at":now,"cohesion":0.0,"conflict":0.0,"missed_sessions":0,"loss_streak":0,"last_conflict_at":-10000.0,
 		"last_departure_at":-10000.0,"last_departure_day":-1,"last_match_at":-1.0,"session":{},"member_stats":{aid:_stats_for(now)}}
 	book[id]=team;_member_map(d,size)[aid]=id;_record(d,size,aid)
+	var cleared_player_request:bool=_clear_requests(d,size,aid)
 	_log(game,team,"«%s» создана реальным героем %s." % [clean,_nick(actor)])
-	return _ok({"team_id":id,"team":team.duplicate(true)})
-static func _clear_requests(data:Dictionary,size:int,id:String)->void:
+	return _ok({"team_id":id,"team":team.duplicate(true),"player_group_changed":cleared_player_request})
+static func _clear_requests(data:Dictionary,size:int,id:String)->bool:
+	var player_changed:bool=false
 	for t in _teams(data,size).values():
 		var requests:Array=t.get("applications",[])
 		for i in range(requests.size()-1,-1,-1):
-			if str(requests[i].get("actor_id",""))==id:requests.remove_at(i)
+			if str(requests[i].get("actor_id",""))==id:
+				player_changed=player_changed or id=="player" or "player" in t["members"]
+				requests.remove_at(i)
+	return player_changed
+static func _player_has_request(t:Dictionary)->bool:
+	for row in t.get("applications",[]):
+		if row.get("actor_id")=="player":return true
+	return false
 static func _add(game,d:Dictionary,t:Dictionary,a:Dictionary)->Dictionary:
 	var size:int=int(t["size"]);var id=_actor_id(a)
 	t["members"].append(id);_member_map(d,size)[id]=str(t["id"])
 	t["member_stats"][id]=_stats_for(_now(game));_record(d,size,id)
-	_clear_requests(d,size,id);_invalidate(t)
+	var cleared_player_request:bool=_clear_requests(d,size,id);_invalidate(t)
 	_log(game,t,"%s принят в «%s»." % [_nick(a),t["name"]])
-	return _ok({"team_id":t["id"],"member_id":id,"player_group_changed":"player" in t["members"]})
+	return _ok({"team_id":t["id"],"member_id":id,"player_group_changed":cleared_player_request or "player" in t["members"]})
 static func recruit(game,actor:Dictionary,size:int,target_id:String,jid:String="")->Dictionary:
 	if jid.is_empty() and Locks.enabled(game):return Locks.request(game,actor,"team_recruit",{"size":size,"target_id":target_id})
 	if not jid.is_empty() and not Locks.authorized_action(game,_actor_id(actor),jid,"team_recruit",{"size":size,"target_id":target_id}):return _bad("Действие команды не подтверждено.")
@@ -355,7 +364,7 @@ static func _archive(game,d:Dictionary,t:Dictionary)->void:
 	_invalidate(t);_log(game,t,"Команда закрыта; её реальные матчи сохранены.")
 static func _depart(game,d:Dictionary,t:Dictionary,id:String,voluntary:bool)->Dictionary:
 	if _locked(t) or not id in t["members"]:return _bad("Состав заблокирован или участник не найден.")
-	var size:int=int(t["size"]);var player_changed:bool="player" in t["members"]
+	var size:int=int(t["size"]);var player_changed:bool="player" in t["members"] or (t["members"].size()==1 and _player_has_request(t))
 	t["members"].erase(id);t["member_stats"].erase(id);_member_map(d,size).erase(id)
 	d["cooldowns"][_mode(size)][id]=_now(game)+(15.0 if size==2 else 240.0)
 	var stats=_record(d,size,id);stats["departures"]=int(stats["departures"])+1
@@ -385,7 +394,7 @@ static func disband(game,actor:Dictionary,size:int,jid:String="")->Dictionary:
 	var d=ensure_data(game);var t=_team_of(d,size,_actor_id(actor))
 	if not t.is_empty() and Locks.occupied(game,Locks.team_key(str(t["id"])),jid):return _bad("Другая операция команды ещё выполняется.")
 	if not _leader(t,actor) or not _online(game,actor,jid) or _locked(t):return _bad("Закрыть команду может капитан вне боя.")
-	var player_changed:bool="player" in t["members"]
+	var player_changed:bool="player" in t["members"] or _player_has_request(t)
 	_archive(game,d,t);return _ok({"player_group_changed":player_changed})
 
 static func schedule(game,actor:Dictionary,size:int,start_hour:int,end_hour:int,jid:String="")->Dictionary:
@@ -879,7 +888,7 @@ static func set_attendance(game,actor:Dictionary,window_key:String,attend:bool,s
 			var old:Dictionary=t["rsvp"].get(id,{})
 			if old.get("window_key")==window_key:
 				_clear_rsvp_evidence(t,id)
-				t["rsvp"].erase(id);_log(game,t,"%s снял добровольную запись на матч без штрафа."%_nick(actor));return _ok({"message":"Запись снята без штрафа."})
+				t["rsvp"].erase(id);_log(game,t,"%s снял добровольную запись на матч без штрафа."%_nick(actor));return _ok({"message":"Запись снята без штрафа.","player_group_changed":"player" in t["members"]})
 		return _bad("Активная запись не найдена.")
 	var chosen:Dictionary={}
 	for row in attendance_windows(game,id,1440.0):
@@ -901,7 +910,7 @@ static func set_attendance(game,actor:Dictionary,window_key:String,attend:bool,s
 	team["rsvp"][id]={"window_key":window_key,"start_slot":int(chosen["start_slot"]),"end_slot":int(chosen["end_slot"]),"reserved_at":_now(game)}
 	_log(game,team,"%s добровольно отметил участие в согласованном игровом окне."%_nick(actor))
 	chosen["reserved"]=true
-	return _ok({"message":"Добровольное участие записано.","window":chosen})
+	return _ok({"message":"Добровольное участие записано.","window":chosen,"player_group_changed":"player" in team["members"]})
 static func reserved_energy(game,actor:Dictionary,except_team_id:String="")->int:
 	var data:Variant=game.get("team_arena_data")
 	if not data is Dictionary or data.is_empty() or not _canonical(game,actor):return 0

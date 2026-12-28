@@ -3,6 +3,7 @@ extends "res://tests/post_beta_provenance_pointer_qa.gd"
 ## fixtures. Real Main, real Game catalog/action controls and viewport clicks.
 ## Headless output verifies geometry and dispatch only, not native appearance.
 const E=preload("res://scripts/economy.gd")
+const WeaponArt=preload("res://scripts/ui_commerce_item_art.gd")
 var capture_dir:=""
 var originals:=0
 
@@ -36,6 +37,18 @@ func capture(name:String)->void:
 		var path=capture_dir.path_join(name+".png")
 		if check(image.save_png(path)==OK,"save original native "+name):originals+=1
 
+func check_weapon_atlas()->void:
+	var distinct:Dictionary={}
+	for rarity in [4,5]:
+		for affinity in WeaponArt.AFFINITIES:
+			var item={"name":"QA exact affinity fixture","rarity":rarity,"slot":"weapon","affinity":affinity}
+			var idx=WeaponArt.cell_index(item)
+			var tex=WeaponArt.weapon_icon(item)
+			check(idx==(rarity-4)*5+WeaponArt.AFFINITIES.find(affinity) and tex!=null and tex.get_size()==Vector2(192,192),"actual distinct menu weapon class/rarity mapping")
+			if tex!=null:distinct[hash(tex.get_image().get_data())]=true
+	check(distinct.size()==10,"10 distinct rendered original weapon thumbnails")
+	check(WeaponArt.weapon_icon({"name":"QA","rarity":4,"slot":"weapon"})==null and WeaponArt.weapon_icon({"name":"QA","rarity":3,"slot":"weapon","affinity":"mage"})==null and WeaponArt.weapon_icon({"name":"QA","rarity":5,"slot":"ring","affinity":"mage"})==null and WeaponArt.weapon_icon({"name":"QA","rarity":5,"slot":"weapon","affinity":"warrior","weapon_type":"bow"})==null,"legacy/nonweapon/low tier/conflicting type retain old art")
+
 func journey(res:Vector2i,lot:Dictionary)->void:
 	root.size=res;label="%dx%d"%[res.x,res.y];await frames(5)
 	if not await press(ui.nav_buttons.get("inventory"),"inventory actual Main"):return
@@ -44,6 +57,11 @@ func journey(res:Vector2i,lot:Dictionary)->void:
 	for card in cards:
 		var id=str(card.get_meta("inventory_item_id"))
 		check(not E.find_item(game.player,id).is_empty() and horizontal(card),"real owned card bounds "+id)
+		var item=E.find_item(game.player,id)
+		var fresh=WeaponArt.weapon_icon(item)
+		if fresh!=null:
+			var icons=meta_all(card,"equipment_art_cell")
+			check(icons.size()==1 and icons[0].texture==fresh and icons[0].get_meta("equipment_illustrated",false),"new exact original menu thumbnail bound to physical item")
 		var status=meta_all(card,"inventory_card_status")
 		check(status.size()==1 and status[0].get_global_rect().end.y<=card.get_global_rect().end.y+1,"compact card real eligibility/GS retained")
 	await capture(label+"_bag")
@@ -128,6 +146,7 @@ func _run()->void:
 	if not check(not lot.is_empty(),"real reserved NPC auction lot"):quit(1);return
 	root.size=Vector2i(1920,1080)
 	ui=load("res://scenes/main.tscn").instantiate();root.add_child(ui);await frames(5);ui._close_modal()
+	check_weapon_atlas()
 	for res in [Vector2i(1920,1080),Vector2i(1600,900)]:await journey(res,lot)
 	game.save_enabled=false
 	print("BETA11_COMMERCE checks=",checks," failures=",failures," clicks=",clicks," originals=",originals," renderer=",DisplayServer.get_name())

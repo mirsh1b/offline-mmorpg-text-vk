@@ -21,9 +21,9 @@ func _screen_hero() -> void:
 	if ui._has_gear_score():ui._text(hv,"ГС — надетые вещи · Мощь — итоговая сила",15,ui.TEAL,true)
 	ui._text(hv,"Облик снаряжения %d/6: %s" % [ui._visual_tier(p),ui._visual_tier_name(ui._visual_tier(p))],16,ui.GOLD,true)
 	var outfit_caption:String=ui._outfit_caption(p)
-	if not outfit_caption.is_empty():ui._text(hv,outfit_caption,17,ui.GOLD,true)
+	if not outfit_caption.is_empty() and outfit_caption!=ui._visual_tier_name(ui._visual_tier(p)):ui._text(hv,outfit_caption,17,ui.GOLD,true)
 	var enchant_caption:String=ui._enchant_caption(p)
-	if not enchant_caption.is_empty():ui._text(hv,enchant_caption,15,ui.TEAL,true)
+	if not enchant_caption.is_empty():ui._text(hv,"Свечение оружия: "+enchant_caption,15,ui.TEAL,true)
 	ui._button(hv,"Сравнить 7 обликов",func():
 		if is_instance_valid(ui.tier_gallery_view):ui.center_scroll.ensure_control_visible(ui.tier_gallery_view)
 	,0,38,ui.TEAL)
@@ -167,7 +167,7 @@ func _visual_tier_gallery(parent:Control,a:Dictionary)->Control:
 		name_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 		if tier==current:
 			var current_caption:String=ui._outfit_caption(a)
-			if not current_caption.is_empty():
+			if not current_caption.is_empty() and current_caption!=ui._visual_tier_name(tier):
 				var cap=ui._text(content,current_caption,14,ui.TEAL,true);cap.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 		var tex:Texture2D=gallery_textures[tier]
 		var preview=ui._texture(content,tex,cell_width,ceili(float(tex.get_height())*150.0/420.0) if tex!=null else 150)
@@ -246,7 +246,7 @@ func _screen_inventory() -> void:
 		var color=ui._rarity_color(rarity)
 		var selected=str(it.get("id",""))==ui.selected_item
 		var cell=Button.new()
-		cell.custom_minimum_size=Vector2(116,142)
+		cell.custom_minimum_size=Vector2(116,164)
 		cell.set_meta("inventory_item_id",str(it.get("id","")))
 		cell.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		cell.clip_contents=true
@@ -277,6 +277,10 @@ func _screen_inventory() -> void:
 		if ui.Economy.has_method("gear_item_score"):
 			var gear_text="ГС "+ui._fmt(ui.Economy.gear_item_score(it))
 			var gear=ui._text(col,gear_text if rejection.is_empty() else "Не подходит",15,ui.TEAL if rejection.is_empty() else ui.RED);gear.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;gear.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;gear.mouse_filter=Control.MOUSE_FILTER_IGNORE
+			gear.set_meta("inventory_card_status",true)
+		# The card's clipped button owns the caption, icon and all three detail
+		# rows. Do not lose the last GS/eligibility row to a fixed atlas height.
+		cell.custom_minimum_size.y=maxf(164.0,content.get_combined_minimum_size().y+4.0)
 		if selected:cell.set_meta("inventory_selected",true)
 		cell.pressed.connect(func():ui.selected_item=str(it.get("id",""));ui._render_center(true))
 	if matching.is_empty():

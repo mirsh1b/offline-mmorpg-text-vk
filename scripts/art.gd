@@ -1013,12 +1013,47 @@ static func background(scene_id: String) -> Texture2D:
 	_cache[k] = tx
 	return tx
 
-## A dimensional, runed pixel chest separate from the armour icon.
+## Original paired painterly sprites; the exact shared crop keeps the lower
+## chest's clasp, straps and grounded base aligned through the lid change.
+## The source's only saturated blue regions are jewel facets / inner velvet.
+## Tint those pixels with the actual rarity while preserving painterly shading.
+static func _painted_chest(rid:int,opened:bool,size:int)->Texture2D:
+	var atlas:Texture2D=_asset("chest_painted")
+	if atlas==null:return null
+	var source:Image=atlas.get_image()
+	if source==null or source.get_size()!=Vector2i(1774,887):return null
+	if source.is_compressed():source.decompress()
+	source.convert(Image.FORMAT_RGBA8)
+	var cell_x:int=887 if opened else 0
+	var frame:Image=source.get_region(Rect2i(cell_x+76,74,748,742))
+	var canvas_size:=Vector2i(size,roundi(size*.75))
+	var scale:float=minf(float(canvas_size.x)*.97/frame.get_width(),float(canvas_size.y)*.96/frame.get_height())
+	var extent:=Vector2i(maxi(1,roundi(frame.get_width()*scale)),maxi(1,roundi(frame.get_height()*scale)))
+	frame.resize(extent.x,extent.y,Image.INTERPOLATE_LANCZOS)
+	var gem:Color=rarity_color(rid)
+	for y in range(extent.y):
+		for x in range(extent.x):
+			var c:Color=frame.get_pixel(x,y)
+			if c.a<=.01:continue
+			var weight:float=smoothstep(.025,.20,c.b-maxf(c.r,c.g))*smoothstep(.10,.34,c.s)
+			if weight<=0.0:continue
+			var tint:=Color.from_hsv(gem.h,c.s*minf(1.0,gem.s+.14),c.v,c.a)
+			frame.set_pixel(x,y,c.lerp(tint,weight))
+	var canvas:Image=_img(canvas_size.x,canvas_size.y)
+	var origin:=Vector2i((canvas_size.x-extent.x)/2,canvas_size.y-extent.y-1)
+	canvas.blend_rect(frame,Rect2i(Vector2i.ZERO,extent),origin)
+	return ImageTexture.create_from_image(canvas)
+
+## Painterly coffer with a safe procedural fallback if source art is absent.
 static func chest(rarity: Variant="common", opened: bool=false, size: int=240) -> Texture2D:
 	var rid: int=rarity_index(rarity)
 	var key: String="chest_%d_%s_%d"%[rid,str(opened),size]
 	if _cache.has(key):
 		return _cache[key]
+	var painted:Texture2D=_painted_chest(rid,opened,size)
+	if painted!=null:
+		_cache[key]=painted
+		return painted
 	var i: Image=_img(96,72)
 	var gem: Color=rarity_color(rid)
 	var bright: Color=gem.lightened(.42)

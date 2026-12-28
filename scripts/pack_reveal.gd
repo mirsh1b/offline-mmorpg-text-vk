@@ -73,7 +73,7 @@ void fragment(){
 		chest.mouse_filter=Control.MOUSE_FILTER_IGNORE
 		chest.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
 		chest.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		chest.texture_filter=CanvasItem.TEXTURE_FILTER_NEAREST
+		chest.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
 		add_child(chest)
 		resized.connect(_fit)
 		_fit()
@@ -112,7 +112,8 @@ void fragment(){
 			var pos:Vector2=size*.5+Vector2(cos(a)*radius*1.65,sin(a)*radius*.56)
 			var pulse:float=.15+.65*maxf(0.0,sin(float(n)*1.47+_clock*3.1))
 			var c:Color=Color(col.r,col.g,col.b,pulse*(.35+.65*charge))
-			draw_rect(Rect2(pos,Vector2(2.0+(rarity>=4 as int),2.0+(rarity>=4 as int))),c)
+			var radius_px:float=4.5+float(rarity)*.38
+			draw_texture_rect(Art.spark_texture(),Rect2(pos-Vector2.ONE*radius_px*.5,Vector2.ONE*radius_px),false,c)
 	func burst() -> void:
 		var count:int=42+rarity*20
 		for n in range(2 if rarity>=4 else 1):
@@ -130,13 +131,14 @@ void fragment(){
 			mat.initial_velocity_min=75.0
 			mat.initial_velocity_max=230.0+float(rarity)*20.0
 			mat.gravity=Vector3(0,130,0)
-			mat.scale_min=1.5
-			mat.scale_max=4.5 if rarity<4 else 6.0
+			# 32px feathered glints replace the enlarged 2px opaque squares.
+			mat.scale_min=.12
+			mat.scale_max=.30 if rarity<4 else .40
 			mat.color=Art.rarity_color(rarity).lightened(.38 if n==0 else .60)
 			p.process_material=mat
-			var im:Image=Image.create_empty(2,2,false,Image.FORMAT_RGBA8)
-			im.fill(Color.WHITE)
-			p.texture=ImageTexture.create_from_image(im)
+			p.texture=Art.spark_texture()
+			p.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
+			p.material=Art.additive_material()
 			add_child(p)
 			p.emitting=true
 			var t:=create_tween()

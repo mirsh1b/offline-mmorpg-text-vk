@@ -170,6 +170,66 @@ func _guild_loot_check()->bool:
 	if not check(G.guild_of(game,member)==guild,"actual open-guild member joined"):return false
 	return _guild_loot_case(guild,member,true) and _guild_loot_case(guild,member,false)
 
+func _fair_npc_economy_check()->bool:
+	# Controlled wallet/bag fixture on one actual seeded resident; all
+	# subsequent choices, fees, custody, upgrades and receipts are canonical.
+	var actor:Dictionary={}
+	for candidate in game.npcs:
+		if candidate.get("mode")=="f2p" and candidate.get("class_id")=="warrior" and candidate.get("archetype")!="Коллекционер" and int(candidate.get("level",0))==1 and candidate.get("inventory",[]).is_empty() and not S.is_busy(game,str(candidate["id"])) and str(candidate["id"]) not in [seller_id,rival_id]:
+			actor=candidate;break
+	if not check(not actor.is_empty(),"real independent F2P warrior for financial decision fairness"):return false
+	_prepare_actor(actor)
+	var aid:String=str(actor["id"])
+	actor["profile"]["builds"]=1.0;actor["season"]["focus"]="Экономика"
+	var snapshot:Dictionary=actor.duplicate(true)
+	var policy:Dictionary=WorldAI.combat_choice_profile(actor)
+	# Detached counterfactual, not a second resident or simulated payment.
+	var rich:Dictionary=actor.duplicate(true)
+	rich["mode"]="whale";rich["budget_mode"]="whale";rich["budget"]=300000
+	rich["donated"]=E.VIP_THRESHOLDS[10];rich["vip"]=10;rich["spend_style"]="Конкурентный";rich["archetype"]="Кит";rich["profile"]["donation"]=1.0
+	if not check(actor==snapshot and policy==WorldAI.combat_choice_profile(rich) and float(policy["gear_ready"])==0.0 and float(policy["test_chance"])==0.0 and E.vip_benefits(10)["gold_bonus"]>E.vip_benefits(0)["gold_bonus"],"same real starter build and traits get equal choice policy despite detached financial label; actual VIP benefits retained"):return false
+	var bold:Dictionary=actor.duplicate(true);var cautious:Dictionary=actor.duplicate(true)
+	bold["profile"]["aggression"]=1.0;bold["identity"]["ambition"]=1.0;bold["profile"]["risk"]=1.0
+	cautious["profile"]["aggression"]=0.1;cautious["identity"]["ambition"]=0.1;cautious["profile"]["risk"]=0.1
+	var bp:Dictionary=WorldAI.combat_choice_profile(bold);var cp:Dictionary=WorldAI.combat_choice_profile(cautious)
+	if not check(float(bp["arena_gap"])<float(cp["arena_gap"]) and float(bp["arena_bonus"])>float(cp["arena_bonus"]) and float(bp["target_ratio"])>float(cp["target_ratio"]),"actual personality and risk still distinguish voluntary arena decisions"):return false
+	var costly:Dictionary=E.generate_item(100,[0,0,0,0,0,100],game.rng,"QA held valuable surplus","weapon","archer")
+	var cheap:Dictionary=E.generate_item(1,[0,100,0,0,0,0],game.rng,"QA held affordable surplus","weapon","archer")
+	if not check(E.assign_reward_item(actor,costly).get("ok",false) and E.assign_reward_item(actor,cheap).get("ok",false) and E.npc_loot_intent(actor,costly)=="market" and not E.can_equip_item(actor,cheap),"two genuine physical unequal-value surplus candidates"):return false
+	actor["gold"]=10
+	var pricey:int=A.estimate_price(costly,game);var modest:int=A.estimate_price(cheap,game)
+	var fee_total:int=int(A.ensure_state(game)["fees_collected"])
+	if not check(pricey>modest and A.listing_fee(maxi(1,roundi(float(pricey)*0.65*0.72)))>10 and A.listing_fee(maxi(1,roundi(float(modest)*0.95)))<=10,"expensive candidate unaffordable at even minimum judge quote; ordinary candidate affordable at maximum"):return false
+	# Production seller subdecision samples both distinct bag assets here;
+	# no RNG replacement, quote override, fake buyer or immediate transfer.
+	if not check(A._list_sampled_surplus(game,actor,float(actor["profile"]["risk"]),E.npc_set_choices(actor)),"actual NPC selects a viable alternative rather than skipping sale"):return false
+	var listed:Dictionary=S.job(game,S.busy_job(game,aid))
+	var args:Dictionary=listed.get("context",{}).get("args",{})
+	var fee:int=A.listing_fee(int(args.get("start_price",0)))
+	if not check(listed.get("kind")=="auction_list" and args.get("item_id")==cheap["id"] and fee>0 and fee<=10 and int(actor["gold"])==10-fee and not E.find_item(actor,str(costly["id"])).is_empty(),"real cheaper listing reservation prepays its unchanged actual fee; trophy retained"):return false
+	if not _advance(int(listed["end_ms"])):return false
+	var escrow:Array=game.auction_state["listings"].filter(func(row):return row.get("seller_id")==aid and row.get("item",{}).get("id")==cheap["id"])
+	if not check(escrow.size()==1 and int(escrow[0]["listing_fee"])==fee and int(game.auction_state["fees_collected"])==fee_total+fee and E.find_item(actor,str(cheap["id"])).is_empty() and E.find_item(actor,str(costly["id"])).get("owner_id")==aid,"one actual affordable auction escrow, no subsidy or lost trophy"):return false
+	# A bag entirely full of protected incompatible items cannot be
+	# equipped or sold by ordinary cleanup. Existing safe upgrade still fits.
+	actor["gold"]=10000
+	for i in 25:
+		var retained:Dictionary=E.generate_item(5,[0,0,100,0,0,0],game.rng,"QA protected held set","weapon","archer","archer",1.0)
+		if not E.assign_reward_item(actor,retained).get("ok",false):return check(false,"actual protected fixture custody")
+	if not check(actor["inventory"].size()==26 and actor["inventory"].all(func(it):return E.npc_protected_loot(it) and not E.can_equip_item(actor,it)),"actual full protected-only bag with no legal cleanup or equip"):return false
+	var bag: Array=actor["inventory"].duplicate(true)
+	var gold:int=int(actor["gold"])
+	for attempt in 64:
+		if WorldAI._try_maintenance(game,actor):break
+	var enhancement:Dictionary=S.job(game,S.busy_job(game,aid))
+	var worn_id:String=str(enhancement.get("context",{}).get("args",{}).get("item_id",""))
+	var worn:Dictionary=E.find_item(actor,worn_id)
+	var cost:int=E.upgrade_cost(worn)
+	if not check(enhancement.get("kind")=="upgrade" and not worn.is_empty() and int(worn["upgrade"])==0 and E.upgrade_chance(worn)==1.0 and cost>0 and int(actor["gold"])==gold-cost and actor["inventory"]==bag,"protected-only bag no longer blocks real safe worn enhancement; unchanged actual cost"):return false
+	if not _advance(int(enhancement["end_ms"])):return false
+	var receipts:Array=game.activity_data.get("receipts",[]).filter(func(row):return row.get("id")==enhancement["id"] and row.get("kind")=="upgrade")
+	return check(receipts.size()==1 and actor["inventory"]==bag and E.find_item(actor,worn_id).get("upgrade")==1 and int(actor["gold"])==gold-cost and float(WorldAI.combat_choice_profile(actor)["gear_ready"])>0.0,"actual safe enhancement and receipt retain every protected item; real worn upgrade affects choice")
+
 func _finish()->void:
 	game.save_enabled=false
 	print("SOLO_MARKET_QUOTE ",checks-failures,"/",checks," checks, pointer dispatches=",clicks," failures=",failures)
@@ -241,4 +301,5 @@ func _run()->void:
 	if not _market_affinity_check():_finish();return
 	if not _set_surplus_check():_finish();return
 	if not _guild_loot_check():_finish();return
+	if not _fair_npc_economy_check():_finish();return
 	_finish()

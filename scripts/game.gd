@@ -1485,7 +1485,11 @@ func _activity_after_complete(completion: Dictionary) -> void:
 	# invitation or application without making the player a job participant.
 	# Only the authoritative completed GroupTiming action supplies this marker.
 	var player_group_change:bool=not human and category=="action" and result.get("ok",false) and GroupTiming.handles(action_kind) and result.get("player_group_changed",false)==true
-	var external_due:bool=positive_npc or deputy_change or player_guild_transfer or player_group_change or guest_completion or market_completion
+	# NPC guild actions reserve only their initiator. A real changed player
+	# membership, invitation, application, or own roster has the same durable
+	# boundary as other actual group mutations; no save for unrelated or no-op actions.
+	var player_guild_change:bool=not human and category=="action" and result.get("ok",false) and action_kind in Guild.ACTION_KINDS and result.get("player_guild_changed",false)==true
+	var external_due:bool=positive_npc or deputy_change or player_guild_transfer or player_group_change or player_guild_change or guest_completion or market_completion
 	if external_due and save_enabled and not offline_catchup_active and not _activity_unsaved.is_empty():
 		# Another real award, peer receipt or market event belongs in the
 		# newest frozen generation. Never let an older async write clear it.

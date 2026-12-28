@@ -72,7 +72,7 @@ func _run()->void:
 		if after==before:
 			seen_failure=true
 			check(int(after["upgrade"])==int(before["upgrade"]) and game.player["gold"]==prior_gold-q["cost"],"paid failure consumes only quoted gold, unchanged physical item and rank/stats")
-			print("B12_C05_ENHANCE_FAIL actual_rank=",after["upgrade"]," chance=",q["chance"]," gold=",q["cost"]," id=",item_id)
+			print("B12_C05_ENHANCE_EXPECTED_LOSS actual_rank=",after["upgrade"]," chance=",q["chance"]," gold=",q["cost"]," id=",item_id)
 			break
 		check(int(after["upgrade"])==int(before["upgrade"])+1 and after["owner_id"]==before["owner_id"] and game.player["gold"]==prior_gold-q["cost"],"paid success exact one rank, custody and gold")
 	check(seen_failure and int(game.player["budget"])==0 and int(game.player["donated"])==0 and int(game.player["vip"])==0,"genuine observed paid failure; no rubles or VIP used")

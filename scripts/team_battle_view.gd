@@ -763,7 +763,10 @@ func _layout(initial:Array)->void:
 		var rig=CosmeticRigScript.new()
 		rig.name="EquippedCosmetics"
 		body.add_child(rig)
-		rig.configure(row,roundi(sp_size*2),side==1)
+		# Beta11 appearance rig takes the exact live sprite transform. The
+		# older optional signature remains usable on historic source-only builds.
+		if rig.has_method("_sync_body"):rig.call("configure",row,roundi(sp_size*2),side==1,sprite)
+		else:rig.configure(row,roundi(sp_size*2),side==1)
 		rig.scale=Vector2(.5,.5)
 		rig.set_speed(speed_multiplier)
 		stage.add_child(body)
@@ -964,6 +967,13 @@ func _sync_ground_shadow(id:int)->void:
 	if not is_instance_valid(sprite):return
 	Grounded.sync_shadow(body,[sprite],int(rows[id].get("shield",0))>0,id==active_index or id==target_index or id==hover_index,int(rows[id].get("hp",0))>0)
 
+# Explicit post-pose sync only. Idle cosmetic processing owns its own
+# regular frame sync; avoid doing two identical 60-actor passes per frame.
+func _sync_cosmetic_pose(id:int)->void:
+	if not bodies.has(id) or not is_instance_valid(bodies[id]):return
+	var rig:Node2D=bodies[id].get_node_or_null("EquippedCosmetics")
+	if is_instance_valid(rig) and rig.has_method("_sync_body"):rig.call("_sync_body")
+
 func _lean_actor(id:int,angle:float)->void:
 	if not bodies.has(id) or not is_instance_valid(bodies[id]):return
 	var body:Node2D=bodies[id]
@@ -972,7 +982,10 @@ func _lean_actor(id:int,angle:float)->void:
 	for companion in _pack_sprites(id):
 		if companion!=sprite:Grounded.set_lean(companion,angle*.67)
 	var rig:Node2D=body.get_node_or_null("EquippedCosmetics")
-	if is_instance_valid(rig):rig.rotation=angle
+	# The anchored Beta11 rig mirrors the actual planted/leaning sprite;
+	# never add angle a second time on the same transform.
+	if is_instance_valid(rig) and not rig.has_method("_sync_body"):rig.rotation=angle
+	_sync_cosmetic_pose(id)
 	_sync_ground_shadow(id)
 
 func _berserker_pose(id:int,pose:String)->bool:
@@ -986,6 +999,7 @@ func _berserker_pose(id:int,pose:String)->bool:
 	sprite.texture=Art.base_sprite(row,size,skin) if pose=="idle" else Art.sprite_pose(row,pose,size,skin)
 	Grounded.replant(sprite,row,size,pose)
 	WeaponGlow.attach(sprite,row,size,skin,pose,not mass_mode)
+	_sync_cosmetic_pose(id)
 	_sync_ground_shadow(id)
 	var rig:Node=bodies[id].get_node_or_null("EquippedCosmetics")
 	if is_instance_valid(rig):
@@ -1087,7 +1101,7 @@ func _direct_pose(actor:int,pose:String)->bool:
 	var row:Dictionary=rows[actor];var skin:int=int(row.get("avatar",0));var size:int=roundi(float(sizes[actor])*2)
 	if pose!="idle" and not Art.has_pose(row,pose,skin):return false
 	sprite.texture=Art.base_sprite(row,size,skin) if pose=="idle" else Art.sprite_pose(row,pose,size,skin)
-	Grounded.replant(sprite,row,size,pose);WeaponGlow.attach(sprite,row,size,skin,pose,not mass_mode);_sync_ground_shadow(actor)
+	Grounded.replant(sprite,row,size,pose);WeaponGlow.attach(sprite,row,size,skin,pose,not mass_mode);_sync_ground_shadow(actor);_sync_cosmetic_pose(actor)
 	return true
 
 # Advance along the actual painted-ground formation segment, never vertically
@@ -1374,6 +1388,7 @@ func _step()->void:
 		elif Art.has_pose(rows[active_index],pose,int(rows[active_index].get("avatar",0))):
 			sprite.texture=Art.sprite_pose(rows[active_index],pose,roundi(float(sizes[active_index])*2),int(rows[active_index].get("avatar",0)))
 			Grounded.replant(sprite,rows[active_index],roundi(float(sizes[active_index])*2),pose)
+			_sync_cosmetic_pose(active_index)
 			WeaponGlow.attach(sprite,rows[active_index],roundi(float(sizes[active_index])*2),int(rows[active_index].get("avatar",0)),pose,true)
 	if named_archer:
 		var shot:Dictionary=_prepare_archer(ev,cue,event_ndx-1)

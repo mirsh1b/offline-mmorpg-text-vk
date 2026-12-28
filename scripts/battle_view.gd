@@ -352,7 +352,8 @@ func play(battle_result: Dictionary) -> void:
 			var rig=CosmeticRigScript.new()
 			rig.position=Vector2(sp.position.x,0)
 			container.add_child(rig)
-			rig.configure(actor,max_size*2,j==1)
+			if rig.has_method("_sync_body"):rig.call("configure",actor,max_size*2,j==1,sp)
+			else:rig.configure(actor,max_size*2,j==1)
 			rig.scale=Vector2(.5,.5)
 			rig.set_speed(speed_multiplier)
 			group_sprites[j].append(sp)
@@ -418,6 +419,7 @@ func _berserker_pose(actor: int, pose: String) -> bool:
 	# during a swing. Wings/aura and the actor's earned outfit are unaffected.
 	for child in fighters[actor].get_children():
 		if child.has_method("set_speed"):
+			if child.has_method("_sync_body"):child.call("_sync_body")
 			var weapon:Variant=child.get("weapon")
 			if is_instance_valid(weapon):weapon.visible=false # exact owner weapon is already drawn
 	return true

@@ -1,0 +1,194 @@
+name: Solo beta4 artifact-only candidate validation
+
+on:
+  push:
+    branches:
+      - qa/solo-beta4-validate-64a3947
+
+# This is a private validation workflow in a separate QA branch. It never
+# merges, creates a release, updates a tag, or changes the public beta pointer.
+permissions:
+  contents: read
+
+concurrency:
+  group: rubezh-solo-beta4-artifact-only-64a3947
+  cancel-in-progress: false
+
+env:
+  CANDIDATE_SHA: 64a3947a0c006ba40186d27fcc3820bb0405655d
+  CANDIDATE_TREE: d31ab6871eaa64e25d26025104e5f03f2f1a4a86
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  artifact_validation:
+    if: github.repository == 'mirsh1b/offline-mmorpg-text-vk' && github.ref == 'refs/heads/qa/solo-beta4-validate-64a3947'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # pinned official v7.0.1
+        with:
+          ref: 64a3947a0c006ba40186d27fcc3820bb0405655d
+          path: candidate
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Confirm exact source and initialize isolated artifact paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$CANDIDATE_TREE"
+          test -z "$(git status --porcelain --untracked-files=normal)"
+          out="$RUNNER_TEMP/rubezh-candidate-output"
+          tool="$RUNNER_TEMP/rubezh-candidate-tools"
+          mkdir -p "$out/logs" "$out/visual" "$out/windows" "$tool/bin"
+          printf 'OUT=%s\nTOOL=%s\nGODOT=%s\n' "$out" "$tool" "$tool/bin/godot" >> "$GITHUB_ENV"
+          printf 'source=%s\ntree=%s\n' "$CANDIDATE_SHA" "$CANDIDATE_TREE" | tee "$out/logs/exact-source.txt"
+          # The actual Main and market QA already passed on this exact tree.
+          # Only the missing graphical evidence and Windows export are run.
+
+      - name: Verify the official Godot 4.8 CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://github.com/godotengine/godot-builds/releases/download/4.8-stable"
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --retry 3 "$base/Godot_v4.8-stable_linux.x86_64.zip" -o "$TOOL/godot.zip"
+          printf '%s  %s\n' 'df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893' "$TOOL/godot.zip" | sha256sum --check --
+          unzip -p "$TOOL/godot.zip" Godot_v4.8-stable_linux.x86_64 > "$GODOT"
+          chmod 755 "$GODOT"
+          test "$("$GODOT" --version)" = 4.8.stable.official.6b1d9928d
+          "$GODOT" --version | tee "$OUT/logs/godot-version.txt"
+
+      - name: Import and preflight exact solo candidate once
+        shell: bash
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          export XDG_DATA_HOME="$TOOL/import-data"
+          export XDG_CONFIG_HOME="$TOOL/import-config"
+          export XDG_CACHE_HOME="$TOOL/import-cache"
+          export TMPDIR="$TOOL/tmp"
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR"
+          "$GODOT" --headless --path . --editor --import 2>&1 | tee "$OUT/logs/import.log"
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:' "$OUT/logs/import.log"; then exit 1; fi
+          "$GODOT" --headless --path . --check-only --script res://scripts/game.gd 2>&1 | tee "$OUT/logs/game-parse.log"
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:' "$OUT/logs/game-parse.log"; then exit 1; fi
+          python3 -B - <<'PY' | tee "$OUT/logs/source-preflight.txt"
+          from pathlib import Path
+          import sys
+          sys.path.insert(0,"release")
+          import prepare_release as p
+          import release_tool as r
+          root=Path(".")
+          versions,_=r.read_config(root,"beta")
+          assert versions=={"game":"0.2.0-beta.4","launcher":"1.0.0-beta.1"}
+          p.strict_art(root)
+          preset=p.preflight_project(root,"game","beta",versions["game"])
+          assert preset=="Windows Visual QA"
+          assert "CoopSession=" not in (root/"project.godot").read_text(encoding="utf-8")
+          print("Exact standalone candidate art/config preflight OK",versions,preset)
+          PY
+
+      - name: Actual Linux Xvfb OpenGL 30x30 and Archer replay
+        id: visual
+        continue-on-error: true
+        timeout-minutes: 15
+        shell: bash
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          if ! command -v xvfb-run >/dev/null || ! command -v xauth >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb xauth libgl1-mesa-dri
+          fi
+          export XDG_DATA_HOME="$TOOL/visual-data"
+          export XDG_CONFIG_HOME="$TOOL/visual-config"
+          export XDG_CACHE_HOME="$TOOL/visual-cache"
+          export TMPDIR="$TOOL/visual-tmp"
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR"
+          echo "Actual isolated Linux Xvfb OpenGL viewport; not Windows/King/native user desktop." | tee "$OUT/logs/visual.log"
+          xvfb-run -a -s '-screen 0 1920x1080x24 -nolisten tcp' "$GODOT" --path . --rendering-method gl_compatibility --resolution 1920x1080 --script res://tests/solo_visual_replay_acceptance.gd -- --source-sha="$CANDIDATE_SHA" --full="$OUT/visual/mass-1920-linux.png" --release="$OUT/visual/archer-release-1920-linux.png" 2>&1 | tee -a "$OUT/logs/visual.log"
+          grep -F "SOLO_VISUAL_ACCEPTANCE passed=true errors=0 source=$CANDIDATE_SHA" "$OUT/logs/visual.log"
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|SOLO_VISUAL_FAIL' "$OUT/logs/visual.log"; then exit 1; fi
+          test -s "$OUT/visual/mass-1920-linux.png"
+          test -s "$OUT/visual/archer-release-1920-linux.png"
+          sha256sum "$OUT"/visual/*.png | tee "$OUT/logs/visual-sha256.txt"
+
+      - name: Verify official Windows template and export candidate
+        id: windows
+        continue-on-error: true
+        timeout-minutes: 25
+        shell: bash
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          base="https://github.com/godotengine/godot-builds/releases/download/4.8-stable"
+          export XDG_DATA_HOME="$TOOL/export-data"
+          export XDG_CONFIG_HOME="$TOOL/export-config"
+          export XDG_CACHE_HOME="$TOOL/export-cache"
+          export TMPDIR="$TOOL/export-tmp"
+          template_dir="$XDG_DATA_HOME/godot/export_templates/4.8.stable"
+          mkdir -p "$template_dir" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR"
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --retry 3 "$base/Godot_v4.8-stable_export_templates.tpz" -o "$TOOL/templates.tpz"
+          printf '%s  %s\n' 'b8469c093e25fab3b78c8e3e12474cd962550116ba363eac7bb83adc9c730c78' "$TOOL/templates.tpz" | sha256sum --check -- | tee "$OUT/logs/template-archive-proof.txt"
+          unzip -p "$TOOL/templates.tpz" templates/windows_release_x86_64.exe > "$template_dir/windows_release_x86_64.exe"
+          printf '%s  %s\n' '582330ed96d4981bc408e6db5cf2c46033c5e46c43254f229a6ab1ee1711f9eb' "$template_dir/windows_release_x86_64.exe" | sha256sum --check -- | tee "$OUT/logs/template-exe-proof.txt"
+          "$GODOT" --headless --path . --export-release "Windows Visual QA" "$OUT/windows/Rubezh.exe" 2>&1 | tee "$OUT/logs/windows-export.log"
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|Export failed' "$OUT/logs/windows-export.log"; then exit 1; fi
+          python3 -B - <<'PY' | tee "$OUT/logs/windows-proof.txt"
+          from pathlib import Path
+          import hashlib,json,os,sys
+          sys.path.insert(0,"release")
+          from release_tool import verify_exe,sha256_file
+          path=Path(os.environ["OUT"])/"windows"/"Rubezh.exe"
+          verify_exe(path)
+          proof={"source_sha":os.environ["CANDIDATE_SHA"],
+                 "tree_sha":os.environ["CANDIDATE_TREE"],
+                 "game":"0.2.0-beta.4","launcher":"1.0.0-beta.1 (unchanged; no new launcher in this candidate)",
+                 "bytes":path.stat().st_size,"sha256":sha256_file(path),
+                 "verified":"Windows x64 PE32+ and embedded Godot PCK"}
+          (path.parent/"candidate-proof.json").write_text(json.dumps(proof,indent=2)+"\n",encoding="utf-8")
+          print(json.dumps(proof,indent=2))
+          PY
+
+      - name: Retain actual Linux visual artifacts and log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # pinned official v7.0.2
+        with:
+          name: rubezh-64a3947-linux-visual
+          path: |
+            ${{ runner.temp }}/rubezh-candidate-output/visual/
+            ${{ runner.temp }}/rubezh-candidate-output/logs/visual.log
+            ${{ runner.temp }}/rubezh-candidate-output/logs/visual-sha256.txt
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Retain verified candidate Windows EXE, not a public release
+        if: steps.windows.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rubezh-64a3947-candidate-windows
+          path: ${{ runner.temp }}/rubezh-candidate-output/windows/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+      - name: Retain actual candidate validation logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rubezh-64a3947-validation-logs
+          path: ${{ runner.temp }}/rubezh-candidate-output/logs/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Honest independent gate outcome
+        if: always()
+        shell: bash
+        env:
+          VISUAL_OUTCOME: ${{ steps.visual.outcome }}
+          WINDOWS_OUTCOME: ${{ steps.windows.outcome }}
+        run: |
+          printf 'Linux graphical=%s Windows artifact=%s\n' "$VISUAL_OUTCOME" "$WINDOWS_OUTCOME"
+          test "$VISUAL_OUTCOME" = success && test "$WINDOWS_OUTCOME" = success

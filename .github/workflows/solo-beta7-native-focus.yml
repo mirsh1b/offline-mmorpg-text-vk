@@ -1,0 +1,161 @@
+name: Solo Beta7 focused genuine wing and premium inventory acceptance
+
+on:
+  push:
+    branches:
+      - qa/solo-beta7-focus-b651f75f84dd
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rubezh-solo-beta7-focus-b651f75f84dd
+  cancel-in-progress: false
+
+env:
+  CANDIDATE_SHA: b651f75f84dd535d8db01914455ce5e27415d7db
+  CANDIDATE_TREE: 7550af04c825e3d68b04e826a477a6fed620b496
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  visual_acceptance:
+    if: github.repository == 'mirsh1b/offline-mmorpg-text-vk' && github.ref == 'refs/heads/qa/solo-beta7-focus-b651f75f84dd'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: b651f75f84dd535d8db01914455ce5e27415d7db
+          path: candidate
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Pin source and prepare disposable paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$CANDIDATE_TREE"
+          test -z "$(git status --porcelain --untracked-files=normal)"
+          out="$RUNNER_TEMP/rubezh-beta7-focus-output"
+          tool="$RUNNER_TEMP/rubezh-beta7-focus-tools"
+          mkdir -p "$out/logs" "$out/wing" "$out/ui" "$tool/bin"
+          printf 'OUT=%s\nTOOL=%s\nGODOT=%s\n' "$out" "$tool" "$tool/bin/godot" >> "$GITHUB_ENV"
+          printf 'source=%s\ntree=%s\n' "$CANDIDATE_SHA" "$CANDIDATE_TREE" | tee "$out/logs/exact-source.txt"
+          # The workflow lives only on a QA branch. It cannot publish a
+          # release, modify main/channel refs, or access the owner's saves.
+
+      - name: Verify the official Godot 4.8 CLI and Xvfb
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://github.com/godotengine/godot-builds/releases/download/4.8-stable"
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --retry 3 "$base/Godot_v4.8-stable_linux.x86_64.zip" -o "$TOOL/godot.zip"
+          printf '%s  %s\n' 'df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893' "$TOOL/godot.zip" | sha256sum --check --
+          unzip -p "$TOOL/godot.zip" Godot_v4.8-stable_linux.x86_64 > "$GODOT"
+          chmod 755 "$GODOT"
+          test "$("$GODOT" --version)" = 4.8.stable.official.6b1d9928d
+          "$GODOT" --version | tee "$OUT/logs/godot-version.txt"
+          if ! command -v xvfb-run >/dev/null || ! command -v xauth >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb xauth libgl1-mesa-dri
+          fi
+
+      - name: Import exactly once; detect source parse errors
+        shell: bash
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          export XDG_DATA_HOME="$TOOL/import-data"
+          export XDG_CONFIG_HOME="$TOOL/import-config"
+          export XDG_CACHE_HOME="$TOOL/import-cache"
+          export TMPDIR="$TOOL/import-tmp"
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR"
+          "$GODOT" --headless --path . --editor --import 2>&1 | tee "$OUT/logs/import.log"
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|Shader compilation failed|SHADER ERROR' "$OUT/logs/import.log"; then exit 1; fi
+
+      - name: Native current premium inventory and fitted Berserker in one process
+        id: focus
+        continue-on-error: true
+        timeout-minutes: 18
+        shell: bash
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          export XDG_DATA_HOME="$TOOL/focus-data"
+          export XDG_CONFIG_HOME="$TOOL/focus-config"
+          export XDG_CACHE_HOME="$TOOL/focus-cache"
+          export TMPDIR="$TOOL/focus-tmp"
+          export RUBEZH_UI_QA_XDG="$XDG_DATA_HOME"
+          export RUBEZH_SOLO_QA_XDG="$XDG_DATA_HOME"
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR"
+          echo "Actual isolated Linux Xvfb native renderer; no owner's filesystem, no Windows runtime claim." | tee "$OUT/logs/focus.log"
+          xvfb-run -a -s '-screen 0 1920x1080x24 -nolisten tcp' "$GODOT" --path . --rendering-method gl_compatibility --resolution 1920x1080 --script res://tests/beta7_social_market_native_qa.gd -- --source-sha="$CANDIDATE_SHA" --out="$OUT/ui" --wing-out="$OUT/wing" 2>&1 | tee -a "$OUT/logs/focus.log"
+          grep -E "BETA7_UI checks=[1-9][0-9]* failures=0 pointer_clicks=[1-9][0-9]* native_pngs=2 source=$CANDIDATE_SHA" "$OUT/logs/focus.log"
+          grep -F 'BETA7_RARITY_INTERIORS families=11 tiers=6' "$OUT/logs/focus.log"
+          grep -E 'BETA7_BERSERKER_WING passed=true actor=.+ actual_tier=4 actual_weapon=.+ rank=10 steel8=true crimson9_10=true idle_attack_ground_mask=true one_pair=true real_wardrobe_precedence=true generic_weapon_extra=false native=.+beta7-berserker-tier4-plus10.png' "$OUT/logs/focus.log"
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|Shader compilation failed|SHADER ERROR|BETA7_UI_FAIL|BETA7_BERSERKER_WING_FAIL' "$OUT/logs/focus.log"; then exit 1; fi
+          test -s "$OUT/wing/beta7-berserker-tier4-plus10.png"
+          test "$(find "$OUT/wing" -maxdepth 1 -name '*.png' | wc -l)" = 1
+          for width in 1920 1600; do
+            test -s "$OUT/ui/${width}_inventory.png"
+          done
+          test "$(find "$OUT/ui" -maxdepth 1 -name '*.png' | wc -l)" = 2
+          python3 - "$OUT/wing" "$OUT/ui" <<'PY'
+          import pathlib, struct, sys
+          for root in sys.argv[1:]:
+              for p in pathlib.Path(root).glob("*.png"):
+                  with p.open("rb") as f: h=f.read(24)
+                  dims=(1600,900) if p.name.startswith("1600_") else (1920,1080)
+                  assert h[:8] == b"\x89PNG\r\n\x1a\n" and struct.unpack(">II",h[16:24])==dims, str(p)
+          PY
+          sha256sum "$OUT"/wing/*.png "$OUT"/ui/*.png | tee "$OUT/logs/native-sha256.txt"
+
+      - name: Retain actual original native Berserker focused frames
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rubezh-beta7-b651f75f84dd-native-berserker-wing
+          path: |
+            ${{ runner.temp }}/rubezh-beta7-focus-output/wing/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Retain raw native 1920 UI frames
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rubezh-beta7-b651f75f84dd-native-premium-inventory-1920
+          path: |
+            ${{ runner.temp }}/rubezh-beta7-focus-output/ui/1920_*.png
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Retain raw native 1600 UI frames
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rubezh-beta7-b651f75f84dd-native-premium-inventory-1600
+          path: |
+            ${{ runner.temp }}/rubezh-beta7-focus-output/ui/1600_*.png
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Retain actual exact-source and visual logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rubezh-beta7-b651f75f84dd-focus-logs
+          path: ${{ runner.temp }}/rubezh-beta7-focus-output/logs/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Require combined actual native outcome
+        if: always()
+        shell: bash
+        env:
+          FOCUS_OUTCOME: ${{ steps.focus.outcome }}
+        run: |
+          printf 'Linux combined wing and premium inventory focus=%s\n' "$FOCUS_OUTCOME"
+          test "$FOCUS_OUTCOME" = success

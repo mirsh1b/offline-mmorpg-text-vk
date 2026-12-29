@@ -28,17 +28,17 @@ func visible_sprite_bounds(sprite:Sprite2D,stage:Node2D)->Rect2:
 	var xf:Transform2D=stage.global_transform.affine_inverse()*sprite.global_transform
 	return xf*used
 
-static func _clear(box:Rect2,occupied:Array[Rect2],safe:Rect2)->bool:
+static func _clear(box:Rect2,occupied:Array[Rect2],safe:Rect2,margin:float)->bool:
 	if not safe.encloses(box.grow(1.0)):return false
 	for obstacle:Rect2 in occupied:
-		if box.grow(3.0).intersects(obstacle):return false
+		if box.grow(margin).intersects(obstacle):return false
 	return true
 
 static func _candidate(box:Rect2,origin:Vector2,safe:Rect2)->Rect2:
 	var p:Vector2=origin.clamp(safe.position+Vector2.ONE*2.0,safe.end-box.size-Vector2.ONE*2.0)
 	return Rect2(p,box.size)
 
-static func place(preferred:Dictionary,bodies:Dictionary,safe:Rect2,active:Array=[])->Dictionary:
+static func place(preferred:Dictionary,bodies:Dictionary,safe:Rect2,active:Array=[],margin:float=3.0)->Dictionary:
 	var placed:Dictionary={}
 	var occupied:Array[Rect2]=[]
 	for obstacle:Rect2 in bodies.values():
@@ -52,7 +52,7 @@ static func place(preferred:Dictionary,bodies:Dictionary,safe:Rect2,active:Array
 	for id in ordered:
 		var box:Rect2=preferred[id]
 		box=_candidate(box,box.position,safe)
-		if _clear(box,occupied,safe):
+		if _clear(box,occupied,safe,margin):
 			placed[id]=box;occupied.append(box)
 		else:pending.append(id)
 	for id in pending:
@@ -74,7 +74,7 @@ static func place(preferred:Dictionary,bodies:Dictionary,safe:Rect2,active:Array
 					var trial:Rect2=_candidate(base,center+Vector2(dx,dy),safe)
 					var shift:Vector2=trial.position-base.position
 					var score:float=Vector2(shift.x*1.34,shift.y).length_squared()
-					if score>=cost or not _clear(trial,occupied,safe):continue
+					if score>=cost or not _clear(trial,occupied,safe,margin):continue
 					best=trial;cost=score
 		if not best.has_area():
 			# Dense and extreme wing layouts can exhaust all nearby slots.
@@ -86,7 +86,7 @@ static func place(preferred:Dictionary,bodies:Dictionary,safe:Rect2,active:Array
 					var score:float=Vector2(shift.x*1.34,shift.y).length_squared()
 					if score>=cost:continue
 					var trial:=Rect2(Vector2(x,y),base.size)
-					if not _clear(trial,occupied,safe):continue
+					if not _clear(trial,occupied,safe,margin):continue
 					best=trial;cost=score
 		# If pathological density exhausts the space, the exact actor is
 		# still selectable and hover-inspectable, never assigned a false or

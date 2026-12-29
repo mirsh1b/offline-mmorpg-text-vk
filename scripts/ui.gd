@@ -2754,106 +2754,157 @@ func _wardrobe_hidden_reason(actor:Dictionary,item:Dictionary)->String:
 	return ""
 
 func _screen_wardrobe()->void:
-	_heading(center,"Облик героя","Крылья, ауры, оружие и рамки заслужены настоящими достижениями или виртуальным VIP. Косметика не изменяет характеристики.")
+	# Same native material/typography palette as the Hero armory, without
+	# altering shared theme code or the cosmetic validator/selection rules.
+	var ink=Color("0c1118");var slate=Color("151f29");var raised=Color("1a2832")
+	var parchment=Color("eee7d8");var gold=Color("ddb77c");var cyan=Color("77c9cd")
+	var muted=Color("a8b5bc");var steel=Color("3a4549");var bronze=Color("88704b")
+	var heading_card=workshop_ui._armory_surface(center,slate,bronze,8,true)
+	var heading_row=_h(heading_card,12)
+	var heading=_v(heading_row,0)
+	_text(heading,"ГАРДЕРОБ · КОСМЕТИКА",13,muted)
+	workshop_ui._armory_chapter(heading,"Облик героя",29)
+	var intro=_text(heading_row,"Крылья, ауры, оружие и рамки заслужены настоящими достижениями или виртуальным VIP. Косметика не изменяет характеристики.",15,parchment,true)
+	intro.size_flags_horizontal=Control.SIZE_EXPAND_FILL;intro.size_flags_vertical=Control.SIZE_SHRINK_CENTER
 	if not _has_cosmetics():return
 	var p=_actor()
 	var body=_h(center,10)
-	var left_card=_panel(body,Color("17222d"),Color("766044"),10)
-	left_card.custom_minimum_size.x=489
-	var showcase=_v(left_card,6)
-	_text(showcase,"Текущий облик",24,GOLD)
-	_hero_stage(showcase,p,466,480)
-	_text(showcase,str(p.get("nick","Герой")),25,_nick_color(p),true)
-	_text(showcase,"%s · VIP %d" % [_power_line(p),p.get("vip",0)],18,GOLD,true)
-	_text(showcase,"Облик снаряжения %d/6 · %s" % [_visual_tier(p),_visual_tier_name(_visual_tier(p))],16,TEAL,true)
-	var outfit_caption=_outfit_caption(p)
-	if not outfit_caption.is_empty():_text(showcase,outfit_caption,17,GOLD,true)
-	var enchant_caption=_enchant_caption(p)
-	if not enchant_caption.is_empty():_text(showcase,enchant_caption,15,TEAL,true)
-	var names=_cosmetic_names(p)
-	_text(showcase,"Выбрано: "+(names if not names.is_empty() else "Без особых обликов"),16,TEAL,true)
-	for caption in [_wing_caption(p),_weapon_skin_caption(p)]:
-		if not caption.is_empty():_text(showcase,caption,14,MUTED,true)
+	var left_card=workshop_ui._armory_surface(body,ink,bronze,8,true)
+	left_card.custom_minimum_size.x=530
+	left_card.size_flags_vertical=Control.SIZE_SHRINK_BEGIN
+	left_card.set_meta("wardrobe_character_card",true)
+	var showcase=_v(left_card,5)
+	var current_head=_h(showcase,6)
+	workshop_ui._armory_chapter(current_head,"Текущий облик",26).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var identity=_text(current_head,str(p.get("nick","Герой")),19,_nick_color(p),true)
+	identity.size_flags_horizontal=Control.SIZE_EXPAND_FILL;identity.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
+	# A title is an existing real selection. Keep the action before the
+	# portrait, including on an earned wide-wing body, not below the fold.
 	if game.has_method("select_title"):
 		var titles:Array=[""]+p.get("titles",[])
+		var title_row=_h(showcase,5)
 		var choose_title=OptionButton.new()
 		for title in titles:choose_title.add_item("Без титула" if str(title).is_empty() else str(title))
 		choose_title.select(maxi(0,titles.find(str(p.get("active_title","")))))
-		showcase.add_child(choose_title)
-		_timed_button("select_title",showcase,"Выбрать титул",func():_action("select_title",[str(titles[choose_title.selected])]),0,39,TEAL)
-	_text(showcase,"Эти эффекты видят другие игроки в профиле и бою. Выбор облика не даёт боевого преимущества.",15,MUTED,true)
-	var controls=_v(body,7)
-	controls.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	_text(controls,"Каталог обликов",27,GOLD)
-	var tab_bar=_panel(controls,OBSIDIAN,Color("3b4851"),5)
-	var tabs=_h(tab_bar,6)
+		choose_title.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		choose_title.custom_minimum_size.y=36
+		title_row.add_child(choose_title)
+		_timed_button("select_title",title_row,"Выбрать титул",func():_action("select_title",[str(titles[choose_title.selected])]),150,36,cyan)
+	var portrait:TextureRect=_hero_stage(showcase,p,505,500)
+	portrait.set_meta("wardrobe_visual_hero",true)
+	var wear=workshop_ui._armory_surface(showcase,slate,steel,6)
+	var facts=_v(wear,3)
+	_text(facts,"%s · VIP %d" % [_power_line(p),p.get("vip",0)],17,gold,true)
+	_text(facts,"Облик снаряжения %d/6 · %s" % [_visual_tier(p),_visual_tier_name(_visual_tier(p))],16,cyan,true)
+	var outfit_caption=_outfit_caption(p)
+	if not outfit_caption.is_empty():_text(facts,outfit_caption,16,gold,true)
+	var enchant_caption=_enchant_caption(p)
+	if not enchant_caption.is_empty():_text(facts,enchant_caption,15,cyan,true)
+	var names=_cosmetic_names(p)
+	_text(facts,"Выбрано: "+(names if not names.is_empty() else "Без особых обликов"),16,parchment,true)
+	for caption in [_wing_caption(p),_weapon_skin_caption(p)]:
+		if not caption.is_empty():_text(facts,caption,14,muted,true)
+	_text(showcase,"Эти эффекты видят другие игроки в профиле и бою. Выбор облика не даёт боевого преимущества.",14,muted,true)
+
+	# Catalog is still real earned/current/locked data from a detached copy.
+	# Bigger isolated specimens make the artwork the focus without implying
+	# that a locked item is worn or that a hidden choice becomes visible.
+	var catalog=Economy.cosmetics_catalog(p.duplicate(true))
+	var visible:Array=catalog.filter(func(x):return str(x.get("slot",""))==wardrobe_slot)
+	var available:int=visible.filter(func(x):return bool(x.get("unlocked",false))).size()
+	var workspace=workshop_ui._armory_surface(body,slate,steel,8,true)
+	workspace.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	workspace.size_flags_vertical=Control.SIZE_SHRINK_BEGIN
+	var controls=_v(workspace,6)
+	var catalog_head=_h(controls,8)
+	workshop_ui._armory_chapter(catalog_head,"Каталог обликов",27).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var count=_text(catalog_head,"Доступно %d / %d"%[available,visible.size()],16,cyan)
+	count.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+	count.set_meta("wardrobe_visual_count",wardrobe_slot)
+	workshop_ui._armory_rule(controls)
+	var tab_bar=workshop_ui._armory_surface(controls,ink,steel,4)
+	var tabs=_h(tab_bar,5)
 	for slot in COSMETIC_SLOTS:
-		var b=_button(tabs,str(COSMETIC_SLOTS[slot]),func():wardrobe_slot=slot;_render_center(true),0,41,TEAL)
+		var b=_button(tabs,str(COSMETIC_SLOTS[slot]),func():wardrobe_slot=slot;_render_center(true),0,39,cyan)
 		_nav_skin(b)
+		var base:StyleBoxFlat=_style(ink,steel,1,5);base.shadow_size=0
+		var active:StyleBoxFlat=_style(raised,bronze,2,5);active.shadow_size=0
+		b.add_theme_stylebox_override("normal",base)
+		b.add_theme_stylebox_override("pressed",active)
+		b.add_theme_stylebox_override("hover",_style(raised,cyan.darkened(.35),1,5))
 		b.add_theme_font_size_override("font_size",15)
 		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL;b.toggle_mode=true;b.set_pressed_no_signal(slot==wardrobe_slot)
+	if wardrobe_slot=="weapon_skin":_text(controls,"Образцы эффектов. Свет реального оружия определяется заточкой; второй клинок не добавляется.",14,muted,true)
 	var grid=GridContainer.new();grid.columns=3;grid.add_theme_constant_override("h_separation",7);grid.add_theme_constant_override("v_separation",7);controls.add_child(grid)
-	# The catalogue hydrates an unlock cache and legacy defaults. View it on
-	# a deep copy; the canonical equip action still checks and saves itself.
-	var catalog=Economy.cosmetics_catalog(p.duplicate(true))
-	if wardrobe_slot=="weapon_skin":_text(controls,"Образцы эффектов. Свет реального оружия определяется заточкой; второй клинок не добавляется.",14,MUTED,true)
-	for item in catalog:
-		if str(item.get("slot",""))!=wardrobe_slot:continue
+	for item in visible:
 		var unlocked=bool(item.get("unlocked",false))
 		var equipped=bool(item.get("equipped",false))
 		var hidden_reason:String=_wardrobe_hidden_reason(p,item)
 		var hidden:bool=not hidden_reason.is_empty()
-		var color=Color.from_string(str(item.get("color","#5ce4ed")),TEAL)
-		# Neutral «Без …» catalog entries have a transparent/black accent; the
-		# native UI title must remain legible on its dark backing.
-		if color.a<.5 or color.get_luminance()<.16:color=TEAL
-		var card=_panel(grid,Color("26343d") if equipped else Color("1d2a36"),GOLD if equipped else Color("40505a"),8)
+		var color=Color.from_string(str(item.get("color","#5ce4ed")),cyan)
+		# Neutral «Без …» samples retain a readable fallback.
+		if color.a<.5 or color.get_luminance()<.16:color=cyan
+		var fill:Color=raised.lerp(color,.032 if unlocked else .012)
+		var card=workshop_ui._armory_surface(grid,fill,bronze if equipped else steel,6,equipped)
 		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		card.set_meta("wardrobe_catalog_id",str(item.get("id","")))
 		var v=_v(card,5)
 		var row=_h(v,8)
-		var sample=_panel(row,Color("10151d"),Color("40505a"),4)
-		sample.custom_minimum_size.x=108
+		var sample=workshop_ui._armory_surface(row,ink,bronze if equipped else steel,4)
+		sample.custom_minimum_size.x=158
+		sample.size_flags_vertical=Control.SIZE_SHRINK_CENTER
 		var art=_v(sample,2)
 		var layer:Texture2D=null
 		if str(item.get("style","none"))!="none" and Art!=null:
-			# Direct render of the real catalog sample, not a fictional
-			# equipped actor. Weapon artwork is an independent specimen.
 			var catalog_visuals:Dictionary={}
 			catalog_visuals[wardrobe_slot]=item
-			layer=Art._cosmetic_layer(catalog_visuals,wardrobe_slot,192)
-		var thumb=_texture(art,layer,100,86)
+			layer=Art._cosmetic_layer(catalog_visuals,wardrobe_slot,256)
+		# The compositor's transparent body-canvas padding is not the sample
+		# itself. An AtlasTexture view retains the actual source and every
+		# non-transparent pixel, with breathing room; the asset is not edited.
+		var specimen:Texture2D=layer
+		if layer!=null:
+			var source_image:Image=layer.get_image()
+			if source_image!=null:
+				var bounds:Rect2i=source_image.get_used_rect()
+				if bounds.has_area():
+					var margin:int=maxi(4,ceili(float(maxi(bounds.size.x,bounds.size.y))*.08))
+					var region:Rect2i=bounds.grow(margin).intersection(Rect2i(Vector2i.ZERO,source_image.get_size()))
+					var atlas=AtlasTexture.new();atlas.atlas=layer;atlas.region=Rect2(region);atlas.filter_clip=true
+					specimen=atlas
+		var thumb=_texture(art,specimen,148,116)
 		thumb.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		thumb.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
 		thumb.set_meta("wardrobe_sample",str(item.get("id","")))
 		thumb.set_meta("wardrobe_sample_asset",layer!=null)
 		if layer==null:
-			var neutral=_label("—" if str(item.get("style","none"))=="none" else "Нет изображения",15,MUTED,true)
+			var neutral=_label("—" if str(item.get("style","none"))=="none" else "Нет изображения",15,muted,true)
 			neutral.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 			neutral.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;neutral.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
 			neutral.mouse_filter=Control.MOUSE_FILTER_IGNORE
 			thumb.add_child(neutral)
-		var sample_caption=_text(art,"ОБРАЗЕЦ",13,MUTED);sample_caption.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-		var info=_v(row,4);info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		var sample_caption=_text(art,"ОБРАЗЕЦ",13,muted);sample_caption.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		var info=_v(row,5);info.size_flags_horizontal=Control.SIZE_EXPAND_FILL;info.size_flags_vertical=Control.SIZE_SHRINK_CENTER
 		var display_name:String=str(item.get("name","Облик"))
 		var builtin_neutral:bool=wardrobe_slot=="wing" and str(item.get("style","none"))=="none" and Art!=null and Art._baked_wings(p)
 		if builtin_neutral:display_name="Без дополнительных крыльев"
-		var cosmetic_title=_text(info,display_name,18,color if unlocked else IVORY,true)
+		var cosmetic_title=_text(info,display_name,18,color if unlocked else parchment,true)
+		if display_font!=null:cosmetic_title.add_theme_font_override("font",display_font)
 		cosmetic_title.set_meta("wardrobe_title",str(item.get("id","")))
 		var actual_status:String="ВЫБРАНО" if equipped else "ДОСТУПНО" if unlocked else "НЕ ОТКРЫТО"
 		if hidden and unlocked:actual_status="ВЫБРАНО · НЕ ОТОБРАЖАЕТСЯ" if equipped else "ДОСТУПНО · НЕ ОТОБРАЖАЕТСЯ"
-		var state=_text(info,actual_status,13,TEAL if equipped else GREEN if unlocked and not hidden else MUTED,true)
+		var state=_text(info,actual_status,14,cyan if equipped else GREEN if unlocked and not hidden else muted,true)
 		state.set_meta("wardrobe_actual_status",str(item.get("id","")))
-		if int(item.get("prestige",0))>0:_text(info,"Престиж: %d" % item.get("prestige",0),15,GOLD)
-		_text(v,str(item.get("requirement","")),14,GREEN if unlocked else MUTED,true)
+		if int(item.get("prestige",0))>0:_text(info,"Престиж: %d" % item.get("prestige",0),15,gold)
+		_text(info,str(item.get("requirement","")),14,GREEN if unlocked else muted,true)
 		if hidden:
-			_text(v,hidden_reason,13,MUTED,true).set_meta("wardrobe_hidden_reason",str(item.get("id","")))
+			_text(v,hidden_reason,13,muted,true).set_meta("wardrobe_hidden_reason",str(item.get("id","")))
 		elif builtin_neutral:
-			_text(v,"Встроенные крылья комплекта остаются.",13,MUTED,true)
-		if wardrobe_slot=="frame":_text(v,"Рамка относится к портрету, не к телу героя.",13,MUTED,true)
+			_text(v,"Встроенные крылья комплекта остаются.",13,muted,true)
+		if wardrobe_slot=="frame":_text(v,"Рамка относится к портрету, не к телу героя.",13,muted,true)
 		var actions=_h(v,5)
 		var select_title:String="Выбрано" if equipped else ("Сохранить выбор" if hidden else "Надеть") if unlocked else "Не получено"
-		var select=_timed_button("equip_cosmetic",actions,select_title,func():_action("equip_cosmetic",[str(item.get("slot","")),str(item.get("id",""))]),0,38,TEAL)
+		var select=_timed_button("equip_cosmetic",actions,select_title,func():_action("equip_cosmetic",[str(item.get("slot","")),str(item.get("id",""))]),0,38,cyan)
 		select.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		select.set_meta("wardrobe_select_id",str(item.get("id","")))
 		select.disabled=not unlocked or equipped

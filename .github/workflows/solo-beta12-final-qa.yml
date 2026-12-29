@@ -1,0 +1,284 @@
+name: Rubezh Beta12 actual manual endgame native acceptance (artifact only)
+'on':
+  push:
+    branches:
+      - qa/solo-beta12-final-c2116a8fa9ec
+permissions:
+  contents: read
+concurrency:
+  group: qa-solo-beta12-final-c2116a8fa9ec
+  cancel-in-progress: false
+env:
+  CANDIDATE_SHA: c2116a8fa9ecfb6f4731781442b869a13e783f4b
+  CANDIDATE_TREE: a58114e9c2d40ec0d5d6d192bc60019059b140b6
+jobs:
+  native_acceptance:
+    if: github.repository == 'mirsh1b/offline-mmorpg-text-vk' && github.ref == 'refs/heads/qa/solo-beta12-final-c2116a8fa9ec'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: c2116a8fa9ecfb6f4731781442b869a13e783f4b
+          path: candidate
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Pin reviewed candidate and isolate test data
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$CANDIDATE_TREE"
+          test -z "$(git status --porcelain --untracked-files=normal)"
+          out="$RUNNER_TEMP/rubezh-beta12-native-output"
+          tool="$RUNNER_TEMP/rubezh-beta12-native-tools"
+          mkdir -p "$out/logs" "$out/frames" "$tool/bin"
+          printf 'OUT=%s\nTOOL=%s\nGODOT=%s\n' "$out" "$tool" "$tool/bin/godot" >> "$GITHUB_ENV"
+          printf 'source=%s\ntree=%s\n' "$CANDIDATE_SHA" "$CANDIDATE_TREE" | tee "$out/logs/exact-source.txt"
+      - name: Verify the official Godot 4.8 CLI and Xvfb
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://github.com/godotengine/godot-builds/releases/download/4.8-stable"
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --retry 3 "$base/Godot_v4.8-stable_linux.x86_64.zip" -o "$TOOL/godot.zip"
+          printf '%s  %s\n' 'df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893' "$TOOL/godot.zip" | sha256sum --check --
+          unzip -p "$TOOL/godot.zip" Godot_v4.8-stable_linux.x86_64 > "$GODOT"
+          chmod 755 "$GODOT"
+          test "$("$GODOT" --version)" = 4.8.stable.official.6b1d9928d
+          "$GODOT" --version | tee "$OUT/logs/godot-version.txt"
+          if ! command -v xvfb-run >/dev/null || ! command -v xauth >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb xauth libgl1-mesa-dri
+          fi
+      - name: Import exactly once and compile acceptance entry
+        working-directory: candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XDG_DATA_HOME="$TOOL/import-data"
+          export XDG_CONFIG_HOME="$TOOL/import-config"
+          export XDG_CACHE_HOME="$TOOL/import-cache"
+          export TMPDIR="$TOOL/import-tmp"
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR"
+          "$GODOT" --headless --path . --editor --import 2>&1 | tee "$OUT/logs/import.log"
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|Shader compilation failed|SHADER ERROR' "$OUT/logs/import.log"; then exit 1; fi
+          for s in scripts/ability_fx.gd scripts/activity_scheduler.gd scripts/battle_floating_cue.gd scripts/battle_impact_art.gd scripts/battle_phase_barrier.gd scripts/game.gd scripts/manual_combatant_card.gd scripts/season_tournament_adapter.gd scripts/team_ability_visual.gd scripts/team_battle_view.gd scripts/ui_manual.gd scripts/world.gd tests/beta12_boss_phase_visual_c04_qa.gd tests/beta12_combat_endgame_c02_qa.gd tests/beta12_due_order_c06_qa.gd tests/beta12_manual_layout_c04_qa.gd tests/beta12_offline_frame_c06_qa.gd tests/beta12_progression_intent_c05_qa.gd tests/beta12_progression_market_c05_qa.gd tests/beta12_tournament_queue_c01_qa.gd tests/activity_game_world_parity_qa.gd; do
+            name="${s##*/}"
+            "$GODOT" --headless --path . --check-only --script "res://$s" 2>&1 | tee "$OUT/logs/$name-parse.log"
+            if grep -Eq 'SCRIPT ERROR:|Parse Error:' "$OUT/logs/$name-parse.log"; then exit 1; fi
+          done
+      - name: Actual integrated canonical 1000 NPC parity and durable restart
+        id: parity
+        continue-on-error: true
+        timeout-minutes: 10
+        working-directory: candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XDG_DATA_HOME="$TOOL/parity/data"
+          export XDG_CONFIG_HOME="$TOOL/parity/config"
+          export XDG_CACHE_HOME="$TOOL/parity/cache"
+          export TMPDIR="$TOOL/parity/tmp"
+          export RUBEZH_SOLO_QA_XDG="$XDG_DATA_HOME"
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR"
+          "$GODOT" --headless --path . --script res://tests/activity_game_world_parity_qa.gd -- --minutes=30 2>&1 | tee "$OUT/logs/parity.log"
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|^FAIL |^CHECK FAIL ' "$OUT/logs/parity.log"; then exit 1; fi
+          python3 - "$OUT/logs/parity.log" <<'PY_VERIFY'
+          import json,pathlib,re,sys
+          log=pathlib.Path(sys.argv[1]).read_text(errors="replace")
+          m=re.findall(r"^ACTIVITY GAME WORLD PARITY checks=(\d+) failures=0$",log,re.M)
+          assert len(m)==1 and int(m[0])>=30,m
+          records=[]
+          for mode in ("COARSE","FINE"):
+              rows=re.findall(r"^CANONICAL "+mode+r" elapsed_ms=\d+ (\{.*\})$",log,re.M)
+              assert len(rows)==1,(mode,rows)
+              rec=json.loads(rows[0]); assert rec["npc"]==1000 and rec["time"]==30 and rec["seq"]>1000,rec
+              records.append(rec)
+          assert records[0]==records[1],records
+          print("Actual integrated parity:",m[0],records[0])
+          PY_VERIFY
+          git diff --exit-code -- .
+      - name: Actual integrated independent 5v5 tournament and durable retry
+        id: guild5
+        continue-on-error: true
+        timeout-minutes: 10
+        working-directory: candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XDG_DATA_HOME="$TOOL/guild5/data"
+          export XDG_CONFIG_HOME="$TOOL/guild5/config"
+          export XDG_CACHE_HOME="$TOOL/guild5/cache"
+          export TMPDIR="$TOOL/guild5/tmp"
+          export RUBEZH_SOLO_QA_XDG="$XDG_DATA_HOME"
+          export RUBEZH_UI_QA_XDG="$XDG_DATA_HOME"
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR"
+          "$GODOT" --headless --path . --script res://tests/beta12_tournament_queue_c01_qa.gd 2>&1 | tee "$OUT/logs/guild5.log"
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|^FAIL |^CHECK FAIL |^B12_C05_FAIL ' "$OUT/logs/guild5.log"; then exit 1; fi
+          test "$(grep -Ec '^BETA12_TOURNAMENT_C01 guild_war 63/63 failures=0$' "$OUT/logs/guild5.log")" = 1
+          git diff --exit-code -- .
+      - name: Actual integrated alternate-seed mature-set route and canonical receipts
+        id: gear
+        continue-on-error: true
+        timeout-minutes: 10
+        working-directory: candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XDG_DATA_HOME="$TOOL/gear/data"
+          export XDG_CONFIG_HOME="$TOOL/gear/config"
+          export XDG_CACHE_HOME="$TOOL/gear/cache"
+          export TMPDIR="$TOOL/gear/tmp"
+          export RUBEZH_SOLO_QA_XDG="$XDG_DATA_HOME"
+          export RUBEZH_UI_QA_XDG="$XDG_DATA_HOME"
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR"
+          "$GODOT" --headless --path . --script res://tests/beta12_progression_intent_c05_qa.gd -- 927431 partial 2>&1 | tee "$OUT/logs/gear.log"
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|^FAIL |^CHECK FAIL |^B12_C05_FAIL ' "$OUT/logs/gear.log"; then exit 1; fi
+          test "$(grep -Ec '^B12_C05_RESULT checks=89 failures=0$' "$OUT/logs/gear.log")" = 1
+          git diff --exit-code -- .
+      - name: Actual Main manual solo and team decisions 1920x1080
+        id: native1
+        continue-on-error: true
+        timeout-minutes: 14
+        working-directory: candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          size=1920x1080
+          export XDG_DATA_HOME="$TOOL/native-$size/data"
+          export XDG_CONFIG_HOME="$TOOL/native-$size/config"
+          export XDG_CACHE_HOME="$TOOL/native-$size/cache"
+          export TMPDIR="$TOOL/native-$size/tmp"
+          export RUBEZH_SOLO_QA_XDG="$XDG_DATA_HOME"
+          export RUBEZH_UI_QA_XDG="$XDG_DATA_HOME"
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR" "$OUT/frames/$size"
+          xvfb-run -a -s '-screen 0 1920x1080x24 -nolisten tcp' "$GODOT" --rendering-method gl_compatibility --audio-driver Dummy --resolution "$size" --path . --script res://tests/beta12_manual_layout_c04_qa.gd -- --out="$OUT/frames/$size" --source-sha="$CANDIDATE_SHA" --size="$size" 2>&1 | tee "$OUT/logs/native-$size.log"
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|Shader compilation failed|SHADER ERROR|^FAIL |^CHECK FAIL ' "$OUT/logs/native-$size.log"; then exit 1; fi
+          python3 - "$OUT/logs/native-$size.log" "$OUT/frames/$size" "$CANDIDATE_SHA" "$size" <<'PY_VERIFY'
+          import hashlib,pathlib,re,struct,sys
+          logfile,frames,source,size=sys.argv[1:]
+          log=pathlib.Path(logfile).read_text(errors="replace")
+          w,h=map(int,size.split("x"))
+          pattern=rf"^BETA12_MANUAL_LAYOUT PASS checks=(\d+) failures=0 originals=3 source={source} size=\({w}, {h}\) clicks=(\d+) native=true$"
+          matches=re.findall(pattern,log,re.M)
+          assert len(matches)==1 and int(matches[0][0])>100 and int(matches[0][1])>=10,("missing actual native acceptance",matches)
+          paths=sorted(pathlib.Path(frames).glob("*.png"))
+          required={f"beta12-manual-{size}-{kind}.png" for kind in ("solo","team","team-action")}
+          assert {p.name for p in paths}==required,("incorrect original frames",required,[p.name for p in paths])
+          manifest=[]
+          for p in paths:
+              data=p.read_bytes()
+              assert data[:8]==b"\x89PNG\r\n\x1a\n" and len(data)>24,p
+              assert struct.unpack(">II",data[16:24])==tuple(map(int,size.split("x"))),p
+              manifest.append(f"{hashlib.sha256(data).hexdigest()}  {size}/{p.name}")
+          pathlib.Path(logfile).with_name(f"native-{size}-frames-sha256.txt").write_text("\n".join(manifest)+"\n")
+          print("Actual acceptance summary:",matches[0],source,size)
+          PY_VERIFY
+          git diff --exit-code -- .
+      - name: Actual Main manual solo and team decisions 1600x900
+        id: native2
+        continue-on-error: true
+        timeout-minutes: 14
+        working-directory: candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          size=1600x900
+          export XDG_DATA_HOME="$TOOL/native-$size/data"
+          export XDG_CONFIG_HOME="$TOOL/native-$size/config"
+          export XDG_CACHE_HOME="$TOOL/native-$size/cache"
+          export TMPDIR="$TOOL/native-$size/tmp"
+          export RUBEZH_SOLO_QA_XDG="$XDG_DATA_HOME"
+          export RUBEZH_UI_QA_XDG="$XDG_DATA_HOME"
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR" "$OUT/frames/$size"
+          xvfb-run -a -s '-screen 0 1600x900x24 -nolisten tcp' "$GODOT" --rendering-method gl_compatibility --audio-driver Dummy --resolution "$size" --path . --script res://tests/beta12_manual_layout_c04_qa.gd -- --out="$OUT/frames/$size" --source-sha="$CANDIDATE_SHA" --size="$size" 2>&1 | tee "$OUT/logs/native-$size.log"
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|Shader compilation failed|SHADER ERROR|^FAIL |^CHECK FAIL ' "$OUT/logs/native-$size.log"; then exit 1; fi
+          python3 - "$OUT/logs/native-$size.log" "$OUT/frames/$size" "$CANDIDATE_SHA" "$size" <<'PY_VERIFY'
+          import hashlib,pathlib,re,struct,sys
+          logfile,frames,source,size=sys.argv[1:]
+          log=pathlib.Path(logfile).read_text(errors="replace")
+          w,h=map(int,size.split("x"))
+          pattern=rf"^BETA12_MANUAL_LAYOUT PASS checks=(\d+) failures=0 originals=3 source={source} size=\({w}, {h}\) clicks=(\d+) native=true$"
+          matches=re.findall(pattern,log,re.M)
+          assert len(matches)==1 and int(matches[0][0])>100 and int(matches[0][1])>=10,("missing actual native acceptance",matches)
+          paths=sorted(pathlib.Path(frames).glob("*.png"))
+          required={f"beta12-manual-{size}-{kind}.png" for kind in ("solo","team","team-action")}
+          assert {p.name for p in paths}==required,("incorrect original frames",required,[p.name for p in paths])
+          manifest=[]
+          for p in paths:
+              data=p.read_bytes()
+              assert data[:8]==b"\x89PNG\r\n\x1a\n" and len(data)>24,p
+              assert struct.unpack(">II",data[16:24])==tuple(map(int,size.split("x"))),p
+              manifest.append(f"{hashlib.sha256(data).hexdigest()}  {size}/{p.name}")
+          pathlib.Path(logfile).with_name(f"native-{size}-frames-sha256.txt").write_text("\n".join(manifest)+"\n")
+          print("Actual acceptance summary:",matches[0],source,size)
+          PY_VERIFY
+          git diff --exit-code -- .
+      - name: Actual rotating boss shield phase replay and all five contact styles
+        id: boss
+        continue-on-error: true
+        timeout-minutes: 8
+        working-directory: candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XDG_DATA_HOME="$TOOL/boss/data"
+          export XDG_CONFIG_HOME="$TOOL/boss/config"
+          export XDG_CACHE_HOME="$TOOL/boss/cache"
+          export TMPDIR="$TOOL/boss/tmp"
+          export RUBEZH_SOLO_QA_XDG="$XDG_DATA_HOME"
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR" "$OUT/frames/boss"
+          xvfb-run -a -s '-screen 0 1920x1080x24 -nolisten tcp' "$GODOT" --rendering-method gl_compatibility --audio-driver Dummy --resolution 1920x1080 --path . --script res://tests/beta12_boss_phase_visual_c04_qa.gd -- --out="$OUT/frames/boss" --source-sha="$CANDIDATE_SHA" 2>&1 | tee "$OUT/logs/boss.log"
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|Shader compilation failed|SHADER ERROR|^B12_PHASE_FAIL |^FAIL ' "$OUT/logs/boss.log"; then exit 1; fi
+          python3 - "$OUT/logs/boss.log" "$OUT/frames/boss" "$CANDIDATE_SHA" <<'PY_VERIFY'
+          import hashlib,pathlib,re,struct,sys
+          logfile,frames,source=sys.argv[1:]
+          log=pathlib.Path(logfile).read_text(errors="replace")
+          matches=re.findall(rf"^BETA12_BOSS_PHASE PASS checks=(\d+) failures=0 originals=1 source={source} native=true$",log,re.M)
+          assert len(matches)==1 and int(matches[0])>=20,("missing actual boss replay acceptance",matches)
+          assert len(re.findall(r"^B12_PHASE_OK actual replay phase clip agrees with event \d+ inside prefix \d+$",log,re.M))==1,"missing exact committed phase cue"
+          paths=sorted(pathlib.Path(frames).glob("*.png"))
+          assert [p.name for p in paths]==["beta12-boss-phase-1920x1080.png"],paths
+          p=paths[0];data=p.read_bytes()
+          assert data[:8]==b"\x89PNG\r\n\x1a\n" and struct.unpack(">II",data[16:24])==(1920,1080),p
+          pathlib.Path(logfile).with_name("boss-frames-sha256.txt").write_text(f"{hashlib.sha256(data).hexdigest()}  boss/{p.name}\n")
+          print("Actual boss replay:",matches[0],source)
+          PY_VERIFY
+          git diff --exit-code -- .
+      - name: Retain every original real game frame
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rubezh-beta12-c2116a8fa9ec-native-originals
+          path: ${{ runner.temp }}/rubezh-beta12-native-output/frames/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Retain raw exact QA logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rubezh-beta12-c2116a8fa9ec-native-raw-logs
+          path: ${{ runner.temp }}/rubezh-beta12-native-output/logs/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Require each raw native outcome
+        if: always()
+        env:
+          GUILD5: ${{ steps.guild5.outcome }}
+          GEAR: ${{ steps.gear.outcome }}
+          PARITY: ${{ steps.parity.outcome }}
+          BOSS: ${{ steps.boss.outcome }}
+          NATIVE_1920: ${{ steps.native1.outcome }}
+          NATIVE_1600: ${{ steps.native2.outcome }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'parity=%s\nnative1920=%s\nnative1600=%s\nboss=%s\n' "$PARITY" "$NATIVE_1920" "$NATIVE_1600" "$BOSS"
+          printf 'guild5=%s\ngear=%s\n' "$GUILD5" "$GEAR"
+          test "$GUILD5" = success
+          test "$GEAR" = success
+          test "$PARITY" = success
+          test "$BOSS" = success
+          test "$NATIVE_1920" = success
+          test "$NATIVE_1600" = success

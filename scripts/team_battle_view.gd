@@ -364,17 +364,9 @@ class Overlay extends Node2D:
 			var name_w:float=w-8-left_w-right_w
 			while font.get_string_size(name_text,HORIZONTAL_ALIGNMENT_LEFT,-1,name_px).x>name_w and name_text.length()>1:
 				name_text=name_text.trim_suffix("…").substr(0,name_text.trim_suffix("…").length()-1)+"…"
-			var bar:=Rect2(pos.x-w*.5+4,y-8,w-8,12)
+			var bar:=Rect2(pos.x-w*.5+7,y+3,w-14,2.7)
 			var badge:=Rect2(pos.x-w*.5,y-38,w,44)
-			if host._is_duel():
-				HUD.plate(self,badge,Color(.063,.082,.114,.95),edge,active)
-			else:
-				HUD.nameplate(self,badge,edge,active)
-			if host._is_duel() and host._manual and id==host.target_index and id in host._valid_targets:
-				# The selected legal target, not a hit marker or a second actor.
-				for direction:float in [-1.0,1.0]:
-					var x:float=pos.x+direction*(w*.5+4.0)
-					draw_line(Vector2(x,y-27),Vector2(x,y-4),GOLD,2.0,true)
+			HUD.nameplate(self,badge,edge,active)
 			var name_pos:=Vector2(pos.x-w*.5+4+left_w,y-24)
 			var name_color:Color=TEXT if hp>0 else Color("#9baab5")
 			if hp>0 and meta.has("vip_color"):name_color=Color(meta.vip_color).lerp(Color("#fff0cf"),.34)
@@ -389,8 +381,8 @@ class Overlay extends Node2D:
 			if vip_icon!=null:
 				var icon_pos:=Vector2(badge.end.x-4-right_w,y-34)
 				draw_texture_rect(vip_icon,Rect2(icon_pos,Vector2(10,10)),false)
-				_mass_text(vip_number,icon_pos+Vector2(10,9),9,vip_w,name_color,1)
-			_mass_text(name_text,name_pos,name_px,name_w,name_color,2)
+				HUD.text(self,font,icon_pos+Vector2(10,9),vip_number,HORIZONTAL_ALIGNMENT_CENTER,vip_w,9,name_color)
+			HUD.text(self,font,name_pos,name_text,HORIZONTAL_ALIGNMENT_CENTER,name_w,name_px,name_color)
 			# Numeric fields retain every digit at minimum readable height;
 			# very large actual values are narrowed horizontally only.
 			var detail:String=fields.detail
@@ -398,15 +390,15 @@ class Overlay extends Node2D:
 			var stat_px:int=13 if host._is_duel() else 10
 			var text_w:float=maxf(w-8,ceilf(font.get_string_size(detail,HORIZONTAL_ALIGNMENT_LEFT,-1,stat_px).x)+2)
 			draw_set_transform(Vector2(pos.x,y-12),0,Vector2((w-8)/text_w,1))
-			_mass_text(detail,Vector2(-text_w*.5,0),stat_px,text_w,GOLD,1)
+			HUD.text(self,font,Vector2(-text_w*.5,0),detail,HORIZONTAL_ALIGNMENT_CENTER,text_w,stat_px,Color("#daccb5"))
 			draw_set_transform(Vector2.ZERO)
 			var ratio:float=clampf(float(host.shown_hp.get(id,hp))/maxf(1,int(r.get("max_hp",1))),0,1)
 			HUD.health(self,bar,ratio,col,clampf(float(r.get("shield",0))/maxf(1,int(r.get("max_hp",1))),0,1))
 			var hp_label:String=fields.hp
 			var hp_px:int=13 if host._is_duel() else 10
 			var hp_w:float=maxf(bar.size.x,ceilf(font.get_string_size(hp_label,HORIZONTAL_ALIGNMENT_LEFT,-1,hp_px).x)+2)
-			draw_set_transform(Vector2(pos.x,y+1),0,Vector2(bar.size.x/hp_w,1))
-			_mass_text(hp_label,Vector2(-hp_w*.5,0),hp_px,hp_w,Color("#ffffff"),2)
+			draw_set_transform(Vector2(pos.x,y-1),0,Vector2(bar.size.x/hp_w,1))
+			HUD.text(self,font,Vector2(-hp_w*.5,0),hp_label,HORIZONTAL_ALIGNMENT_CENTER,hp_w,hp_px,Color("#f2f4ef"))
 			draw_set_transform(Vector2.ZERO)
 			var wing:Dictionary=visuals.get("wing",{})
 			if str(wing.get("style","none"))!="none":
@@ -548,6 +540,7 @@ func _refresh_plate_layout(drawing:bool=false)->void:
 	_plate_frame=frame;_plate_draw_phase=drawing
 	_visible_body_rects.clear()
 	var preferred:Dictionary={}
+	var mass_plate_height:float=float(mass_text_metrics()["height"]) if mass_mode else 0.0
 	for id in rows:
 		var body:Rect2=actor_visible_bounds(int(id))
 		if not body.has_area():
@@ -555,7 +548,7 @@ func _refresh_plate_layout(drawing:bool=false)->void:
 			body=Rect2(p-Vector2(s*.34,s),Vector2(s*.68,s))
 		_visible_body_rects[id]=body
 		if mass_mode:
-			var at:Vector2=positions[id];var ps:=Vector2(MASS_PLATE_WIDTH,float(mass_text_metrics()["height"]))
+			var at:Vector2=positions[id];var ps:=Vector2(MASS_PLATE_WIDTH,mass_plate_height)
 			preferred[id]=Rect2(at-Vector2(ps.x*.5,float(sizes[id])+ps.y+3.0),ps)
 		else:
 			var w:float=small_plate_width(int(id))
@@ -564,7 +557,7 @@ func _refresh_plate_layout(drawing:bool=false)->void:
 			var py:float=body.end.y+7.0 if below else body.position.y-51.0
 			preferred[id]=Rect2(x,py,w,44.0)
 	var safe:=Rect2(5,64,950,359) if not mass_mode else Rect2(7,96,MASS_W-14,MASS_H-184)
-	_plate_rects=PlateLayout.place(preferred,_visible_body_rects,safe,[active_index,target_index,hover_index])
+	_plate_rects=PlateLayout.place(preferred,_visible_body_rects,safe,[active_index,target_index,hover_index],.25 if mass_mode else 3.0)
 
 func team_nameplate_tether(index:int,box:Rect2)->Dictionary:
 	if not box.has_area():return {}
@@ -599,6 +592,10 @@ func mass_nameplate_tether(index:int)->Dictionary:
 	if not mass_mode or not positions.has(index):return {}
 	var box:Rect2=mass_nameplate_rect(index)
 	if not mass_label_visible(box):return {}
+	var live:Vector2=actor_render_position(index)
+	# Default mass placements and modest in-place leans read naturally;
+	# tethers are reserved for genuine movement or lateral badge relocation.
+	if absf(box.get_center().x-live.x)<8.0 and Vector2(positions[index]).distance_to(live)<10.0:return {}
 	return team_nameplate_tether(index,box)
 
 func mass_nameplate_rect(index:int)->Rect2:

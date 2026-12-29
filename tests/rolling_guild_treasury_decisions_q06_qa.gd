@@ -80,6 +80,10 @@ func _run()->void:
 	if not ck(g.loot_policy=="need" and first.guild_loot_policy=="contribution","actual later policy change must not rewrite earned item rule"):stop();return
 	if not ck(change_scene_to_file("res://scenes/main.tscn")==OK,"actual Main entry"):stop();return
 	await frames(8);ui=current_scene
+	# The world is deliberately paused. Use explicit refreshes and real game
+	# changed signals without the wall-clock cosmetic periodic rerender racing a
+	# synthetic viewport pointer between its geometry read and dispatch.
+	ui.refresh_timer.stop()
 	if not await pointer(ui.nav_buttons.get("guilds")) or not await pointer(button_with(ui.center,"Казна и трофеи")):stop();return
 	var before:String=world_digest();var candidates:Array=Guild.loot_candidates(game,gid,item_id)
 	if not ck(not candidates.is_empty() and candidates.all(func(row):return first.guild_contributors.has(row.actor_id)),"canonical candidate rows from actual raid participants"):stop();return

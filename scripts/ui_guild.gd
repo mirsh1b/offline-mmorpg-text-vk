@@ -1503,7 +1503,10 @@ func _public_recruit_status(g:Dictionary,actor:Dictionary)->Dictionary:
 	var invitation:bool=Guild._active_invitation_index(ui.game,g,str(actor.get("id","")))>=0
 	if not current.is_empty():
 		if current.get("id")==g.get("id"):return {"method":"own","reason":"Это ваше братство.","label":"Моя гильдия"}
-		if invitation:return {"method":"career","reason":"Есть действительное приглашение. Условия перехода и подтверждение — в карьере.","label":"Открыть карьеру"}
+		if invitation:
+			var state:Dictionary=Guild.career_snapshot(ui.game,actor,str(g.get("id","")))
+			var message:String="Есть приглашение к переходу. Подтверждение — в карьере." if state.get("can_accept_invite",false) else str(state.get("invite_reason","Условия приглашения больше не выполнены."))
+			return {"method":"career","reason":message,"label":"Открыть карьеру"}
 		return {"method":"","reason":"Вы состоите в «%s». Переход возможен только по действительному приглашению."%current.get("name","Гильдия")}
 	var method:String="guild_accept_invite" if invitation else "guild_apply"
 	var label:String="Принять приглашение" if invitation else ("Вступить" if g.get("open",false) else "Подать заявку")
@@ -1580,7 +1583,6 @@ func _render_public(guild:Dictionary,actor:Dictionary)->void:
 			ui._text(info,"Личная оценка для отбора в это братство, не гарантия приглашения.",14,MUTED).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		if Guild.guild_of(ui.game,actor).is_empty():
 			var admission:Dictionary=_admission(guild,actor)
-			ui._text(v,_admission_detail(admission),15,GREEN if admission.get("eligible",false) else MUTED,true)
 			var career:Dictionary=admission.get("career",{})
 			var components:Dictionary=career.get("components",{})
 			if admission.get("requires_career",false) and not components.is_empty():

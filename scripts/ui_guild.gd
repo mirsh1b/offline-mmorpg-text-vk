@@ -53,6 +53,8 @@ var public_page=0
 var public_history_page=0
 var treasury_page=0
 var treasury_view="bank"
+var decision_filter:String="all"
+var decision_page:int=0
 # Drafts are UI-only, never part of a save or a queued action.
 var treasury_scope:Array=[]
 var treasury_draft:Dictionary={}
@@ -1243,7 +1245,7 @@ func _treasury_scope_for(guild:Dictionary,actor:Dictionary)->Array:
 	var scope:Array=[str(actor.get("id","")),str(guild.get("id",""))]
 	if scope!=treasury_scope:
 		treasury_scope=scope.duplicate()
-		treasury_draft.clear()
+		treasury_draft.clear();treasury_view="bank";treasury_page=0;decision_filter="all";decision_page=0
 	return scope
 
 func _treasury_amount(parent:Control,key:String,floor_value:int,live_max:int,width:int)->SpinBox:
@@ -1332,13 +1334,14 @@ func _confirm_treasury(scope:Array,kind:String,args:Dictionary)->void:
 		"guild_allocate_loot":
 			var item:Dictionary=Guild._find_bank_item(guild,str(frozen["item_id"]))
 			lines.append("Трофей: %s · ур. %s · %s"%[item.get("name","Предмет"),item.get("level",1),ui._rarity_name(ui._rarity(item))])
+			if item.has("guild_loot_policy"):lines.append("Правило при добыче: "+Guild.loot_policy_name(str(item["guild_loot_policy"])))
 			var evidence:Dictionary={}
 			for candidate in Guild.loot_candidates(ui.game,str(guild["id"]),str(frozen["item_id"])):
 				if candidate.get("actor_id")==frozen["target_id"]:evidence=candidate;break
 			if evidence.is_empty():
 				lines.append("Для этого получателя нет сохранённого вклада именно в этот бой.")
 			else:
-				lines.append("Подтверждённый вклад %.1f%% · потребность %+.1f%% · служба %s"%[float(evidence.get("contribution",0))*100.0,float(evidence.get("need",0))*100.0,evidence.get("service",0)])
+				lines.append("Подтверждённый вклад %.1f%% · потребность сейчас %+.1f%% · служба %s"%[float(evidence.get("contribution",0))*100.0,float(evidence.get("need",0))*100.0,evidence.get("service",0)])
 				if not str(evidence.get("reason","")).is_empty():lines.append(str(evidence["reason"]))
 			lines.append("Рекомендация не ограничивает право главы или заместителя решить, кому передать трофей.")
 	lines.append("Если получатель, полномочия или доступность перестанут соответствовать условиям, решение не будет выполнено.")
@@ -1355,10 +1358,11 @@ func _render_treasury(guild:Dictionary,actor:Dictionary)->void:
 	if Guild.has_method("treasury_snapshot"):audit=Guild.treasury_snapshot(ui.game,str(guild.get("id","")),actor)
 	if not audit.is_empty():
 		var tabs=ui._h(ui.center,7)
-		for pair in [["bank","Казна и трофеи"],["ledger","Журнал операций"]]:
+		for pair in [["bank","Казна и трофеи"],["ledger","Журнал операций"],["decisions","Выдачи и споры"]]:
 			var button=ui._button(tabs,pair[1],func():treasury_view=pair[0];ui._render_center(),0,35)
 			ui._nav_skin(button);button.toggle_mode=true;button.set_pressed_no_signal(treasury_view==pair[0]);button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		if treasury_view=="ledger":_render_treasury_ledger(audit);return
+		if treasury_view=="decisions":_render_treasury_decisions(guild,actor);return
 	var funds=ui._panel(ui.center,PANEL,EDGE,6);var v=ui._v(funds,5)
 	var row=ui._h(v,12)
 	_guild_stat(row,"КАЗНА ГИЛЬДИИ",ui._fmt(guild.get("treasury",0))+" зол.","Реальные накопления гильдии")
@@ -1427,8 +1431,9 @@ func _render_treasury(guild:Dictionary,actor:Dictionary)->void:
 			_column(row_item,ui._fmt(ui.Economy.gear_item_score(item)) if ui.Economy.has_method("gear_item_score") else "—",115,16,TEAL,false,true)
 			if Guild.has_method("loot_candidates"):
 				var candidates=Guild.loot_candidates(ui.game,str(guild.get("id","")),item_id)
-				var inspect=ui._button(row_item,"Кандидаты · %d"%candidates.size(),func():_loot_candidates(guild,item,candidates),135,31,TEAL)
-				inspect.tooltip_text="Подтверждённый вклад в бой, потребность и оценка по правилу на момент добычи."
+				var inspect=ui._button(row_item,"Кандидаты · %d"%candidates.size(),func():_loot_candidates(scope,item_id),135,31,TEAL)
+				inspect.set_meta("guild_loot_candidate_button",item_id)
+				inspect.tooltip_text="Сохранённый вклад и правило добычи; потребность и доступность проверяются сейчас."
 			if _is_leader(actor) and not members.is_empty():
 				var recipient:OptionButton=_treasury_picker(row_item,"loot:"+item_id,members)
 				var give=ui._button(row_item,"Проверить",func():_confirm_treasury(scope,"guild_allocate_loot",{"item_id":item_id,"target_id":_treasury_target(recipient)}),105,32,GREEN)
@@ -1444,7 +1449,7 @@ func _render_treasury_ledger(audit:Dictionary)->void:
 	_guild_stat(bar,"ТЕКУЩАЯ КАЗНА",ui._fmt(audit.get("balance",0))+" зол.","Реальный баланс гильдии")
 	_guild_stat(bar,"СТИЛЬ ГЛАВЫ",str(labels.get(str(audit.get("style","")),"—")),"Наблюдаемая политика игрового главы")
 	_guild_stat(bar,"РЕЗЕРВ",ui._fmt(audit.get("reserve_target",0))+" зол.","Целевой резерв")
-	_guild_stat(bar,"ПРАВИЛО ТРОФЕЕВ",str(audit.get("loot_policy_name","—")),"Объявленное правило; выдача вручную остаётся решением главы")
+	_guild_stat(bar,"ПРАВИЛО ТРОФЕЕВ",str(audit.get("loot_policy_name","—")),"Объявленное правило; выдачу вручную определяет глава или заместитель")
 	ui._text(v,str(audit.get("reserve_rule","")),15,MUTED,true)
 	ui._heading(ui.center,"История казны","Операции текущего братства: фактические поступления и расходы. Доступ членам; публично не раскрывается.")
 	var ledger:Array=audit.get("ledger",[]).duplicate()
@@ -1469,25 +1474,83 @@ func _render_treasury_ledger(audit:Dictionary)->void:
 	if ledger.is_empty():_column(_table_row(table,0),"В журнале ещё нет операций.",0,16,MUTED,true)
 	_pager(ui.center,treasury_page,pages,ledger.size(),limit,func(page):treasury_page=page;ui._render_center())
 
-func _loot_candidates(guild:Dictionary,item:Dictionary,rows:Array)->void:
-	var dialog=AcceptDialog.new();dialog.title="Кандидаты на трофей · "+str(item.get("name","Предмет"));dialog.ok_button_text="Закрыть"
+# Only already-recorded private guild announcements. A complaint is an
+# actual statement made in the game, not a retrospective objective verdict.
+func _recorded_decisions(guild:Dictionary)->Array:
+	var rows:Array=[];var log:Array=guild.get("log",[])
+	for index in range(log.size()-1,-1,-1):
+		var event:Dictionary=log[index]
+		if str(event.get("category","")) not in ["Трофеи","Спор о трофеях","Спор о казне"]:continue
+		rows.append({"index":index,"event":event.duplicate(true)})
+	return rows
+
+func _render_treasury_decisions(guild:Dictionary,actor:Dictionary)->void:
+	if Guild.guild_of(ui.game,actor)!=guild:return
+	var all:Array=_recorded_decisions(guild)
+	var trophy_count:int=all.filter(func(row):return row.event.get("category")=="Трофеи").size()
+	var loot_disputes:int=all.filter(func(row):return row.event.get("category")=="Спор о трофеях").size()
+	var gold_disputes:int=all.filter(func(row):return row.event.get("category")=="Спор о казне").size()
+	var plate=SocialSkin.surface(ui,ui.center,GOLD,6);var v=ui._v(plate,5)
+	var summary=ui._h(v,6)
+	_guild_stat(summary,"ТРОФЕИ · ЗАПИСИ",str(trophy_count),"Сохранённые выдачи и объявления правил, не количество предметов за всё время.")
+	_guild_stat(summary,"СПОРЫ О ТРОФЕЯХ",str(loot_disputes),"Только фактически объявленные споры.")
+	_guild_stat(summary,"СПОРЫ О КАЗНЕ",str(gold_disputes),"Только фактически объявленные споры.")
+	ui._text(v,"Закрытая хроника братства. Здесь только сохранённые решения и объявленные возражения; отсутствие записи не доказывает справедливость. Старые записи могут вытесняться.",15,MUTED,true)
+	var controls=ui._h(ui.center,6)
+	for pair in [["all","Все записи"],["loot","Трофеи"],["disputes","Споры"]]:
+		var button=ui._button(controls,pair[1],func():decision_filter=pair[0];decision_page=0;ui._render_center(),0,34,TEAL)
+		ui._nav_skin(button);button.toggle_mode=true;button.set_pressed_no_signal(decision_filter==pair[0]);button.size_flags_horizontal=Control.SIZE_EXPAND_FILL;button.set_meta("guild_decision_filter",pair[0])
+	var rows:Array=all.filter(func(row):return decision_filter=="all" or (decision_filter=="loot" and row.event.get("category")=="Трофеи") or (decision_filter=="disputes" and str(row.event.get("category","")) in ["Спор о трофеях","Спор о казне"]))
+	var limit:int=12 if not ui.chat_expanded else 9;var pages:int=maxi(1,ceili(float(rows.size())/float(limit)));decision_page=clampi(decision_page,0,pages-1)
+	var table=_table(ui.center);var header=_table_row(table,0,true)
+	_column(header,"ВРЕМЯ",145,14,MUTED);_column(header,"ЗАПИСЬ",188,14,MUTED);_column(header,"ТОЧНЫЙ ТЕКСТ ХРОНИКИ",300,14,MUTED,true)
+	if rows.is_empty():_column(_table_row(table,0),"Нет сохранённых объявлений спора." if decision_filter=="disputes" else "Записей о трофеях пока нет.",0,17,MUTED,true)
+	for index in range(decision_page*limit,mini(rows.size(),(decision_page+1)*limit)):
+		var entry:Dictionary=rows[index];var event:Dictionary=entry.event;var category:String=str(event.get("category",""));var dispute:bool=category!="Трофеи"
+		var row=_table_row(table,index,false,RED if dispute else TEAL);row.set_meta("guild_decision_record",int(entry.index))
+		_column(row,ui._time_string(float(ui.game.clock_origin_min)+float(event.get("time",0))),145,15,MUTED)
+		_column(row,category,188,16,RED if dispute else TEAL)
+		var text=ui._text(row,str(event.get("text","")),16,IVORY,true);text.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		text.set_meta("guild_decision_text",int(entry.index))
+	_pager(ui.center,decision_page,pages,rows.size(),limit,func(page):decision_page=page;ui._render_center())
+
+func _loot_candidates(scope:Array,item_id:String)->void:
+	# Re-read exact custody and membership after the click; never keep an old
+	# candidate list captured when the table was constructed.
+	var actor:Dictionary=ui._actor();var guild:Dictionary=Guild.guild_of(ui.game,actor)
+	if scope!=[str(actor.get("id","")),str(guild.get("id",""))] or guild.is_empty():
+		ui._show_notice("Гильдия или герой изменились. Проверьте текущий банк.");ui._render_center();return
+	var item:Dictionary=Guild._find_bank_item(guild,item_id)
+	if item.is_empty():ui._show_notice("Трофей больше не находится в банке.");ui._render_center();return
+	var rows:Array=Guild.loot_candidates(ui.game,str(guild.get("id","")),item_id)
+	var dialog=AcceptDialog.new();dialog.title="Кандидаты на трофей · "+str(item.get("name","Предмет"));dialog.ok_button_text="Закрыть";dialog.set_meta("guild_loot_candidate_dialog",item_id)
 	var scroll=ScrollContainer.new();scroll.custom_minimum_size=Vector2(1030,550);scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;dialog.add_child(scroll)
 	var body=ui._v(scroll,7);body.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	var policy=str(item.get("guild_loot_policy",guild.get("loot_policy","need_contribution")))
-	ui._text(body,"Правило при получении трофея: "+Guild.loot_policy_name(policy),21,GOLD,true)
-	ui._text(body,"Вклад — доля подтверждённого участия в бою. Потребность — изменение оценки предмета. Выдачу определяет глава; рекомендация не является обещанием.",16,MUTED,true)
+	var policy:String=str(item.get("guild_loot_policy",guild.get("loot_policy","need_contribution")))
+	ui._text(body,("Правило при получении трофея: " if item.has("guild_loot_policy") else "Текущее правило (историческое не сохранено): ")+Guild.loot_policy_name(policy),21,GOLD,true).set_meta("guild_loot_policy_at_drop",item_id)
+	ui._text(body,"Вклад сохранён из боя. Потребность, доступность и оценка пересчитаны на момент открытия. Выдачу определяет глава или заместитель; рекомендация не обещает получение.",16,MUTED,true)
+	if not rows.is_empty() and rows[0].get("available",false):
+		var best:Dictionary=rows[0];var top=ui._text(body,"Текущая рекомендация: %s · оценка %.2f"%[best.get("nick","?"),float(best.get("score",0))],18,GREEN,true);top.set_meta("guild_loot_recommendation",str(best.get("actor_id","")))
+	else:ui._text(body,"Среди сохранённых участников сейчас нет доступного кандидата.",16,MUTED,true)
 	var table=_table(body);var header=_table_row(table,0,true)
 	for pair in [["ГЕРОЙ",210],["ПОТРЕБНОСТЬ",125],["ВКЛАД",90],["СЛУЖБА",90],["ОЦЕНКА",95],["УСЛОВИЯ",240]]:_column(header,pair[0],pair[1],13,MUTED,pair[0]=="УСЛОВИЯ",pair[0]!="ГЕРОЙ")
 	if rows.is_empty():_column(_table_row(table,0),"Для этого трофея нет сохранённых данных вклада.",0,16,MUTED,true)
 	for i in range(rows.size()):
-		var c=rows[i];var row=_table_row(table,i)
+		var c=rows[i];var row=_table_row(table,i);row.set_meta("guild_loot_candidate",str(c.get("actor_id","")))
 		_column(row,str(c.get("nick","?")),210,16,IVORY)
 		_column(row,"%+.1f%%"%(100.0*float(c.get("need",0))),125,15,TEAL,false,true)
 		_column(row,"%.1f%%"%(100.0*float(c.get("contribution",0))),90,15,IVORY,false,true)
 		_column(row,str(c.get("service",0)),90,15,MUTED,false,true)
 		_column(row,"%.2f"%float(c.get("score",0)),95,16,GOLD,false,true)
-		_column(row,"Подходит" if c.get("available",c.get("eligible",false)) else str(c.get("reason","Недоступен")),240,15,GREEN if c.get("available",c.get("eligible",false)) else MUTED,true)
-	ui.add_child(dialog);dialog.confirmed.connect(dialog.queue_free);dialog.canceled.connect(dialog.queue_free);dialog.popup_centered(Vector2i(1070,590))
+		var available:bool=c.get("available",false);var condition=_column(row,"Подходит" if available else str(c.get("reason","Недоступен")),240,15,GREEN if available else MUTED,true)
+		condition.set_meta("guild_loot_candidate_condition",str(c.get("actor_id","")))
+	# Read-only snapshot; if membership/custody disappears, close rather than
+	# keep presenting a bank entry the member no longer has access to inspect.
+	var watch=Timer.new();watch.wait_time=0.5;dialog.add_child(watch)
+	watch.timeout.connect(func():
+		var a:Dictionary=ui._actor();var g:Dictionary=Guild.guild_of(ui.game,a)
+		if scope!=[str(a.get("id","")),str(g.get("id",""))] or Guild._find_bank_item(g,item_id).is_empty():dialog.queue_free())
+	ui.add_child(dialog);dialog.confirmed.connect(dialog.queue_free);dialog.canceled.connect(dialog.queue_free);dialog.popup_centered(Vector2i(1070,590));watch.start()
 
 func _render_result(result, title:String)->void:
 	if not result is Dictionary or result.is_empty() or Timing.status(ui.game).get("pending_save",false):return

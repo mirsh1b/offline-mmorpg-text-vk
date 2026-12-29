@@ -1270,10 +1270,21 @@ func _team_visual()->Node2D:
 	_team_visual_layer.set_speed(speed_multiplier)
 	return _team_visual_layer
 
+# Tween motion runs after the ordinary overlay process; a same-frame
+# changed raster/transform must request a fresh draw, not reuse geometry
+# measured before the actual contact or recovery pose.
+func _redraw_mass_motion_plates()->void:
+	if not mass_mode or not is_instance_valid(stage):return
+	var overlay:Node2D=stage.get_node_or_null("MassNameplateOverlay")
+	if is_instance_valid(overlay):
+		_plate_frame=-1
+		overlay.queue_redraw()
+
 func _mark_motion(actor:int,index:int,cue:Dictionary,phase:String,move:Vector2,u:float,paint:bool)->void:
 	if not bodies.has(actor) or not is_instance_valid(bodies[actor]):return
 	var body:Node2D=bodies[actor]
 	body.set_meta("motion_event",index);body.set_meta("motion_phase",phase)
+	_redraw_mass_motion_plates()
 	if not paint:return
 	if not is_instance_valid(_footwork_layer):
 		_footwork_layer=Footwork.new();_footwork_layer.mass=mass_mode;stage.add_child(_footwork_layer)
@@ -1283,6 +1294,7 @@ func _retire_motion(actor:int,index:int)->void:
 	if bodies.has(actor) and is_instance_valid(bodies[actor]) and bodies[actor].get_meta("motion_event",-1)==index:
 		bodies[actor].remove_meta("motion_event");bodies[actor].remove_meta("motion_phase")
 	if is_instance_valid(_footwork_layer):_footwork_layer.retire(actor,index)
+	_redraw_mass_motion_plates()
 
 func _safe_step(actor:int,start:Vector2,dest:Vector2)->Vector2:
 	# Neither anticipation nor short defensive shifts pass through

@@ -59,6 +59,14 @@ func _run() -> void:
 					var journal:=find_button(ui,"Все записи")
 					if journal!=null and await press(journal,"open actual chronicle"):
 						check(ui.current_tab=="chronicle","chronicle selected");await capture_current("chronicle")
+			"dungeon":
+				var mine_name:=str(ui.Combat.dungeons()[1].name)
+				if await press(find_button(ui.center,mine_name),"select authored mine atlas"):
+					var lands:=metanodes(ui.center,"dungeon_region")
+					check(lands.size()==1 and lands[0].get_meta("dungeon_region")=="mine","current mine artwork is genuine");await capture_current("dungeon-mine")
+			"chat":
+				if await press(find_button(ui.center,"Гильдия"),"view own guild channel"):
+					check(metanodes(ui.center,"social_chat_empty").size()==1,"unaffiliated hero sees no invented messages");await capture_current("chat-guild-empty")
 			"arena":
 				if await press(find_button(ui.center,"5×5 · команда"),"open team arena tab"):await capture_current("arena-team")
 			"guilds":
@@ -78,6 +86,8 @@ func _run() -> void:
 				if compare!=null and await press(compare,"inspect current novice appearance"):
 					await capture_current("hero-inspector")
 					await press(find_button(ui.modal,"Закрыть"),"close real appearance inspector")
+				if await press(find_button(ui.center,"Сравнить 7 обликов"),"scroll actual owned/current vs seven examples"):
+					await capture_current("hero-gallery")
 	var out:=FileAccess.open(capture_dir.path_join("manifest.json"),FileAccess.WRITE)
 	if out!=null:
 		out.store_string(JSON.stringify({"source":source_sha,"size":[requested_size.x,requested_size.y],"native":use_pixels,"driver":driver_name,"seed":928137,"checks":checks,"clicks":clicks,"failures":failures,"screens":manifest},"\t"))

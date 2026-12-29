@@ -35,11 +35,12 @@ func render(owner)->void:
 		ui._nav_skin(button);button.toggle_mode=true;button.set_pressed_no_signal(filter==pair[0]);button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	_summary(all)
 	Timing.mount(ui,ui.center)
-	if filter in ["all","guild"]:_tournament_calendar()
 	var count:int=rows.size();var limit:int=9 if ui.chat_expanded else 12
 	var pages:int=maxi(1,ceili(float(count)/float(limit)));page=clampi(page,0,pages-1)
 	SocialSkin.chapter(ui,ui.center,"Расписание","%d событий в выбранном периоде"%count)
-	var table=ui._v(SocialSkin.surface(ui,ui.center,EDGE,0),0)
+	var schedule_panel=SocialSkin.surface(ui,ui.center,EDGE,0)
+	schedule_panel.set_meta("calendar_schedule",true)
+	var table=ui._v(schedule_panel,0)
 	var header=_row(table,0,true)
 	SocialSkin.cell_label(_cell(header,"КОГДА",155,14,MUTED),155,.9)
 	SocialSkin.cell_label(_cell(header,"СОБЫТИЕ",190,14,MUTED),190,2.1)
@@ -51,6 +52,8 @@ func render(owner)->void:
 	ui._button(footer,"‹ Назад",func():page-=1;ui._render_center(),105,32,TEAL).disabled=page<=0
 	_cell(footer,"%d–%d из %d · страница %d/%d"%[page*limit+1 if count>0 else 0,mini(count,(page+1)*limit),count,page+1,pages],0,15,MUTED,true)
 	ui._button(footer,"Далее ›",func():page+=1;ui._render_center(),105,32,TEAL).disabled=page>=pages-1
+	# Keep the requested 6/24-hour schedule above longer-range tournaments.
+	if filter in ["all","guild"]:_tournament_calendar()
 	var recent=ui._h(ui.center,8);ui._text(recent,"Последние события мира",22,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	ui._button(recent,"Полная хроника",func():ui._go("chronicle"),158,32,TEAL)
 	var shown=0
@@ -77,7 +80,7 @@ func _summary(all:Array)->void:
 	ui._text(lead,"БЛИЖАЙШЕЕ ПОДТВЕРЖДЁННОЕ ОКНО",14,MUTED,true)
 	ui._text(lead,"Нет запланированного окна" if next.is_empty() else str(next.get("title","Событие")),18,IVORY,true)
 	if not next.is_empty():ui._text(lead,ui._time_string(float(next["calendar_min"]))+" · "+_relative(next),16,TEAL,true)
-	for pair in [["ПЛАНЫ",str(choices),IVORY],["ОТМЕЧЕНО",str(marked),GREEN],["С ОТМЕЧЕННЫМ",str(conflicts),RED if conflicts>0 else MUTED]]:
+	for pair in [["ПЛАНЫ",str(choices),IVORY],["ОТМЕЧЕНО",str(marked),GREEN],["ПЕРЕСЕЧЕНИЯ",str(conflicts),RED if conflicts>0 else MUTED]]:
 		SocialSkin.metric(ui,line,pair[0],pair[1],pair[2])
 
 func _relative(event:Dictionary)->String:
@@ -378,15 +381,19 @@ func _open(event:Dictionary)->void:
 
 func _tournament_calendar()->void:
 	if not ui.game.has_method("tournament_status"):return
-	var panel=ui._panel(ui.center,Color("20323b"),Color("776448"),7)
+	var panel=SocialSkin.surface(ui,ui.center,GOLD,4)
 	panel.set_meta("tournament_calendar",true)
 	var body=ui._v(panel,4)
-	ui._text(body,"Гильдейские турниры · ближайшие подтверждённые окна",19,GOLD,true)
+	SocialSkin.chapter(ui,body,"Гильдейские турниры","Ближайшие подтверждённые окна")
+	var pair_row=ui._h(body,8)
 	for kind in ["guild_war","guild_mass_war"]:
 		var data:Dictionary=ui.game.tournament_status(kind)
-		var row=ui._h(body,8)
+		var card=SocialSkin.surface(ui,pair_row,TEAL,5)
+		SocialSkin.cols(card,350)
+		card.set_meta("calendar_tournament_mode",kind)
+		var row=ui._h(card,6)
 		var col=ui._v(row,1);col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		ui._text(col,"5×5" if kind=="guild_war" else "30×30",16,TEAL)
+		ui._text(col,"Турнир 5×5" if kind=="guild_war" else "Турнир 30×30",16,TEAL)
 		var next:Dictionary=data.get("next",{})
 		if data.get("available",false) and not next.is_empty():
 			var opens:float=float(next["open_ms"])/60000.0+float(ui.game.clock_origin_min)
@@ -399,4 +406,4 @@ func _tournament_calendar()->void:
 		else:ui._text(col,"Нет предстоящего подтверждённого матча.",15,MUTED,true)
 		ui._button(row,"Сетка / участие",func():
 			ui.rankings_ui.season_panel=kind
-			ui._go("seasons"),145,32,TEAL)
+			ui._go("seasons"),145,32,TEAL).size_flags_vertical=Control.SIZE_SHRINK_CENTER

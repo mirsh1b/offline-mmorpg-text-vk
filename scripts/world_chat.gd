@@ -53,13 +53,42 @@ static func _can_speak(game,a:Dictionary,channel:String)->bool:
 	var gap=0.14 if channel=="Мир" else (0.32 if channel=="Торговля" else 0.20)
 	return game.time_min-_last_channel_time(game,channel,str(a.get("guild_id","")))>=gap
 
-static func _emit(game,a:Dictionary,text:String,channel:String,context:Dictionary,thread_id:String="")->void:
+# The old recharge announcement is emitted immediately after the actual
+# Economy VIP-promotion memory. Do not infer purchases from generic chatter.
+static func _confirmed_vip_announcement(game,a:Dictionary,message:String,channel:String,context:Dictionary)->bool:
+	var vip:int=int(a.get("vip",0))
+	if channel!="Мир" or not context.is_empty() or vip<=0 or int(a.get("donated",0))<=0 or message!="VIP %d, теперь проверим паки."%vip:return false
+	var memory:Array=a.get("memory",[])
+	if memory.is_empty():return false
+	var receipt:Dictionary=memory.back()
+	return receipt.get("category")=="VIP" and receipt.get("text")=="%s повысил VIP до %d!"%[a.get("nick",""),vip] and is_equal_approx(float(receipt.get("time_min",-1)),float(game.time_min))
+
+static func _vip_announcement_text(a:Dictionary)->String:
+	# Pure presentation of an already committed recharge: no random draw,
+	# pack opening, promises of wins, or new spending decision.
+	var vip:int=int(a.get("vip",0));var crystals:int=int(a.get("crystals",0));var total:int=int(a.get("donated",0))
+	var identity:Dictionary=a.get("identity",{})
+	var focus:String=str(a.get("season",{}).get("focus",identity.get("preferred_activity","Подземелья")))
+	match str(identity.get("chat_style","Спокойный")):
+		"Лаконичный":return "VIP %d. Кристаллов: %d."%[vip,crystals]
+		"Дружелюбный":return "Теперь VIP %d! Кристаллов на руках %d. Удачи всем!"%[vip,crystals]
+		"Саркастичный":return "Ну вот, VIP %d. Кристаллы пополнил, а сборку ещё делать самому."%vip
+		"Хвастливый":return "Добрался до VIP %d! На кристаллы всего ушло %d виртуальных ₽."%[vip,total]
+		"Молчаливый":return "Пополнил кристаллы. VIP %d, баланс %d."%[vip,crystals]
+	return "VIP %d. Сейчас %d кристаллов, приоритет сезона — %s."%[vip,crystals,focus]
+
+static func _loot_dialogue(nick:String)->Array:
+	return ["%s, поздравляю! Такие находки хочется увидеть в профиле."%nick,"Удачное открытие, %s. Я пока собираю свою экипировку."%nick,"О, %s! Теперь интересно, какой билд получится."%nick]
+
+static func _emit(game,a:Dictionary,text:String,channel:String,context:Dictionary,thread_id:String="",canonical_repeat_text:String="")->void:
 	if _peer_human(game,str(a.get("id",""))):return # No automated speech on behalf of a real peer.
 	var meta={"actor_id":str(a.get("id","")),"context":context.duplicate(true),"guild_id":str(a.get("guild_id",""))}
 	if not thread_id.is_empty():meta["thread_id"]=thread_id
 	game.add_chat(str(a.get("nick","Герой")),text,channel,meta)
 	a["last_chat"]=float(game.time_min)
-	a["last_chat_text"]=text
+	# Keep the existing repetition key for the localized recharge wording;
+	# it is used only by the original spam/dedupe gate, never displayed.
+	a["last_chat_text"]=text if canonical_repeat_text.is_empty() else canonical_repeat_text
 
 static func say(game,a:Dictionary,message:String,chance:float=1.0,channel:String="Мир",context:Dictionary={})->void:
 	if not _can_speak(game,a,channel):return
@@ -68,18 +97,21 @@ static func say(game,a:Dictionary,message:String,chance:float=1.0,channel:String
 	if game.rng.randf()>chance*float(a.get("profile",{}).get("sociability",0.5))*factor:return
 	var text=_style(a,message)
 	if text==str(a.get("last_chat_text","")):return
+	# The original chance draw and exact canonical duplicate cutoff remain
+	# ABOVE the presentation-only choice, including the old save key.
+	var recharge:bool=_confirmed_vip_announcement(game,a,message,channel,context)
 	var source=context.duplicate(true)
-	source["kind"]=str(source.get("kind",_kind(message)))
+	source["kind"]="vip" if recharge else str(source.get("kind",_kind(message)))
 	source["actor_id"]=str(a["id"])
 	source["source_time"]=float(game.time_min)
 	var thread="chat_%s_%d" % [a["id"],roundi(float(game.time_min)*1000.0)]
-	_emit(game,a,text,channel,source,thread)
+	_emit(game,a,_vip_announcement_text(a) if recharge else text,channel,source,thread,text if recharge else "")
 	# Short, actual conversations. Other online residents respond to what was
 	# just said, not to an invented achievement or nonexistent participant.
 	if source["kind"] in ["loot","arena","defeat","guild","session","trade","vip"] and game.rng.randf()<0.20*float(a.get("profile",{}).get("sociability",0.5)):
-		_dialogue(game,a,source,channel,thread)
+		_dialogue(game,a,source,channel,thread,recharge)
 
-static func _dialogue(game,a:Dictionary,source:Dictionary,channel:String,thread:String)->void:
+static func _dialogue(game,a:Dictionary,source:Dictionary,channel:String,thread:String,legacy_recharge:bool=false)->void:
 	var others:Array=[]
 	for id in a.get("relations",{}):
 		var b:Dictionary=game.get_actor(str(id))
@@ -100,15 +132,22 @@ static func _dialogue(game,a:Dictionary,source:Dictionary,channel:String,thread:
 	var nick=str(a["nick"])
 	var replies:Array=[]
 	match str(source["kind"]):
-		"loot":replies=["%s, поздравляю! Такие находки хочется увидеть в профиле."%nick,"Удачное открытие, %s. Я пока собираю свою экипировку."%nick,"О, %s! Теперь интересно, какой билд получится."%nick]
+		"loot":replies=_loot_dialogue(nick)
 		"arena":replies=["%s, рейтинг растёт только от боёв. Удачи в следующем!"%nick,"Неплохо, %s. Мощь не всегда решает исход."%nick,"%s, посмотрю твою сборку перед нашей встречей."%nick]
 		"defeat":replies=["%s, бывает. Попробуй другую экипировку."%nick,"Не один бой определяет результат, %s."%nick,"%s, я бы сначала накопил ресурсы на улучшение."%nick]
 		"vip":replies=["%s, посмотрим, как новая сборка покажет себя."%nick,"У каждого свой путь: я пока придерживаюсь своего бюджета.","%s, не забудь про фарм и уровни."%nick]
 		"guild":replies=["%s, командные бои требуют подходящей группы."%nick,"Хорошо, %s. У меня сейчас энергия %d/100."%[nick,int(game.energy_of(chosen))],"%s, стоит проверить требования рейда."%nick]
 		"trade":replies=["%s, цена и характеристики важнее одного цвета редкости."%nick,"Сравню лоты, прежде чем тратить золото.","%s, хороший предмет может подойти не каждому классу."%nick]
 		_:replies=["Привет, %s!"%nick,"%s, удачного игрового вечера!"%nick,"До встречи, %s!"%nick]
-	var reply=str(replies[game.rng.randi_range(0,replies.size()-1)])
-	_emit(game,chosen,reply,channel,{"kind":"reaction","actor_id":str(chosen["id"]),"target_id":str(a["id"]),"source":source},thread)
+	# A recharge was previously (incorrectly) classified as loot. Both old
+	# and correct reply sets have exactly three choices. Use the same one
+	# RNG draw and keep the old canonical repeat key for the same index.
+	if legacy_recharge:
+		replies=["%s, поздравляю с новым VIP. Дальше — реальные сражения."%nick,"У каждого свой бюджет. Я сначала проверю, что нужно герою.","%s, кристаллы ещё надо потратить с умом."%nick]
+	var reply_index:int=game.rng.randi_range(0,replies.size()-1)
+	var reply:String=str(replies[reply_index])
+	var repeat_key:String=str(_loot_dialogue(nick)[reply_index]) if legacy_recharge else ""
+	_emit(game,chosen,reply,channel,{"kind":"reaction","actor_id":str(chosen["id"]),"target_id":str(a["id"]),"source":source},thread,repeat_key)
 	_npc_dialogue_bond(game,a,chosen)
 	if game.rng.randf()<0.22:
 		var goal:Array=a.get("goals",[])

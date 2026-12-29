@@ -340,7 +340,7 @@ class Overlay extends Node2D:
 				set_meta("rendered_local_rect",Rect2(plate_rect.position-position,plate_rect.size))
 			else:pos=anchor
 			var y:float=pos.y
-			if not host._is_duel():
+			if not host.mass_mode:
 				var link:Dictionary=host.team_nameplate_tether(int(id),plate_rect)
 				if not link.is_empty():
 					draw_line(Vector2(link.from)-position,Vector2(link.to)-position,Color(col,.66),1.0,true)
@@ -500,20 +500,14 @@ func small_plate_lift(index:int,width:float)->float:
 
 func small_nameplate_anchor(index:int)->Vector2:
 	if not sizes.has(index):return Vector2.ZERO
-	if _is_duel():
-		var p:Vector2=actor_render_position(index)
-		var s:float=float(sizes[index])
-		var half:float=small_plate_width(index)*.5
-		return Vector2(clampf(p.x,half+5.0,W-half-5.0),maxf(82.0,p.y-s-9.0-small_plate_lift(index,half*2.0)))
 	var box:Rect2=small_nameplate_rect(index)
 	return Vector2(box.get_center().x,box.position.y+38.0) if box.has_area() else Vector2.ZERO
 
 func small_nameplate_rect(index:int)->Rect2:
 	if not sizes.has(index):return Rect2()
-	if _is_duel():
-		var w:float=small_plate_width(index)
-		return Rect2(small_nameplate_anchor(index)-Vector2(w*.5,38),Vector2(w,44))
-	_refresh_plate_layout()
+	# Do not re-solve against a later tween position between frames. Input,
+	# draw and post-draw checks all use the exact last rendered world boxes.
+	if not _plate_rects.has(index):_refresh_plate_layout()
 	return _plate_rects.get(index,Rect2())
 
 # Real opaque raster envelope at the actual current transform; include
@@ -534,7 +528,7 @@ func actor_visible_bounds(index:int)->Rect2:
 	return out
 
 func _refresh_plate_layout(drawing:bool=false)->void:
-	if _is_duel() or rows.is_empty():return
+	if rows.is_empty():return
 	var frame:int=Engine.get_process_frames()
 	if _plate_frame==frame and (_plate_draw_phase or not drawing):return
 	_plate_frame=frame;_plate_draw_phase=drawing
@@ -553,11 +547,25 @@ func _refresh_plate_layout(drawing:bool=false)->void:
 		else:
 			var w:float=small_plate_width(int(id))
 			var x:float=actor_render_position(int(id)).x-w*.5
-			var below:bool=Vector2(positions[id]).y>340.0 and body.end.y+7.0+44.0<=422.0
+			var below:bool=not _is_duel() and Vector2(positions[id]).y>340.0 and body.end.y+7.0+44.0<=422.0
 			var py:float=body.end.y+7.0 if below else body.position.y-51.0
 			preferred[id]=Rect2(x,py,w,44.0)
-	var safe:=Rect2(5,64,950,359) if not mass_mode else Rect2(7,96,MASS_W-14,MASS_H-184)
+	var safe:=Rect2(5,44,950,379) if _is_duel() else Rect2(5,64,950,359)
+	if mass_mode:safe=_mass_hud_safe_world()
 	_plate_rects=PlateLayout.place(preferred,_visible_body_rects,safe,[active_index,target_index,hover_index],.25 if mass_mode else 3.0)
+
+# Fixed summary bars use a different camera/scale than the tactical floor.
+# Measure the real view-local strips, then convert to the whole-field
+# logical world. Zoom/pan must not reassign the home label arrangement.
+func _mass_hud_safe_world()->Rect2:
+	var extent:=Vector2(MASS_W,MASS_H)
+	var f:float=maxf(.001,minf(size.x/MASS_W,size.y/MASS_H))
+	var base:Vector2=(size-extent*f)*.5
+	var top:float=62.0*_mass_hud.scale.y+_mass_hud.position.y
+	var bottom:float=(_mass_hud.summary_height-51.0)*_mass_hud.scale.y+_mass_hud.position.y
+	var y0:float=clampf((top-base.y)/f+4.0,7.0,MASS_H-72.0)
+	var y1:float=clampf((bottom-base.y)/f-4.0,y0+56.0,MASS_H-7.0)
+	return Rect2(7.0,y0,MASS_W-14.0,y1-y0)
 
 func team_nameplate_tether(index:int,box:Rect2)->Dictionary:
 	if not box.has_area():return {}
@@ -586,7 +594,7 @@ func small_plate_render_error(index:int)->float:
 	if not is_instance_valid(plate) or not is_instance_valid(body) or not plate.has_meta("rendered_local_anchor"):return INF
 	var anchor:Vector2=plate.get_meta("rendered_local_anchor")
 	var rendered:Vector2=stage.to_local(plate.to_global(anchor))
-	return maxf(rendered.distance_to(small_nameplate_anchor(index)),stage.to_local(plate.global_position).distance_to(stage.to_local(body.global_position)))
+	return rendered.distance_to(small_nameplate_anchor(index))
 
 func mass_nameplate_tether(index:int)->Dictionary:
 	if not mass_mode or not positions.has(index):return {}
@@ -600,7 +608,7 @@ func mass_nameplate_tether(index:int)->Dictionary:
 
 func mass_nameplate_rect(index:int)->Rect2:
 	if not mass_mode or not positions.has(index):return Rect2()
-	_refresh_plate_layout()
+	if not _plate_rects.has(index):_refresh_plate_layout()
 	return _plate_rects.get(index,Rect2())
 
 # At whole-field fit preserve the verified sixty-plate layout exactly.
@@ -837,7 +845,10 @@ func _layout(initial:Array)->void:
 			# Exact released c4e5 glyph-safe geometry, unchanged.
 			var diagonal:float=(float(lane)-2.0)*3.0+(float(file)-.5)*150.0
 			x=rank_x+diagonal if side==0 else MASS_W-rank_x-diagonal
-			y=256.0+float(lane)*158.0+float(file)*64.0+float(depth%2)*4.0
+			# The fixed HUD occupies the top of the actual viewport even
+			# with the mass floor fit; reserve room above the first lane
+			# and before the bottom recap without shrinking the sprites.
+			y=289.0+float(lane)*145.0+float(file)*64.0+float(depth%2)*4.0
 			sp_size=clampf(88.0+(y-264.0)*.014,88.0,98.0)
 		elif initial.size()==2:
 			var duel_geometry:Vector3=DuelLayout.actor_geometry(row,side)
@@ -908,19 +919,15 @@ func _layout(initial:Array)->void:
 		overlay.z_index=20
 		stage.add_child(overlay)
 	else:
-		# RemoteTransform2D propagates the actual body transform in the
-		# same render update as its sprite. Separate stage parent keeps
-		# names readable even when a dead body fades; z-order unchanged.
+		# Each plate has a stable actor index and an identity-transform
+		# stage origin. Do not parent it to a moving actor or use a
+		# RemoteTransform2D: transforms can change after _draw, displacing
+		# a previously composed local rect relative to the hit-test box.
 		for id in bodies:
-			var body:Node2D=bodies[id]
 			var plate:=Overlay.new()
 			plate.actor_index=int(id);plate.host=self;plate.font=stage.font
-			plate.name="SmallNameplate%d"%id;plate.z_index=20;plate.position=body.position
+			plate.name="SmallNameplate%d"%id;plate.z_index=20;plate.position=Vector2.ZERO
 			stage.add_child(plate);_small_plates[id]=plate
-			var link:=RemoteTransform2D.new()
-			link.name="NameplateTransform";link.use_global_coordinates=true
-			link.update_position=true;link.update_rotation=false;link.update_scale=false
-			body.add_child(link);link.remote_path=link.get_path_to(plate);link.force_update_cache()
 
 func play(battle_result:Dictionary)->void:
 	_standalone_manual_cursor.reset()

@@ -25,6 +25,7 @@ const AbilityFX=preload("res://scripts/ability_fx.gd")
 const Grounded=preload("res://scripts/grounded_actor_visual.gd")
 const PlateLayout=preload("res://scripts/team_plate_layout.gd")
 const DuelLayout=preload("res://scripts/duel_battle_layout.gd")
+const MassTargetFooter=preload("res://scripts/mass_target_footer.gd")
 var _plate_geometry=PlateLayout.new()
 var _plate_rects:Dictionary={}
 var _visible_body_rects:Dictionary={}
@@ -173,26 +174,27 @@ class Field extends Node2D:
 		if host.mass_mode:hud_rects.append(round_rect)
 		_center("ХОД  %02d / %02d"%[host.round_n,host.total_rounds],480,23 if host.mass_mode else 25,176,13,GOLD)
 		_center("МАССОВАЯ · %d%%"%roundi(host.zoom_level*100) if host.mass_mode else (("ПОДЗЕМЕЛЬЕ" if host._is_pve() else "ДУЭЛЬ") if host._is_duel() else "КОМАНДНЫЙ БОЙ"),480,37 if host.mass_mode else 40,176,10,TEXT)
-		# Native physical hover card is fixed under the header. It is
-		# visible only during intentional zoom inspection and uses current
-		# actual row and immutable metadata, never a tooltip's guessed stats.
-		if host.mass_mode and host.zoom_level>1.001 and host.rows.has(host.hover_index):
-			var row:Dictionary=host.rows[host.hover_index]
-			var detail:Dictionary=host.mass_nameplate_fields(host.hover_index)
-			var panel:=Rect2(305,53,350,34)
-			HUD.plate(self,panel,Color(.035,.055,.073,.96),ALLY if int(row.get("side",0))==0 else FOE,true)
-			hud_rects.append(panel)
-			var nick:String=_short(str(detail.nick),35)
-			while font.get_string_size(nick,HORIZONTAL_ALIGNMENT_LEFT,-1,12).x>334.0 and nick.length()>1:nick=nick.trim_suffix("…").substr(0,nick.trim_suffix("…").length()-1)+"…"
-			_center(nick,480,66,334,12,TEXT)
-			_center("%s · %s · сила %s"%[detail.detail,detail.hp,str(row.get("power","—"))],480,80,334,10,GOLD)
 		var footer:float=summary_height-51.0 if host.mass_mode else 425.0
 		var r:=Rect2(18,footer,924,47 if host.mass_mode else 36)
 		HUD.plate(self,r,Color(.045,.065,.083,.94),GOLD.darkened(.25),true)
-		_center(_short(host.title,95),480,footer+14.0,906,14,GOLD)
+		# Keep selection and inspection inside the existing footer. The old
+		# zoom-hover box covered the field, and all three marks were gold.
+		var selected:Dictionary={}
+		if host.mass_mode and host._manual and host.target_index in host._valid_targets and host.rows.has(host.target_index):
+			selected=MassTargetFooter.line(host.rows[host.target_index],host.actor_presentation(host.target_index),"ЦЕЛЬ: ",font,906,14)
+			selected["index"]=host.target_index
+		_center(str(selected.get("text",_short(host.title,95))),480,footer+14.0,906,14,MassTargetFooter.TARGET if not selected.is_empty() else GOLD)
 		_center(_short(host.narration,120),480,footer+30.0,906,11,TEXT)
 		if host.mass_mode:
-			_center("Колесо: зум   •   СКМ: панорама   •   ПКМ: вся арена",480,footer+44.0,906,10,TEXT)
+			var inspected:Dictionary={}
+			if host.rows.has(host.hover_index) and host.hover_index!=host.target_index:
+				var row:Dictionary=host.rows[host.hover_index]
+				var protected:bool=host._manual and host.rows.has(host.active_index) and int(row.get("side",0))!=int(host.rows[host.active_index].get("side",0)) and int(row.get("hp",0))>0 and host.hover_index not in host._valid_targets
+				inspected=MassTargetFooter.line(row,host.actor_presentation(host.hover_index),"Осмотр: ",font,906,10,protected)
+				inspected["index"]=host.hover_index
+			_center(str(inspected.get("text","Колесо: зум   •   СКМ: панорама   •   ПКМ: вся арена")),480,footer+44.0,906,10,TEXT)
+			set_meta("rendered_mass_target",selected)
+			set_meta("rendered_mass_inspection",inspected)
 			hud_rects.append(r)
 			# Audit the actual draw commands, not a separately guessed
 			# screen geometry; independent native QA projects these.
@@ -226,12 +228,16 @@ class Overlay extends Node2D:
 	var actor_index:int=-1 # -1 is the unchanged fixed mass overlay.
 	var font:Font
 	var _name_scrim:StyleBoxFlat
+	var _target_scrim:StyleBoxFlat
+	var _actor_scrim:StyleBoxFlat
 	func _ready()->void:
 		# Just two tightly grouped lines. The scrim is intentionally small,
 		# translucent, rounded and borderless, not a black nameplate frame.
 		_name_scrim=StyleBoxFlat.new();_name_scrim.bg_color=Color(.063,.082,.114,.87)
 		_name_scrim.set_corner_radius_all(3)
 		_name_scrim.shadow_size=2;_name_scrim.shadow_color=Color(.015,.025,.04,.42)
+		_target_scrim=_name_scrim.duplicate();_target_scrim.bg_color=Color(.21,.14,.065,.96)
+		_actor_scrim=_name_scrim.duplicate();_actor_scrim.bg_color=Color(.055,.165,.19,.96)
 	func _process(_delta:float)->void:queue_redraw()
 	func _clip(s:String,max_n:int)->String:
 		return s if s.length()<=max_n else s.substr(0,max_n-1)+"…"
@@ -258,6 +264,7 @@ class Overlay extends Node2D:
 				draw_line(start,end,Color(side,.46),1.25,true)
 				draw_circle(end,2.1,Color(side,.78))
 		var draw_ids:Array=[actor_index] if actor_index>=0 else host.rows.keys()
+		var rendered_marks:Dictionary={}
 		for id in draw_ids:
 			if not host.positions.has(id):continue
 			var r:Dictionary=host.rows[id]
@@ -300,9 +307,17 @@ class Overlay extends Node2D:
 				var combined_w:float=minf(box.size.x,maxf(group_w,float(stats["render_width"]))+8.0)
 				var y:float=box.position.y
 				var pill:=Rect2(box.get_center().x-combined_w*.5,y,combined_w,box.size.y-4.5)
-				draw_style_box(_name_scrim,pill)
-				if active:
-					draw_line(pill.position+Vector2(3,1),pill.position+Vector2(pill.size.x-3,1),GOLD,1.2,true)
+				var mark:Dictionary=MassTargetFooter.marker(int(id),host.active_index,host.target_index if host.target_index in host._valid_targets else -1,host.hover_index) if host._manual else {}
+				var mark_role:String=str(mark.get("role",""))
+				var mark_color:Color=mark.get("color",GOLD)
+				draw_style_box(_target_scrim if mark_role=="target" else (_actor_scrim if mark_role=="actor" else _name_scrim),pill)
+				if mark_role in ["target","actor"]:
+					# Stay inside the existing plate envelope: no bigger badge,
+					# no covering adjacent characters with a targeting decal.
+					draw_rect(pill.grow(-1),mark_color,false,2.0 if mark_role=="target" else 1.5)
+				elif active:
+					draw_line(pill.position+Vector2(3,1),pill.position+Vector2(pill.size.x-3,1),mark_color,1.2,true)
+				if not mark.is_empty():rendered_marks[int(id)]={"role":mark_role,"color":mark_color}
 				if crest!=null:
 					var icon_rect:=Rect2(group_x,y+2,icon_size,icon_size)
 					draw_texture_rect(crest,icon_rect,false,Color(1,1,1,.97 if hp>0 else .52))
@@ -354,7 +369,7 @@ class Overlay extends Node2D:
 				if active:
 					for k in [-1,1]:
 						var bx:float=bar.get_center().x+float(k)*(bar_w*.5+3)
-						draw_line(Vector2(bx,bar.position.y-2),Vector2(bx,bar.end.y+2),GOLD,1.5,true)
+						draw_line(Vector2(bx,bar.position.y-2),Vector2(bx,bar.end.y+2),mark_color,1.5,true)
 				continue
 			var w:float=host.small_plate_width(int(id))
 			var plate_rect:Rect2=host.small_nameplate_rect(int(id))
@@ -439,6 +454,8 @@ class Overlay extends Node2D:
 			if host._is_duel() and int(r.get("group_size",1))>1:
 				draw_string_outline(font,Vector2(bar.position.x,y+32),"%d/%d отряд"%[r.get("alive_count",1),r.get("group_size",1)],HORIZONTAL_ALIGNMENT_CENTER,w,10,2,Color("#081117"))
 				draw_string(font,Vector2(bar.position.x,y+32),"%d/%d отряд"%[r.get("alive_count",1),r.get("group_size",1)],HORIZONTAL_ALIGNMENT_CENTER,w,10,col)
+
+		if host.mass_mode:set_meta("rendered_manual_mass_marks",rendered_marks)
 
 func _ready()->void:
 	clip_contents=true
@@ -955,6 +972,7 @@ func _layout(initial:Array)->void:
 		_sync_ground_shadow(id)
 	if mass_mode:
 		var overlay:=Overlay.new()
+		overlay.name="MassNameplateOverlay"
 		overlay.host=self
 		overlay.font=stage.font
 		overlay.z_index=20

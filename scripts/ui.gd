@@ -1718,7 +1718,8 @@ func _refresh_live() -> void:
 			header_labels[key].disabled=_catching_up() or _timing_blocked("set_speed",[speed])
 	if header_labels.has("manual_toggle"):header_labels.manual_toggle.disabled=_manual_active() or _catching_up()
 	var side_key = str([p.get("level",1),p.get("xp",0),p.get("equipment",{}),p.get("vip",0),p.get("rating",0),p.get("donated",0),p.get("cosmetic_equipped",{}),_energy(p),_catching_up(),_visual_tier(p),_activity_render_signature()])
-	if side_key != last_side_key:
+	# A world tick must not remove a pressed city loadout shortcut before release.
+	if side_key != last_side_key and not (current_tab=="city" and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)):
 		last_side_key = side_key
 		if is_instance_valid(header_portrait):header_portrait.texture=_portrait_texture(p,34)
 		_render_left(p)
@@ -1825,6 +1826,8 @@ func _refresh_feed(feed: Array) -> void:
 			if not id.is_empty() and not _find_actor(id).is_empty():_button(row,"›",func():_profile(id),30,30,TEAL)
 
 func _render_left(p: Dictionary) -> void:
+	var focused=get_viewport().gui_get_focus_owner()
+	var focused_slot:String=str(focused.get_meta("city_worn_slot","")) if is_instance_valid(focused) and left.is_ancestor_of(focused) else ""
 	_clear(left)
 	var hero = _h(left,9)
 	var portrait_frame = _panel(hero,Color("13141b"),_nick_color(p) if int(p.get("vip",0))>0 else Color("b88f43"),5)
@@ -1863,24 +1866,64 @@ func _render_left(p: Dictionary) -> void:
 	rest.disabled=(_timing_blocked("rest_player") if _timing_enabled() else energy>=100) or _catching_up() or not game.has_method("rest_player")
 	rest.tooltip_text="Усталость бодрствования отдельно от боевой энергии. Выберите длительность реального игрового отдыха." if _timing_enabled() else "Герой отдыхает; мир и все 1000 NPC проходят 15 игровых минут. Наград за отдых нет. Энергия также восстанавливается 2/мин."
 	_line(left)
-	_text(left,"СНАРЯЖЕНИЕ",19,GOLD)
-	var gear=GridContainer.new()
-	gear.columns=2
-	gear.add_theme_constant_override("h_separation",5)
-	gear.add_theme_constant_override("v_separation",5)
-	left.add_child(gear)
+	var gear_heading=_h(left,4)
+	# Promote the same existing Hero action beside its slots; no duplicate
+	# footer CTA is clipped below the stats.
+	var gear_open=_button(gear_heading,"Снаряжение героя",func():_go("hero"),0,29,GOLD)
+	gear_open.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	gear_open.tooltip_text="Открыть все надетые предметы и характеристики героя"
+	var count:=0
 	for slot in SLOT_KEYS:
-		var it = p.get("equipment",{}).get(slot,{})
-		var card = _panel(gear,Color("161822"),_rarity_color(_rarity(it)).darkened(.35) if not it.is_empty() else Color("534b42"),4)
+		if not p.get("equipment",{}).get(slot,{}).is_empty():count+=1
+	_text(gear_heading,"%d/%d"%[count,SLOT_KEYS.size()],14,TEAL)
+	var gear=_v(left,2)
+	for slot in SLOT_KEYS:
+		var it:Dictionary=p.get("equipment",{}).get(slot,{})
+		var occupied:bool=not it.is_empty()
+		var accent:Color=_rarity_color(_rarity(it)) if occupied else MUTED
+		var item_name:String=str(it.get("name","Пустой слот"))
+		var detail:String=SLOT_NAMES[slot]+(" · "+_rarity_name(_rarity(it))+" · +%d"%int(it.get("upgrade",0)) if occupied else "")
+		# One full-width, compact hit target. The actual worn item remains
+		# authoritative; the card only opens the existing Hero equipment page.
+		var card:=Button.new()
+		gear.add_child(card)
+		card.custom_minimum_size.y=38
 		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		var row=_h(card,5)
-		_item_icon(row,it if not it.is_empty() else {"slot":slot},33)
+		card.set_meta("city_worn_slot",slot)
+		card.set_meta("city_worn_id",str(it.get("id","")))
+		card.tooltip_text=(_item_details(it) if occupied else "Пустой слот: "+SLOT_NAMES[slot])+"\nОткрыть экипировку героя"
+		card.accessibility_name=item_name+" · "+detail+". Открыть экипировку героя"
+		card.pressed.connect(func():_go("hero"))
+		var edge:Color=accent.darkened(.5) if occupied else Color("534b42")
+		var fill:Color=Color("1b2731").lerp(accent,.06)
+		var idle:=_style(fill,edge,1,0);idle.border_width_left=3
+		var hot:=_style(fill.lightened(.12),accent,1,0);hot.border_width_left=3
+		card.add_theme_stylebox_override("normal",idle)
+		card.add_theme_stylebox_override("hover",hot)
+		card.add_theme_stylebox_override("pressed",hot)
+		card.add_theme_stylebox_override("focus",_style(Color(0,0,0,0),GOLD,2,0))
+		var row=_h(card,6)
+		row.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		row.offset_left=5;row.offset_right=-5
+		var icon=_item_icon(row,it if occupied else {"slot":slot},29)
+		icon.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+		if not occupied:icon.modulate.a=.45
 		var col=_v(row,0)
-		col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		_text(col,SLOT_NAMES[slot],12,MUTED)
-		var l=_text(col,str(it.get("name","Пусто")),14,_rarity_color(_rarity(it)) if not it.is_empty() else MUTED)
-		l.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
-		l.tooltip_text=_item_details(it) if not it.is_empty() else "Слот: "+SLOT_NAMES[slot]
+		col.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		col.size_flags_vertical=Control.SIZE_SHRINK_CENTER;col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		var name_label=_text(col,item_name,14,accent)
+		name_label.add_theme_font_override("font",display_font)
+		name_label.set_meta("city_worn_name",slot)
+		name_label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+		name_label.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		var grade=_text(col,detail,13,MUTED)
+		grade.set_meta("city_worn_grade",slot)
+		grade.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+		grade.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		var arrow=_text(row,"›",18,TEAL)
+		arrow.mouse_filter=Control.MOUSE_FILTER_IGNORE;arrow.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+		if current_tab=="city" and slot==focused_slot and card.is_visible_in_tree():card.grab_focus()
 
 	_line(left)
 	_text(left,"ХАРАКТЕРИСТИКИ",19,GOLD)
@@ -1893,7 +1936,6 @@ func _render_left(p: Dictionary) -> void:
 	for key in ["hp","atk","matk","def","speed","crit","crit_dmg","dodge","lifesteal"]:
 		_text(grid,_stat_name(key),14,MUTED).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_text(grid,_stat_value(key,stats.get(key,0)),15,IVORY)
-	_button(left,"Снаряжение героя",func():_go("hero"),0,36)
 
 func _stat_name(k: String) -> String:
 	if Economy != null: return Economy.stat_name(k)

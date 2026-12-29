@@ -35,6 +35,8 @@ var war_manual_draft:bool=false
 var war_scope:Array=[]
 var mass_mode=false
 var mass_members:Array[String]=[]
+var mass_manual_draft:bool=false
+var mass_scope:Array=[]
 var mass_page=0
 const MASS_PAGE=12
 var search_query = ""
@@ -1324,53 +1326,98 @@ func _render_war(guild:Dictionary,actor:Dictionary)->void:
 	_render_result(guild.get("last_war",{}),"Последняя война")
 
 func _mass_ready(guild:Dictionary,allow_player:bool)->Array:
-	var roster:Array=[]
+	var roster:Array=[];var denied:Array=Guild._team_window_denied(ui.game,guild,float(ui.game.time_min))
 	for member in Guild.members(ui.game,str(guild.get("id",""))):
-		if Guild._available(ui.game,member,20,25,allow_player):roster.append(member)
+		if not str(member.get("id","")) in denied and Guild._available(ui.game,member,20,25,allow_player):roster.append(member)
 	return roster
 
+func _mass_war_plan(actor:Dictionary,target_id:String)->Dictionary:
+	# A completely emptied manual choice must never implicitly fill 29 seats.
+	if mass_manual_draft and mass_members.is_empty():return {"ok":false,"error":"Выберите 29 союзников или явно включите автоподбор."}
+	if not _available():return {"ok":false,"error":"Дождитесь завершения текущего действия."}
+	# Real canonical target, fixed 30×30, scheduled enemy window and both
+	# sides' individual team commitments. This preparation is read-only.
+	return Guild.prepare_scheduled(ui.game,actor,"guild_mass_war",{"target_guild_id":target_id,"member_ids":mass_members.duplicate()},ui.manual_mode)
+
+func _mass_roster_preview(target_id:String)->void:
+	var quote:Dictionary=_mass_war_plan(ui._actor(),target_id)
+	if not quote.get("ok",false):ui._show_notice(str(quote.get("error","Состав изменился.")));ui._render_center(true);return
+	var ctx:Dictionary=quote.get("context",{});var left:Array=ctx.get("left_ids",[]);var right:Array=ctx.get("right_ids",[])
+	if left.size()!=30 or right.size()!=30:return
+	var rival:Dictionary=Guild.get_guild(ui.game,target_id)
+	var dialog=AcceptDialog.new();dialog.title="Текущий состав 30×30 · "+str(rival.get("name","Соперник"));dialog.ok_button_text="Закрыть"
+	dialog.set_meta("mass_roster_dialog",target_id)
+	var body=VBoxContainer.new();body.add_theme_constant_override("separation",7);dialog.add_child(body)
+	ui._text(body,"Две реальные команды · 60 бойцов",22,GOLD,true)
+	ui._text(body,"Текущий канонический подбор, ещё не бронь. Перед началом доступность и состав проверяются заново.",15,MUTED,true)
+	var scroll=ScrollContainer.new();scroll.custom_minimum_size=Vector2(840,415);scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;body.add_child(scroll)
+	var split=ui._h(scroll,10);split.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	for side in [0,1]:
+		var column=ui._v(split,3);column.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		ui._text(column,"НАШИ · 30" if side==0 else "СОПЕРНИКИ · 30",18,TEAL if side==0 else RED)
+		for id in left if side==0 else right:
+			var a:Dictionary=ui._find_actor(str(id))
+			var label=ui._text(column,"%s · %s · ур. %d · ГС %s"%[a.get("nick",id),ui._class(a),a.get("level",0),ui._fmt(ui._gear_score(a))],15,IVORY,true)
+			label.set_meta("mass_roster_actor",str(id));label.set_meta("mass_roster_side",side)
+	ui.add_child(dialog);dialog.confirmed.connect(dialog.queue_free);dialog.canceled.connect(dialog.queue_free);dialog.popup_centered(Vector2i(890,510))
+
 func _render_mass_war(guild:Dictionary,actor:Dictionary)->void:
-	var own=_mass_ready(guild,true)
+	var scope:Array=[str(guild.get("id","")),str(actor.get("id",""))]
+	if scope!=mass_scope:
+		mass_scope=scope;mass_members.clear();mass_manual_draft=false
+	var members:Array=Guild.members(ui.game,scope[0]);var own:Array=_mass_ready(guild,true)
+	var ready_ids:Array=own.map(func(a):return str(a.get("id","")))
 	var remaining=maxi(0,ceili(float(guild.get("next_mass_war_at",0))-float(ui.game.time_min)))
-	var actor_ready=Guild._available(ui.game,actor,20,25,true)
-	var own_status=Guild.mass_ready(ui.game,str(guild.get("id","")),true)
-	var qualified=bool(own_status.get("ready",false)) and actor_ready
+	var own_ready:bool=int(guild.get("level",1))>=9 and own.size()>=30 and scope[1] in ready_ids
 	var summary=ui._panel(ui.center,Color("193948"),Color("4caec3"),10);var v=ui._v(summary,5)
 	ui._text(v,"ВЕЛИКАЯ ВОЙНА · 30 : 30",29,GOLD)
 	ui._text(v,"Массовый рейтинг %s · победы %d · поражения %d" % [ui._fmt(guild.get("mass_rating",1000)),guild.get("mass_wins",0),guild.get("mass_losses",0)],20,IVORY)
 	ui._text(v,"Требования: гильдия уровня 9+, герой уровня 20+, на каждой стороне 30 реальных онлайн-бойцов с 25 энергией. Интервал между войнами 6 игровых часов.",16,MUTED,true)
-	ui._text(v,"Гильдия %d/9 · готовых бойцов %d/30 · ваша энергия %d/25" % [guild.get("level",1),own.size(),ui._energy(actor)],22,GREEN if qualified else RED,true)
-	if remaining>0:ui._text(v,"Перезарядка: %d игровых мин." % remaining,16,GOLD)
+	var availability=ui._text(v,"Гильдия %d/9 · доступных бойцов %d/30 · ваша энергия %d/25" % [guild.get("level",1),own.size(),ui._energy(actor)],22,TEAL if own_ready else RED,true)
+	availability.set_meta("mass_own_available",ready_ids)
+	ui._text(v,"Гильдия занята" if Timing.pending_record(guild) else ("Перезарядка завершена" if remaining==0 else "Перезарядка: %d игровых мин."%remaining),16,TEAL if remaining==0 and not Timing.pending_record(guild) else GOLD)
 	if not _is_manager(actor):ui._text(v,"Массовую войну объявляет глава, заместитель или офицер.",17,MUTED)
 	if _is_manager(actor):
 		var controls=ui._h(v,6)
-		ui._text(controls,"Состав: автоматический подбор" if mass_members.is_empty() else "Выбрано %d/29 союзников + вы" % mass_members.size(),18,IVORY).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		ui._button(controls,"Автоподбор",func():mass_members.clear();ui._render_center(true),130,37,GREEN)
+		var caption=ui._text(controls,"Ручной состав · %d / 30 (включая вас)"%(mass_members.size()+1) if mass_manual_draft else "Автоподбор · 30 бойцов (включая вас)",18,IVORY,true)
+		caption.size_flags_horizontal=Control.SIZE_EXPAND_FILL;caption.set_meta("mass_war_draft_mode",true)
+		var auto=ui._button(controls,"Автоподбор",func():mass_members.clear();mass_manual_draft=false;ui._render_center(true),130,37,TEAL)
+		auto.set_meta("mass_war_auto",true);auto.toggle_mode=true;auto.set_pressed_no_signal(not mass_manual_draft)
+		var denied:Array=Guild._team_window_denied(ui.game,guild,float(ui.game.time_min));var statuses:Dictionary={}
+		for member in members:statuses[str(member.get("id",""))]=_group_member_status(member,{"min_level":20,"energy":25},denied)
+		var lost:PackedStringArray=[]
+		for id in mass_members:
+			if id in ready_ids:continue
+			var missing:Dictionary=ui._find_actor(id);lost.append("%s (%s)"%[missing.get("nick",id),statuses.get(id,"уже не в гильдии")])
+		if not lost.is_empty():
+			var stale=ui._h(v,6)
+			var bad=ui._text(stale,"Выбранные бойцы недоступны: "+", ".join(lost),15,RED,true)
+			bad.size_flags_horizontal=Control.SIZE_EXPAND_FILL;bad.set_meta("mass_war_stale",true)
+			var remove=ui._button(stale,"Убрать недоступных",func():
+				mass_members.assign(mass_members.filter(func(id):return id in ready_ids))
+				ui._render_center(true),160,32,RED);remove.set_meta("mass_war_remove_stale",true)
+		if mass_manual_draft and mass_members.size()<29:ui._text(v,"Не хватает союзников: %d. Добавьте их или явно включите автоподбор."%(29-mass_members.size()),15,RED,true)
 		var grid=GridContainer.new();grid.columns=5;grid.add_theme_constant_override("h_separation",6);grid.add_theme_constant_override("v_separation",4);v.add_child(grid)
-		var ready_ids=own.map(func(a):return str(a.get("id","")))
-		for member_id in mass_members.duplicate():
-			if member_id not in ready_ids:mass_members.erase(member_id)
-		for a in Guild.members(ui.game,str(guild.get("id",""))):
-			var id=str(a.get("id",""))
+		for a in members:
+			var id:String=str(a.get("id",""))
 			if id==str(actor.get("id","")):continue
-			var able=id in ready_ids
-			var check=CheckButton.new();check.text="%s · %d" % [a.get("nick","?"),a.get("level",1)];check.add_theme_font_size_override("font_size",14);check.set_pressed_no_signal(id in mass_members);check.disabled=not able;check.tooltip_text="Уровень %d · энергия %d · %s" % [a.get("level",1),ui._energy(a),"готов" if able else "не готов"];grid.add_child(check)
+			var able:bool=id in ready_ids;var chosen:bool=id in mass_members
+			var check=CheckButton.new();check.text="%s · %s"%[a.get("nick","?"),"ур. %d"%a.get("level",1) if able else statuses[id]];check.add_theme_font_size_override("font_size",14)
+			check.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;check.size_flags_horizontal=Control.SIZE_EXPAND_FILL;check.set_pressed_no_signal(chosen);check.disabled=not able and not chosen
+			check.tooltip_text="%s · ур. %d · ГС %s · энергия %d · %s"%[ui._class(a),a.get("level",1),ui._fmt(ui._gear_score(a)),ui._energy(a),statuses[id]]
+			check.set_meta("mass_war_pick",id);check.set_meta("mass_war_member_status",statuses[id]);grid.add_child(check)
 			check.toggled.connect(func(on):
-				if on and mass_members.size()<29:mass_members.append(id)
-				elif not on:mass_members.erase(id)
-				ui._render_center(true)
-			)
-		ui._text(v,"Пустой список использует существующий алгоритм подбора. В ручной состав требуется ровно 29 готовых союзников.",15,MUTED,true)
+				if on and mass_members.size()<29:mass_members.append(id);mass_manual_draft=true
+				elif on:check.set_pressed_no_signal(false);ui._show_notice("Отряд уже полон.");return
+				else:mass_members.erase(id)
+				ui._render_center(true))
 	var rivals:Array=[]
 	for rival in ui.game.guilds:
-		if str(rival.get("id",""))==str(guild.get("id","")):continue
-		if int(rival.get("level",1))<9:continue
-		var status=Guild.mass_ready(ui.game,str(rival.get("id","")),false)
-		rivals.append({"guild":rival,"ready":int(status.get("count",0)),"can_attack":bool(status.get("ready",false))})
+		if str(rival.get("id",""))==scope[0] or int(rival.get("level",1))<9:continue
+		rivals.append({"guild":rival,"ready":_mass_ready(rival,false).size()})
 	rivals.sort_custom(func(a,b):
 		if int(a.ready)!=int(b.ready):return int(a.ready)>int(b.ready)
-		return int(a.guild.get("mass_rating",1000))>int(b.guild.get("mass_rating",1000))
-	)
+		return int(a.guild.get("mass_rating",1000))>int(b.guild.get("mass_rating",1000)))
 	if rivals.is_empty():ui._text(ui.center,"Пока нет других гильдий уровня 9. Участники развивают реальные братства, противники появятся по мере их роста.",18,MUTED,true)
 	else:
 		var pages=maxi(1,ceili(float(rivals.size())/MASS_PAGE));mass_page=clampi(mass_page,0,pages-1)
@@ -1379,17 +1426,33 @@ func _render_mass_war(guild:Dictionary,actor:Dictionary)->void:
 		ui._text(h,"Соперники · %d/%d · %d гильдий" % [mass_page+1,pages,rivals.size()],19,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		var next=ui._button(h,"›",func():mass_page+=1;ui._render_center(),50,37);next.disabled=mass_page+1>=pages
 		for entry in rivals.slice(mass_page*MASS_PAGE,mini((mass_page+1)*MASS_PAGE,rivals.size())):
-			var rival=entry.guild;var id=str(rival.get("id",""));var ready=int(entry.ready)
+			var rival=entry.guild;var id:String=str(rival.get("id",""));var ready:int=int(entry.ready)
 			var card=ui._panel(ui.center,PANEL,EDGE,7);var row=ui._h(card,7)
 			var col=ui._v(row,2);col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			ui._text(col,str(rival.get("name","Гильдия")),22,GOLD)
-			ui._text(col,"Уровень %d · участники %d · готовы %d/30 · рейтинг %d" % [rival.get("level",1),rival.get("members",[]).size(),ready,rival.get("mass_rating",1000)],16,GREEN if ready>=30 else MUTED,true)
+			ui._text(col,"Уровень %d · участников %d · доступных %d/30 · рейтинг %d" % [rival.get("level",1),rival.get("members",[]).size(),ready,rival.get("mass_rating",1000)],16,TEAL if ready>=30 else MUTED,true)
 			var rival_cooldown=maxi(0,ceili(float(rival.get("next_mass_war_at",0))-float(ui.game.time_min)))
 			if rival_cooldown>0:ui._text(col,"Перезарядка соперника: %d мин." % rival_cooldown,14,MUTED)
 			if _is_manager(actor):
-				var start=ui._button(row,"Ручная война" if ui.manual_mode else "Война 30×30",func():ui._battle_action("guild_mass_war",[id,mass_members.duplicate()]),190,45,RED)
-				start.disabled=Timing.pending_record(guild) or Timing.pending_record(rival) or not qualified or not entry.get("can_attack",false) or ready<30 or remaining>0 or rival_cooldown>0 or not _available() or (not mass_members.is_empty() and mass_members.size()!=29)
-				if _tactical_available(actor):ui._button(row,"План тактика · авто",func():_tactical_preview("guild_mass_war",id,mass_members),142,42,GOLD).disabled=start.disabled
+				var plan:Dictionary=_mass_war_plan(actor,id);var valid:bool=plan.get("ok",false)
+				var ctx:Dictionary=plan.get("context",{});var left:Array=ctx.get("left_ids",[]);var right:Array=ctx.get("right_ids",[])
+				var message:String=("Доступно сейчас: %d×%d · не бронь"%[left.size(),right.size()]) if valid else str(plan.get("error","Война пока недоступна."))
+				var status=ui._text(col,message,15,GREEN if valid else RED,true)
+				status.set_meta("mass_war_target_status",id);status.set_meta("mass_war_target_left",left);status.set_meta("mass_war_target_right",right)
+				var controls=ui._v(row,3)
+				var start=ui._button(controls,"Ручная война" if ui.manual_mode else "Война 30×30",func():
+					var current:Dictionary=_mass_war_plan(ui._actor(),id)
+					if not current.get("ok",false):ui._show_notice(str(current.get("error","Война пока недоступна.")));ui._render_center(true);return
+					ui._battle_action("guild_mass_war",[id,mass_members.duplicate()]),190,40,RED)
+				start.set_meta("mass_war_start",id);start.disabled=not valid;start.tooltip_text=message
+				var preview=ui._button(controls,"Состав сейчас · 60",func():_mass_roster_preview(id),190,34,TEAL)
+				preview.set_meta("mass_war_preview",id);preview.disabled=not valid
+				if _tactical_available(actor):
+					var tactical=ui._button(controls,"План тактика · авто",func():
+						var current:Dictionary=_mass_war_plan(ui._actor(),id)
+						if not current.get("ok",false):ui._show_notice(str(current.get("error","Война пока недоступна.")));ui._render_center(true);return
+						_tactical_preview("guild_mass_war",id,mass_members),190,34,GOLD)
+					tactical.disabled=start.disabled
 	_render_result(guild.get("last_mass_war",{}),"Последняя массовая война")
 
 func _treasury_scope_for(guild:Dictionary,actor:Dictionary)->Array:

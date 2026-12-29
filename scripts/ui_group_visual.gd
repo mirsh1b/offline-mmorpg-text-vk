@@ -99,8 +99,17 @@ static func group_tabs(ui,parent:Control,caption:String,accent:Color=GOLD)->HBox
 
 static func badge(ui,parent:Control,value:String,accent:Color,sz:int=14)->Label:
 	var p=panel(parent,accent,3,ELEVATED.lerp(accent,.08));p.size_flags_horizontal=Control.SIZE_SHRINK_BEGIN
-	var label:Label=ui._text(p,value,sz,accent);label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;label.tooltip_text=value
+	# A badge is shrink-wrapped around its actual native text. Ellipsis on
+	# a shrink-begin Label collapses the minimum width and hid every role.
+	var label:Label=ui._text(p,value,sz,accent);label.tooltip_text=value
 	return label
+
+static func table_line(ui,parent:Control,index:int)->HBoxContainer:
+	var p=PanelContainer.new();p.custom_minimum_size.y=26
+	var st:StyleBoxFlat=box(ELEVATED if index%2==0 else HIGH,EDGE.darkened(.48),5,1,0).duplicate(true)
+	st.set_border_width_all(0);st.border_width_bottom=1
+	p.add_theme_stylebox_override("panel",st);parent.add_child(p)
+	return ui._h(p,5)
 
 static func meter(parent:Control,value:float,maximum:float,accent:Color=TEAL,height:int=5)->ProgressBar:
 	var bar:=ProgressBar.new();bar.max_value=maxf(1.0,maximum);bar.value=value;bar.show_percentage=false;bar.custom_minimum_size.y=height

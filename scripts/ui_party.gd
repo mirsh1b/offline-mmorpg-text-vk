@@ -361,7 +361,7 @@ func _inspect(g:Dictionary,p:Dictionary)->void:
 
 func _members(party:Dictionary,p:Dictionary)->void:
 	var leader=_is_leader(party,p)
-	var head=GroupVisual.hero(ui,ui.center,false,114);head.set_meta("party_visual_masthead",true)
+	var head=GroupVisual.hero(ui,ui.center,false,124);head.set_meta("party_visual_masthead",true)
 	var leader_actor:Dictionary=ui._find_actor(str(party.get("leader_id","")))
 	if not leader_actor.is_empty():
 		var portrait=GroupVisual.panel(head,GroupVisual.TEAL,4,GroupVisual.INK);portrait.size_flags_vertical=Control.SIZE_SHRINK_CENTER
@@ -393,12 +393,12 @@ func _members(party:Dictionary,p:Dictionary)->void:
 		var card=GroupVisual.panel(holder,tint,7,GroupVisual.ELEVATED);card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		card.custom_minimum_size.x=220;card.set_meta("social_party_member_row",id);card.set_meta("party_visual_member",id)
 		var r=ui._v(card,5);var identity=ui._h(r,6)
-		ui._portrait(identity,a,55)
+		ui._portrait(identity,a,64)
 		var who=ui._v(identity,1);who.size_flags_horizontal=Control.SIZE_EXPAND_FILL;who.alignment=BoxContainer.ALIGNMENT_CENTER
 		var nickname=ui._text(who,str(a.get("nick","?"))+(" · вы" if id==str(p.get("id","")) else ""),18,ui._nick_color(a))
 		nickname.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;nickname.tooltip_text=str(a.get("nick","?"))
 		ui._text(who,"Ур. %d · %s"%[a.get("level",1),ui._class(a)],14,tint,true)
-		var role:Label=GroupVisual.badge(ui,r,Party.role(a)+(" · Лидер" if is_chief else ""),tint,14);role.set_meta("party_visual_role",id)
+		var role:Label=GroupVisual.badge(ui,who,Party.role(a)+(" · Лидер" if is_chief else ""),tint,14);role.set_meta("party_visual_role",id)
 		var stat=ui._h(r,7);var gs=ui._v(stat,0);gs.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		ui._text(gs,"ГС",13,GroupVisual.MUTED);ui._text(gs,ui._fmt(ui._gear_score(a)),21,GroupVisual.TEAL).set_meta("party_visual_gs",id)
 		var power=ui._v(stat,0);power.size_flags_horizontal=Control.SIZE_EXPAND_FILL

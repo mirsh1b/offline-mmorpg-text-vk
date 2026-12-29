@@ -72,6 +72,9 @@ func _run()->void:
 	for a in Guild.members(game,gid):
 		var id:String=str(a.id)
 		if not ck(meta(ui.center,"guild_member_row",id)!=null and meta(ui.center,"guild_roster_rank",id).text==ui.guild_ui._role_name(Guild.member_role(g,a)),"exact visible own member and role "+id):stop();return
+		if not baseline:
+			var role_label:Label=meta(ui.center,"guild_roster_rank",id)
+			if not ck(role_label.size.x>=maxf(24,role_label.get_minimum_size().x-1),"actual role badge has readable native width "+id):stop();return
 	if not ck(meta(ui.center,"guild_roster_tactician",str(tactician.id)).text=="Тактик" and meta(ui.center,"guild_tactician_overview",str(tactician.id))!=null and meta(ui.center,"guild_own_leader_summary").text=="· ур. %d · ГС %s"%[game.player.level,ui._fmt(ui._gear_score(game.player))],"actual separate appointed roles and leader statistics"):stop();return
 	if not baseline:
 		if not ck(meta(ui.center,"guild_visual_masthead",true)!=null and meta(ui.center,"guild_visual_navigation",true)!=null and meta(ui.center,"guild_visual_leadership",true)!=null,"actual owned creative masthead, grouped navigation and compact leadership"):stop();return
@@ -100,6 +103,7 @@ func _run()->void:
 			var gs:Control=meta(ui.center,"party_visual_gs",id);var role:Control=meta(ui.center,"party_visual_role",id);var ready:Control=meta(ui.center,"party_visual_readiness",id)
 			var reason:String=Party._available(game,a,str(party.difficulty),int(party.dungeon_id),int(party.stage))
 			if not ck(gs!=null and gs.text==ui._fmt(ui._gear_score(a)) and role.text.begins_with(Party.role(a)) and ready.text==("Готов" if reason.is_empty() else reason),"actual source-derived GS/class role/readiness "+id):stop();return
+			if not ck(role.size.x>=maxf(24,role.get_minimum_size().x-1),"actual party role badge native readable width "+id):stop();return
 	if not baseline:
 		if not ck(meta(ui.center,"party_visual_masthead",true)!=null and meta(ui.center,"party_visual_cards",true)!=null,"native owned party identity and lineup cards"):stop();return
 	if not ck(ui.center.get_combined_minimum_size().x<=ui.center_scroll.size.x+4 and world_digest()==before,"native party width and all read-only route data intact"):stop();return

@@ -106,7 +106,7 @@ func render(owner) -> void:
 		return
 	# Art is a contained backdrop; hierarchy and all live information are
 	# still ordinary native controls. The actual crest and chief stay first.
-	var hero=GroupVisual.hero(ui,ui.center,true,126);hero.set_meta("guild_visual_masthead",true)
+	var hero=GroupVisual.hero(ui,ui.center,true,134);hero.set_meta("guild_visual_masthead",true)
 	var crest=GroupVisual.panel(hero,GOLD,5,GroupVisual.INK);crest.size_flags_vertical=Control.SIZE_SHRINK_CENTER
 	ui._texture(crest,Heraldry.crest(str(guild.get("id",""))),75,75)
 	var info=ui._v(hero,2);info.size_flags_horizontal=Control.SIZE_EXPAND_FILL;info.alignment=BoxContainer.ALIGNMENT_CENTER
@@ -1379,11 +1379,11 @@ func _mass_roster_preview(target_id:String)->void:
 		var ids:Array=left if side==0 else right
 		for i in ids.size():
 			var id:String=str(ids[i]);var a:Dictionary=ui._find_actor(id)
-			var line=SocialSkin.row(ui,column,i,false,Color(0,0,0,0))
-			var label=ui._text(line,str(a.get("nick",id))+" · "+ui._class(a),14,ui._nick_color(a),true)
+			var line=GroupVisual.table_line(ui,column,i)
+			var label=ui._text(line,str(a.get("nick",id))+" · "+ui._class(a),15,GroupVisual.IVORY,true)
 			label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			label.set_meta("mass_roster_actor",id);label.set_meta("mass_roster_side",side)
-			ui._text(line,"Ур. %d · ГС %s"%[a.get("level",0),ui._fmt(ui._gear_score(a))],14,GroupVisual.TEAL)
+			ui._text(line,"Ур. %d · ГС %s"%[a.get("level",0),ui._fmt(ui._gear_score(a))],15,GroupVisual.TEAL)
 	ui.add_child(dialog);dialog.confirmed.connect(dialog.queue_free);dialog.canceled.connect(dialog.queue_free);dialog.popup_centered(Vector2i(930,490))
 
 func _render_mass_war(guild:Dictionary,actor:Dictionary)->void:
@@ -1923,7 +1923,7 @@ func _public_recruitment(parent:Control,g:Dictionary,actor:Dictionary)->void:
 
 func _render_public(guild:Dictionary,actor:Dictionary)->void:
 	var m=_public_metrics(guild)
-	var row=GroupVisual.hero(ui,ui.center,true,118);row.set_meta("guild_public_visual_masthead",true)
+	var row=GroupVisual.hero(ui,ui.center,true,128);row.set_meta("guild_public_visual_masthead",true)
 	var crest=GroupVisual.panel(row,GOLD,5,GroupVisual.INK);crest.size_flags_vertical=Control.SIZE_SHRINK_CENTER
 	ui._texture(crest,Heraldry.crest(str(guild.get("id",""))),70,70)
 	var identity=ui._v(row,1);identity.size_flags_horizontal=Control.SIZE_EXPAND_FILL;identity.alignment=BoxContainer.ALIGNMENT_CENTER

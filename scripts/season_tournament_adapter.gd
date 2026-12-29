@@ -163,8 +163,17 @@ static func _start(game,c:Dictionary,kind:String,row:Dictionary,left:Array,right
 		return false
 	return true
 
+# A known normal cooldown is a temporary scheduling exclusion, not a
+# failed tournament transaction. Never bypass an unexplained pending marker:
+# that fixture still goes through the original fail-closed start path.
+static func _ordinary_cooldown(game,kind:String,a:Dictionary,b:Dictionary)->bool:
+	for g in [a,b]:
+		if not str(g.get("pending_war","")).is_empty() or not str(g.get("pending_raid","")).is_empty() or not str(g.get("pending_activity","")).is_empty() or g.has("pending_activity_digest") or not str(g.get("pending_action","")).is_empty():return false
+	var key:String=Guild._combat_cooldown_key(kind)
+	return float(game.time_min)<float(a.get(key,0.0)) or float(game.time_min)<float(b.get(key,0.0))
+
 static func tick(game)->void:
-	if not game.activity_scheduler_enabled() or game.season_state.is_empty() or not game._activity_unsaved.is_empty():return
+	if not game.activity_scheduler_enabled() or game.season_state.is_empty() or not game._activity_unsaved.is_empty() or not game._activity_clock_error.is_empty():return
 	var c:=_cycle(game)
 	var now:int=Scheduler.now_ms(game)
 	for recorded in game.season_tournaments["cycles"]:Bracket.advance(recorded,now)
@@ -188,7 +197,11 @@ static func tick(game)->void:
 			var left:=_ready(game,row,a,kind)
 			var right:=_ready(game,row,b,kind)
 			if not left.is_empty() and not right.is_empty():
-				# At most one newly reserved match per service boundary.
+				# A complete consented lineup on a genuine cooldown must not
+				# block an unrelated open fixture. Revisit it next minute.
+				if _ordinary_cooldown(game,kind,a,b):continue
+				# At most one start attempt per boundary. Any unexpected
+				# reservation/save failure still stops here as before.
 				_start(game,c,kind,row,left,right)
 				return
 

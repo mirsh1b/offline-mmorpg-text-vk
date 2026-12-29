@@ -358,6 +358,30 @@ def current_solo_journey_gate(godot: Path, project: Path, scratch: Path,
                     env={**env, "XDG_DATA_HOME": str(social_data),
                          "RUBEZH_SOLO_QA_XDG": str(social_data)},
                     log=logs / (version + "-social-c01.log"), timeout=240)
+    if version == "beta12":
+        # Exact reviewed current solo endgame changes. The integrated native
+        # manual/boss replay and 1000-NPC coarse/fine parity are independently
+        # accepted with original frames and raw logs before this release.
+        # Keep fresh creation/restart/market above; exercise the changed
+        # canonical paths and actual existing rules without a historical
+        # co-op suite or a repeated full-day/visual grid.
+        for name, script, args, timeout in (
+            ("beta12-combat-endgame", "beta12_combat_endgame_c02_qa.gd", [], 300),
+            ("beta12-mature-set", "beta12_progression_intent_c05_qa.gd", ["591205", "partial"], 240),
+            ("beta12-market-enhance", "beta12_progression_market_c05_qa.gd", [], 240),
+            ("beta12-offline-custody", "beta12_offline_frame_c06_qa.gd", ["--tag=release"], 420),
+            ("beta12-due-order", "beta12_due_order_c06_qa.gd", [], 180),
+            ("beta12-tournament-mass", "beta12_tournament_queue_c01_qa.gd", ["--mass"], 420),
+        ):
+            data = scratch / (name + "-data")
+            data.mkdir()
+            command = [str(godot), "--headless", "--path", str(project), "--script",
+                       "res://tests/" + script]
+            if args:
+                command += ["--", *args]
+            checked_run(command, cwd=project, env={**env, "XDG_DATA_HOME": str(data),
+                        "RUBEZH_SOLO_QA_XDG": str(data), "RUBEZH_UI_QA_XDG": str(data)},
+                        log=logs / (name + ".log"), timeout=timeout)
     if version == "beta11":
         # Beta11 is a visual-only solo release. Native UI/art/impact acceptance
         # is performed once against the exact candidate, retaining originals.
@@ -457,6 +481,9 @@ def game_qa(godot: Path, source: Path, project: Path, scratch: Path, env: dict, 
     checked_run([str(godot), "--headless", "--path", str(project), "--check-only", "--script", "res://scripts/game.gd"],
                 cwd=project, env=env, log=logs / "game-parse.log")
     versions, _ = rel.read_config(source, channel)
+    if channel == "beta" and versions == {"game": "0.2.0-beta.12", "launcher": "1.0.0-beta.3"}:
+        current_solo_journey_gate(godot, project, scratch, env, logs, "beta12")
+        return
     if channel == "beta" and versions == {"game": "0.2.0-beta.11", "launcher": "1.0.0-beta.3"}:
         current_solo_journey_gate(godot, project, scratch, env, logs, "beta11")
         return

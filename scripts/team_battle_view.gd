@@ -2222,6 +2222,7 @@ func _finish()->void:
 	title=("ПОБЕДА" if won else "ПОРАЖЕНИЕ") if _is_duel() else ("ПОБЕДА ОТРЯДА" if won else "ОТРЯД ПОТЕРПЕЛ ПОРАЖЕНИЕ")
 	narration="Ходов: %d · нанесено %d · выживших: %d"%[round_n,int(result.get("a_damage",0)),int(result.get("left_remaining",0))]
 	var card:=PanelContainer.new()
+	card.name="ReplayOutcomeCard"
 	card.position=Vector2(300,170)
 	card.size=Vector2(360,120)
 	card.add_theme_stylebox_override("panel",HUD.result_style(GOLD if won else FOE,10))

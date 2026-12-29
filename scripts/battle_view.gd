@@ -718,6 +718,7 @@ func _complete() -> void:
 	stage.skill_text="ПОБЕДА" if stage.win else "ПОРАЖЕНИЕ"
 	stage.log_text="%s · %d раундов · нанесено %d урона"%[champion,stage.round_n,int(result.get("a_damage",0))]
 	var card := PanelContainer.new()
+	card.name="ReplayOutcomeCard"
 	card.position=Vector2(310,171)
 	card.size=Vector2(340,126)
 	card.add_theme_stylebox_override("panel",HUD.result_style(GOLD if stage.win else Color("#a65d57"),10))

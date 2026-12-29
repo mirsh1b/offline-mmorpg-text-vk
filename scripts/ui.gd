@@ -2998,7 +2998,6 @@ func _screen_battle() -> void:
 	var back = _button(commands,"‹ Вернуться",func():_go(battle_return),128,37)
 	var sc = load("res://scripts/battle_view.gd") if ResourceLoader.exists("res://scripts/battle_view.gd") else null
 	if battle_result.get("manual_completed",false) or battle_result.get("ui_replay_complete",false):
-		_scene_banner("arena","Сражение завершено","Результат боя уже применён в мире.",250)
 		rep.disabled=_timing_blocked("repeat_battle")
 		skip.disabled=true
 		active_battle_meter=BattleMetrics.make(center,battle_result,not battle_result.get("events",[]).is_empty())
@@ -3038,54 +3037,9 @@ func _screen_battle() -> void:
 		)
 		active_battle.play(battle_result)
 	else:
-		_scene_banner("arena","Сражение завершено","Результат рассчитан единым боевым движком.",280)
 		rep.disabled=_timing_blocked("repeat_battle")
 		skip.disabled=true
 		_render_battle_result()
 
 func _render_battle_result() -> void:
-	if current_tab!="battle" or not is_instance_valid(center): return
-	if center.get_node_or_null("ResultPanel")!=null: return
-	battle_result["ui_replay_complete"]=true
-	var win = int(battle_result.get("winner",1))==0
-	var card = _panel(center,Color("293025") if win else Color("302129"),GREEN if win else RED,10)
-	card.name="ResultPanel"
-	var v = _v(card,4)
-	_text(v,"ПОБЕДА!" if win else "ПОРАЖЕНИЕ",29,GREEN if win else RED)
-	var reward = battle_result.get("reward",{})
-	if reward is Dictionary and not reward.is_empty():
-		var words:PackedStringArray=[_fmt(reward.get("gold",0))+" золота",_fmt(reward.get("xp",0))+" опыта"]
-		if int(reward.get("crystals",0))>0:words.append(_fmt(reward.get("crystals",0))+" кристаллов")
-		for key in reward.get("keys",{}):words.append("%s ключей: %d" % [{"normal":"Обычных","elite":"Элитных","legendary":"Легендарных","mythic":"Мифических"}.get(str(key),str(key)),reward.get("keys",{})[key]])
-		_text(v,"Награда: "+" · ".join(words),19,GOLD)
-		if reward.has("milestone"):_text(v,"Достигнута веха Башни!",18,TEAL)
-		if not str(reward.get("title","")).is_empty():_text(v,"Получен титул «"+str(reward.get("title",""))+"»",17,GOLD)
-		for it in reward.get("items",[]):
-			if it is Dictionary:
-				var row = _h(v,6)
-				_item_icon(row,it,31)
-				var l = _text(row,str(it.get("name","Предмет")),17,_rarity_color(_rarity(it)),true)
-				l.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-				l.tooltip_text=_item_details(it)
-	if battle_result.has("summary"):_text(v,str(battle_result.get("summary","")),17,IVORY,true)
-	if _has_scoreboard(battle_result):
-		_button(v,"ИТОГОВАЯ ТАБЛИЦА · урон, щиты, лечение, контроль и MVP",func():_show_scoreboard(battle_result),0,45,TEAL)
-	if game.has_method("battle_report_archive"):_button(v,"Подробный архив боя",func():_open_battle_reports(str(battle_result.get("canonical_job_id",""))),0,39,TEAL)
-	var individual=battle_result.get("individual_rewards",battle_result.get("fighter_rewards",{}))
-	if individual is Dictionary and not individual.is_empty():
-		_text(v,"Награды реальных участников",20,GOLD)
-		var contributions=battle_result.get("contributions",{})
-		for id in individual:
-			var actor=_find_actor(str(id));var own_reward=individual[id]
-			if actor.is_empty() or not own_reward is Dictionary:continue
-			var group_row=_h(v,7)
-			_portrait(group_row,actor,35)
-			_text(group_row,str(actor.get("nick","?")),16,_nick_color(actor)).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-			_text(group_row,"%s зол. · %s XP · %s кр." % [_fmt(own_reward.get("gold",0)),_fmt(own_reward.get("xp",0)),_fmt(own_reward.get("crystals",0))],15,IVORY)
-			var contribution=contributions.get(str(id),{})
-			if contribution is Dictionary:_text(group_row,"Урон %s" % _fmt(contribution.get("damage",0)),14,MUTED)
-			for item in own_reward.get("items",[]).slice(0,3):
-				var icon=_item_icon(group_row,item,28);icon.tooltip_text=_item_details(item)
-	var delta = battle_result.get("rating_delta",0)
-	if int(delta)!=0: _text(v,"Рейтинг: %s%s" % ["+" if int(delta)>0 else "",str(delta)],18,GREEN if int(delta)>0 else RED)
-	_button(v,"Просмотреть инвентарь",func():_go("inventory"),0,36)
+	preload("res://scripts/ui_battle_result.gd").render(self)

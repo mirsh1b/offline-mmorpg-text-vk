@@ -3,6 +3,7 @@ extends RefCounted
 # Manual mode consumes only the live Combat snapshot and permitted choices.
 const Timing=preload("res://scripts/ui_group_timing.gd")
 const BattleMetrics=preload("res://scripts/ui_battle_metrics_bridge.gd")
+const ManualLiveMeter=preload("res://scripts/ui_manual_live_meter.gd")
 const MassPresentation=preload("res://scripts/mass_actor_presentation.gd")
 const CameraMemory=preload("res://scripts/mass_camera_memory.gd")
 var _tactical_camera=CameraMemory.new()
@@ -41,7 +42,9 @@ var visual:Control
 var catchup_label:Label
 var tactical_visible=true
 var hint_visible=false
-var meter_visible=false
+var meter_visible=true # UI preference; explicit hide survives battle redraws.
+var meter_preferences:Dictionary={}
+var _meter_session:String=""
 var battle_meter:Control
 var timer_label:Label
 var timer_bar:ProgressBar
@@ -66,6 +69,10 @@ func render(owner,snapshot:Dictionary)->void:
 	var session_token=timing_job_id
 	if session_token.is_empty() and ui.game.manual_pending is Dictionary:
 		session_token=str(ui.game.manual_pending.get("nonce",""))
+	if session_token!=_meter_session:
+		_meter_session=session_token
+		meter_preferences["selection"]={}
+		meter_preferences["scroll"]={}
 	var camera:Dictionary=_tactical_camera.advance(state,session_token)
 	var presentation_start:int=_ability_prefix.advance(state,session_token)
 	var manual_wait=not timed or active.get("status","")=="manual_wait"
@@ -118,7 +125,9 @@ func render(owner,snapshot:Dictionary)->void:
 			hints.toggle_mode=true;hints.set_pressed_no_signal(hint_visible)
 	target_widgets.clear()
 	if tactical and tactical_visible:_turn_order(choice,valid,available)
-	var meter_button=ui._button(header,"Показатели",func():meter_visible=not meter_visible;ui._render_center(true),126,33,TEAL)
+	var meter_button=ui._button(header,"Боевой метр",func():meter_visible=not meter_visible;ui._render_center(true),126,33,TEAL)
+	meter_button.set_meta("manual_meter_toggle",true)
+	meter_button.tooltip_text="Показать или скрыть отдельный боевой метр подтверждённых действий."
 	meter_button.toggle_mode=true;meter_button.set_pressed_no_signal(meter_visible)
 	var acting:Dictionary={}
 	for unit in state.get("units",[]):
@@ -175,10 +184,16 @@ func render(owner,snapshot:Dictionary)->void:
 		_put_side(scene,right,1,valid,available,int(choice.get("actor_index",-1)))
 	battle_meter=null
 	if meter_visible:
-		battle_meter=BattleMetrics.make_dock(arena_row,ui.center,state,true)
-		if is_instance_valid(battle_meter):
-			if mass:battle_meter.set_mass_compact(true)
-			BattleMetrics.present_snapshot(battle_meter,state)
+		var meter=ManualLiveMeter.new()
+		arena_row.add_child(meter) # separate sibling, never an arena overlay
+		battle_meter=meter
+		if meter.begin(state.get("initial_units",[]),true):
+			meter.restore_preferences(meter_preferences)
+			meter.preferences_changed.connect(func(prefs:Dictionary):
+				if epoch==_render_epoch:meter_preferences=prefs.duplicate(true))
+			BattleMetrics.present_snapshot(meter,state)
+		else:
+			arena_row.remove_child(meter);meter.queue_free();battle_meter=null
 	var choice_box=ui._panel(ui.center,Color("101a23"),Color("766044"),3)
 	var body=ui._v(choice_box,3)
 	choice_box.name="BattleDecisionDock"

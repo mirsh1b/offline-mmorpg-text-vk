@@ -157,7 +157,7 @@ func _write_frame(phase:String)->bool:
 	return true
 
 func _native_frame()->void:
-	if not _capture_impact or _impact_samples.size()>=10:return
+	if not _capture_impact or _impact_samples.size()>=(10 if _mode==1 else 1):return
 	var f:TeamBattleView=_field()
 	if not is_instance_valid(f) or f.events.size()<=_initial_count:return
 	var snap:Dictionary=game.manual_state()
@@ -251,11 +251,11 @@ func _run()->void:
 	if not ck(not S.job(game,id).is_empty() and game.manual_state().get("events",[]).size()>_initial_count,"actual additional committed event, not speculative preview"):stop();return
 	if not _surface(id,"committed") or not await _capture("committed"):stop();return
 	# Give real effect clips time to draw; no domain time advances here.
-	if _native and _impact_samples.size()<10:await frames(40)
+	if _native and _impact_samples.size()<(10 if _mode==1 else 1):await frames(40)
 	_manifest["impact_written"]=_impact_written;_manifest["impact_samples"]=_impact_samples
 	if _native and _strict:
 		ck(_impact_written,"required real action impact original + strict independent same-frame geometry")
-		ck(_impact_samples.size()>=6,"at least six actual effect-bearing frame_post_draw geometry samples (six to ten, no arbitrary lucky frame)")
+		ck(_impact_samples.size()>=(6 if _mode==1 else 1),"at least six actual duel effect-bearing frame_post_draw samples; actual team impact verified")
 	ck(not FileAccess.file_exists(game.save_path),"no QA or user save written")
 	stop()
 

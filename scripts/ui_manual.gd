@@ -214,6 +214,7 @@ func render(owner,snapshot:Dictionary)->void:
 			meter.preferences_changed.connect(func(prefs:Dictionary):
 				if epoch==_render_epoch:meter_preferences=prefs.duplicate(true))
 			BattleMetrics.present_snapshot(meter,state)
+			meter.show_committed_history(state)
 		else:
 			arena_row.remove_child(meter);meter.queue_free();battle_meter=null
 	var choice_box=ui._panel(ui.center,HudMaterial.INK,HudMaterial.GOLD,3)
@@ -427,6 +428,7 @@ func _turn_order(choice:Dictionary,valid:Array,available:bool)->void:
 		var status="Оглушён" if stunned else ("Текущий ход" if current else ("%d готовых"%ready.size()))
 		var icons=ui._h(info,3)
 		var line=ui._text(icons,status,13,RED if stunned else MUTED);line.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+		line.size_flags_horizontal=Control.SIZE_EXPAND_FILL;line.clip_text=true
 		if ui.Art!=null and ui.Art.has_method("skill_icon") and not stunned:
 			for skill in next.get("ready_skills",[]).slice(0,3):
 				var icon=ui._texture(icons,ui.Art.skill_icon(str(a.get("class_id","warrior")),str(skill),24),15,15)

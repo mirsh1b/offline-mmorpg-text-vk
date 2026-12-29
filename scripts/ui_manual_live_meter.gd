@@ -17,6 +17,9 @@ var _manual_sort_tabs:Array[Button]=[]
 var _manual_expand:Button
 var _list:VBoxContainer
 var _manual_scroll:ScrollContainer
+var _feed_panel:PanelContainer
+var _feed_rows:VBoxContainer
+var _feed_count:Label
 var _detail_name:Label
 var _detail_line:Label
 var _detail_grid:GridContainer
@@ -78,6 +81,20 @@ func _ready()->void:
 	_manual_scroll.get_v_scroll_bar().value_changed.connect(func(value:float):
 		if _restoring or not _ready_manual:return
 		_scroll_by_side[_team]=int(value);_emit_preferences())
+	# In a duel there is a single ranked fighter rather than a full
+	# scrolling roster. Use that space for real committed combat history,
+	# not a giant empty sidebar or a decorative fictitious scoreboard.
+	_feed_panel=PanelContainer.new();_manual_root.add_child(_feed_panel)
+	HudMaterial.material(_feed_panel,HudMaterial.INK,HudMaterial.STEEL,6,4,"panel")
+	_feed_panel.set_meta("manual_meter_event_feed",true)
+	_feed_panel.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	var feed_body:=_v(_feed_panel,5)
+	var feed_header:=_h(feed_body,5)
+	HudMaterial.label(_label(feed_header,"ХРОНИКА БОЯ",13,HudMaterial.GOLD),13,HudMaterial.GOLD,"bold")
+	_feed_count=_label(feed_header,"",11,HudMaterial.MUTED);_feed_count.size_flags_horizontal=Control.SIZE_SHRINK_END;_feed_count.clip_text=false;_feed_count.custom_minimum_size.x=76
+	var feed_scroll:=ScrollContainer.new();feed_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	feed_scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL;feed_scroll.custom_minimum_size.y=48;feed_body.add_child(feed_scroll)
+	_feed_rows=_v(feed_scroll,4);_feed_panel.hide()
 	var detail:=PanelContainer.new();HudMaterial.material(detail,HudMaterial.SLATE,HudMaterial.CYAN,6,4,"active")
 	detail.set_meta("manual_meter_detail",true);_manual_root.add_child(detail)
 	var contents:=_v(detail,2)
@@ -97,6 +114,47 @@ func _ready()->void:
 	for key in ["shield_granted","armor_prevented","hits","crits","turns","lifesteal_healed"]:
 		_detail_values[key]=_metric_cell(_extra_grid,key,12)
 	_ready_manual=true;_refresh(true)
+
+# Supply only the actual authoritative snapshot boundary already accepted by
+# the inherited meter. Raw text is native, every feed entry is one real event.
+func show_committed_history(snapshot:Dictionary)->void:
+	if not _ready_manual:return
+	var live:Dictionary=meter_snapshot()
+	var events:Array=snapshot.get("events",[])
+	var duel:bool=_roster.size()==2
+	_feed_panel.visible=duel
+	_manual_scroll.size_flags_vertical=Control.SIZE_SHRINK_BEGIN if duel else Control.SIZE_EXPAND_FILL
+	_manual_scroll.custom_minimum_size.y=88 if duel else 145
+	if not duel:return
+	for old in _feed_rows.get_children():_feed_rows.remove_child(old);old.queue_free()
+	if not live.authoritative or events.size()!=int(live.visible_events):
+		_feed_count.text="—";return
+	_feed_count.text="%d событий"%events.size()
+	_feed_panel.set_meta("manual_meter_feed_count",events.size())
+	if events.is_empty():
+		var no_events:=_label(_feed_rows,"Нет подтверждённых действий",13,HudMaterial.MUTED)
+		no_events.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART;return
+	for index in range(events.size()-1,maxi(-1,events.size()-7),-1):
+		var ev:Dictionary=events[index]
+		var actor:int=int(ev.get("actor",-1));var kind:String=str(ev.get("kind",""))
+		if not actor in range(_roster.size()):continue
+		var accent:Color=HudMaterial.CYAN if int(_roster[actor].side)==0 else HudMaterial.RED
+		if kind=="heal":accent=HudMaterial.GREEN
+		elif kind=="miss":accent=HudMaterial.MUTED
+		elif kind in ["status","shield","stun"]:accent=HudMaterial.GOLD
+		var entry:=PanelContainer.new();_feed_rows.add_child(entry)
+		HudMaterial.material(entry,HudMaterial.SLATE,accent,5,4,"panel")
+		entry.set_meta("manual_meter_feed_event",index)
+		var text_col:=_v(entry,1)
+		var head:=_h(text_col,4)
+		var round_label:=_label(head,"Ход %02d"%int(ev.get("round",0)),11,accent)
+		HudMaterial.label(round_label,11,accent,"bold");round_label.size_flags_horizontal=Control.SIZE_SHRINK_BEGIN;round_label.clip_text=false;round_label.custom_minimum_size.x=48
+		var ability:=_label(head,str(ev.get("skill","")),12,HudMaterial.PARCHMENT)
+		ability.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
+		var text:String=str(ev.get("text",ev.get("skill","")))
+		var line:=_label(text_col,text,14,HudMaterial.PARCHMENT)
+		line.clip_text=false;line.text_overrun_behavior=TextServer.OVERRUN_NO_TRIMMING;line.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+		line.set_meta("manual_meter_feed_text",index);entry.tooltip_text=text
 
 static func _manual_caption(key:String)->String:
 	return str({"damage":"Урон","dps":"DPS","damage_taken":"Получ.","shield_absorbed":"Щит","cc_applied":"Контроль","cc_turns":"КК ходы","shield_granted":"Щит дан","armor_prevented":"Броня","hits":"Попад.","crits":"Криты","turns":"Ходы","lifesteal_healed":"Вамп."}.get(key,key))

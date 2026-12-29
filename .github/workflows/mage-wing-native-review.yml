@@ -1,0 +1,68 @@
+name: Mage wing native review (artifact only)
+on:
+  push:
+    branches: [visualfix-q05-mage-crystal-wings-qa]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      BASE: 77c6dd03c9a1fbe1149370fbc5ebed417d4ed489
+      CANDIDATE: 9061f08680a2f5f0402ee0d14cce0629a15a4ab1
+      LIBGL_ALWAYS_SOFTWARE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Materialize exact reviewed and original code trees
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/mage-review"
+          mkdir -p "$root/out" "$root/bin"
+          git worktree add --detach "$root/base" "$BASE"
+          git worktree add --detach "$root/candidate" "$CANDIDATE"
+          for p in base candidate; do
+            cp tests/q05_mage_wing_native_review.gd "$root/$p/tests/"
+          done
+          test "$(git -C "$root/base" rev-parse HEAD)" = "$BASE"
+          test "$(git -C "$root/candidate" rev-parse HEAD)" = "$CANDIDATE"
+          git diff --name-only "$BASE" "$CANDIDATE"
+          test "$(git diff --name-only "$BASE" "$CANDIDATE" | wc -l)" = 2
+          sha256sum "$root"/{base,candidate}/assets/art/generated/hero_mage_prestige_{3,4}.png > "$root/out/source-asset-sha256.txt"
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --retry 3 'https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip' -o "$root/godot.zip"
+          printf '%s  %s\n' 'df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893' "$root/godot.zip" | sha256sum --check --
+          unzip -p "$root/godot.zip" Godot_v4.8-stable_linux.x86_64 > "$root/bin/godot"
+          chmod 755 "$root/bin/godot"
+          test "$("$root/bin/godot" --version)" = 4.8.stable.official.6b1d9928d
+          command -v xvfb-run
+      - name: Native Main hero and actual combat replay (baseline and new)
+        shell: bash
+        run: |
+          set -uo pipefail
+          root="$RUNNER_TEMP/mage-review"
+          fail=0
+          for p in base candidate; do
+            ref="$BASE"
+            if [[ "$p" == candidate ]]; then ref="$CANDIDATE"; fi
+            XDG_DATA_HOME="$root/$p-import" "$root/bin/godot" --headless --path "$root/$p" --editor --import --quit > "$root/out/$p-import.log" 2>&1 || fail=1
+            for tier in 5 6; do
+              d="$root/out/$p-T$tier"
+              mkdir -p "$d" "$root/$p-T$tier-user"
+              XDG_DATA_HOME="$root/$p-T$tier-user" xvfb-run -a -s '-screen 0 1920x1080x24' "$root/bin/godot" --path "$root/$p" --rendering-method gl_compatibility --script tests/q05_mage_wing_native_review.gd -- --source-sha="$ref" --tier="$tier" --out="$d" > "$d/run.log" 2>&1 || fail=1
+              cat "$d/run.log"
+              test -s "$d/hero-T$tier.png" && test -s "$d/battle-T$tier.png" || fail=1
+            done
+          done
+          exit "$fail"
+      - name: Upload raw evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mage-wing-native-review
+          path: ${{ runner.temp }}/mage-review/out
+          retention-days: 7
+          if-no-files-found: error

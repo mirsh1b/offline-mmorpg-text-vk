@@ -19,6 +19,9 @@ var _later_reply:bool=false
 var _early_reply:bool=false
 var _landing_verified:bool=false
 var _ready_during_motion:bool=false
+var _positive_on_miss:bool=false
+var _closest_miss_clearance:float=INF
+var _swing_verified:bool=false
 var _last_frame:int=-1
 
 func _initialize()->void:
@@ -28,6 +31,10 @@ func _initialize()->void:
 
 func _record(phase:String,record:Dictionary)->void:
 	if _phase_frames.has(phase):return
+	var f:TeamBattleView=_field()
+	var geometry:Dictionary=_geometry.inspect(f,"heavy-"+phase,_strict,_strict)
+	if not _baseline_observe:ck(geometry.get("ok",false),"independent native geometry during heavy "+phase)
+	record["geometry"]=geometry
 	if _write_frame("heavy-"+phase):
 		_phase_order.append(phase);_phase_frames[phase]=record
 		print("Q03_HEAVY_FRAME ",phase," ",JSON.stringify(record))
@@ -58,7 +65,14 @@ func _native_frame()->void:
 	var base:Dictionary={"event":_event_index,"actor":actual.actor,"target":actual.target,"damage":actual.damage,"frame":frame,"ground_error":Grounded.planted_error(sprite),"travel":travel,"pose":"idle" if sprite.texture==idle else ("attack" if sprite.texture==swung else "unknown"),"lean":sprite.rotation,"weapon":source,"digest":Worker.digest(snap.events)}
 	if not ck(sprite.texture in [idle,swung] and Grounded.planted_error(sprite)<=.05 and f.ground_contains(body.position),"actual supplied two-handed art and plated sole on arena floor"):return
 	if motion=="anticipation":_record("windup",base)
-	if motion=="strike":_record("strike",base)
+	if motion=="strike":
+		if sprite.texture==swung and source.get("kind")=="weapon_mask" and float(source.get("alpha",0))>=.44:_swing_verified=true
+		if actual.kind=="miss" and not source.is_empty():
+			var axis:Vector2=(Vector2(f.positions[actual.target])-Vector2(f.positions[0])).normalized()
+			var clearance:float=Geometry.clearance(f.stage,target_sprite,source.point,axis)
+			_closest_miss_clearance=minf(_closest_miss_clearance,clearance)
+			if not _baseline_observe:ck(clearance>=44.0,"actual miss swing tip stays clear of opaque target")
+		_record("strike",base)
 	if motion=="recovery":_record("recovery",base)
 	if is_instance_valid(f._team_visual_layer):
 		for clip in f._team_visual_layer.clips:
@@ -69,6 +83,7 @@ func _native_frame()->void:
 				if not ck(cue.damage==0 and cue.absorbed==0 and not cue.crit and not cue.contact,"no unearned damage in heavy windup/strike"):return
 			else:
 				if not ck(cue.damage==actual.damage and cue.absorbed==actual.absorbed and cue.crit==actual.crit,"exact entered heavy outcome receipt"):return
+				if actual.kind=="miss" and (cue.contact or cue.damage>0 or cue.absorbed>0 or clip.has("original_impact_painted")):_positive_on_miss=true
 				var resolved:String="whiff" if actual.kind=="miss" else "impact"
 				if not _phase_frames.has(resolved):
 					_landing_verified=Geometry.impact_verified(f.stage,target_sprite,clip.anchors) and TeamVisual.melee_reaches(clip.anchors,float(clip.size))
@@ -117,6 +132,8 @@ func stop()->void:
 	_manifest["heavy_frames"]=_phase_frames;_manifest["heavy_order"]=_phase_order
 	_manifest["heavy_event_index"]=_event_index;_manifest["heavy_damage"]=_event_damage;_manifest["ground_error"]=_max_ground_error;_manifest["body_travel"]=_max_travel
 	ck(_event_index>=0 and (_event_damage==0 if _miss_fixture else _event_damage>0) and _actual_label and _max_ground_error<=.05 and _recovered,"exact real entered Berserker outcome and grounded recovery")
-	if not _baseline_observe:ck(_phase_frames.has("windup") and _phase_frames.has("strike") and _phase_frames.has("recovery") and _ready_during_motion and _later_reply and not _early_reply and (_miss_fixture or _landing_verified),"distinct actual heavy preparation, strike, truthful outcome and recovery, live input")
+	if not _baseline_observe:ck(_phase_frames.has("windup") and _phase_frames.has("strike") and _phase_frames.has("recovery") and _ready_during_motion and _later_reply and not _early_reply and _swing_verified and (_miss_fixture or _landing_verified),"distinct actual heavy preparation, strike, truthful outcome and recovery, live input")
+	if not _baseline_observe and _miss_fixture:ck(not _positive_on_miss and _closest_miss_clearance>=44.0 and is_finite(_closest_miss_clearance),"actual miss has clear measured blade, zero damaging contact paint")
+	_manifest["miss_clearance"]=_closest_miss_clearance if is_finite(_closest_miss_clearance) else null
 	print("ROLLING_Q03_HEAVY ","PASS" if failures==0 else "FAIL"," order=",_phase_order," damage=",_event_damage," contact=",_landing_verified," ready=",_ready_during_motion," later_reply=",_later_reply," early_reply=",_early_reply," ground_error=",_max_ground_error," travel=",_max_travel)
 	super.stop()

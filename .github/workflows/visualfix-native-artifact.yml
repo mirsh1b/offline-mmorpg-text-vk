@@ -1,0 +1,93 @@
+name: Visual fix native evidence (artifact only)
+on:
+  push:
+    branches: [qa/visualfix-native-capture-20261229]
+permissions: {}
+concurrency:
+  group: visualfix-native-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  native:
+    if: github.repository == 'mirsh1b/offline-mmorpg-text-vk' && github.ref == 'refs/heads/qa/visualfix-native-capture-20261229'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        size: [1920x1080] # candidate adds 1600x900 after exact source approval
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the exact production source and test-only delta
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t pin < tests/visualfix_native_source_q06.txt
+          source_sha="${pin[0]}"; strict="${pin[1]}"
+          [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$strict" == baseline || "$strict" == candidate ]]
+          test "$(git rev-parse "$source_sha^{commit}")" = "$source_sha"
+          # No production source, assets, release files or existing QA may differ.
+          git diff --name-only "$source_sha" HEAD | grep -vE '^([.]github/workflows/visualfix-native-artifact[.]yml|tests/(visualfix_native_capture_q06[.]gd|visualfix_native_source_q06[.]txt|combat_visual_overlap_q03[.]gd))$' > "$RUNNER_TEMP/unapproved-delta.txt" || test "$?" = 1
+          test ! -s "$RUNNER_TEMP/unapproved-delta.txt"
+          printf 'SOURCE_SHA=%s\nCAPTURE_POLICY=%s\n' "$source_sha" "$strict" >> "$GITHUB_ENV"
+      - name: Verify official Godot 4.8 and native X11 renderer
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/godot" "$RUNNER_TEMP/visualfix-artifacts"
+          base=https://github.com/godotengine/godot-builds/releases/download/4.8-stable
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --retry 3 "$base/Godot_v4.8-stable_linux.x86_64.zip" -o "$RUNNER_TEMP/godot/godot.zip"
+          printf '%s  %s\n' 'df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893' "$RUNNER_TEMP/godot/godot.zip" | sha256sum --check --
+          unzip -p "$RUNNER_TEMP/godot/godot.zip" Godot_v4.8-stable_linux.x86_64 > "$RUNNER_TEMP/godot/godot"
+          chmod 755 "$RUNNER_TEMP/godot/godot"
+          test "$("$RUNNER_TEMP/godot/godot" --version)" = 4.8.stable.official.6b1d9928d
+          if ! command -v xvfb-run || ! command -v xauth; then sudo apt-get update -q && sudo apt-get install -y xvfb xauth libgl1-mesa-dri; fi
+          printf 'GODOT=%s\n' "$RUNNER_TEMP/godot/godot" >> "$GITHUB_ENV"
+      - name: Import once, then capture actual Main at the requested window size
+        env:
+          CAPTURE_SIZE: ${{ matrix.size }}
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          dest="$RUNNER_TEMP/visualfix-artifacts"
+          XDG_DATA_HOME="$RUNNER_TEMP/isolated-import" "$GODOT" --headless --editor --path . --import --quit > "$dest/import.log" 2>&1
+          rc=0
+          args=()
+          if [[ "$CAPTURE_POLICY" == candidate ]]; then args+=(--strict); fi
+          for mode in 1 2 5 30; do
+            out="$dest/${mode}v${mode}"; data="$RUNNER_TEMP/qa-${CAPTURE_SIZE}-${mode}"
+            mkdir -p "$out" "$data"
+            printf 'Pinned source %s, runner %s, genuine X11/OpenGL, mode %s, size %s\n' "$SOURCE_SHA" "$GITHUB_SHA" "$mode" "$CAPTURE_SIZE" | tee "$out/run.log"
+            if ! XDG_DATA_HOME="$data" RUBEZH_SOLO_QA_XDG="$data" xvfb-run -a -s '-screen 0 1920x1080x24 -nolisten tcp' timeout 180 "$GODOT" --path . --rendering-method gl_compatibility --resolution "$CAPTURE_SIZE" --script res://tests/visualfix_native_capture_q06.gd -- --source-sha="$SOURCE_SHA" --out="$out" --mode="$mode" --size="$CAPTURE_SIZE" "${args[@]}" >> "$out/run.log" 2>&1; then rc=1; fi
+            tail -8 "$out/run.log"
+          done
+          python3 - "$dest" "$CAPTURE_SIZE" "$SOURCE_SHA" <<'PY'
+          import hashlib,json,pathlib,struct,sys
+          dest,size,source=pathlib.Path(sys.argv[1]),tuple(map(int,sys.argv[2].split('x'))),sys.argv[3]
+          result=[]
+          for mode in (1,2,5,30):
+              sub=dest/f'{mode}v{mode}'; manifest=json.loads((sub/'manifest.json').read_text())
+              assert manifest['source']==source and tuple(manifest['resolution'])==size and manifest['renderer']!='headless'
+              for name in manifest['originals']:
+                  p=sub/name; data=p.read_bytes(); assert data[:8]==b'\x89PNG\r\n\x1a\n' and struct.unpack('>II',data[16:24])==size
+                  result.append({'file':str(p.relative_to(dest)),'sha256':hashlib.sha256(data).hexdigest(),'bytes':len(data)})
+              assert any(x.endswith('-idle.png') for x in manifest['originals']) and any(x.endswith('-committed.png') for x in manifest['originals'])
+          (dest/'raw-sha256.json').write_text(json.dumps(result,indent=2))
+          PY
+          exit "$rc"
+      - name: Retain untouched raw screenshots, manifests and logs (NO release/publish)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rubezh-visualfix-${{ matrix.size }}-${{ github.sha }}
+          path: ${{ runner.temp }}/visualfix-artifacts
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

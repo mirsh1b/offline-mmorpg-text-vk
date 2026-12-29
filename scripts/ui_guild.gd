@@ -2,6 +2,7 @@ extends RefCounted
 
 # Guild interface exclusively presents and invokes the persistent Guild/Game API.
 const SocialSkin=preload("res://scripts/ui_social_skin.gd")
+const GroupVisual=preload("res://scripts/ui_group_visual.gd")
 const Present=preload("res://scripts/battle_stats_presenter.gd")
 const Timing=preload("res://scripts/ui_group_timing.gd")
 const CalendarRules=preload("res://scripts/ui_calendar.gd")
@@ -103,43 +104,45 @@ func render(owner) -> void:
 		Timing.mount(ui,ui.center)
 		_render_catalog(actor)
 		return
-	# Compact identity plate, then one persistent tab strip. Each panel below
-	# is a real workspace: no giant decorative repeat or empty half-card.
-	var header=SocialSkin.surface(ui,ui.center,GOLD,5)
-	var v=ui._v(header,4)
-	var row=ui._h(v,14)
-	ui._texture(row,Heraldry.crest(str(guild.get("id",""))),54,54)
-	var info=ui._v(row,2)
-	info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	var name=ui._text(info,str(guild.get("name","Гильдия")),27,GOLD)
-	name.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
-	name.tooltip_text=str(guild.get("name","Гильдия"))
+	# Art is a contained backdrop; hierarchy and all live information are
+	# still ordinary native controls. The actual crest and chief stay first.
+	var hero=GroupVisual.hero(ui,ui.center,true,126);hero.set_meta("guild_visual_masthead",true)
+	var crest=GroupVisual.panel(hero,GOLD,5,GroupVisual.INK);crest.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+	ui._texture(crest,Heraldry.crest(str(guild.get("id",""))),75,75)
+	var info=ui._v(hero,2);info.size_flags_horizontal=Control.SIZE_EXPAND_FILL;info.alignment=BoxContainer.ALIGNMENT_CENTER
+	ui._text(info,"СВОЁ БРАТСТВО  ·  РУБЕЖ",13,GroupVisual.GOLD)
+	GroupVisual.title(ui,info,str(guild.get("name","Гильдия")),32)
 	var leader=ui._find_actor(str(guild.get("leader_id","")))
 	var strategy=str({"elite":"Элита","balanced":"Баланс","mass":"Массовый набор"}.get(str(guild.get("strategy","balanced")),"Баланс"))
 	var chief_row=ui._h(info,5)
-	ui._text(chief_row,"Глава:",15,MUTED)
+	ui._text(chief_row,"Глава:",15,GroupVisual.MUTED)
 	var chief=ui._button(chief_row,str(leader.get("nick","—")),func():ui._profile(str(guild.get("leader_id",""))),0,29,GOLD);chief.flat=true;chief.disabled=leader.is_empty()
 	if not leader.is_empty():
 		var leader_stats=ui._text(chief_row,"· ур. %d · ГС %s"%[leader.get("level",1),ui._fmt(ui._gear_score(leader))],15,TEAL)
 		leader_stats.set_meta("guild_own_leader_summary",true)
-	ui._text(info,"Гильдия · ур. %d · %s" % [guild.get("level",1),strategy],15,MUTED,true)
-	ui._button(row,"Реестр",func():browse_mode=true;ui._render_center(),84,34,TEAL).size_flags_vertical=Control.SIZE_SHRINK_CENTER
-	ui._button(row,"Обновить",ui._render_center,100,34,TEAL).size_flags_vertical=Control.SIZE_SHRINK_CENTER
-	var leave=ui._button(row,"Выйти",func():_confirm_leave(),76,34,RED);leave.size_flags_vertical=Control.SIZE_SHRINK_CENTER;leave.disabled=not _available() or Timing.pending_record(guild)
-	var stats=ui._h(v,5)
-	_guild_stat(stats,"УЧАСТНИКИ","%d/%d" % [guild.get("members",[]).size(),Guild.capacity(guild)],"Цель набора: %d" % guild.get("recruit_target",Guild.capacity(guild)))
-	_guild_stat(stats,"ELO",ui._fmt(guild.get("rating",1000)),"%d побед · %d поражений" % [guild.get("wins",0),guild.get("losses",0)])
-	_guild_stat(stats,"КАЗНА",ui._fmt(guild.get("treasury",0))+" зол.","Ваш взнос: "+ui._fmt(actor.get("guild_contrib",0)))
+	ui._text(info,"Гильдия · ур. %d · %s" % [guild.get("level",1),strategy],15,GroupVisual.IVORY,true)
+	var management=ui._v(hero,4);management.alignment=BoxContainer.ALIGNMENT_CENTER
+	var row=ui._h(management,6)
+	GroupVisual.button(ui._button(row,"Реестр",func():browse_mode=true;ui._render_center(),84,36,TEAL))
+	GroupVisual.button(ui._button(row,"Обновить",ui._render_center,100,36,TEAL))
+	var leave=GroupVisual.button(ui._button(row,"Выйти",func():_confirm_leave(),76,36,RED),GroupVisual.RED);leave.disabled=not _available() or Timing.pending_record(guild)
 	var rank:String=_role(guild,actor)
-	_guild_stat(stats,"ВАША РОЛЬ",_role_name(rank),str(RANK_INFO.get(rank,"")))
+	var your_role=GroupVisual.badge(ui,management,"ВАША РОЛЬ · "+_role_name(rank),RANK_COLOR.get(rank,GroupVisual.GOLD),14)
+	your_role.tooltip_text=str(RANK_INFO.get(rank,""))
+	var header=GroupVisual.panel(ui.center,EDGE,5);var v=ui._v(header,4)
+	var stats=ui._h(v,6);var total:int=guild.get("members",[]).size();var capacity:int=Guild.capacity(guild)
+	var online:int=Guild.members(ui.game,str(guild.get("id",""))).filter(func(a):return bool(a.get("online",str(a.get("id",""))=="player"))).size()
+	GroupVisual.metric(ui,stats,"УЧАСТНИКИ","%d/%d"%[total,capacity],"%d в сети · %d мест свободно"%[online,maxi(0,capacity-total)],GroupVisual.TEAL)
+	GroupVisual.metric(ui,stats,"ELO",ui._fmt(guild.get("rating",1000)),"%d побед · %d поражений"%[guild.get("wins",0),guild.get("losses",0)])
+	GroupVisual.metric(ui,stats,"КАЗНА",ui._fmt(guild.get("treasury",0))+" зол.","Ваш взнос: "+ui._fmt(actor.get("guild_contrib",0)))
+	GroupVisual.metric(ui,stats,"РАЗВИТИЕ","Уровень %d"%guild.get("level",1),"Цель набора: %d"%guild.get("recruit_target",capacity),GroupVisual.TEAL)
 	var xp_row=ui._h(v,8)
-	var bar=ProgressBar.new();var level=int(guild.get("level",1))
-	bar.max_value=maxi(1,int(Guild.xp_needed(level)));bar.value=guild.get("xp",0);bar.show_percentage=false;bar.custom_minimum_size.y=7;bar.size_flags_horizontal=Control.SIZE_EXPAND_FILL;bar.tooltip_text="Опыт до следующего уровня гильдии"
-	xp_row.add_child(bar)
-	ui._text(xp_row,"Опыт %s / %s" % [ui._fmt(guild.get("xp",0)),ui._fmt(bar.max_value)],14,MUTED)
+	var xp_max:int=maxi(1,int(Guild.xp_needed(int(guild.get("level",1)))))
+	var bar=GroupVisual.meter(xp_row,float(guild.get("xp",0)),xp_max,GroupVisual.GOLD,7);bar.tooltip_text="Опыт до следующего уровня гильдии"
+	ui._text(xp_row,"Опыт %s / %s" % [ui._fmt(guild.get("xp",0)),ui._fmt(xp_max)],14,GroupVisual.MUTED)
 	_deputy_invitation(guild,actor)
 	Timing.mount(ui,ui.center,guild)
-	var tabs=ui._h(ui.center,5)
+	var tabs=ui._h(ui.center,7);tabs.set_meta("guild_visual_navigation",true)
 	var sections=[["members","Состав"],["recruit","Набор и заявки"],["raid","Боссы и рейды"],["war","Войны"],["treasury","Казна и трофеи"],["log","Хроника и отчёты"]]
 	if Guild.has_method("career_snapshot"):
 		var offers=_career_invitations(actor,guild)
@@ -148,11 +151,14 @@ func render(owner) -> void:
 		var pending_tactic:Dictionary=Guild.tactics_status(ui.game,actor).get("offer",{})
 		sections.insert(4,["tactics","Тактика · запрос" if _command_id(pending_tactic)==str(actor.get("id","")) else "Тактика"])
 	if Guild.has_method("upcoming_activities"):sections.insert(sections.size()-1,["calendar","Календарь"])
-	for index in sections.size():
-		if index>0 and index%5==0:tabs=ui._h(ui.center,5)
-		var pair:Array=sections[index]
-		var button=ui._button(tabs,pair[1],func():section=pair[0];ui._render_center(),0,39)
-		ui._nav_skin(button);button.toggle_mode=true;button.set_pressed_no_signal(section==pair[0]);button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	# Workspace groups replace two undifferentiated rows; exact labels and
+	# routes stay intact for real actions and existing accessibility tests.
+	for group in [["БРАТСТВО",["members","career","recruit","tactics"],GroupVisual.GOLD],["БОЕВЫЕ СОБЫТИЯ",["raid","war","calendar"],GroupVisual.TEAL],["РЕСУРСЫ И ИСТОРИЯ",["treasury","log"],GroupVisual.GOLD]]:
+		var nav=GroupVisual.group_tabs(ui,tabs,group[0],group[2])
+		for pair in sections:
+			if not pair[0] in group[1]:continue
+			var button=ui._button(nav,pair[1],func():section=pair[0];ui._render_center(),0,37)
+			GroupVisual.button(button,group[2],true);button.toggle_mode=true;button.set_pressed_no_signal(section==pair[0]);button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	match section:
 		"members":_render_members(guild,actor)
 		"career":
@@ -447,8 +453,9 @@ func _confirm_leave()->void:
 	dialog.popup_centered(Vector2i(530,200))
 
 func _render_members(guild:Dictionary,actor:Dictionary)->void:
-	_deputy_controls(guild,actor)
-	_command_overview(ui.center,guild,false)
+	var leadership=ui._h(ui.center,7);leadership.set_meta("guild_visual_leadership",true)
+	_deputy_controls(guild,actor,leadership)
+	_command_overview(leadership,guild,false)
 	var tactic_id:String=_command_id(Tactics.active(ui.game,guild))
 	var tools=SocialSkin.chapter(ui,ui.center,"Состав братства")
 	var q=LineEdit.new();q.placeholder_text="Поиск участника";q.text=member_query;q.custom_minimum_size=Vector2(210,32);q.size_flags_horizontal=Control.SIZE_EXPAND_FILL;tools.add_child(q)
@@ -512,8 +519,10 @@ func _render_members(guild:Dictionary,actor:Dictionary)->void:
 		_roster_tactic_experience(row,member)
 		var resources=ui._v(row,1);SocialSkin.cols(resources,124,1.15)
 		var energy:int=ui._energy(member)
-		ui._text(resources,"Энергия %d"%energy,15,GREEN if energy>=50 else (GOLD if energy>=20 else RED),true)
-		ui._text(resources,"Взнос "+ui._fmt(member.get("guild_contrib",0)),15,IVORY,true)
+		var tint:Color=GroupVisual.GREEN if energy>=50 else (GroupVisual.GOLD if energy>=20 else GroupVisual.RED)
+		ui._text(resources,"Энергия %d"%energy,14,tint,true)
+		GroupVisual.meter(resources,energy,float(ui.game.ENERGY_MAX),tint,4)
+		ui._text(resources,"Взнос "+ui._fmt(member.get("guild_contrib",0)),14,GroupVisual.IVORY,true)
 		var actions=ui._h(row,4);actions.custom_minimum_size.x=240;actions.size_flags_vertical=Control.SIZE_SHRINK_CENTER
 		ui._button(actions,"Профиль",func():ui._profile(id),118,30,TEAL)
 		if _can_kick(guild,actor,member) or ["recruit","member","veteran","officer","leader"].any(func(r):return _can_rank(guild,actor,member,r)):
@@ -532,7 +541,7 @@ func _roster_header(header:Control,public_view:bool)->void:
 
 func _roster_identity(row:Control,a:Dictionary,id:String,viewer:Dictionary,public_view:bool)->void:
 	var who=ui._h(row,5);SocialSkin.cols(who,180,2.2)
-	ui._portrait(who,a,36)
+	ui._portrait(who,a,42)
 	var identity=ui._v(who,1);identity.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var name=ui._button(identity,str(a.get("nick","?"))+(" · вы" if id==str(viewer.get("id","")) else ""),func():
 		if public_view:_open_member_equipment(id)
@@ -544,7 +553,7 @@ func _roster_identity(row:Control,a:Dictionary,id:String,viewer:Dictionary,publi
 
 func _roster_rank(row:Control,guild:Dictionary,a:Dictionary,rank:String,tactic_id:String)->void:
 	var col=ui._v(row,0);SocialSkin.cols(col,128,1.15)
-	var rank_label=ui._text(col,_role_name(rank),16,RANK_COLOR.get(rank,MUTED),true);rank_label.tooltip_text=str(RANK_INFO.get(rank,""))
+	var rank_label=GroupVisual.badge(ui,col,_role_name(rank),RANK_COLOR.get(rank,MUTED),14);rank_label.tooltip_text=str(RANK_INFO.get(rank,""))
 	rank_label.set_meta("guild_roster_rank",str(a.get("id","")))
 	if rank=="deputy":ui._text(col,"Звание: "+Guild.rank_name(str(a.get("guild_rank","member"))),14,MUTED,true)
 	var id:String=str(a.get("id",""))
@@ -554,13 +563,13 @@ func _roster_rank(row:Control,guild:Dictionary,a:Dictionary,rank:String,tactic_i
 	# Human records use commander_id; NPC records use npc_id. Both identities
 	# originate in the same validated active appointment.
 	if not tactic_id.is_empty() and id==tactic_id:
-		var badge=ui._text(col,"Тактик",14,TEAL,true);badge.set_meta("guild_roster_tactician",id)
+		var badge=GroupVisual.badge(ui,col,"Тактик",GroupVisual.TEAL,13);badge.set_meta("guild_roster_tactician",id)
 		badge.tooltip_text="Действующая отдельная роль командования, не карьерное звание и не доступ к казне."
 
 func _roster_stats(row:Control,a:Dictionary)->void:
 	var col=ui._v(row,0);SocialSkin.cols(col,125,1.15)
-	ui._text(col,"Ур. %s · ГС %s"%[a.get("level",1),ui._fmt(ui._gear_score(a))],16,TEAL,true)
-	ui._text(col,"Мощь "+ui._fmt(ui._stat_power(a)),15,IVORY,true)
+	ui._text(col,"ГС "+ui._fmt(ui._gear_score(a)),19,GroupVisual.TEAL,true)
+	ui._text(col,"Мощь "+ui._fmt(ui._stat_power(a))+" · ур. %s"%a.get("level",1),14,GroupVisual.IVORY,true)
 
 # Only earned progress totals, no private receipt details or simulated results.
 func _roster_tactic_experience(row:Control,a:Dictionary)->void:
@@ -574,18 +583,22 @@ func _roster_tactic_experience(row:Control,a:Dictionary)->void:
 func _command_overview(parent:Control,guild:Dictionary,public_view:bool)->void:
 	var status:Dictionary=Tactics.status(ui.game,guild)
 	var commander:Dictionary=ui._find_actor(_command_id(status.get("active",{})))
-	var row=ui._h(parent,6)
+	var row=ui._h(parent,6);row.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	if public_view:
 		var deputy:Dictionary=ui._find_actor(str(guild.get("deputy_id","")))
-		var deputy_card=SocialSkin.surface(ui,row,Color("b8a4d8"),5);SocialSkin.cols(deputy_card,190)
-		var d=ui._h(deputy_card,5);var words=ui._v(d,1);words.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		var deputy_card=GroupVisual.panel(row,Color("b8a4d8"),6);SocialSkin.cols(deputy_card,190)
+		var d=ui._h(deputy_card,5)
+		if not deputy.is_empty() and _role(guild,deputy)=="deputy":ui._portrait(d,deputy,40)
+		var words=ui._v(d,1);words.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		ui._text(words,"ЗАМЕСТИТЕЛЬ",14,MUTED)
 		if not deputy.is_empty() and _role(guild,deputy)=="deputy":
 			var did:String=str(deputy.get("id",""));var name=ui._button(words,str(deputy.get("nick","—")),func():ui._profile(did),0,29,Color("d4b8ff"));name.flat=true;name.alignment=HORIZONTAL_ALIGNMENT_LEFT;name.set_meta("guild_public_deputy",did)
 			ui._text(words,"Карьерное звание: "+Guild.rank_name(str(deputy.get("guild_rank","member"))),14,MUTED,true)
 		else:ui._text(words,"Не назначен",16,MUTED)
-	var tactic_card=SocialSkin.surface(ui,row,TEAL,5);SocialSkin.cols(tactic_card,240)
-	var t=ui._h(tactic_card,8);var details=ui._v(t,1);details.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var tactic_card=GroupVisual.panel(row,GroupVisual.TEAL,6);SocialSkin.cols(tactic_card,240)
+	var t=ui._h(tactic_card,8)
+	if not commander.is_empty():ui._portrait(t,commander,40)
+	var details=ui._v(t,1);details.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	ui._text(details,"ТАКТИК · ОТДЕЛЬНАЯ РОЛЬ",14,MUTED)
 	if not commander.is_empty():
 		var cid:String=str(commander.get("id",""));var portfolio:Dictionary=TacticExperience.view(commander)
@@ -655,14 +668,19 @@ func _deputy_invitation(guild:Dictionary,actor:Dictionary)->void:
 			if current==offer:ui._action("guild_respond_deputy",[offer["id"],yes])
 		,104,34,GREEN if yes else RED).disabled=not _available()
 
-func _deputy_controls(guild:Dictionary,actor:Dictionary)->void:
+func _deputy_controls(guild:Dictionary,actor:Dictionary,parent:Control=null)->void:
 	if not Guild.has_method("member_role"):return
-	var card=ui._panel(ui.center,Color("202b34"),Color("665875"),6);var row=ui._h(card,6)
+	if parent==null:parent=ui.center
+	var card=GroupVisual.panel(parent,Color("a995c4"),6);card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var body=ui._v(card,3);var head=ui._h(body,7)
 	var deputy:Dictionary=ui._find_actor(str(guild.get("deputy_id","")))
 	var current:bool=not deputy.is_empty() and _role(guild,deputy)=="deputy"
-	var col=ui._v(row,2);col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	ui._text(col,"Заместитель: "+str(deputy.get("nick","")) if current else "Заместитель не назначен",17,GOLD,true)
-	ui._text(col,"Единственная роль · рабочие права главы; назначение не меняет карьерное звание.",14,MUTED,true)
+	if current:ui._portrait(head,deputy,40)
+	var col=ui._v(head,1);col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	ui._text(col,"ЗАМЕСТИТЕЛЬ",13,Color("b8a4d8"))
+	ui._text(col,str(deputy.get("nick","")) if current else "Не назначен",19,GroupVisual.IVORY,true)
+	ui._text(col,"Единственная роль · рабочие права главы; назначение не меняет карьерное звание.",13,GroupVisual.MUTED,true)
+	var row=ui._h(body,4)
 	if _role(guild,actor)=="deputy" and ui.game.has_method("guild_resign_deputy"):
 		var revision:int=int(guild.get("deputy_revision",0))
 		ui._button(row,"Сложить полномочия",func():
@@ -1238,7 +1256,7 @@ func _render_war(guild:Dictionary,actor:Dictionary)->void:
 			var member_id:String=str(member.get("id",""));var status:String=_group_member_status(member,{"min_level":1,"energy":15},denied)
 			statuses[member_id]=status
 			if status=="Готов":available[member_id]=true
-		var team_card=ui._panel(ui.center,PANEL,EDGE,5)
+		var team_card=GroupVisual.panel(ui.center,EDGE,5)
 		var team_col=ui._v(team_card,4);var team_head=ui._h(team_col,6)
 		var caption=ui._text(team_head,("Ручной состав · %d / 5 · минимум 3 (включая вас)"%[selected_war_members.size()+1]) if war_manual_draft else "Автоподбор · 3–5 бойцов (включая вас)",16,TEAL,true)
 		caption.set_meta("small_war_draft_mode",true);caption.size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -1267,7 +1285,7 @@ func _render_war(guild:Dictionary,actor:Dictionary)->void:
 			check.add_theme_font_size_override("font_size",15);check.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;check.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			check.set_pressed_no_signal(chosen);check.disabled=not able and not chosen;check.set_meta("small_war_pick",member_id)
 			check.set_meta("small_war_member_status",statuses[member_id]);check.tooltip_text="%s · ур. %d · ГС %s · %s"%[ui._class(a),a.get("level",1),ui._fmt(ui._gear_score(a)),statuses[member_id]]
-			team.add_child(check)
+			GroupVisual.choice(check);team.add_child(check)
 			check.toggled.connect(func(on):
 				if on and selected_war_members.size()<4:selected_war_members.append(member_id);war_manual_draft=true
 				elif on:check.set_pressed_no_signal(false);ui._show_notice("Отряд уже полон.");return
@@ -1346,21 +1364,26 @@ func _mass_roster_preview(target_id:String)->void:
 	if left.size()!=30 or right.size()!=30:return
 	var rival:Dictionary=Guild.get_guild(ui.game,target_id)
 	var dialog=AcceptDialog.new();dialog.title="Текущий состав 30×30 · "+str(rival.get("name","Соперник"));dialog.ok_button_text="Закрыть"
-	dialog.set_meta("mass_roster_dialog",target_id)
+	dialog.set_meta("mass_roster_dialog",target_id);GroupVisual.popup(ui,dialog)
 	# Keep scrolling as the direct dialog content, so all 60 names never
 	# inflate the window beyond the viewport or hide its close control.
 	var scroll=ScrollContainer.new();scroll.custom_minimum_size=Vector2(890,450);scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;dialog.add_child(scroll)
 	var body=ui._v(scroll,7);body.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	ui._text(body,"Две реальные команды · 60 бойцов",22,GOLD,true)
+	GroupVisual.title(ui,body,"Две реальные команды · 60 бойцов",26)
 	ui._text(body,"Текущий канонический подбор, ещё не бронь. Перед началом доступность и состав проверяются заново.",15,MUTED,true)
 	var split=ui._h(body,10);split.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	for side in [0,1]:
 		var column=ui._v(split,3);column.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		ui._text(column,"НАШИ · 30" if side==0 else "СОПЕРНИКИ · 30",18,TEAL if side==0 else RED)
-		for id in left if side==0 else right:
-			var a:Dictionary=ui._find_actor(str(id))
-			var label=ui._text(column,"%s · %s · ур. %d · ГС %s"%[a.get("nick",id),ui._class(a),a.get("level",0),ui._fmt(ui._gear_score(a))],15,IVORY,true)
-			label.set_meta("mass_roster_actor",str(id));label.set_meta("mass_roster_side",side)
+		var heading=GroupVisual.panel(column,GroupVisual.TEAL if side==0 else GroupVisual.RED,5)
+		ui._text(heading,"НАШИ · 30" if side==0 else "СОПЕРНИКИ · 30",16,GroupVisual.TEAL if side==0 else GroupVisual.RED)
+		var ids:Array=left if side==0 else right
+		for i in ids.size():
+			var id:String=str(ids[i]);var a:Dictionary=ui._find_actor(id)
+			var line=SocialSkin.row(ui,column,i,false,Color(0,0,0,0))
+			var label=ui._text(line,str(a.get("nick",id))+" · "+ui._class(a),14,ui._nick_color(a),true)
+			label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			label.set_meta("mass_roster_actor",id);label.set_meta("mass_roster_side",side)
+			ui._text(line,"Ур. %d · ГС %s"%[a.get("level",0),ui._fmt(ui._gear_score(a))],14,GroupVisual.TEAL)
 	ui.add_child(dialog);dialog.confirmed.connect(dialog.queue_free);dialog.canceled.connect(dialog.queue_free);dialog.popup_centered(Vector2i(930,490))
 
 func _render_mass_war(guild:Dictionary,actor:Dictionary)->void:
@@ -1371,12 +1394,15 @@ func _render_mass_war(guild:Dictionary,actor:Dictionary)->void:
 	var ready_ids:Array=own.map(func(a):return str(a.get("id","")))
 	var remaining=maxi(0,ceili(float(guild.get("next_mass_war_at",0))-float(ui.game.time_min)))
 	var own_ready:bool=int(guild.get("level",1))>=9 and own.size()>=30 and scope[1] in ready_ids
-	var summary=ui._panel(ui.center,Color("193948"),Color("4caec3"),10);var v=ui._v(summary,5)
-	ui._text(v,"ВЕЛИКАЯ ВОЙНА · 30 : 30",29,GOLD)
-	ui._text(v,"Массовый рейтинг %s · победы %d · поражения %d" % [ui._fmt(guild.get("mass_rating",1000)),guild.get("mass_wins",0),guild.get("mass_losses",0)],20,IVORY)
-	ui._text(v,"Требования: гильдия уровня 9+, герой уровня 20+, на каждой стороне 30 реальных онлайн-бойцов с 25 энергией. Интервал между войнами 6 игровых часов.",16,MUTED,true)
-	var availability=ui._text(v,"Гильдия %d/9 · доступных бойцов %d/30 · ваша энергия %d/25" % [guild.get("level",1),own.size(),ui._energy(actor)],22,TEAL if own_ready else RED,true)
+	var summary=GroupVisual.panel(ui.center,GroupVisual.TEAL,8,GroupVisual.ELEVATED);var v=ui._v(summary,5)
+	GroupVisual.title(ui,v,"ВЕЛИКАЯ ВОЙНА · 30 : 30",31)
+	var war_facts=ui._h(v,6)
+	GroupVisual.metric(ui,war_facts,"МАССОВЫЙ ELO",ui._fmt(guild.get("mass_rating",1000)),"%d побед · %d поражений"%[guild.get("mass_wins",0),guild.get("mass_losses",0)])
+	GroupVisual.metric(ui,war_facts,"УРОВЕНЬ ГИЛЬДИИ","%d/9"%guild.get("level",1),"Минимальный уровень 9",GroupVisual.TEAL if int(guild.get("level",1))>=9 else GroupVisual.RED)
+	var availability=GroupVisual.metric(ui,war_facts,"ДОСТУПНЫЕ БОЙЦЫ","%d/30"%own.size(),"Без подтверждённых конфликтов",GroupVisual.TEAL if own_ready else GroupVisual.RED)
 	availability.set_meta("mass_own_available",ready_ids)
+	GroupVisual.metric(ui,war_facts,"ВАША ЭНЕРГИЯ","%d/25"%ui._energy(actor),"Цена на каждого бойца",GroupVisual.TEAL if scope[1] in ready_ids else GroupVisual.RED)
+	ui._text(v,"Требования: гильдия уровня 9+, герой уровня 20+, на каждой стороне 30 реальных онлайн-бойцов с 25 энергией. Интервал между войнами 6 игровых часов.",16,MUTED,true)
 	ui._text(v,"Гильдия занята" if Timing.pending_record(guild) else ("Перезарядка завершена" if remaining==0 else "Перезарядка: %d игровых мин."%remaining),16,TEAL if remaining==0 and not Timing.pending_record(guild) else GOLD)
 	if not _is_manager(actor):ui._text(v,"Массовую войну объявляет глава, заместитель или офицер.",17,MUTED)
 	if _is_manager(actor):
@@ -1407,7 +1433,7 @@ func _render_mass_war(guild:Dictionary,actor:Dictionary)->void:
 			var check=CheckButton.new();check.text="%s · %s"%[a.get("nick","?"),"ур. %d"%a.get("level",1) if able else statuses[id]];check.add_theme_font_size_override("font_size",14)
 			check.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;check.size_flags_horizontal=Control.SIZE_EXPAND_FILL;check.set_pressed_no_signal(chosen);check.disabled=not able and not chosen
 			check.tooltip_text="%s · ур. %d · ГС %s · энергия %d · %s"%[ui._class(a),a.get("level",1),ui._fmt(ui._gear_score(a)),ui._energy(a),statuses[id]]
-			check.set_meta("mass_war_pick",id);check.set_meta("mass_war_member_status",statuses[id]);grid.add_child(check)
+			check.set_meta("mass_war_pick",id);check.set_meta("mass_war_member_status",statuses[id]);GroupVisual.choice(check);grid.add_child(check)
 			check.toggled.connect(func(on):
 				if on and mass_members.size()<29:mass_members.append(id);mass_manual_draft=true
 				elif on:check.set_pressed_no_signal(false);ui._show_notice("Отряд уже полон.");return
@@ -1429,7 +1455,7 @@ func _render_mass_war(guild:Dictionary,actor:Dictionary)->void:
 		var next=ui._button(h,"›",func():mass_page+=1;ui._render_center(),50,37);next.disabled=mass_page+1>=pages
 		for entry in rivals.slice(mass_page*MASS_PAGE,mini((mass_page+1)*MASS_PAGE,rivals.size())):
 			var rival=entry.guild;var id:String=str(rival.get("id",""));var ready:int=int(entry.ready)
-			var card=ui._panel(ui.center,PANEL,EDGE,7);var row=ui._h(card,7)
+			var card=GroupVisual.panel(ui.center,EDGE,7,GroupVisual.ELEVATED);var row=ui._h(card,9)
 			var col=ui._v(row,2);col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			ui._text(col,str(rival.get("name","Гильдия")),22,GOLD)
 			ui._text(col,"Уровень %d · участников %d · доступных %d/30 · рейтинг %d" % [rival.get("level",1),rival.get("members",[]).size(),ready,rival.get("mass_rating",1000)],16,TEAL if ready>=30 else MUTED,true)
@@ -1573,13 +1599,13 @@ func _render_treasury(guild:Dictionary,actor:Dictionary)->void:
 	var audit:Dictionary={}
 	if Guild.has_method("treasury_snapshot"):audit=Guild.treasury_snapshot(ui.game,str(guild.get("id","")),actor)
 	if not audit.is_empty():
-		var tabs=ui._h(ui.center,7)
+		var nav_outer=ui._h(ui.center,7);var tabs=GroupVisual.group_tabs(ui,nav_outer,"КАЗНА · ВНУТРЕННИЙ УЧЁТ",GroupVisual.GOLD)
 		for pair in [["bank","Казна и трофеи"],["ledger","Журнал операций"],["decisions","Выдачи и споры"]]:
 			var button=ui._button(tabs,pair[1],func():treasury_view=pair[0];ui._render_center(),0,35)
-			ui._nav_skin(button);button.toggle_mode=true;button.set_pressed_no_signal(treasury_view==pair[0]);button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			GroupVisual.button(button,GroupVisual.GOLD,true);button.toggle_mode=true;button.set_pressed_no_signal(treasury_view==pair[0]);button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		if treasury_view=="ledger":_render_treasury_ledger(audit);return
 		if treasury_view=="decisions":_render_treasury_decisions(guild,actor);return
-	var funds=ui._panel(ui.center,PANEL,EDGE,6);var v=ui._v(funds,5)
+	var funds=GroupVisual.panel(ui.center,GroupVisual.GOLD,6);var v=ui._v(funds,5)
 	var row=ui._h(v,12)
 	_guild_stat(row,"КАЗНА ГИЛЬДИИ",ui._fmt(guild.get("treasury",0))+" зол.","Реальные накопления гильдии")
 	_guild_stat(row,"ВАШ КОШЕЛЁК",ui._fmt(actor.get("gold",0))+" зол.","Личные средства")
@@ -1739,7 +1765,7 @@ func _loot_candidates(scope:Array,item_id:String)->void:
 	var item:Dictionary=Guild._find_bank_item(guild,item_id)
 	if item.is_empty():ui._show_notice("Трофей больше не находится в банке.");ui._render_center();return
 	var rows:Array=Guild.loot_candidates(ui.game,str(guild.get("id","")),item_id)
-	var dialog=AcceptDialog.new();dialog.title="Кандидаты на трофей · "+str(item.get("name","Предмет"));dialog.ok_button_text="Закрыть";dialog.set_meta("guild_loot_candidate_dialog",item_id)
+	var dialog=AcceptDialog.new();dialog.title="Кандидаты на трофей · "+str(item.get("name","Предмет"));dialog.ok_button_text="Закрыть";dialog.set_meta("guild_loot_candidate_dialog",item_id);GroupVisual.popup(ui,dialog)
 	var body_height:int=clampi(190+rows.size()*38,280,550)
 	var scroll=ScrollContainer.new();scroll.custom_minimum_size=Vector2(1030,body_height);scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;dialog.add_child(scroll)
 	var body=ui._v(scroll,7);body.size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -1897,24 +1923,25 @@ func _public_recruitment(parent:Control,g:Dictionary,actor:Dictionary)->void:
 
 func _render_public(guild:Dictionary,actor:Dictionary)->void:
 	var m=_public_metrics(guild)
-	var header=SocialSkin.surface(ui,ui.center,GOLD,5)
-	var v=ui._v(header,4)
-	var row=ui._h(v,13)
-	ui._texture(row,Heraldry.crest(str(guild.get("id",""))),54,54)
-	var identity=ui._v(row,1);identity.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	ui._text(identity,str(guild.get("name","Гильдия")),27,GOLD,true)
+	var row=GroupVisual.hero(ui,ui.center,true,118);row.set_meta("guild_public_visual_masthead",true)
+	var crest=GroupVisual.panel(row,GOLD,5,GroupVisual.INK);crest.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+	ui._texture(crest,Heraldry.crest(str(guild.get("id",""))),70,70)
+	var identity=ui._v(row,1);identity.size_flags_horizontal=Control.SIZE_EXPAND_FILL;identity.alignment=BoxContainer.ALIGNMENT_CENTER
+	ui._text(identity,"ПУБЛИЧНОЕ БРАТСТВО  ·  РЕЕСТР",13,GroupVisual.GOLD)
+	GroupVisual.title(ui,identity,str(guild.get("name","Гильдия")),30)
 	var sub=ui._h(identity,4)
 	ui._text(sub,"Глава:",15,MUTED)
 	var chief=ui._button(sub,str(m.leader.get("nick","—")),func():ui._profile(str(guild.get("leader_id",""))),0,29,GOLD);chief.flat=true;chief.disabled=m.leader.is_empty()
 	var leader_stats=ui._text(sub,"· ур. %d · ГС %s"%[m.leader_level,ui._fmt(m.leader_gs)],15,TEAL)
 	leader_stats.set_meta("guild_public_leader_summary",true)
 	ui._text(identity,"Публичный профиль · гильдия ур. %d"%guild.get("level",1),15,MUTED,true)
-	ui._button(row,"‹ Реестр",func():public_guild_id="";browse_mode=true;ui._render_center(),104,34,TEAL).size_flags_vertical=Control.SIZE_SHRINK_CENTER
-	var stats=ui._h(v,5)
-	_guild_stat(stats,"СОСТАВ","%d/%d · %d онлайн"%[m.count,Guild.capacity(guild),m.online],"%d свободных мест"%maxi(0,Guild.capacity(guild)-m.count))
-	_guild_stat(stats,"ELO",ui._fmt(guild.get("rating",1000)),"Elo обычных войн гильдий")
-	_guild_stat(stats,"СР. УР. / ГС","%.1f / %s"%[m.avg_level,ui._fmt(m.avg_gs)],"Средние показатели действительного состава")
-	_guild_stat(stats,"СР. ELO",ui._fmt(m.avg_rating),"Средний личный рейтинг участников")
+	GroupVisual.button(ui._button(row,"‹ Реестр",func():public_guild_id="";browse_mode=true;ui._render_center(),104,36,TEAL)).size_flags_vertical=Control.SIZE_SHRINK_CENTER
+	var header=GroupVisual.panel(ui.center,EDGE,5);var v=ui._v(header,4)
+	var stats=ui._h(v,6)
+	GroupVisual.metric(ui,stats,"СОСТАВ","%d/%d"%[m.count,Guild.capacity(guild)],"%d онлайн · %d мест свободно"%[m.online,maxi(0,Guild.capacity(guild)-m.count)],GroupVisual.TEAL)
+	GroupVisual.metric(ui,stats,"ELO",ui._fmt(guild.get("rating",1000)),"Обычные войны")
+	GroupVisual.metric(ui,stats,"СР. УР. / ГС","%.1f / %s"%[m.avg_level,ui._fmt(m.avg_gs)],"Действительный состав",GroupVisual.TEAL)
+	GroupVisual.metric(ui,stats,"СР. ELO",ui._fmt(m.avg_rating),"Личный рейтинг участников")
 	ui._text(v,"Войны: %d побед / %d поражений · 30×30: %d / %d · рейды: %d / %d побед"%[guild.get("wins",0),guild.get("losses",0),guild.get("mass_wins",0),guild.get("mass_losses",0),guild.get("raid_wins",0),guild.get("raid_count",0)],16,IVORY,true)
 	if Guild.has_method("career_snapshot") and str(actor.get("guild_id",""))!=str(guild.get("id","")):
 		var eligibility=Guild.career_snapshot(ui.game,actor,str(guild.get("id","")))

@@ -1,6 +1,7 @@
 extends RefCounted
 
 const SocialSkin=preload("res://scripts/ui_social_skin.gd")
+const GroupVisual=preload("res://scripts/ui_group_visual.gd")
 const Present=preload("res://scripts/battle_stats_presenter.gd")
 const Timing=preload("res://scripts/ui_group_timing.gd")
 const GroupTiming=preload("res://scripts/group_timing.gd")
@@ -47,7 +48,8 @@ func render(owner)->void:
 		inspected_party_id="";filter_query="";directory_filter=0;page=0
 	var party=Party.party_of(ui.game,p)
 	if str(party.get("id",""))!=draft_party_id and not draft_party_id.is_empty():draft_goal.clear();draft_party_id=""
-	ui._scene_banner("dungeon","Группы и поиск союзников","Соберите настоящих бойцов сервера. Каждый член группы должен соответствовать требованиям этапа; награды и энергия честные.",86)
+	# Owned party has one focused scene masthead, not two stacked banners.
+	if party.is_empty():ui._scene_banner("dungeon","Группы и поиск союзников","Соберите настоящих бойцов сервера. Каждый член группы должен соответствовать требованиям этапа; награды и энергия честные.",86)
 	Timing.mount(ui,ui.center,party)
 	if party.is_empty():
 		var inspected:Dictionary=Party.get_party(ui.game,inspected_party_id)
@@ -359,48 +361,62 @@ func _inspect(g:Dictionary,p:Dictionary)->void:
 
 func _members(party:Dictionary,p:Dictionary)->void:
 	var leader=_is_leader(party,p)
-	var shell=SocialSkin.surface(ui,ui.center,GOLD,6);var intro=ui._v(shell,4)
-	var head=ui._h(intro,8)
-	ui._text(head,str(party.get("name","Отряд")),28,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	ui._button(head,"Обновить",ui._render_center,111,35)
-	ui._button(head,"Выйти",func():_confirm("Покинуть группу?","party_leave",[]),91,35,RED).disabled=not _available(party)
-	if leader:ui._button(head,"Распустить",func():_confirm("Распустить группу?","party_disband",[]),120,35,RED).disabled=not _available(party)
-	var summary=ui._h(intro,5)
-	var goal_col=SocialSkin.metric(ui,summary,"ЦЕЛЬ",_goal_text(str(party.get("difficulty","normal")),int(party.get("dungeon_id",0)),int(party.get("stage",1))),TEAL,"",260)
-	(goal_col.get_parent() as Control).size_flags_stretch_ratio=2.8
+	var head=GroupVisual.hero(ui,ui.center,false,114);head.set_meta("party_visual_masthead",true)
+	var leader_actor:Dictionary=ui._find_actor(str(party.get("leader_id","")))
+	if not leader_actor.is_empty():
+		var portrait=GroupVisual.panel(head,GroupVisual.TEAL,4,GroupVisual.INK);portrait.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+		ui._portrait(portrait,leader_actor,68)
+	var words=ui._v(head,2);words.size_flags_horizontal=Control.SIZE_EXPAND_FILL;words.alignment=BoxContainer.ALIGNMENT_CENTER
+	ui._text(words,"ПОСТОЯННЫЙ ОТРЯД  ·  СОВМЕСТНЫЙ ПОХОД",13,GroupVisual.GOLD)
+	GroupVisual.title(ui,words,str(party.get("name","Отряд")),31)
+	ui._text(words,"Лидер: "+str(leader_actor.get("nick","—"))+(" · вы" if leader else ""),16,GroupVisual.TEAL,true)
+	ui._text(words,_goal_text(str(party.get("difficulty","normal")),int(party.get("dungeon_id",0)),int(party.get("stage",1))),15,GroupVisual.IVORY,true)
+	var control_box=ui._v(head,4);control_box.alignment=BoxContainer.ALIGNMENT_CENTER
+	var actions=ui._h(control_box,5);GroupVisual.button(ui._button(actions,"Обновить",ui._render_center,111,35))
+	GroupVisual.button(ui._button(actions,"Выйти",func():_confirm("Покинуть группу?","party_leave",[]),91,35,RED),GroupVisual.RED).disabled=not _available(party)
+	if leader:GroupVisual.button(ui._button(actions,"Распустить",func():_confirm("Распустить группу?","party_disband",[]),120,35,RED),GroupVisual.RED).disabled=not _available(party)
+	GroupVisual.badge(ui,control_box,"ВАША РОЛЬ · "+("Лидер" if leader else "Участник"),GroupVisual.GOLD,14)
 	var filled:int=party.get("members",[]).size();var target:int=int(party.get("target_size",3))
-	SocialSkin.metric(ui,summary,"СОСТАВ","%d/%d"%[filled,target],GOLD)
-	SocialSkin.metric(ui,summary,"ПОБЕД",str(party.get("wins",0)),IVORY)
 	var members=Party.members(ui.game,str(party.get("id","")))
+	var summary=ui._h(ui.center,6)
+	GroupVisual.metric(ui,summary,"СОСТАВ","%d/%d"%[filled,target],"%d свободных мест"%maxi(0,target-filled),GroupVisual.TEAL)
+	GroupVisual.metric(ui,summary,"ПОБЕД",str(party.get("wins",0)),"Завершённые совместные походы")
+	GroupVisual.metric(ui,summary,"НАБОР","Открыт" if party.get("open",true) else "Закрыт","Решение лидера",GroupVisual.TEAL)
+	# Real group participants are a small formation, not another wide list.
+	# Cards reveal class/role and readiness at normal play scale.
 	SocialSkin.chapter(ui,ui.center,"Боевой состав","Реальные участники · %d свободных мест"%maxi(0,target-filled))
-	var holder=SocialSkin.surface(ui,ui.center,EDGE,0);var table=ui._v(holder,0)
-	var header=SocialSkin.row(ui,table,0,true)
-	for spec in [["ГЕРОЙ · РОЛЬ",180,1.5],["МОЩЬ / ГС",130,.75],["ЭНЕРГИЯ",100,.65],["ГОТОВНОСТЬ",220,1.65]]:
-		SocialSkin.cell_label(ui._text(header,spec[0],14,MUTED),spec[1],spec[2])
-	var hact=ui._text(header,"УПРАВЛЕНИЕ",14,MUTED);hact.custom_minimum_size.x=215;hact.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	var holder=ui._h(ui.center,7);holder.set_meta("party_visual_cards",true)
 	for i in members.size():
-		var a=members[i];var id=str(a.get("id",""))
-		var r=SocialSkin.row(ui,table,i,false,GOLD if id==str(party.get("leader_id","")) else Color(0,0,0,0))
-		r.set_meta("social_party_member_row",id)
-		var identity=ui._h(r,7);SocialSkin.cols(identity,180,1.5)
-		ui._portrait(identity,a,45)
-		var who=ui._v(identity,1);who.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		ui._text(who,str(a.get("nick","?"))+(" · вы" if id==str(p.get("id","")) else ""),18,ui._nick_color(a),true)
-		ui._text(who,"Ур. %d · %s · %s" % [a.get("level",1),Party.role(a),"Лидер" if id==str(party.get("leader_id","")) else ("В сети" if a.get("online",id=="player") else "Офлайн")],14,MUTED,true)
-		var power=ui._v(r,0);SocialSkin.cols(power,130,.75)
-		ui._text(power,"Мощь "+ui._fmt(ui._stat_power(a)),16,IVORY,true)
-		ui._text(power,"ГС "+ui._fmt(ui._gear_score(a)),15,TEAL,true)
-		var energy=ui._v(r,1);SocialSkin.cols(energy,100,.65)
-		var current_energy:int=ui._energy(a)
-		ui._text(energy,str(current_energy),18,GREEN if current_energy>=15 else RED)
+		var a:Dictionary=members[i];var id:String=str(a.get("id",""))
+		var is_chief:bool=id==str(party.get("leader_id",""))
+		var tint:Color=GroupVisual.GOLD if is_chief else ui._class_color(str(a.get("class_id","warrior")))
+		var card=GroupVisual.panel(holder,tint,7,GroupVisual.ELEVATED);card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		card.custom_minimum_size.x=220;card.set_meta("social_party_member_row",id);card.set_meta("party_visual_member",id)
+		var r=ui._v(card,5);var identity=ui._h(r,6)
+		ui._portrait(identity,a,55)
+		var who=ui._v(identity,1);who.size_flags_horizontal=Control.SIZE_EXPAND_FILL;who.alignment=BoxContainer.ALIGNMENT_CENTER
+		var nickname=ui._text(who,str(a.get("nick","?"))+(" · вы" if id==str(p.get("id","")) else ""),18,ui._nick_color(a))
+		nickname.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;nickname.tooltip_text=str(a.get("nick","?"))
+		ui._text(who,"Ур. %d · %s"%[a.get("level",1),ui._class(a)],14,tint,true)
+		var role:Label=GroupVisual.badge(ui,r,Party.role(a)+(" · Лидер" if is_chief else ""),tint,14);role.set_meta("party_visual_role",id)
+		var stat=ui._h(r,7);var gs=ui._v(stat,0);gs.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		ui._text(gs,"ГС",13,GroupVisual.MUTED);ui._text(gs,ui._fmt(ui._gear_score(a)),21,GroupVisual.TEAL).set_meta("party_visual_gs",id)
+		var power=ui._v(stat,0);power.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		ui._text(power,"МОЩЬ",13,GroupVisual.MUTED);ui._text(power,ui._fmt(ui._stat_power(a)),21,GroupVisual.IVORY)
+		var current_energy:int=ui._energy(a);var energy_color:Color=GroupVisual.GREEN if current_energy>=15 else GroupVisual.RED
+		ui._text(r,"Энергия %d/%d"%[current_energy,int(ui.game.ENERGY_MAX)],15,energy_color)
+		GroupVisual.meter(r,current_energy,float(ui.game.ENERGY_MAX),energy_color,6)
 		var reason=Party._available(ui.game,a,str(party.get("difficulty","normal")),int(party.get("dungeon_id",0)),int(party.get("stage",1)))
 		var job=Timing.actor_job(ui.game,id)
 		var status=Timing.job_caption(job,int(ui.game.time_scale)==0) if not job.is_empty() else ("Готов" if reason.is_empty() else reason)
-		var readiness=ui._text(r,status,15,GREEN if reason.is_empty() and job.is_empty() else RED,true)
-		SocialSkin.cols(readiness,220,1.65);readiness.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
-		var actions=ui._h(r,4);actions.custom_minimum_size.x=215;actions.size_flags_vertical=Control.SIZE_SHRINK_CENTER
-		ui._button(actions,"Профиль",func():ui._profile(id),96,31,TEAL)
-		if leader and id!=str(p.get("id","")):ui._button(actions,"Исключить",func():_confirm("Исключить "+str(a.get("nick","?"))+"?","party_kick",[id]),115,31,RED).disabled=not _available(party)
+		var ready:bool=reason.is_empty() and job.is_empty()
+		var status_box=GroupVisual.panel(r,GroupVisual.GREEN if ready else GroupVisual.RED,4,GroupVisual.INK)
+		var readiness=ui._text(status_box,status,15,GroupVisual.GREEN if ready else GroupVisual.RED,true)
+		readiness.set_meta("party_visual_readiness",id)
+		var breathe=Control.new();breathe.size_flags_vertical=Control.SIZE_EXPAND_FILL;r.add_child(breathe)
+		var row=ui._h(r,4)
+		var profile=GroupVisual.button(ui._button(row,"Профиль",func():ui._profile(id),96,31,TEAL));profile.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		if leader and id!=str(p.get("id","")):GroupVisual.button(ui._button(row,"Исключить",func():_confirm("Исключить "+str(a.get("nick","?"))+"?","party_kick",[id]),107,31,RED),GroupVisual.RED).disabled=not _available(party)
 	if leader:
 		_goal_controls(party)
 		_start_controls(ui.center,party)

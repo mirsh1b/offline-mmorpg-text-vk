@@ -31,6 +31,8 @@ var section = "members"
 var selected_raid = 0
 var selected_members: Array[String] = []
 var selected_war_members: Array[String] = []
+var war_manual_draft:bool=false
+var war_scope:Array=[]
 var mass_mode=false
 var mass_members:Array[String]=[]
 var mass_page=0
@@ -1088,7 +1090,7 @@ func _render_raid(guild:Dictionary,actor:Dictionary)->void:
 # Availability is the actual guild battle rule, including the same denied
 # confirmed team windows as canonical booking. The explanatory label never
 # makes an unavailable member eligible.
-func _raid_member_status(a:Dictionary,raid:Dictionary,denied:Array)->String:
+func _group_member_status(a:Dictionary,raid:Dictionary,denied:Array)->String:
 	var id:String=str(a.get("id",""))
 	if id in denied:return "Запись команды"
 	var level:int=int(raid.get("min_level",1));var energy:int=int(raid.get("energy",20))
@@ -1114,7 +1116,7 @@ func _render_raid_assembly(detail:Control,guild:Dictionary,actor:Dictionary,raid
 	var members:Array=Guild.members(ui.game,scope[0]);var denied:Array=Guild._team_window_denied(ui.game,guild,float(ui.game.time_min))
 	var available:Dictionary={};var statuses:Dictionary={}
 	for a in members:
-		var id:String=str(a.get("id",""));var status:String=_raid_member_status(a,raid,denied)
+		var id:String=str(a.get("id",""));var status:String=_group_member_status(a,raid,denied)
 		statuses[id]=status
 		if status=="Готов":available[id]=true
 	var head=ui._h(detail,7)
@@ -1194,6 +1196,23 @@ func _render_raid_assembly(detail:Control,guild:Dictionary,actor:Dictionary,raid
 			_tactical_preview("guild_raid",selected_raid,selected_members),0,42,GOLD)
 		tactical.disabled=run.disabled
 
+func _small_war_plan(actor:Dictionary,target_id:String)->Dictionary:
+	# Empty after explicit deselection is never an implicit auto draft.
+	if war_manual_draft and selected_war_members.is_empty():return {"ok":false,"error":"Выберите союзников или явно включите автоподбор."}
+	if not _available():return {"ok":false,"error":"Дождитесь завершения текущего действия."}
+	# Exact target, both teams' confirmed windows and the maximum supported
+	# by that rival are checked by the real canonical preparation.
+	return Guild.prepare_scheduled(ui.game,actor,"guild_war",{"target_guild_id":target_id,"member_ids":selected_war_members.duplicate()},ui.manual_mode)
+
+func _small_war_tooltip(plan:Dictionary)->String:
+	var context:Dictionary=plan.get("context",{});var sides:PackedStringArray=[]
+	for key in ["left_ids","right_ids"]:
+		var names:PackedStringArray=[]
+		for id in context.get(key,[]):
+			var member:Dictionary=ui._find_actor(str(id));names.append(str(member.get("nick",id)))
+		sides.append(("Наши: " if key=="left_ids" else "Соперники: ")+", ".join(names))
+	return "\n".join(sides)+"\nЭто текущий подбор, ещё не бронь."
+
 func _render_war(guild:Dictionary,actor:Dictionary)->void:
 	ui._heading(ui.center,"Войны гильдий","Реальные составы, рейтинг и заслуженные награды. Выберите соперника и соберите отряд.")
 	ui._formation_selector(ui.center)
@@ -1206,24 +1225,52 @@ func _render_war(guild:Dictionary,actor:Dictionary)->void:
 	var remaining=maxi(0,ceili(float(guild.get("next_war_at",0))-float(ui.game.time_min)))
 	var summary=ui._h(ui.center,8)
 	ui._text(summary,"Отряд войны · 3–5 бойцов · 15 энергии",21,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	ui._text(summary,"Гильдия занята" if Timing.pending_record(guild) else ("Готов к войне" if remaining==0 else "Перезарядка · %d мин."%remaining),16,GREEN if remaining==0 and not Timing.pending_record(guild) else GOLD)
+	ui._text(summary,"Гильдия занята" if Timing.pending_record(guild) else ("Перезарядка завершена" if remaining==0 else "Перезарядка · %d мин."%remaining),16,TEAL if remaining==0 and not Timing.pending_record(guild) else GOLD)
 	if _is_manager(actor):
+		var scope:Array=[str(guild.get("id","")),str(actor.get("id",""))]
+		if scope!=war_scope:
+			war_scope=scope;selected_war_members.clear();war_manual_draft=false
+		var members:Array=Guild.members(ui.game,scope[0]);var denied:Array=Guild._team_window_denied(ui.game,guild,float(ui.game.time_min))
+		var available:Dictionary={};var statuses:Dictionary={}
+		for member in members:
+			var member_id:String=str(member.get("id",""));var status:String=_group_member_status(member,{"min_level":1,"energy":15},denied)
+			statuses[member_id]=status
+			if status=="Готов":available[member_id]=true
 		var team_card=ui._panel(ui.center,PANEL,EDGE,5)
-		var team_col=ui._v(team_card,4)
-		var team_head=ui._h(team_col,6)
-		ui._text(team_head,"Выберите до 4 союзников (+ вы) или используйте автоподбор.",15,MUTED,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		ui._button(team_head,"Автоподбор",func():selected_war_members.clear();ui._render_center(true),120,30,TEAL)
+		var team_col=ui._v(team_card,4);var team_head=ui._h(team_col,6)
+		var caption=ui._text(team_head,("Ручной состав · %d / 5 · минимум 3 (включая вас)"%[selected_war_members.size()+1]) if war_manual_draft else "Автоподбор · 3–5 бойцов (включая вас)",16,TEAL,true)
+		caption.set_meta("small_war_draft_mode",true);caption.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		ui._text(team_head,"Готовы %d / %d"%[available.size(),members.size()],16,GOLD)
+		var auto=ui._button(team_head,"Автоподбор",func():selected_war_members.clear();war_manual_draft=false;ui._render_center(true),120,30,TEAL)
+		auto.set_meta("small_war_auto",true);auto.toggle_mode=true;auto.set_pressed_no_signal(not war_manual_draft)
+		var lost:PackedStringArray=[]
+		for id in selected_war_members:
+			if available.has(id):continue
+			var missing:Dictionary=ui._find_actor(id);lost.append("%s (%s)"%[missing.get("nick",id),statuses.get(id,"уже не в гильдии")])
+		if not lost.is_empty():
+			var stale=ui._h(team_col,6)
+			var bad=ui._text(stale,"Выбранные бойцы недоступны: "+", ".join(lost),15,RED,true)
+			bad.size_flags_horizontal=Control.SIZE_EXPAND_FILL;bad.set_meta("small_war_stale",true)
+			var remove=ui._button(stale,"Убрать недоступных",func():
+				selected_war_members.assign(selected_war_members.filter(func(id):return available.has(id)))
+				ui._render_center(true),150,30,RED);remove.set_meta("small_war_remove_stale",true)
+		if war_manual_draft and selected_war_members.size()<2:
+			ui._text(team_col,"Не хватает союзников: %d. Добавьте их или явно включите автоподбор."%(2-selected_war_members.size()),15,RED,true)
 		var team=GridContainer.new();team.columns=5;team.add_theme_constant_override("h_separation",6);team.add_theme_constant_override("v_separation",3);team_col.add_child(team)
-		for a in Guild.members(ui.game,str(guild.get("id",""))):
-			var member_id=str(a.get("id",""))
+		for a in members:
+			var member_id:String=str(a.get("id",""))
 			if member_id==str(actor.get("id","")):continue
-			var able=Guild._available(ui.game,a,1,15,true)
-			if not able:selected_war_members.erase(member_id)
-			var check=CheckButton.new();check.text="%s · %d эн." % [a.get("nick","?"),ui._energy(a)];check.add_theme_font_size_override("font_size",15);check.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;check.size_flags_horizontal=Control.SIZE_EXPAND_FILL;check.set_pressed_no_signal(member_id in selected_war_members);check.disabled=not able;team.add_child(check)
+			var able:bool=available.has(member_id);var chosen:bool=member_id in selected_war_members
+			var check=CheckButton.new();check.text="%s · %s"%[a.get("nick","?"),"%d эн."%ui._energy(a) if able else statuses[member_id]]
+			check.add_theme_font_size_override("font_size",15);check.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;check.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			check.set_pressed_no_signal(chosen);check.disabled=not able and not chosen;check.set_meta("small_war_pick",member_id)
+			check.set_meta("small_war_member_status",statuses[member_id]);check.tooltip_text="%s · ур. %d · ГС %s · %s"%[ui._class(a),a.get("level",1),ui._fmt(ui._gear_score(a)),statuses[member_id]]
+			team.add_child(check)
 			check.toggled.connect(func(on):
-				if on and selected_war_members.size()<4:selected_war_members.append(member_id)
-				elif on:check.set_pressed_no_signal(false);ui._show_notice("Отряд уже полон.")
-				else:selected_war_members.erase(member_id))
+				if on and selected_war_members.size()<4:selected_war_members.append(member_id);war_manual_draft=true
+				elif on:check.set_pressed_no_signal(false);ui._show_notice("Отряд уже полон.");return
+				else:selected_war_members.erase(member_id)
+				ui._render_center(true))
 	else:ui._text(ui.center,"Объявлять войны могут глава, заместитель и офицеры. Участники помогают в битвах.",16,MUTED,true)
 	var filters=ui._h(ui.center,8)
 	ui._text(filters,"Соперники",21,GOLD)
@@ -1250,12 +1297,28 @@ func _render_war(guild:Dictionary,actor:Dictionary)->void:
 		ui._text(rating,"Elo "+ui._fmt(rival.get("rating",1000)),16,GOLD,true)
 		ui._text(rating,"Побед %d"%rival.get("wins",0),15,MUTED,true)
 		var cooldown=maxi(0,ceili(float(rival.get("next_war_at",0))-float(ui.game.time_min)))
-		var status=ui._text(row,"Занята" if Timing.pending_record(rival) else ("Готов" if cooldown==0 else "Через %d мин."%cooldown),15,GREEN if cooldown==0 and not Timing.pending_record(rival) else MUTED,true);status.custom_minimum_size.x=108
 		if _is_manager(actor):
+			var plan:Dictionary=_small_war_plan(actor,id);var ready:bool=plan.get("ok",false)
+			var context:Dictionary=plan.get("context",{});var left:Array=context.get("left_ids",[]);var right:Array=context.get("right_ids",[])
+			var message:String=("Доступно сейчас: %d×%d · не бронь"%[left.size(),right.size()]) if ready else str(plan.get("error","Война пока недоступна."))
+			var status=ui._text(row,message,15,GREEN if ready else RED,true);status.custom_minimum_size.x=345;status.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			status.set_meta("small_war_target_status",id);status.set_meta("small_war_target_left",left);status.set_meta("small_war_target_right",right)
+			status.tooltip_text=_small_war_tooltip(plan) if ready else message
 			var controls=ui._v(row,2);controls.custom_minimum_size.x=150
-			var attack=ui._button(controls,"Ручная война" if ui.manual_mode else "Объявить войну",func():ui._battle_action("guild_war",[id,selected_war_members.duplicate()]),150,32,RED)
-			attack.disabled=Timing.pending_record(guild) or Timing.pending_record(rival) or remaining>0 or not _available() or ui._energy(actor)<15 or cooldown>0
-			if _tactical_available(actor):ui._button(controls,"План тактика · авто",func():_tactical_preview("guild_war",id,selected_war_members),150,32,GOLD).disabled=attack.disabled
+			var attack=ui._button(controls,"Ручная война" if ui.manual_mode else "Объявить войну",func():
+				var current:Dictionary=_small_war_plan(ui._actor(),id)
+				if not current.get("ok",false):ui._show_notice(str(current.get("error","Война пока недоступна.")));ui._render_center(true);return
+				ui._battle_action("guild_war",[id,selected_war_members.duplicate()]),150,32,RED)
+			attack.set_meta("small_war_start",id);attack.disabled=not ready;attack.tooltip_text=status.tooltip_text
+			if _tactical_available(actor):
+				var tactical=ui._button(controls,"План тактика · авто",func():
+					var current:Dictionary=_small_war_plan(ui._actor(),id)
+					if not current.get("ok",false):ui._show_notice(str(current.get("error","Война пока недоступна.")));ui._render_center(true);return
+					_tactical_preview("guild_war",id,selected_war_members),150,32,GOLD)
+				tactical.disabled=attack.disabled
+		else:
+			var status=ui._text(row,"Занята" if Timing.pending_record(rival) else ("КД завершён" if cooldown==0 else "Через %d мин."%cooldown),15,TEAL if cooldown==0 and not Timing.pending_record(rival) else MUTED,true)
+			status.custom_minimum_size.x=108
 	if rivals.is_empty():_column(_table_row(table,0),"Нет соперников по этому запросу.",0,16,MUTED,true)
 	_pager(ui.center,war_page,pages,rivals.size(),limit,func(page):war_page=page;ui._render_center())
 	_render_result(guild.get("last_war",{}),"Последняя война")

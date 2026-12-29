@@ -2168,21 +2168,31 @@ func _refresh_city() -> void:
 		var state=Economy.activity_crystal_status(p,_calendar()) if Economy.has_method("activity_crystal_status") else {}
 		city_crystals.text="%s / %s сегодня" % [_fmt(state.get("earned",0)),_fmt(state.get("cap",20))]
 	city_note.text = "Ваш путь: %s · потрачено %s виртуальных ₽." % [MODE_NAMES.get(str(p.get("budget_mode","f2p")),"Герой"),_fmt(p.get("donated",0))]
+	# A donor leaderboard reports actual spent virtual rubles, not a wealthy
+	# archetype or the unspent potential wallet. Same tie order as the existing
+	# world ranking (level, then stable actor ID); never change its rules.
 	var board: Array = []
 	for a in game.npcs:
-		if a.get("archetype","")=="Кит" or int(a.get("donated",0))>0: board.append(a)
-	if int(p.get("donated",0))>0: board.append(p)
+		if int(a.get("donated",0))>0:board.append(a)
+	if int(p.get("donated",0))>0:board.append(p)
 	board.sort_custom(func(a,b):
-		if int(a.get("donated",0))!=int(b.get("donated",0)): return int(a.get("donated",0))>int(b.get("donated",0))
-		return int(a.get("budget",0))>int(b.get("budget",0))
+		if int(a.get("donated",0))!=int(b.get("donated",0)):return int(a.get("donated",0))>int(b.get("donated",0))
+		if int(a.get("level",1))!=int(b.get("level",1)):return int(a.get("level",1))>int(b.get("level",1))
+		return str(a.get("id",""))<str(b.get("id",""))
 	)
 	board=board.slice(0,3)
-	var key = str(board.map(func(a):return [a.get("id",""),a.get("nick",""),a.get("donated",0),a.get("budget",0),a.get("vip",0),_mythic_equipped(a),a.get("level",1),_portrait_render_signature(a)]))
-	if key==city_donor_key: return
+	var key = str(board.map(func(a):return [a.get("id",""),a.get("nick",""),a.get("donated",0),a.get("vip",0),_mythic_equipped(a),a.get("level",1),_portrait_render_signature(a)]))
+	if key==city_donor_key:return
 	city_donor_key=key
 	_clear(city_donors)
+	if board.is_empty():
+		var empty=_text(city_donors,"Пока никто не потратил виртуальные рубли. Здесь появятся лидеры по фактическим покупкам.",16,MUTED,true)
+		empty.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		empty.set_meta("city_donor_empty",true)
+		return
 	for a in board:
 		var card = _panel(city_donors,Color("1d2a36"),Color("43515b"),6)
+		card.set_meta("city_donor_actor",str(a.get("id","")))
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var row = _h(card,6)
 		_portrait(row,a,45)
@@ -2192,7 +2202,7 @@ func _refresh_city() -> void:
 		link.add_theme_font_size_override("font_size",15)
 		var mythics=_mythic_equipped(a)
 		_text(col,"VIP %d · Миф. %d/7" % [a.get("vip",0),mythics],14,Color("e2aef3") if mythics<=0 else RED)
-		var wallet=_text(col,"Траты %s ₽ · Бюджет %s ₽" % [_fmt(a.get("donated",0)),_fmt(a.get("budget",0))],13,MUTED);wallet.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;wallet.tooltip_text=wallet.text
+		var wallet=_text(col,"Потрачено %s виртуальных ₽" % _fmt(a.get("donated",0)),13,MUTED);wallet.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;wallet.tooltip_text=wallet.text
 		var appearance=_cosmetic_names(a)
 		if not appearance.is_empty():link.tooltip_text="Облик: "+appearance
 

@@ -29,6 +29,8 @@ var edit_dirty:bool=false
 var goal_apply_job:String=""
 var world_token:String=""
 var filter_query=""
+var directory_filter:int=0
+var inspected_party_id:String=""
 var page=0
 var draft_goal:Array=[]
 const PAGE_SIZE=12
@@ -42,17 +44,24 @@ func render(owner)->void:
 	if token!=world_token:
 		world_token=token;create_name="Отряд Рубежа";create_size=3;create_open=true;create_goal.clear()
 		draft_goal.clear();draft_job_id="";draft_party_id="";edit_goal.clear();edit_party_id="";edit_dirty=false;goal_apply_job=""
+		inspected_party_id="";filter_query="";directory_filter=0;page=0
 	var party=Party.party_of(ui.game,p)
 	if str(party.get("id",""))!=draft_party_id and not draft_party_id.is_empty():draft_goal.clear();draft_party_id=""
 	ui._scene_banner("dungeon","Группы и поиск союзников","Соберите настоящих бойцов сервера. Каждый член группы должен соответствовать требованиям этапа; награды и энергия честные.",86)
 	Timing.mount(ui,ui.center,party)
-	if party.is_empty():_browse(p)
-	else:_members(party,p)
+	if party.is_empty():
+		var inspected:Dictionary=Party.get_party(ui.game,inspected_party_id)
+		if not inspected.is_empty():_inspect(inspected,p)
+		else:inspected_party_id="";_browse(p)
+	else:inspected_party_id="";_members(party,p)
 
 func signature()->String:
 	if ui==null or Party==null:return ""
 	var actor=ui._actor();var party=Party.party_of(ui.game,actor)
-	if party.is_empty():return str([str(actor.get("party_id","")),int(Time.get_ticks_msec()/5000.0)])
+	if party.is_empty():
+		# Retain the current inspection until a real departure/disband. The
+		# timed refresh also tracks readiness and pending requests in the list.
+		return str([str(actor.get("party_id","")),int(Time.get_ticks_msec()/5000.0),int(ui.game.time_min),actor.get("level",1),ui._energy(actor),hash(actor.get("progress",{})),Timing.busy(ui.game)])
 	var member_states=[]
 	for id in party.get("members",[]):
 		var member=ui._find_actor(str(id));var job=Timing.actor_job(ui.game,str(id))
@@ -208,45 +217,145 @@ func _browse(p:Dictionary)->void:
 	ui._button(title,"Найти",func():filter_query=q.text.strip_edges();page=0;ui._render_center(),92,32,TEAL)
 	if not filter_query.is_empty():ui._button(title,"Сброс",func():filter_query="";page=0;ui._render_center(),75,32)
 	ui._button(title,"Обновить",ui._render_center,114,32)
+	var filters=ui._h(ui.center,8)
+	var filter=OptionButton.new();filter.set_meta("party_directory_filter",true)
+	for value in ["Все группы","Доступно вступление","Мои заявки"]:filter.add_item(value)
+	filter.select(directory_filter);filter.custom_minimum_size.x=195;filters.add_child(filter)
+	filter.item_selected.connect(func(idx):directory_filter=idx;page=0;ui._render_center())
+	ui._text(filters,"Состав и готовность видны даже в полной группе или пока герой отдыхает.",15,MUTED,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var groups:Array=[]
-	for a in Party.list_open(ui.game,p):
-		var g=a.get("party",a)
+	var reasons:Dictionary={}
+	var actor_id:String=str(p.get("id",""))
+	for g in ui.game.parties:
 		if not g is Dictionary or g.is_empty():continue
 		var leader=ui._find_actor(str(g.get("leader_id","")))
 		var goal=_goal_text(str(g.get("difficulty","normal")),int(g.get("dungeon_id",0)),int(g.get("stage",1)))
 		if not filter_query.is_empty() and not (str(g.get("name",""))+" "+str(leader.get("nick",""))+" "+goal).to_lower().contains(filter_query.to_lower()):continue
+		var gid:String=str(g.get("id",""))
+		reasons[gid]=_join_reason(g,p)
+		if directory_filter==1 and not str(reasons[gid]).is_empty():continue
+		if directory_filter==2 and Party._find(g.get("applications",[]),actor_id)<0:continue
 		groups.append(g)
+	# Useful groups first; stable tie-break by actual creation id.
+	groups.sort_custom(func(a,b):
+		var pa:bool=Party._find(a.get("applications",[]),actor_id)>=0;var pb:bool=Party._find(b.get("applications",[]),actor_id)>=0
+		if pa!=pb:return pa
+		var ja:bool=str(reasons[str(a.get("id",""))]).is_empty();var jb:bool=str(reasons[str(b.get("id",""))]).is_empty()
+		if ja!=jb:return ja
+		return str(a.get("id",""))<str(b.get("id","")))
 	var pages=maxi(1,ceili(float(groups.size())/PAGE_SIZE));page=clampi(page,0,pages-1)
 	var table=SocialSkin.surface(ui,ui.center,EDGE,0);var rows=ui._v(table,0)
 	var header=SocialSkin.row(ui,rows,0,true)
-	SocialSkin.cell_label(ui._text(header,"ГРУППА · ЛИДЕР",14,MUTED),190,1.35)
-	SocialSkin.cell_label(ui._text(header,"ЦЕЛЬ",14,MUTED),220,1.6)
-	SocialSkin.cell_label(ui._text(header,"СОСТАВ",14,MUTED),130,.65)
-	var act=ui._text(header,"ВСТУПЛЕНИЕ",14,MUTED);act.custom_minimum_size.x=172;act.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	SocialSkin.cell_label(ui._text(header,"ГРУППА · ЛИДЕР",14,MUTED),176,1.35)
+	SocialSkin.cell_label(ui._text(header,"ЦЕЛЬ",14,MUTED),193,1.5)
+	SocialSkin.cell_label(ui._text(header,"СОСТАВ · ГОТОВЫ",14,MUTED),136,.8)
+	var act=ui._text(header,"СОСТАВ И ВСТУПЛЕНИЕ",14,MUTED);act.custom_minimum_size.x=238;act.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	for i in range(page*PAGE_SIZE,mini(groups.size(),(page+1)*PAGE_SIZE)):
 		var g=groups[i];var leader=ui._find_actor(str(g.get("leader_id","")))
 		var r=SocialSkin.row(ui,rows,i);r.set_meta("social_party_directory_row",str(g.get("id","")))
-		var identity=ui._h(r,8);SocialSkin.cols(identity,190,1.35)
+		var identity=ui._h(r,8);SocialSkin.cols(identity,176,1.35)
 		if not leader.is_empty():ui._portrait(identity,leader,35)
 		var caption=ui._v(identity,0);caption.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		ui._text(caption,str(g.get("name","Группа")),18,GOLD,true)
 		ui._text(caption,"Лидер: "+str(leader.get("nick","?")),14,MUTED,true)
 		var goal=ui._text(r,_goal_text(str(g.get("difficulty","normal")),int(g.get("dungeon_id",0)),int(g.get("stage",1))),16,IVORY,true)
-		SocialSkin.cols(goal,220,1.6);goal.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
-		var size_col=ui._v(r,1);SocialSkin.cols(size_col,130,.65)
-		var filled:int=g.get("members",[]).size();var capacity:int=int(g.get("target_size",3))
-		ui._text(size_col,"%d/%d" % [filled,capacity],17,TEAL)
+		SocialSkin.cols(goal,193,1.5);goal.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+		var size_col=ui._v(r,1);SocialSkin.cols(size_col,136,.8)
+		var roster: Array=Party.members(ui.game,str(g.get("id","")))
+		var filled:int=roster.size();var capacity:int=int(g.get("target_size",3))
+		var ready:int=_ready_count(g,roster)
+		var count=ui._text(size_col,"%d/%d · гот.: %d" % [filled,capacity,ready],16,TEAL,true)
+		count.set_meta("party_directory_ready",str(g.get("id","")))
+		count.tooltip_text="Готовность участников к этапу; отдых группы и текущий поход проверяются отдельно."
 		SocialSkin.segment_slots(ui,size_col,filled,capacity)
-		var pending=false
-		for app in g.get("applications",[]):
-			if str(app.get("actor_id",""))==str(p.get("id","")):pending=true;break
-		var join=ui._button(r,"Заявка отправлена" if pending else ("Вступить" if g.get("open",false) else "Подать заявку"),func():ui._action("party_join",[str(g.get("id",""))]),172,32,GREEN)
-		join.size_flags_vertical=Control.SIZE_SHRINK_CENTER
-		join.disabled=not _available() or pending or g.get("members",[]).size()>=g.get("target_size",3) or _pending(g) or Timing.group_locked(ui.game,g)
-	if groups.is_empty():ui._text(rows,"Нет подходящих групп. Создайте свою, чтобы пригласить реальных союзников.",17,MUTED,true)
+		var actions=ui._v(r,1);actions.custom_minimum_size.x=238
+		var buttons=ui._h(actions,4);var gid:String=str(g.get("id",""))
+		var inspect=ui._button(buttons,"Состав",func():inspected_party_id=gid;ui._render_center(),98,32,TEAL)
+		inspect.set_meta("party_directory_inspect",gid)
+		_add_join_button(buttons,g,p)
+		var why:String=str(reasons[gid])
+		var state=ui._text(actions,why if not why.is_empty() else ("Открытая группа" if g.get("open",false) else "По решению лидера"),14,MUTED if not why.is_empty() else GREEN,true)
+		state.set_meta("party_directory_join_state",gid)
+	if groups.is_empty():ui._text(rows,"По выбранным условиям групп нет." if not ui.game.parties.is_empty() else "В мире пока нет групп. Создайте свою, чтобы пригласить реальных союзников.",17,MUTED,true)
 	var pager=ui._h(ui.center,6);var prev=ui._button(pager,"‹ Назад",func():page-=1;ui._render_center(),96,32);prev.disabled=page==0
 	var label=ui._text(pager,"Страница %d / %d · %d групп" % [page+1,pages,groups.size()],16,MUTED);label.size_flags_horizontal=Control.SIZE_EXPAND_FILL;label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	var next=ui._button(pager,"Далее ›",func():page+=1;ui._render_center(),96,32);next.disabled=page>=pages-1
+
+# Membership permissions and combat readiness are separate. Joining is an
+# actual canonical action; the presentation only checks the same gate/scope.
+func _join_reason(g:Dictionary,p:Dictionary)->String:
+	if g.is_empty():return "Группа больше не существует."
+	if Party._find(g.get("applications",[]),str(p.get("id","")))>=0:return "Заявка ожидает решения."
+	if g.get("members",[]).size()>=int(g.get("target_size",3)):return "Группа заполнена."
+	if _pending(g) or Timing.group_locked(ui.game,g):return "Группа занята."
+	if not _available() or not Party._free_member(ui.game,p):return "Герой занят или уже в группе."
+	if Locks.enabled(ui.game):
+		var aid:String=str(p.get("id",""));var args:Dictionary={"party_id":str(g.get("id",""))}
+		var scope:Dictionary=GroupTiming._scope("party_join",aid,args,ui.game.parties,ui.game.team_arena_data,GroupTiming._actor_ids(ui.game,aid,args))
+		if not scope.get("ok",false):return str(scope.get("error","Группа недоступна."))
+		for key in scope.get("group_keys",[]):
+			if Locks.occupied(ui.game,key):return "Другая групповая операция ещё выполняется."
+	return Party._gate(p,str(g.get("difficulty","normal")),int(g.get("dungeon_id",0)),int(g.get("stage",1)))
+
+func _add_join_button(parent:Control,g:Dictionary,p:Dictionary)->void:
+	var gid:String=str(g.get("id",""));var reason:String=_join_reason(g,p)
+	var waiting:bool=Party._find(g.get("applications",[]),str(p.get("id","")))>=0
+	var button=ui._button(parent,"Ожидание" if waiting else ("Вступить" if g.get("open",false) else "Подать заявку"),func():
+		var actual:Dictionary=Party.get_party(ui.game,gid)
+		var denied:String=_join_reason(actual,ui._actor())
+		if not denied.is_empty():ui._show_notice(denied);ui._render_center(true);return
+		ui._action("party_join",[gid])
+	,136,32,GREEN)
+	button.disabled=not reason.is_empty();button.tooltip_text=reason
+	button.set_meta("party_directory_join",gid)
+
+func _ready_count(g:Dictionary,roster:Array)->int:
+	var count:int=0
+	for actor in roster:
+		if Party._available(ui.game,actor,str(g.get("difficulty","normal")),int(g.get("dungeon_id",0)),int(g.get("stage",1))).is_empty():count+=1
+	return count
+
+func _inspect(g:Dictionary,p:Dictionary)->void:
+	var gid:String=str(g.get("id",""));var members:Array=Party.members(ui.game,gid)
+	var card=SocialSkin.surface(ui,ui.center,GOLD,6);var v=ui._v(card,5);var head=ui._h(v,8)
+	var chief:Dictionary=ui._find_actor(str(g.get("leader_id","")))
+	var title=ui._v(head,1);title.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	ui._text(title,str(g.get("name","Группа")),25,GOLD,true)
+	ui._text(title,"Лидер: %s · ур. %d · ГС %s"%[chief.get("nick","—"),chief.get("level",0),ui._fmt(ui._gear_score(chief)) if not chief.is_empty() else "—"],15,TEAL,true)
+	var back=ui._button(head,"‹ Реестр",func():inspected_party_id="";ui._render_center(),105,34,TEAL);back.set_meta("party_directory_back",true)
+	_add_join_button(head,g,p)
+	var metric=ui._h(v,6)
+	var goal=SocialSkin.metric(ui,metric,"ЦЕЛЬ",_goal_text(str(g.get("difficulty","normal")),int(g.get("dungeon_id",0)),int(g.get("stage",1))),TEAL,"",230)
+	(goal.get_parent() as Control).size_flags_stretch_ratio=2.2
+	SocialSkin.metric(ui,metric,"СОСТАВ", "%d/%d"%[members.size(),int(g.get("target_size",3))],IVORY)
+	SocialSkin.metric(ui,metric,"ГОТОВЫ", "%d/%d"%[_ready_count(g,members),members.size()],GREEN,"Индивидуальная готовность к текущему этапу")
+	SocialSkin.metric(ui,metric,"ПОБЕДЫ / ПОХОДЫ", "%d/%d"%[g.get("wins",0),g.get("fights",0)],GOLD)
+	var reason:String=_join_reason(g,p)
+	ui._text(v,"Вступление: "+(reason if not reason.is_empty() else ("открыто" if g.get("open",false) else "по решению лидера")),16,MUTED if not reason.is_empty() else GREEN,true).set_meta("party_inspect_join_state",gid)
+	var remaining:int=maxi(0,ceili(float(g.get("next_dungeon_at",0))-float(ui.game.time_min)))
+	if remaining>0:ui._text(v,"Отдых группы: ещё %d мин."%remaining,15,MUTED)
+	Timing.mount(ui,ui.center,g)
+	SocialSkin.chapter(ui,ui.center,"Текущий состав","Обновляется по фактическим участникам")
+	var table=ui._v(SocialSkin.surface(ui,ui.center,EDGE,0),0)
+	var header=SocialSkin.row(ui,table,0,true)
+	for spec in [["ГЕРОЙ · РОЛЬ",178,1.5],["МОЩЬ / ГС",125,.8],["ЭНЕРГИЯ",90,.55],["ГОТОВНОСТЬ",190,1.5]]:
+		SocialSkin.cell_label(ui._text(header,spec[0],14,MUTED),spec[1],spec[2])
+	var label=ui._text(header,"ПРОФИЛЬ",14,MUTED);label.custom_minimum_size.x=110
+	for index in members.size():
+		var a:Dictionary=members[index];var id:String=str(a.get("id",""));var leading:bool=id==str(g.get("leader_id",""))
+		var r=SocialSkin.row(ui,table,index,false,GOLD if leading else Color(0,0,0,0));r.set_meta("party_inspect_member",id)
+		var identity=ui._h(r,7);SocialSkin.cols(identity,178,1.5);ui._portrait(identity,a,42)
+		var info=ui._v(identity,1);info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		ui._text(info,str(a.get("nick","—"))+ (" · лидер" if leading else ""),17,ui._nick_color(a),true)
+		ui._text(info,"Ур. %d · %s"%[a.get("level",1),Party.role(a)],14,MUTED,true)
+		var power=ui._v(r,1);SocialSkin.cols(power,125,.8)
+		ui._text(power,"Мощь "+ui._fmt(ui._stat_power(a)),16,IVORY,true)
+		ui._text(power,"ГС "+ui._fmt(ui._gear_score(a)),15,TEAL,true)
+		var energy:int=ui._energy(a)
+		var amount=ui._text(r,str(energy),17,GREEN if energy>=15 else RED);SocialSkin.cols(amount,90,.55)
+		var readiness:String=Party._available(ui.game,a,str(g.get("difficulty","normal")),int(g.get("dungeon_id",0)),int(g.get("stage",1)))
+		var state=ui._text(r,"Готов" if readiness.is_empty() else readiness,15,GREEN if readiness.is_empty() else MUTED,true);SocialSkin.cols(state,190,1.5);state.set_meta("party_inspect_readiness",id)
+		var profile=ui._button(r,"Профиль",func():ui._profile(id),110,32,TEAL);profile.set_meta("party_inspect_profile",id)
 
 func _members(party:Dictionary,p:Dictionary)->void:
 	var leader=_is_leader(party,p)

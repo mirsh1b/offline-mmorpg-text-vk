@@ -358,7 +358,7 @@ def current_solo_journey_gate(godot: Path, project: Path, scratch: Path,
                     env={**env, "XDG_DATA_HOME": str(social_data),
                          "RUBEZH_SOLO_QA_XDG": str(social_data)},
                     log=logs / (version + "-social-c01.log"), timeout=240)
-    if version == "beta12-visual-hotfix":
+    if version in ("beta12-visual-hotfix", "beta12-rolling2"):
         # The reviewed native presentation acceptance covers both resolutions
         # on the integrated visual-hotfix source. Fresh official headless
         # gates check real Main routes, the canonical meter model and live
@@ -383,6 +383,28 @@ def current_solo_journey_gate(godot: Path, project: Path, scratch: Path,
             ("visual-hotfix-live-meter", "manual_live_meter_q03_qa.gd",
              ["--headless-structure", "--mode=5", "--size=1600x900",
               "--source-sha=" + source_sha, "--out=" + str(scratch / "visual-hotfix-meter-structure")], 300),
+        ):
+            data = scratch / name
+            data.mkdir()
+            command = [str(godot), "--headless", "--path", str(project), "--script",
+                       "res://tests/" + script]
+            if args:
+                command += ["--", *args]
+            checked_run(command, cwd=project, env={**env, "XDG_DATA_HOME": str(data),
+                        "RUBEZH_SOLO_QA_XDG": str(data), "RUBEZH_UI_QA_XDG": str(data)},
+                        log=logs / (name + ".log"), timeout=timeout)
+    if version == "beta12-rolling2":
+        # Fresh targeted headless checks for the reviewed rolling release.
+        # All three use real Main/clock paths in isolated profiles, while
+        # exact two-resolution native acceptance remains a separate proof.
+        for name, script, args, timeout in (
+            ("rolling2-skill-strip", "manual_skill_strip_q03_qa.gd",
+             ["--headless-structure", "--mode=1", "--source-sha=" + source_sha,
+              "--out=" + str(scratch / "rolling2-skill-strip-structure")], 240),
+            ("rolling2-inventory", "rolling_equipment_workshop_q05_qa.gd",
+             ["--size=1600x900"], 300),
+            ("rolling2-tower-cap", "tower_cap_progression_q02.gd",
+             ["--size=1600x900", "--source-sha=" + source_sha], 240),
         ):
             data = scratch / name
             data.mkdir()
@@ -516,6 +538,10 @@ def game_qa(godot: Path, source: Path, project: Path, scratch: Path, env: dict, 
     checked_run([str(godot), "--headless", "--path", str(project), "--check-only", "--script", "res://scripts/game.gd"],
                 cwd=project, env=env, log=logs / "game-parse.log")
     versions, _ = rel.read_config(source, channel)
+    if channel == "beta" and versions == {"game": "0.2.1-beta.2", "launcher": "1.0.0-beta.3"}:
+        source_sha = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
+        current_solo_journey_gate(godot, project, scratch, env, logs, "beta12-rolling2", source_sha)
+        return
     if channel == "beta" and versions == {"game": "0.2.1-beta.1", "launcher": "1.0.0-beta.3"}:
         source_sha = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
         current_solo_journey_gate(godot, project, scratch, env, logs, "beta12-visual-hotfix", source_sha)

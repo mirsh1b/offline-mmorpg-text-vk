@@ -78,6 +78,36 @@ func _rank_checks()->bool:
 	if not await pointer(find_button(ui.center,"Сброс")):return false
 	return ck(Worker.digest([game.player,game.guilds,game.parties,game.chat,game.rng.state])==before,"rank metric/filter/profile/history routes read-only")
 
+func _calendar_checks()->bool:
+	var before:String=Worker.digest([game.player,game.guilds,game.team_arena_data,game.chat,game.rng.state])
+	var schedule:Control=find_meta(ui.center,"calendar_schedule")
+	var tour:Control=find_meta(ui.center,"tournament_calendar")
+	if not ck(is_instance_valid(schedule) and is_instance_valid(tour) and schedule.get_global_rect().end.y<=tour.get_global_rect().position.y,"actual requested schedule precedes tournaments"):return false
+	var events:Array=ui.calendar_ui._collect()
+	var rows:Array[Control]=_collect_meta(schedule,"calendar_event")
+	var limit:int=9 if ui.chat_expanded else 12
+	var exact:Array=events.slice(ui.calendar_ui.page*limit,mini(events.size(),(ui.calendar_ui.page+1)*limit))
+	if not ck(rows.size()==exact.size() and rows.all(func(row):return exact.any(func(e):return row.get_meta("calendar_event")==str(e.id))),"calendar shows exact authoritative current-horizon rows"):return false
+	var cards:Array[Control]=_collect_meta(tour,"calendar_tournament_mode")
+	if not ck(cards.size()==2 and absf(cards[0].get_global_rect().position.y-cards[1].get_global_rect().position.y)<1.0 and not cards[0].get_global_rect().intersects(cards[1].get_global_rect()),"two distinct actual tournament preview cards share one readable row"):return false
+	for kind in ["guild_war","guild_mass_war"]:
+		tour=find_meta(ui.center,"tournament_calendar")
+		var card:Control=find_meta(tour,"calendar_tournament_mode",kind)
+		if not await pointer(find_button(card,"Сетка / участие")):return false
+		if not ck(ui.current_tab=="seasons" and ui.rankings_ui.season_panel==kind,"actual correct tournament opens "+kind):return false
+		ui._go("calendar");await frames(4)
+	return ck(Worker.digest([game.player,game.guilds,game.team_arena_data,game.chat,game.rng.state])==before,"calendar preview/navigation read-only")
+
+func _chat_empty_checks()->bool:
+	var before:String=Worker.digest([game.player,game.guilds,game.chat,game.rng.state])
+	if ui.chat_ui._entries().is_empty():
+		var card:Control=find_meta(ui.center,"social_chat_empty","Мир")
+		if not ck(is_instance_valid(card) and _collect_meta(ui.center,"social_chat_row").is_empty() and ui.chat_ui.selected_context.is_empty(),"actual empty world has one state, no fictitious message or action"):return false
+	if not await pointer(find_button(ui.center,"Гильдия")):return false
+	if not ck(ui._actor().get("guild_id","")=="" and ui.chat_ui._entries().is_empty() and is_instance_valid(find_meta(ui.center,"social_chat_empty","Гильдия")) and _collect_meta(ui.center,"social_chat_row").is_empty() and ui.chat_ui.selected_context.is_empty(),"unaffiliated hero's private channel has no leaked or invented rows"):return false
+	if not await pointer(find_button(ui.center,"Мир")):return false
+	return ck(Worker.digest([game.player,game.guilds,game.chat,game.rng.state])==before,"empty chat channel switches read-only")
+
 func _actual_nav(tab:String)->bool:
 	var b:Button=ui.nav_buttons.get(tab)
 	if is_instance_valid(b):return await pointer(b)
@@ -105,6 +135,8 @@ func _run()->void:
 		for tab in ["guilds","party","chat","calendar","ranking","seasons"]:
 			if not await _actual_nav(tab):stop();return
 			await _measure(tab+"-default")
+			if _strict and tab=="calendar" and not await _calendar_checks():stop();return
+			if _strict and tab=="chat" and not await _chat_empty_checks():stop();return
 			if tab=="ranking":
 				if _strict and not await _rank_checks():stop();return
 				if not await pointer(find_button(ui.center,"Портреты")):stop();return

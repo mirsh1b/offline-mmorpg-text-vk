@@ -1493,6 +1493,9 @@ func _build_shell() -> void:
 	for data in [["hero","ГЕРОЙ"],["gold","ЗОЛОТО"],["crystals","КРИСТАЛЛЫ"],["vip","VIP"],["power","МОЩЬ"],["energy","ЭНЕРГИЯ"],["online","ОНЛАЙН"],["clock","ИГРОВОЕ ВРЕМЯ"]]:
 		var header_row=_h(head,6)
 		header_row.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		# Header groups are not equal-width: the player's identity and actual
+		# figures matter more than unused space around a short VIP badge.
+		header_row.size_flags_stretch_ratio=float({"hero":1.8,"gold":1.0,"crystals":.95,"vip":.55,"power":1.2,"energy":1.1,"online":.9,"clock":1.18}.get(str(data[0]),1.0))
 		header_row.alignment=BoxContainer.ALIGNMENT_CENTER
 		if data[0] in ["gold","crystals"]:
 			_texture(header_row,Art.icon("gold" if data[0]=="gold" else "crystal","legendary" if data[0]=="gold" else "rare",48) if Art!=null else null,24,24)
@@ -1514,7 +1517,9 @@ func _build_shell() -> void:
 		if data[0]=="power" and _has_gear_score():header_labels["power_caption"]=caption
 		header_labels[data[0]]=_text(col,"",18,IVORY if data[0] in ["hero","clock"] else (TEAL if data[0]=="online" else GOLD))
 		header_labels[data[0]].text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
-		header_labels[data[0]].custom_minimum_size.x={"clock":132,"hero":122,"energy":74,"power":120,"online":85}.get(str(data[0]),51)
+		header_labels[data[0]].custom_minimum_size.x={"clock":132,"hero":164,"gold":88,"crystals":91,"energy":74,"power":128,"online":85}.get(str(data[0]),51)
+		# Labels that might be ellipsized retain the exact full current value.
+		header_labels[data[0]].mouse_filter=Control.MOUSE_FILTER_PASS
 		if data[0]=="energy":
 			var rest=_button(header_row,"Отдых",func():activity_ui.rest_menu(),57,30,GREEN)
 			rest.add_theme_font_size_override("font_size",14)
@@ -1690,14 +1695,19 @@ func _refresh_live() -> void:
 	var vals = {"hero":str(p.get("nick","Герой")),"hero_caption":"УР. %d · XP %d%%" % [p.get("level",1),xp_pct], "gold":"%s" % _fmt(p.get("gold",0)),"crystals":_fmt(p.get("crystals",0)),"vip":"VIP %s" % p.get("vip",0),"power":_fmt(_stat_power(p)),"energy":"%d/100" % _energy(p),"online":"%d / %d" % [game.online_count(),_world_actor_count()],"clock":_time_string(_display_time())}
 	for k in vals:
 		if header_labels.has(k): header_labels[k].text = vals[k]
+	for data in [["gold","Золото"],["crystals","Кристаллы"],["vip",""],["online","Героев в сети"],["clock","Игровое время"]]:
+		var key:String=str(data[0])
+		if header_labels.has(key):header_labels[key].tooltip_text=(str(data[1])+": " if not str(data[1]).is_empty() else "")+str(vals[key])
 	if header_labels.has("power_caption"):
 		header_labels.power_caption.text="ГС "+_fmt(_gear_score(p))
 		header_labels.power.text="Мощь "+_fmt(_stat_power(p))
 		_attach_rating_hint(header_labels.power,"power")
 		_attach_rating_hint(header_labels.power_caption,"gs")
+		header_labels.power.tooltip_text=header_labels.power.text+"\n"+header_labels.power.tooltip_text
+		header_labels.power_caption.tooltip_text=header_labels.power_caption.text+"\n"+header_labels.power_caption.tooltip_text
 	if header_labels.has("energy"):
 		header_labels["energy"].add_theme_color_override("font_color",GREEN if _energy(p)>=50 else (GOLD if _energy(p)>=20 else RED))
-		header_labels["energy"].tooltip_text="Восстановление 2 энергии за игровую минуту"
+		header_labels["energy"].tooltip_text="Энергия: "+str(vals["energy"])+"\nВосстановление 2 энергии за игровую минуту"
 	if header_labels.has("rest_button"):header_labels["rest_button"].disabled=_catching_up() or (_timing_blocked("rest_player") if _timing_enabled() else _energy(p)>=100)
 	if header_labels.has("hero"):header_labels["hero"].tooltip_text="%s · %s · ур. %d · XP %s / %s" % [p.get("nick","Герой"),_class(p),p.get("level",1),_fmt(p.get("xp",0)),_fmt(xp_need)]
 	if header_labels.has("hero_caption"):header_labels["hero_caption"].tooltip_text=header_labels["hero"].tooltip_text

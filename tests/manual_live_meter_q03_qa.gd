@@ -7,6 +7,7 @@ const Live=preload("res://scripts/ui_manual_live_meter.gd")
 var _meter_interactions:bool=false
 var _meter_proofs:int=0
 var _sorted_proofs:int=0
+var _aggregate_proofs:int=0
 
 func _meter_view()->Live:
 	return ui.manual_ui.battle_meter as Live
@@ -54,6 +55,55 @@ func _meter_values(phase:String)->bool:
 	_meter_proofs+=1
 	_manifest[phase]["meter"]={"elapsed":elapsed,"events":current.visible_events,"authoritative":current.authoritative,"rows":current.rows.size(),"side":selected_side,"rect":str(meter_rect),"arena_rect":str(field),"dock_rect":str(dock.get_global_rect()),"selected":selected,"digest":Worker.digest(current)}
 	return true
+
+# Independent arithmetic directly from the actual Game prefix, compared
+# with the existing live per-fighter model and exact rendered Field text.
+# Each checkpoint runs after the actual native frame, including impact.
+func _aggregate_values(phase:String,meter_required:bool=true)->bool:
+	var field:TeamBattleView=_field()
+	var snap:Dictionary=game.manual_state()
+	if not ck(is_instance_valid(field) and field._manual and field.events==snap.events and field.event_ndx==snap.events.size(),"aggregate exact current Game prefix "+phase):return false
+	var hud:Node2D=field._mass_hud if field.mass_mode else field.stage
+	var displayed:Array=hud.get_meta("rendered_team_summary",[])
+	if not ck(hud.is_visible_in_tree() and displayed.size()==2,"actual both-side Field draw text "+phase):return false
+	var elapsed:int=0 if float(snap.get("canonical_duration",0.0))==0.0 else S.duration_ms(snap)
+	var damage:Array[int]=[0,0]
+	var meter_damage:Array[int]=[0,0]
+	var meter_dps:Array[float]=[0.0,0.0]
+	for actor in snap.units:
+		var actual:Variant=actor.report.get("damage")
+		if not ck(actual is int and actual>=0 and actor.side in [0,1],"canonical HP damage actor "+str(actor.index)+" "+phase):return false
+		damage[int(actor.side)]+=int(actual)
+	if meter_required:
+		var meter:Live=_meter_view()
+		if not ck(is_instance_valid(meter) and meter.is_visible_in_tree(),"actual live fighter meter visible "+phase):return false
+		var data:Dictionary=meter.meter_snapshot()
+		if not ck(data.authoritative and data.visible_events==snap.events.size() and data.canonical_elapsed_ms==elapsed and data.rows.size()==snap.units.size(),"same authoritative live meter boundary "+phase):return false
+		for row in data.rows:
+			var side:int=int(row.side)
+			meter_damage[side]+=int(row.metrics.damage)
+			if elapsed>0:meter_dps[side]+=float(row.dps)
+			elif not ck(row.get("dps")==null,"zero elapsed fighter DPS unknown "+phase):return false
+		if not ck(meter_damage==damage,"both aggregate damage totals equal sum of every fighter "+phase):return false
+	for side in [0,1]:
+		var expected_dps:Variant=float(damage[side])*1000.0/elapsed if elapsed>0 else null
+		var expected_text:String="Урон: %s · DPS %s"%[Stat.formatted(damage[side],"damage"),Stat.formatted(expected_dps,"dps")]
+		var actual:Dictionary=displayed[side]
+		if not ck(actual.side==side and actual.authoritative and actual.damage==damage[side] and actual.visible_events==snap.events.size() and actual.canonical_elapsed_ms==elapsed,"actual rendered team summary authoritative damage/time side "+str(side)+" "+phase):return false
+		if not ck((actual.dps==null if elapsed<=0 else is_equal_approx(float(actual.dps),float(expected_dps))) and actual.text==expected_text and actual.dps_text==Stat.formatted(expected_dps,"dps"),"actual exact rendered one-decimal/unknown DPS side "+str(side)+" "+phase):return false
+		if not ck(field.stage.font.get_string_size(actual.text,HORIZONTAL_ALIGNMENT_LEFT,-1,11).x<=268.0,"actual drawn aggregate text fits original HUD side "+str(side)+" "+phase):return false
+		if meter_required and elapsed>0:
+			if not ck(is_equal_approx(meter_dps[side],float(expected_dps)),"aggregate DPS equals unrounded sum of all fighter DPS side "+str(side)+" "+phase):return false
+	if not _manifest.has("aggregate_summary"):_manifest["aggregate_summary"]={}
+	_manifest.aggregate_summary[phase]={"visible_events":snap.events.size(),"canonical_elapsed_ms":elapsed,"actual_draw":displayed,"fighter_sum_damage":meter_damage if meter_required else null,"fighter_sum_dps":meter_dps if meter_required and elapsed>0 else null,"meter_visible":meter_required}
+	_aggregate_proofs+=1
+	print("Q06_AGGREGATE_PARITY ",phase," ",JSON.stringify(_manifest.aggregate_summary[phase]))
+	return true
+
+func _write_frame(phase:String)->bool:
+	# Continue saving the original even when arithmetic fails, for diagnosis.
+	if _native and _mode>1:_aggregate_values(phase,true)
+	return super._write_frame(phase)
 
 func _surface(id:String,phase:String)->bool:
 	if not super._surface(id,phase):return false
@@ -116,6 +166,9 @@ func _interact_meter()->bool:
 	# restores the user's selected team/actor and expanded preference.
 	if not await pointer(find_meta(ui.center,"manual_meter_toggle")):return false
 	if not ck(not ui.manual_ui.meter_visible and not is_instance_valid(_meter_view()),"actual compact header can hide the independent meter"):return false
+	if _native and _mode>1:
+		await RenderingServer.frame_post_draw
+		if not _aggregate_values("meter-hidden",false):return false
 	if not await pointer(find_meta(ui.center,"manual_meter_toggle")):return false
 	meter=_meter_view()
 	if not ck(is_instance_valid(meter) and meter._team==1 and meter._expanded and meter._sort=="damage" and find_meta(meter,"manual_meter_detail_actor").get_meta("manual_meter_selected_index")==selected_enemy,"actual reopen preserves explicit inspection preference"):return false
@@ -133,5 +186,6 @@ func _capture(phase:String)->bool:
 
 func stop()->void:
 	ck(_meter_proofs>=2 and _meter_interactions and _sorted_proofs==1,"actual idle/committed default meter, real team/select/expand/hide/scroll path")
+	if _native and _mode>1:ck(_aggregate_proofs>=(6 if _mode==30 else 5) and _manifest.get("aggregate_summary",{}).has("committed") and _manifest.get("aggregate_summary",{}).has("impact"),"actual aggregate parity idle, committed, effect and meter controls")
 	print("Q03_MANUAL_LIVE_METER proofs=",_meter_proofs," mode=",_mode," size=",_size," checks=",checks," failures=",failures)
 	super.stop()

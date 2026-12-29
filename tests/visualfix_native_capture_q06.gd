@@ -240,6 +240,7 @@ func _run()->void:
 	# Give real effect clips time to draw; no domain time advances here.
 	if _native and not _impact_written:await frames(30)
 	_manifest["impact_written"]=_impact_written
+	if _native and _strict:ck(_impact_written,"required real action impact original + strict independent same-frame geometry")
 	ck(not FileAccess.file_exists(game.save_path),"no QA or user save written")
 	stop()
 

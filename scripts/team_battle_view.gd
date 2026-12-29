@@ -44,6 +44,8 @@ const MASS_W:float=1920.0
 const MASS_H:float=1080.0
 const MASS_ZOOM_MAX:float=2.6
 const MASS_PLATE_WIDTH:float=174.0
+const MASS_HUD_TOP:float=46.0
+const MASS_HUD_FOOTER:float=51.0
 const ALLY=Color("#69bfc4")
 const FOE=Color("#d77772")
 const GOLD=Color("#d8ac69")
@@ -117,6 +119,7 @@ class Field extends Node2D:
 		return s if s.length()<=max_n else s.substr(0,max_n-1)+"…"
 	func _draw_summary()->void:
 		if host._is_duel():DuelLayout.draw_summary(self,host);return
+		var hud_rects:Array[Rect2]=[]
 		var total:Array[int]=[0,0]
 		var alive:Array[int]=[0,0]
 		var hps:Array[int]=[0,0]
@@ -134,12 +137,16 @@ class Field extends Node2D:
 			var label:String=("ГЕРОЙ" if side==0 else "ПРОТИВНИК") if host._is_duel() else ("ВАШ ОТРЯД" if side==0 else "ПРОТИВНИКИ")
 			if host.mass_mode:
 				# A quiet transparent strip, not a second black banner.
-				HUD.plate(self,Rect2(x,9,284,50),Color(.06,.08,.11,.90),c,true)
-				_txt(label,x+8,23,11,c)
-				_txt("%d/%d"%[alive[side],total[side]],x+223,23,12,TEXT,50,HORIZONTAL_ALIGNMENT_RIGHT)
-				_center("%d / %d HP"%[hps[side],maxs[side]],x+142,35,268,10,TEXT)
-				var bar:=Rect2(x+8,51,268,4.0)
-				_center("Урон: %d · DPS %s"%[host._preview_meter.damage[side],host._preview_meter.dps(side)],x+142,46,268,11,TEXT)
+				# Same exact three readable lines, compact fixed header:
+				# cap ends at y=46 (including health rail), not over names.
+				var side_strip:=Rect2(x,9,284,MASS_HUD_TOP-9.0)
+				HUD.plate(self,side_strip,Color(.06,.08,.11,.90),c,true)
+				hud_rects.append(side_strip)
+				_txt(label,x+8,20,11,c)
+				_txt("%d/%d"%[alive[side],total[side]],x+223,20,12,TEXT,50,HORIZONTAL_ALIGNMENT_RIGHT)
+				_center("%d / %d HP"%[hps[side],maxs[side]],x+142,31,268,10,TEXT)
+				var bar:=Rect2(x+8,44,268,2.0)
+				_center("Урон: %d · DPS %s"%[host._preview_meter.damage[side],host._preview_meter.dps(side)],x+142,42,268,11,TEXT)
 				HUD.health(self,bar,clampf(float(hps[side])/maxf(1,maxs[side]),0,1),c)
 			else:
 				HUD.plate(self,Rect2(x,10,284,52),HUD.INK,c.darkened(.20),true)
@@ -149,9 +156,11 @@ class Field extends Node2D:
 				HUD.health(self,bar,clampf(float(hps[side])/maxf(1,maxs[side]),0,1),c)
 				_center("%d / %d HP"%[hps[side],maxs[side]],x+142,39,268,10,TEXT)
 				_center("Урон: %d · DPS %s"%[host._preview_meter.damage[side],host._preview_meter.dps(side)],x+142,55,268,11,TEXT)
-		HUD.plate(self,Rect2(389,10,182,38),HUD.INK,GOLD.darkened(.18),true)
-		_center("ХОД  %02d / %02d"%[host.round_n,host.total_rounds],480,25,176,13,GOLD)
-		_center("МАССОВАЯ · %d%%"%roundi(host.zoom_level*100) if host.mass_mode else (("ПОДЗЕМЕЛЬЕ" if host._is_pve() else "ДУЭЛЬ") if host._is_duel() else "КОМАНДНЫЙ БОЙ"),480,40,176,10,TEXT)
+		var round_rect:=Rect2(389,9,182,36) if host.mass_mode else Rect2(389,10,182,38)
+		HUD.plate(self,round_rect,HUD.INK,GOLD.darkened(.18),true)
+		if host.mass_mode:hud_rects.append(round_rect)
+		_center("ХОД  %02d / %02d"%[host.round_n,host.total_rounds],480,23 if host.mass_mode else 25,176,13,GOLD)
+		_center("МАССОВАЯ · %d%%"%roundi(host.zoom_level*100) if host.mass_mode else (("ПОДЗЕМЕЛЬЕ" if host._is_pve() else "ДУЭЛЬ") if host._is_duel() else "КОМАНДНЫЙ БОЙ"),480,37 if host.mass_mode else 40,176,10,TEXT)
 		# Native physical hover card is fixed under the header. It is
 		# visible only during intentional zoom inspection and uses current
 		# actual row and immutable metadata, never a tooltip's guessed stats.
@@ -160,6 +169,7 @@ class Field extends Node2D:
 			var detail:Dictionary=host.mass_nameplate_fields(host.hover_index)
 			var panel:=Rect2(305,53,350,34)
 			HUD.plate(self,panel,Color(.035,.055,.073,.96),ALLY if int(row.get("side",0))==0 else FOE,true)
+			hud_rects.append(panel)
 			var nick:String=_short(str(detail.nick),35)
 			while font.get_string_size(nick,HORIZONTAL_ALIGNMENT_LEFT,-1,12).x>334.0 and nick.length()>1:nick=nick.trim_suffix("…").substr(0,nick.trim_suffix("…").length()-1)+"…"
 			_center(nick,480,66,334,12,TEXT)
@@ -169,7 +179,12 @@ class Field extends Node2D:
 		HUD.plate(self,r,Color(.045,.065,.083,.94),GOLD.darkened(.25),true)
 		_center(_short(host.title,95),480,footer+14.0,906,14,GOLD)
 		_center(_short(host.narration,120),480,footer+30.0,906,11,TEXT)
-		if host.mass_mode:_center("Колесо: зум   •   СКМ: панорама   •   ПКМ: вся арена",480,footer+44.0,906,10,TEXT)
+		if host.mass_mode:
+			_center("Колесо: зум   •   СКМ: панорама   •   ПКМ: вся арена",480,footer+44.0,906,10,TEXT)
+			hud_rects.append(r)
+			# Audit the actual draw commands, not a separately guessed
+			# screen geometry; independent native QA projects these.
+			set_meta("rendered_fixed_hud_rects",hud_rects)
 
 	func _draw()->void:
 		if host==null:return
@@ -340,7 +355,7 @@ class Overlay extends Node2D:
 				set_meta("rendered_local_rect",Rect2(plate_rect.position-position,plate_rect.size))
 			else:pos=anchor
 			var y:float=pos.y
-			if not host._is_duel():
+			if not host.mass_mode:
 				var link:Dictionary=host.team_nameplate_tether(int(id),plate_rect)
 				if not link.is_empty():
 					draw_line(Vector2(link.from)-position,Vector2(link.to)-position,Color(col,.66),1.0,true)
@@ -500,20 +515,14 @@ func small_plate_lift(index:int,width:float)->float:
 
 func small_nameplate_anchor(index:int)->Vector2:
 	if not sizes.has(index):return Vector2.ZERO
-	if _is_duel():
-		var p:Vector2=actor_render_position(index)
-		var s:float=float(sizes[index])
-		var half:float=small_plate_width(index)*.5
-		return Vector2(clampf(p.x,half+5.0,W-half-5.0),maxf(82.0,p.y-s-9.0-small_plate_lift(index,half*2.0)))
 	var box:Rect2=small_nameplate_rect(index)
 	return Vector2(box.get_center().x,box.position.y+38.0) if box.has_area() else Vector2.ZERO
 
 func small_nameplate_rect(index:int)->Rect2:
 	if not sizes.has(index):return Rect2()
-	if _is_duel():
-		var w:float=small_plate_width(index)
-		return Rect2(small_nameplate_anchor(index)-Vector2(w*.5,38),Vector2(w,44))
-	_refresh_plate_layout()
+	# Do not re-solve against a later tween position between frames. Input,
+	# draw and post-draw checks all use the exact last rendered world boxes.
+	if not _plate_rects.has(index):_refresh_plate_layout()
 	return _plate_rects.get(index,Rect2())
 
 # Real opaque raster envelope at the actual current transform; include
@@ -534,7 +543,7 @@ func actor_visible_bounds(index:int)->Rect2:
 	return out
 
 func _refresh_plate_layout(drawing:bool=false)->void:
-	if _is_duel() or rows.is_empty():return
+	if rows.is_empty():return
 	var frame:int=Engine.get_process_frames()
 	if _plate_frame==frame and (_plate_draw_phase or not drawing):return
 	_plate_frame=frame;_plate_draw_phase=drawing
@@ -553,11 +562,25 @@ func _refresh_plate_layout(drawing:bool=false)->void:
 		else:
 			var w:float=small_plate_width(int(id))
 			var x:float=actor_render_position(int(id)).x-w*.5
-			var below:bool=Vector2(positions[id]).y>340.0 and body.end.y+7.0+44.0<=422.0
+			var below:bool=not _is_duel() and Vector2(positions[id]).y>340.0 and body.end.y+7.0+44.0<=422.0
 			var py:float=body.end.y+7.0 if below else body.position.y-51.0
 			preferred[id]=Rect2(x,py,w,44.0)
-	var safe:=Rect2(5,64,950,359) if not mass_mode else Rect2(7,96,MASS_W-14,MASS_H-184)
+	var safe:=Rect2(5,44,950,379) if _is_duel() else Rect2(5,64,950,359)
+	if mass_mode:safe=_mass_hud_safe_world()
 	_plate_rects=PlateLayout.place(preferred,_visible_body_rects,safe,[active_index,target_index,hover_index],.25 if mass_mode else 3.0)
+
+# Fixed summary bars use a different camera/scale than the tactical floor.
+# Measure the real view-local strips, then convert to the whole-field
+# logical world. Zoom/pan must not reassign the home label arrangement.
+func _mass_hud_safe_world()->Rect2:
+	var extent:=Vector2(MASS_W,MASS_H)
+	var f:float=maxf(.001,minf(size.x/MASS_W,size.y/MASS_H))
+	var base:Vector2=(size-extent*f)*.5
+	var top:float=MASS_HUD_TOP*_mass_hud.scale.y+_mass_hud.position.y
+	var bottom:float=(_mass_hud.summary_height-MASS_HUD_FOOTER)*_mass_hud.scale.y+_mass_hud.position.y
+	var y0:float=clampf((top-base.y)/f+4.0,7.0,MASS_H-72.0)
+	var y1:float=clampf((bottom-base.y)/f-4.0,y0+56.0,MASS_H-7.0)
+	return Rect2(7.0,y0,MASS_W-14.0,y1-y0)
 
 func team_nameplate_tether(index:int,box:Rect2)->Dictionary:
 	if not box.has_area():return {}
@@ -586,7 +609,7 @@ func small_plate_render_error(index:int)->float:
 	if not is_instance_valid(plate) or not is_instance_valid(body) or not plate.has_meta("rendered_local_anchor"):return INF
 	var anchor:Vector2=plate.get_meta("rendered_local_anchor")
 	var rendered:Vector2=stage.to_local(plate.to_global(anchor))
-	return maxf(rendered.distance_to(small_nameplate_anchor(index)),stage.to_local(plate.global_position).distance_to(stage.to_local(body.global_position)))
+	return rendered.distance_to(small_nameplate_anchor(index))
 
 func mass_nameplate_tether(index:int)->Dictionary:
 	if not mass_mode or not positions.has(index):return {}
@@ -600,7 +623,7 @@ func mass_nameplate_tether(index:int)->Dictionary:
 
 func mass_nameplate_rect(index:int)->Rect2:
 	if not mass_mode or not positions.has(index):return Rect2()
-	_refresh_plate_layout()
+	if not _plate_rects.has(index):_refresh_plate_layout()
 	return _plate_rects.get(index,Rect2())
 
 # At whole-field fit preserve the verified sixty-plate layout exactly.
@@ -610,7 +633,7 @@ func mass_label_visible(box:Rect2)->bool:
 	if not box.has_area():return false
 	if not mass_mode or zoom_level<=1.001 or not is_instance_valid(stage) or not is_instance_valid(_mass_hud):return true
 	var local:=Rect2(stage.position+box.position*stage.scale,box.size*stage.scale)
-	var top:float=62.0*_mass_hud.scale.y
+	var top:float=MASS_HUD_TOP*_mass_hud.scale.y
 	var bottom:float=size.y-55.0*_mass_hud.scale.y
 	var safe:=Rect2(3.0,top,maxf(0.0,size.x-6.0),maxf(0.0,bottom-top))
 	return safe.encloses(local)
@@ -837,6 +860,9 @@ func _layout(initial:Array)->void:
 			# Exact released c4e5 glyph-safe geometry, unchanged.
 			var diagonal:float=(float(lane)-2.0)*3.0+(float(file)-.5)*150.0
 			x=rank_x+diagonal if side==0 else MASS_W-rank_x-diagonal
+			# Preserve the released five lane separations and all actual
+			# body sizes. The compact screen-fixed summary now clears
+			# their top labels without pushing actors into adjacent lanes.
 			y=256.0+float(lane)*158.0+float(file)*64.0+float(depth%2)*4.0
 			sp_size=clampf(88.0+(y-264.0)*.014,88.0,98.0)
 		elif initial.size()==2:
@@ -908,19 +934,15 @@ func _layout(initial:Array)->void:
 		overlay.z_index=20
 		stage.add_child(overlay)
 	else:
-		# RemoteTransform2D propagates the actual body transform in the
-		# same render update as its sprite. Separate stage parent keeps
-		# names readable even when a dead body fades; z-order unchanged.
+		# Each plate has a stable actor index and an identity-transform
+		# stage origin. Do not parent it to a moving actor or use a
+		# RemoteTransform2D: transforms can change after _draw, displacing
+		# a previously composed local rect relative to the hit-test box.
 		for id in bodies:
-			var body:Node2D=bodies[id]
 			var plate:=Overlay.new()
 			plate.actor_index=int(id);plate.host=self;plate.font=stage.font
-			plate.name="SmallNameplate%d"%id;plate.z_index=20;plate.position=body.position
+			plate.name="SmallNameplate%d"%id;plate.z_index=20;plate.position=Vector2.ZERO
 			stage.add_child(plate);_small_plates[id]=plate
-			var link:=RemoteTransform2D.new()
-			link.name="NameplateTransform";link.use_global_coordinates=true
-			link.update_position=true;link.update_rotation=false;link.update_scale=false
-			body.add_child(link);link.remote_path=link.get_path_to(plate);link.force_update_cache()
 
 func play(battle_result:Dictionary)->void:
 	_standalone_manual_cursor.reset()
@@ -1008,7 +1030,7 @@ func _unit_at(local:Vector2,legal_only:bool=false)->int:
 	if mass_mode:
 		if zoom_level>1.001:
 			var screen:Vector2=stage.position+local*stage.scale
-			var top:float=62.0*_mass_hud.scale.y
+			var top:float=MASS_HUD_TOP*_mass_hud.scale.y
 			var bottom:float=size.y-55.0*_mass_hud.scale.y
 			if screen.y<top or screen.y>bottom:return -1
 	for id in rows:

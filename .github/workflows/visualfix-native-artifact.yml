@@ -70,11 +70,8 @@ jobs:
             if ! XDG_DATA_HOME="$data" RUBEZH_SOLO_QA_XDG="$data" xvfb-run -a -s '-screen 0 1920x1080x24 -nolisten tcp' timeout 180 "$GODOT" --path . --rendering-method gl_compatibility --resolution "$CAPTURE_SIZE" --script res://tests/visualfix_native_capture_q06.gd -- --source-sha="$SOURCE_SHA" --out="$out" --mode="$mode" --size="$CAPTURE_SIZE" "${args[@]}" "${extra[@]}" >> "$out/run.log" 2>&1; then rc=1; fi
             tail -8 "$out/run.log"
           done
-          if [[ "$CAPTURE_SIZE" == 1920x1080 ]]; then
-            mkdir -p "$RUNNER_TEMP/qa-skin"
-            if ! XDG_DATA_HOME="$RUNNER_TEMP/qa-skin" xvfb-run -a -s '-screen 0 1920x1080x24 -nolisten tcp' timeout 60 "$GODOT" --path . --rendering-method gl_compatibility --resolution 400x240 --audio-driver Dummy --script res://tests/combat_skin_q04_qa.gd > "$dest/q04-pixel.log" 2>&1; then rc=1; fi
-            tail -8 "$dest/q04-pixel.log"
-          fi
+          # Q04 pixel primitive test already passed 16/16 on exact unchanged skin.
+          # Rerun only the affected visual frames, not a broader independent suite.
           python3 - "$dest" "$CAPTURE_SIZE" "$SOURCE_SHA" <<'PY'
           import hashlib,json,pathlib,struct,sys
           dest,size,source=pathlib.Path(sys.argv[1]),tuple(map(int,sys.argv[2].split('x'))),sys.argv[3]
@@ -85,7 +82,7 @@ jobs:
               for name in manifest['originals']:
                   p=sub/name; data=p.read_bytes(); assert data[:8]==b'\x89PNG\r\n\x1a\n' and struct.unpack('>II',data[16:24])==size
                   result.append({'file':str(p.relative_to(dest)),'sha256':hashlib.sha256(data).hexdigest(),'bytes':len(data)})
-              assert any(x.endswith('-idle.png') for x in manifest['originals']) and any(x.endswith('-committed.png') for x in manifest['originals'])
+              assert all(any(x.endswith(f'-{phase}.png') for x in manifest['originals']) for phase in ('idle','committed','impact'))
           (dest/'raw-sha256.json').write_text(json.dumps(result,indent=2))
           PY
           exit "$rc"

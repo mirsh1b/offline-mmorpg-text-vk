@@ -3,6 +3,7 @@ extends RefCounted
 ## timing remain in the host. The sole coordinate stays in the measured
 ## painted-floor corridor; make the combatants, not the environment, primary.
 const HUD=preload("res://scripts/battle_hud_skin.gd")
+const Art=preload("res://scripts/art.gd")
 const GOLD=Color("#d8ac69")
 const IVORY=Color("#e6e0d0")
 const TEAL=Color("#69bfc4")
@@ -11,15 +12,32 @@ const RED=Color("#d77772")
 static func actor_geometry(row:Dictionary,side:int)->Vector3:
 	var x:float=325.0 if side==0 else 635.0
 	var group:int=clampi(int(row.get("group_size",1)),1,5)
-	var size:float=230.0
+	# Keep every humanoid duelist at one uniform nominal raster size.
+	# The real low lunging Berserker pose at the native 647px-high action
+	# viewport was 199.9 screen px at 230; 256 keeps that same pose and
+	# its grounded sole while leaving a conservative 215px visibility margin.
+	# No attack-specific scale jumps, no stretching, no changed combat data.
+	var size:float=230.0 if bool(row.get("is_enemy",false)) else 256.0
 	if bool(row.get("boss",false)):size=256.0
 	elif group>1:size=174.0 if group<=3 else 151.0
 	return Vector3(x,365.0,size)
 
 static func plate_width(row:Dictionary)->float:
-	var name:String=str(row.get("nick",""))
-	# Room for genuine long localized labels and full numerical readout.
-	return 254.0 if name.length()<=25 else 282.0
+	# Measure the same face and font sizes that draw the three actual
+	# lines. Short names do not get 254 logical pixels of opaque glass.
+	# The full exact HP, level and GS reserve independent widths; include
+	# the HP strip inset and a quiet margin around normal-size glyphs.
+	var font:Font=Art.battle_font()
+	var name:String=str(row.get("nick","—"))
+	var detail:String="ур.%s · ГС %s"%[str(row.get("level","—")),str(row.get("gear_score","—"))]
+	var health:String="%s/%s"%[str(row.get("hp","—")),str(row.get("max_hp","—"))]
+	var name_w:float=font.get_string_size(name,HORIZONTAL_ALIGNMENT_LEFT,-1,16).x+20.0
+	var detail_w:float=font.get_string_size(detail,HORIZONTAL_ALIGNMENT_LEFT,-1,13).x+20.0
+	var hp_w:float=font.get_string_size(health,HORIZONTAL_ALIGNMENT_LEFT,-1,13).x+24.0
+	# The historical maximum player nickname is 24 characters. Reserve
+	# far more for legal long localized monster names without making a
+	# pathological legacy value wider than half the illustrated field.
+	return clampf(ceilf(maxf(name_w,maxf(detail_w,hp_w))),124.0,408.0)
 
 static func pack_floor(member:int,pack_size:int,side:int)->Vector2:
 	var outward:float=-1.0 if side==0 else 1.0

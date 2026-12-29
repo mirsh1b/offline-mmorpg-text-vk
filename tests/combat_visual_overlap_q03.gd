@@ -107,9 +107,36 @@ static func _mass_rect(field:TeamBattleView,id:int)->Rect2:
 	if field.mass_nameplates_detailed:combined_w=box.size.x
 	return Rect2(box.get_center().x-combined_w*.5,box.position.y,combined_w,box.size.y)
 
+static func _mass_fixed_hud(field:TeamBattleView)->Array[Rect2]:
+	var out:Array[Rect2]=[]
+	if not field.mass_mode or not is_instance_valid(field._mass_hud) or not field._mass_hud.is_visible_in_tree():return out
+	# These actual draw_summary boxes are in the fixed HUD's own 960-unit
+	# frame, NOT the mass world's 1920-unit frame. Convert through the live
+	# relative transforms; at whole-field fit their scale is quite different.
+	var hud:Node2D=field._mass_hud
+	var relative:Transform2D=field.stage.get_global_transform().affine_inverse()*hud.get_global_transform()
+	var local:Array[Rect2]=[]
+	# Revised production summary can record the exact boxes actually sent
+	# to the draw call. Do not retain obsolete dimensions after a genuine
+	# layout change, and do not assume a proposed rectangle was drawn.
+	if hud.has_meta("rendered_fixed_hud_rects"):
+		var drawn:Variant=hud.get_meta("rendered_fixed_hud_rects")
+		if not drawn is Array or drawn.size()<4:return out
+		for box in drawn:
+			if not box is Rect2 or not box.has_area():return []
+			local.append(box)
+	else:
+		# Released Beta12 baseline has no draw metadata and its exact old
+		# draw_summary constants are independently known from the source.
+		local=[Rect2(18,9,284,50),Rect2(658,9,284,50),Rect2(389,10,182,38),Rect2(18,hud.summary_height-51.0,924,47)]
+		if field.zoom_level>1.001 and field.rows.has(field.hover_index):local.append(Rect2(305,53,350,34))
+	for box in local:out.append(_box(relative,box))
+	return out
+
 static func inspect(field:TeamBattleView,label:String,_strict:bool=true,require_drawn:bool=false)->Dictionary:
 	var errors:Array[String]=[]
 	var contacts:Array[Dictionary]=[]
+	var hud_contacts:Array[Dictionary]=[]
 	var plate_boxes:Dictionary={}
 	var actual_bodies:Dictionary={}
 	var cache:Dictionary={}
@@ -197,6 +224,25 @@ static func inspect(field:TeamBattleView,label:String,_strict:bool=true,require_
 		if records.is_empty():errors.append("No opaque living raster actor %d"%id)
 		else:visible_live+=1;actual_bodies[id]=records
 	var ids:Array=plate_boxes.keys()
+	# Original native 30x30 showed upper names hidden behind the fixed
+	# larger-scale HP strips despite no sprite/plate rectangle contacts.
+	# Prove header/footer exclusion independently, not only arena clip.
+	if field.mass_mode and is_whole:
+		var hud_boxes:Array[Rect2]=_mass_fixed_hud(field)
+		if hud_boxes.size()<4:errors.append("Mass fixed HUD missing from actual rendered field")
+		for hud_index in hud_boxes.size():
+			var hud_box:Rect2=hud_boxes[hud_index]
+			for actor in plate_boxes:
+				var intersect:Rect2=hud_box.intersection(plate_boxes[actor])
+				if intersect.get_area()>OVERLAP_AREA:
+					hud_contacts.append({"hud":hud_index,"plate":actor,"area":intersect.get_area(),"hud_rect":str(hud_box),"plate_rect":str(plate_boxes[actor])})
+					errors.append("Fixed mass HUD %d obscures nameplate %d area=%.1f"%[hud_index,actor,intersect.get_area()])
+			for actor in actual_bodies:
+				for record in actual_bodies[actor]:
+					var sample:Vector2i=_intersect_opaque(hud_box,record)
+					if sample.x>OVERLAP_AREA:
+						hud_contacts.append({"hud":hud_index,"body":actor,"opaque_samples":sample.x})
+						errors.append("Fixed mass HUD %d obscures opaque body %d (%d stage px²)"%[hud_index,actor,sample.x])
 	for a in range(ids.size()):
 		var ai:int=ids[a]
 		var pa:Rect2=plate_boxes[ai]
@@ -216,6 +262,6 @@ static func inspect(field:TeamBattleView,label:String,_strict:bool=true,require_
 					errors.append("Plate %d covers opaque %s body %d (%d stage px²)"%[ai,"own" if ai==id else "OTHER",id,area])
 	if is_whole and (plate_boxes.size()!=field.rows.size() or visible_live!=expected_live):
 		errors.append("Incomplete whole-field plate/living body enumeration")
-	var out:Dictionary={"label":label,"ok":errors.is_empty(),"errors":errors,"opaque_contacts":contacts,"max_overlap_area":max_area,"plate_count":plate_boxes.size(),"actual_living":visible_live,"expected_living":expected_live,"native_rendered_small_plates":rendered,"min_physical_body_height":min_height,"physical_body_heights":body_heights,"physical_scale":physical_scale}
+	var out:Dictionary={"label":label,"ok":errors.is_empty(),"errors":errors,"opaque_contacts":contacts,"mass_fixed_hud_contacts":hud_contacts,"max_overlap_area":max_area,"plate_count":plate_boxes.size(),"actual_living":visible_live,"expected_living":expected_live,"native_rendered_small_plates":rendered,"min_physical_body_height":min_height,"physical_body_heights":body_heights,"physical_scale":physical_scale}
 	print("Q03_VISUAL_OVERLAP ",JSON.stringify(out))
 	return out

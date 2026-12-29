@@ -1,0 +1,42 @@
+{
+  "source_shop": {
+    "path": "assets/art/generated/background_shop_painted.png",
+    "git_blob": "303280c6269f939cf60434fa94677935e233e1b6",
+    "sha256": "a43b2d156887bcf3cae5783ccd42ea47b4837b050b600c7c55378f5dfebe6c77",
+    "crop_xyxy": [
+      899,
+      300,
+      1881,
+      791
+    ]
+  },
+  "source_closed_chest": {
+    "path": "assets/art/generated/chest_painted.png",
+    "git_blob": "d664670119fea88409d7feec60e98ece8df83366",
+    "sha256": "81bcc4ac21539181a50dabcc6c7a6fdaa132df41faac8826abf01253639c1cf7",
+    "crop_xyxy": [
+      87,
+      317,
+      798,
+      804
+    ],
+    "original_blue_gem": true
+  },
+  "manual_derivative": true,
+  "chest_placement_xy": [
+    534,
+    50
+  ],
+  "chest_dimensions": [
+    396,
+    271
+  ],
+  "output": "assets/art/generated/b12_city_treasury_card.webp",
+  "dimensions": [
+    960,
+    480
+  ],
+  "sha256": "88127c09da254c0a6d17dc4a76270ebb45c23b7ba88b9978a77363d0186ce69f",
+  "bytes": 540020,
+  "runtime_role": "City packs/treasury destination only, native text/controls, no specific reward or rarity represented"
+}

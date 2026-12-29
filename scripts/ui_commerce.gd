@@ -49,6 +49,99 @@ func _grid(parent:Control,columns:int,gap:int)->GridContainer:
 	grid.add_theme_constant_override("h_separation",gap);grid.add_theme_constant_override("v_separation",gap)
 	parent.add_child(grid);return grid
 
+# Shop/treasury gallery material. All products, variants and values are still
+# selected by Economy; the painted sample is never represented as a receipt.
+var _merchant_display_shader:Shader
+
+func _merchant_card(parent:Control,accent:Color,pad:int=9)->PanelContainer:
+	var panel=PanelContainer.new()
+	var metal:Color=Color("88704c").lerp(accent,.24)
+	panel.add_theme_stylebox_override("panel",ui.UIArtwork.material_panel(Color("151f29").lerp(accent,.035),metal,pad,pad))
+	parent.add_child(panel);panel.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	return panel
+
+func _merchant_banner(scene:String,title:String,caption:String)->void:
+	var canvas:Control=ui._scene_banner(scene,title,caption,105)
+	# A large real closed coffer distinguishes the treasury masthead from the
+	# merchant's existing gold interior. This isn't an offer or reward badge.
+	if scene=="packs" and ui.Art!=null:
+		var tx:Texture2D=ui.Art.chest("common",false,230)
+		if tx!=null:
+			var coffer=TextureRect.new();coffer.texture=tx;coffer.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+			coffer.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED;coffer.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
+			coffer.anchor_left=1.0;coffer.anchor_right=1.0;coffer.anchor_bottom=1.0
+			coffer.offset_left=-180;coffer.offset_right=-14;coffer.offset_top=3;coffer.offset_bottom=-3
+			coffer.mouse_filter=Control.MOUSE_FILTER_IGNORE;canvas.add_child(coffer)
+	ui.PremiumSkin.decorate_art(canvas)
+
+func _merchant_chapter(parent:Control,title:String,caption:String)->void:
+	var row=ui._h(parent,12)
+	var mark=ColorRect.new();mark.color=ui.GOLD;mark.custom_minimum_size=Vector2(3,24);mark.mouse_filter=Control.MOUSE_FILTER_IGNORE;row.add_child(mark)
+	var heading:Label=ui._text(row,title,25,ui.GOLD)
+	if ui.title_font!=null:heading.add_theme_font_override("font",ui.title_font)
+	var detail:Label=ui._text(row,caption,15,ui.MUTED)
+	detail.size_flags_horizontal=Control.SIZE_EXPAND_FILL;detail.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+
+func _merchant_metric(parent:Control,title:String,value:String,accent:Color)->void:
+	var box=PanelContainer.new();box.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var style=ui._flat_box(Color("16242d"),accent.darkened(.62),12,5,true);style.border_width_bottom=2
+	box.add_theme_stylebox_override("panel",style);parent.add_child(box)
+	var column=ui._v(box,0)
+	ui._text(column,title,13,ui.MUTED)
+	ui._text(column,value,22,accent)
+
+func _merchant_chance(parent:Control,accent:Color)->PanelContainer:
+	var panel=PanelContainer.new();panel.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var style=ui._flat_box(Color("101a23").lerp(accent,.045),accent.darkened(.38),3,3,true);style.border_width_bottom=2
+	panel.add_theme_stylebox_override("panel",style);parent.add_child(panel);return panel
+
+func _merchant_display(parent:Control,accent:Color,width:int,height:int)->Control:
+	var stage=Control.new();stage.custom_minimum_size=Vector2(width,height);stage.clip_contents=true;stage.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	stage.size_flags_vertical=Control.SIZE_SHRINK_CENTER;parent.add_child(stage)
+	# Native velvet-like spotlight and very fine engraved arcs, not a second
+	# painted item or an invented rarity/loot effect. Static and cached shader.
+	if _merchant_display_shader==null:
+		_merchant_display_shader=Shader.new()
+		_merchant_display_shader.code="""shader_type canvas_item;
+render_mode unshaded;
+uniform vec4 accent:source_color=vec4(.8,.65,.38,1.0);
+void fragment(){
+ vec2 p=(UV-vec2(.5,.46))*vec2(1.0,1.16);
+ float d=length(p);
+ float glow=exp(-d*d*11.0);
+ float ring=(1.0-smoothstep(.002,.012,abs(d-.43)))*.18;
+ float ring2=(1.0-smoothstep(.002,.009,abs(d-.39)))*.075;
+ float grain=fract(sin(dot(floor(FRAGCOORD.xy),vec2(12.9898,78.233)))*43758.5453)-.5;
+ vec3 ink=vec3(.034,.053,.074);
+ vec3 base=mix(ink,accent.rgb,glow*.13)+accent.rgb*(ring+ring2)*.34+grain*.014;
+ COLOR=vec4(base,1.0);
+}"""
+	var backdrop=ColorRect.new();backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);backdrop.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	var mat=ShaderMaterial.new();mat.shader=_merchant_display_shader;mat.set_shader_parameter("accent",accent);backdrop.material=mat;stage.add_child(backdrop)
+	stage.set_meta("commerce_display_stage",true);return stage
+
+func _center_merchant_art(icon:TextureRect,width:int,height:int)->void:
+	icon.set_anchors_preset(Control.PRESET_CENTER)
+	icon.offset_left=-width*.5;icon.offset_right=width*.5;icon.offset_top=-height*.5;icon.offset_bottom=height*.5
+	icon.mouse_filter=Control.MOUSE_FILTER_IGNORE;icon.set_meta("commerce_showcase_art",true)
+
+func _merchant_sample(stage:Control,item:Dictionary)->TextureRect:
+	# Use the exact same authored rarity row/cell as the normal inventory
+	# icon, but without its added green inventory border. The gallery's
+	# engraved material supplies the frame; no raster is edited or recolored.
+	var cell:int=ui.UIArtwork.equipment_cell(item,int(item.get("rarity",1)))
+	var atlas:Texture2D=ui.PremiumSkin.decoration(ui.UIArtwork.ATLAS_PATH)
+	var size:int=ui.UIArtwork.ATLAS_CELL_SIZE
+	var expected=Vector2(size*ui.UIArtwork.ATLAS_COLUMNS,size*ui.UIArtwork.ATLAS_RARITIES)
+	var sample:TextureRect
+	if atlas!=null and atlas.get_size()==expected and cell>=0:
+		var crop=AtlasTexture.new();crop.atlas=atlas;crop.region=Rect2(cell*size,int(item.get("rarity",1))*size,size,size);crop.filter_clip=true
+		sample=ui._texture(stage,crop,138,138)
+		sample.set_meta("equipment_art_cell",cell);sample.set_meta("equipment_illustrated",true);sample.set_meta("commerce_original_atlas_sample",true)
+	else:sample=ui._item_icon(stage,item,138)
+	_center_merchant_art(sample,138,138)
+	return sample
+
 func _center_text(parent:Control,caption:String,sz:int,color:Color)->Label:
 	var label=ui._text(parent,caption,sz,color,true)
 	label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
@@ -154,39 +247,40 @@ func _screen_collection()->void:
 			ui._text(v,"%d части · %s%s" % [tier,"Активно: " if active else "",", ".join(words)],15,ui.GREEN if active else ui.MUTED,true)
 
 func _screen_packs() -> void:
-	ui._scene_banner("packs","Сокровищница","Открытые вероятности и персональный гарант для каждого вида сундуков.",82)
+	_merchant_banner("packs","Сокровищница","Открытые вероятности и персональный гарант для каждого вида сундуков.")
 	var p = ui._actor()
 	if ui.Economy == null: return
 	var balance=ui._h(ui.center,7)
-	_compact_value(balance,"ЗОЛОТО",ui._fmt(p.get("gold",0)),ui.GOLD)
-	_compact_value(balance,"КРИСТАЛЛЫ",ui._fmt(p.get("crystals",0)),ui.TEAL)
-	_compact_value(balance,"БЕСПЛАТНЫЕ СУНДУКИ СЕГОДНЯ",ui._fmt(ui.Economy.available_pack_count(p,"free",ui._calendar())),ui.GREEN)
-	_trade_section(ui.center,"СУНДУКИ И КЛЮЧИ","Шансы следующего открытия")
-	var catalog=_grid(ui.center,2,6)
+	_merchant_metric(balance,"ЗОЛОТО",ui._fmt(p.get("gold",0)),ui.GOLD)
+	_merchant_metric(balance,"КРИСТАЛЛЫ",ui._fmt(p.get("crystals",0)),ui.TEAL)
+	_merchant_metric(balance,"БЕСПЛАТНЫЕ СУНДУКИ СЕГОДНЯ",ui._fmt(ui.Economy.available_pack_count(p,"free",ui._calendar())),ui.GREEN)
+	_merchant_chapter(ui.center,"Сундуки и ключи","Шансы следующего открытия · гарантия отдельно для каждого вида")
+	var catalog=_grid(ui.center,3,8)
 	for pack in ui.Economy.pack_catalog():
 		var id = str(pack.get("id","free"))
 		var pity_r = int(pack.get("pity_rarity",2))
-		var card = _card(catalog,ui._rarity_color(pity_r),6)
+		var card = _merchant_card(catalog,ui._rarity_color(pity_r),8)
 		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		var col=ui._v(card,4)
+		var col=ui._v(card,5)
 		var row = ui._h(col,7)
 		card.set_meta("premium_pack_id",id)
-		var chest_tex:Texture2D=ui.Art.chest(ui.RARITY[pity_r],false,125) if ui.Art!=null else null
-		var chest=ui._texture(row,chest_tex,76,76)
-		chest.size_flags_vertical=Control.SIZE_SHRINK_CENTER
-		var title=ui._v(row,1);title.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		ui._text(title,str(pack.get("name","Пак")),22,ui._rarity_color(pity_r),true)
+		var chest_tex:Texture2D=ui.Art.chest(ui.RARITY[pity_r],false,230) if ui.Art!=null else null
+		var stage=_merchant_display(row,ui._rarity_color(pity_r),158,112)
+		var chest=ui._texture(stage,chest_tex,150,108);_center_merchant_art(chest,150,108)
+		var title=ui._v(row,3);title.size_flags_horizontal=Control.SIZE_EXPAND_FILL;title.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+		var name:Label=ui._text(title,str(pack.get("name","Пак")),25,ui._rarity_color(pity_r),true)
+		if ui.title_font!=null:name.add_theme_font_override("font",ui.title_font)
 		ui._text(title,str(pack.get("description","")),15,ui.IVORY,true)
 		var weights = ui.Economy.effective_pack_weights(p,id)
 		var odds=_grid(col,6,3)
 		for idx in range(weights.size()):
 			if float(weights[idx])<=0: continue
-			var chip_panel=_card(odds,ui._rarity_color(idx),2)
+			var chip_panel=_merchant_chance(odds,ui._rarity_color(idx))
 			chip_panel.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			var chip_col=ui._v(chip_panel,0)
 			var chance_name=ui._text(chip_col,ui._rarity_name(idx),13,ui._rarity_color(idx))
 			chance_name.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-			var chip = ui._text(chip_col,"%s%%" % str(snappedf(float(weights[idx]),0.001)),16,ui.IVORY)
+			var chip = ui._text(chip_col,"%s%%" % str(snappedf(float(weights[idx]),0.001)),17,ui.IVORY)
 			chip.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 			chip.tooltip_text = ui._rarity_name(idx)+" — вероятность следующего открытия"
 		var count = int(ui.Economy.available_pack_count(p,id,ui._calendar()))
@@ -196,15 +290,16 @@ func _screen_packs() -> void:
 		ui._text(progress_row,"%s: %d" % ["Доступно сегодня" if id=="free" else "Ключей",count],16,ui.GOLD)
 		var guarantee=ui._text(progress_row,"Гарант %d/%d · %s+" % [counter,threshold,ui._rarity_name(pity_r)],15,ui.MUTED)
 		guarantee.set_meta("pack_pity_caption",true)
-		# Use the full one-line caption minimum; only the progress bar grows.
+		# The exact one-line guarantee and available count stay beside one
+		# another; the native progress track gets its own full-width rail.
 		var pity=ProgressBar.new()
-		pity.max_value=threshold;pity.value=counter;pity.show_percentage=false;pity.custom_minimum_size=Vector2(80,10)
+		pity.max_value=threshold;pity.value=counter;pity.show_percentage=false;pity.custom_minimum_size=Vector2(80,8)
 		pity.size_flags_horizontal=Control.SIZE_EXPAND_FILL;pity.size_flags_vertical=Control.SIZE_SHRINK_CENTER
-		progress_row.add_child(pity)
 		if counter+1>=threshold:ui._action_state(progress_row,"Следующий гарантирован",ui.GREEN)
+		col.add_child(pity)
 		var currency = str(pack.get("currency","free"))
 		var price = int(pack.get("price",0))
-		var command_blocks=ui._h(col,7)
+		var command_blocks=ui._h(col,12)
 		if id!="free":
 			var purchases=ui._v(command_blocks,1)
 			purchases.size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -234,27 +329,40 @@ func _screen_packs() -> void:
 			btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			btn.disabled = count<(item[0] if item[0]>0 else 1)
 			btn.tooltip_text = "Открыть сундук" if item[0]==1 else "Открыть %d доступных ключей" % (count if item[0]==-1 else item[0])
-	ui._text(ui.center,"Для F2P: используйте ежедневный сундук и покупайте обычные ключи за золото, добытое в боях.\n"+ui._free_crystal_note(p),16,ui.MUTED,true)
+	# The previous F2P guidance becomes an editorial companion card in the
+	# otherwise unused sixth display position, not another purchase offer.
+	var guide=_merchant_card(catalog,ui.GOLD,12);guide.set_meta("commerce_f2p_guide",true)
+	var notes=ui._v(guide,8)
+	var guide_head=ui._h(notes,12)
+	var sigil:Texture2D=ui.PremiumSkin.sigil()
+	if sigil!=null:ui._texture(guide_head,sigil,80,80)
+	var guide_title=ui._v(guide_head,3);guide_title.size_flags_horizontal=Control.SIZE_EXPAND_FILL;guide_title.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+	var h:Label=ui._text(guide_title,"Путь без доната",25,ui.GOLD)
+	if ui.title_font!=null:h.add_theme_font_override("font",ui.title_font)
+	ui._text(guide_title,"Сундуки за игровые ресурсы",15,ui.TEAL,true)
+	ui._text(notes,"Для F2P: используйте ежедневный сундук и покупайте обычные ключи за золото, добытое в боях.",16,ui.IVORY,true)
+	ui._line(notes)
+	ui._text(notes,ui._free_crystal_note(p),15,ui.MUTED,true)
 
 func _screen_shop() -> void:
-	ui._scene_banner("shop","Лавка снаряжения","Выберите слот. Случайные предметы за игровое золото.",105)
+	_merchant_banner("shop","Лавка снаряжения","Выберите слот. Случайные предметы за игровое золото.")
 	var p=ui._actor()
 	if ui.Economy==null:return
 	var products:Array=ui.Economy.shop_catalog(p)
-	var wallet=_card(ui.center,ui.GOLD,7)
+	var wallet=_merchant_card(ui.center,ui.GOLD,5)
 	wallet.set_meta("commerce_compact_shop",true)
 	var values=ui._h(wallet,8)
-	_compact_value(values,"ВАШЕ ЗОЛОТО",ui._fmt(p.get("gold",0)),ui.GOLD)
-	_compact_value(values,"УРОВЕНЬ ПРЕДМЕТОВ",str(p.get("level",1)),ui.TEAL)
+	_merchant_metric(values,"ВАШЕ ЗОЛОТО",ui._fmt(p.get("gold",0)),ui.GOLD)
+	_merchant_metric(values,"УРОВЕНЬ ПРЕДМЕТОВ",str(p.get("level",1)),ui.TEAL)
 	var affordable:int=products.filter(func(product):return int(product.get("price",0))<=int(p.get("gold",0))).size()
-	_compact_value(values,"ДОСТУПНЫЕ СЛОТЫ","%d / %d"%[affordable,products.size()],ui.TEAL)
-	var guide=_card(ui.center,ui.TEAL,7)
+	_merchant_metric(values,"ДОСТУПНЫЕ СЛОТЫ","%d / %d"%[affordable,products.size()],ui.TEAL)
+	var guide=ui._panel(ui.center,Color("17232c"),Color("3a4549"),7)
 	ui._text(guide,"Магазин выдаёт случайный предмет выбранного слота вашего уровня. Цвет и характеристики определяются при покупке; на карточке показан пример типа.",16,ui.IVORY,true)
-	_trade_section(ui.center,"КАТАЛОГ СЛОТОВ","У каждого товара указаны реальные шансы и цена в золоте.")
+	_merchant_chapter(ui.center,"Каталог снаряжения","Выберите слот · точные шансы · только игровое золото")
 	var gear=_grid(ui.center,4,8)
 	for product in products:
 		var slot:String=str(product.get("slot","weapon"))
-		var card=_card(gear,ui.GOLD,9)
+		var card=_merchant_card(gear,ui.GOLD,9)
 		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		card.set_meta("premium_shop_gear",slot)
 		var body=ui._v(card,5)
@@ -277,13 +385,15 @@ func _screen_shop() -> void:
 		# An unnamed empty-slot placeholder is intentionally dim in the shared
 		# art renderer; it is not appropriate for this product category.
 		icon_item["name"]=label
-		var icon=ui._item_icon(headline,icon_item,94)
+		var stage=_merchant_display(headline,ui.GOLD,152,145)
+		var icon=_merchant_sample(stage,icon_item)
 		icon.tooltip_text="Образец необычного предмета. Реальный вид и характеристики определяются при покупке."
-		icon.size_flags_vertical=Control.SIZE_SHRINK_CENTER
-		var copy=ui._v(headline,4)
-		copy.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		ui._text(copy,label,22,ui.IVORY,true)
-		ui._text(copy,"Уровень %d"%int(p.get("level",1)),14,ui.TEAL)
+		var copy=ui._v(headline,5)
+		copy.size_flags_horizontal=Control.SIZE_EXPAND_FILL;copy.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+		var name:Label=ui._text(copy,label,25,ui.IVORY,true)
+		if ui.title_font!=null:name.add_theme_font_override("font",ui.title_font)
+		ui._text(copy,"Уровень %d"%int(p.get("level",1)),15,ui.TEAL)
+		ui._text(copy,"ОБРАЗЕЦ · НЕОБЫЧНЫЙ",13,ui._rarity_color(1),true)
 		ui._text(copy,explain,14,ui.MUTED,true)
 		var odds:PackedStringArray=[]
 		var chances=ui._h(body,4)
@@ -293,13 +403,16 @@ func _screen_shop() -> void:
 			var rarity_name:String=ui._rarity_name(idx)
 			var probability:String="%s%%"%str(snappedf(float(weights[idx]),.001))
 			odds.append(probability+" "+rarity_name)
-			var chip=_card(chances,ui._rarity_color(idx),3)
+			var chip=_merchant_chance(chances,ui._rarity_color(idx))
 			chip.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			var chip_body=ui._v(chip,1)
 			_center_text(chip_body,rarity_name,13,ui._rarity_color(idx))
-			_center_text(chip_body,probability,16,ui.IVORY)
+			_center_text(chip_body,probability,18,ui.IVORY)
 		var price:int=int(product.get("price",0))
-		var buy=ui._timed_button("buy_gear",body,"%s зол."%ui._fmt(price),func():ui._action("buy_gear",[slot]),0,41)
+		var purchase=ui._h(body,8)
+		var purchase_label:Label=ui._text(purchase,"Купить",15,ui.MUTED);purchase_label.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+		var buy=ui._timed_button("buy_gear",purchase,"%s зол."%ui._fmt(price),func():ui._action("buy_gear",[slot]),0,41)
+		buy.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		var gold_short:int=maxi(0,price-int(p.get("gold",0)))
 		var no_identity:bool=int(p.get("item_seq",0))>=ui.Economy.MAX_BALANCE
 		buy.disabled=gold_short>0 or no_identity
@@ -307,13 +420,20 @@ func _screen_shop() -> void:
 		if gold_short>0:buy.tooltip_text+="\nНе хватает %s зол."%ui._fmt(gold_short)
 		elif no_identity:buy.tooltip_text+="\nДостигнут лимит идентификаторов предметов."
 	if ui.auction_ui!=null:
-		var bridge=_card(gear,ui.TEAL,9)
+		var bridge=_merchant_card(gear,ui.TEAL,9)
 		bridge.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		var body=ui._v(bridge,5)
 		var heading=ui._h(body,8)
-		if ui.Art!=null:ui._texture(heading,ui.Art.icon("gold","legendary",128),82,82)
+		if ui.Art!=null:
+			# The same approved painterly merchant environment, not the tiny
+			# generic currency token, is the editorial auction doorway.
+			var stage=_merchant_display(heading,ui.GOLD,152,145)
+			ui._background(stage,"shop");ui._gradient_scrim(stage,true)
+			stage.set_meta("commerce_market_art",true)
 		var copy=ui._v(heading,3);copy.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		ui._text(copy,"Нужен конкретный предмет?",20,ui.GOLD,true)
+		copy.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+		var auction_title:Label=ui._text(copy,"Нужен конкретный предмет?",25,ui.GOLD,true)
+		if ui.title_font!=null:auction_title.add_theme_font_override("font",ui.title_font)
 		ui._text(copy,"Выбирайте реальные лоты по классу, уровню и редкости.",15,ui.IVORY,true)
 		var link=ui._button(body,"Открыть аукцион",func():ui._go("auction"),0,41,ui.TEAL)
 		link.set_meta("commerce_gold_market_link",true)

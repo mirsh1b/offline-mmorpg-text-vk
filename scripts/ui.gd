@@ -212,6 +212,7 @@ func _ready() -> void:
 	theme.set_font("font","PremiumHeading",title_font)
 	theme.set_font_size("font_size","PremiumHeading",26)
 	theme.set_color("font_color","PremiumHeading",GOLD)
+	child_entered_tree.connect(_style_native_confirmation)
 	_build_backdrop()
 	if game == null:
 		var label = _label("Не удалось загрузить игровой мир", 30, RED)
@@ -365,6 +366,24 @@ func _apply_premium_theme(t:Theme)->void:
 	var focus=_flat_box(Color(0,0,0,0),GOLD,0,0)
 	for node_type in ["Panel","PanelContainer","PopupPanel","AcceptDialog","Window","PopupMenu","TabContainer"]:
 		t.set_stylebox("panel",node_type,panel)
+	# Window uses embedded_border, not panel, for its engine-drawn title and
+	# frame. Retain the native expanded margins and close/resize geometry.
+	for key in ["embedded_border","embedded_unfocused_border"]:
+		var outer:StyleBoxFlat=ThemeDB.get_default_theme().get_stylebox(key,"Window").duplicate(true)
+		outer.bg_color=Color("24333d") if key=="embedded_border" else Color("202b34")
+		outer.border_color=Color("bda06b") if key=="embedded_border" else Color("69747a")
+		outer.set_border_width_all(2)
+		outer.set_corner_radius_all(5)
+		outer.shadow_size=10;outer.shadow_color=Color(0,0,0,.62);outer.shadow_offset=Vector2(0,3)
+		t.set_stylebox(key,"Window",outer)
+	t.set_color("title_color","Window",GOLD)
+	t.set_font_size("title_font_size","Window",20)
+	if ResourceLoader.exists("res://assets/fonts/NotoSerif-Bold.ttf"):
+		t.set_font("title_font","Window",load("res://assets/fonts/NotoSerif-Bold.ttf"))
+	var dialog_panel:=_style(Color("18252e"),Color("56656d"),1,0)
+	for side in [SIDE_LEFT,SIDE_RIGHT,SIDE_TOP,SIDE_BOTTOM]:dialog_panel.set_content_margin(side,14 if side in [SIDE_LEFT,SIDE_RIGHT] else 11)
+	t.set_stylebox("panel","AcceptDialog",dialog_panel)
+	t.set_constant("buttons_separation","AcceptDialog",12)
 	for node_type in ["Button","OptionButton","CheckButton","CheckBox","MenuButton"]:
 		t.set_stylebox("normal",node_type,normal)
 		t.set_stylebox("hover",node_type,hover)
@@ -491,6 +510,30 @@ func _button_skin(b:Button, accent:Color=GOLD, primary:bool=false) -> void:
 	b.add_theme_color_override("font_hover_color",OBSIDIAN if primary else IVORY)
 	b.add_theme_color_override("font_disabled_color",Color("86929b"))
 	b.add_theme_constant_override("outline_size",0)
+
+# All existing native confirmations enter through the mounted Main. Only
+# presentation changes: no button text, focus, callbacks, or dialog lifecycle.
+func _style_native_confirmation(child:Node)->void:
+	if not child is ConfirmationDialog:return
+	var confirm:Button=child.get_ok_button()
+	var cancel:Button=child.get_cancel_button()
+	for button in [confirm,cancel]:
+		if not is_instance_valid(button):continue
+		button.custom_minimum_size=Vector2(maxf(button.custom_minimum_size.x,130),maxf(button.custom_minimum_size.y,36))
+		button.add_theme_font_override("font",display_font)
+		button.add_theme_font_size_override("font_size",16)
+		_button_skin(button,GOLD if button==confirm else TEAL)
+		# AcceptDialog recomputes its internal button geometry on popup; pad
+		# the native style's measured minimum, not only custom_minimum_size.
+		var font:Font=button.get_theme_font("font")
+		var width:float=font.get_string_size(button.text,HORIZONTAL_ALIGNMENT_LEFT,-1,button.get_theme_font_size("font_size")).x
+		var padding:float=maxf(18.0,ceilf((130.0-width)/2.0))
+		for state in ["normal","hover","pressed","hover_pressed","disabled"]:
+			var plate:StyleBox=button.get_theme_stylebox(state).duplicate(true)
+			plate.content_margin_left=padding;plate.content_margin_right=padding
+			plate.content_margin_top=8;plate.content_margin_bottom=8
+			button.add_theme_stylebox_override(state,plate)
+		button.add_theme_color_override("font_focus_color",GOLD if button==confirm else IVORY)
 
 func _nav_skin(b:Button) -> void:
 	# A destination reads as navigation, not another purchase button.

@@ -26,6 +26,7 @@ const Grounded=preload("res://scripts/grounded_actor_visual.gd")
 const PlateLayout=preload("res://scripts/team_plate_layout.gd")
 const DuelLayout=preload("res://scripts/duel_battle_layout.gd")
 const MassTargetFooter=preload("res://scripts/mass_target_footer.gd")
+const SmallTargetCue=preload("res://scripts/small_target_cue.gd")
 var _plate_geometry=PlateLayout.new()
 var _plate_rects:Dictionary={}
 var _visible_body_rects:Dictionary={}
@@ -183,6 +184,10 @@ class Field extends Node2D:
 		if host.mass_mode and host._manual and host.target_index in host._valid_targets and host.rows.has(host.target_index):
 			selected=MassTargetFooter.line(host.rows[host.target_index],host.actor_presentation(host.target_index),"ЦЕЛЬ: ",font,906,14)
 			selected["index"]=host.target_index
+		elif not host.mass_mode and host._manual and host.target_index in host._valid_targets and host.rows.has(host.target_index) and host.rows.has(host.active_index):
+			selected=SmallTargetCue.summary(host.rows[host.target_index],host.rows[host.active_index],host.rows,Array(host._valid_targets),font,906)
+			selected["index"]=host.target_index
+		if not host.mass_mode:set_meta("rendered_small_target_summary",selected)
 		_center(str(selected.get("text",_short(host.title,95))),480,footer+14.0,906,14,MassTargetFooter.TARGET if not selected.is_empty() else GOLD)
 		_center(_short(host.narration,120),480,footer+30.0,906,11,TEXT)
 		if host.mass_mode:
@@ -408,7 +413,14 @@ class Overlay extends Node2D:
 				name_text=name_text.trim_suffix("…").substr(0,name_text.trim_suffix("…").length()-1)+"…"
 			var bar:=Rect2(pos.x-w*.5+7,y+3,w-14,2.7)
 			var badge:=Rect2(pos.x-w*.5,y-38,w,44)
-			HUD.nameplate(self,badge,edge,active)
+			var mark:Dictionary=SmallTargetCue.role(int(id),r,host.active_index,host.rows.get(host.active_index,{}),host.target_index,host.hover_index,Array(host._valid_targets),host._manual)
+			var marked:bool=mark.get("role","") in ["target","actor"]
+			# Retain the prior automatic-replay/cosmetic frame behavior. In a
+			# pending manual choice, only the true target and actor get frames.
+			HUD.nameplate(self,badge,mark.get("color",edge) if marked else edge,marked if host._manual and not host._valid_targets.is_empty() else active)
+			SmallTargetCue.draw(self,badge,mark)
+			if not mark.is_empty():mark["rect"]=badge
+			set_meta("rendered_small_target_cue",mark)
 			var name_pos:=Vector2(pos.x-w*.5+4+left_w,y-24)
 			var name_color:Color=TEXT if hp>0 else Color("#9baab5")
 			if hp>0 and meta.has("vip_color"):name_color=Color(meta.vip_color).lerp(Color("#fff0cf"),.34)

@@ -5,6 +5,8 @@ const SocialSkin=preload("res://scripts/ui_social_skin.gd")
 const Present=preload("res://scripts/battle_stats_presenter.gd")
 const Timing=preload("res://scripts/ui_group_timing.gd")
 const CalendarRules=preload("res://scripts/ui_calendar.gd")
+const Tactics=preload("res://scripts/guild_tactics.gd")
+const TacticExperience=preload("res://scripts/tactics_experience.gd")
 const Heraldry=preload("res://scripts/ui_heraldry.gd")
 const GOLD = Color("e4c28a")
 const IVORY = Color("eee9df")
@@ -435,6 +437,8 @@ func _confirm_leave()->void:
 
 func _render_members(guild:Dictionary,actor:Dictionary)->void:
 	_deputy_controls(guild,actor)
+	_command_overview(ui.center,guild,false)
+	var tactic_id:String=_command_id(Tactics.active(ui.game,guild))
 	var tools=SocialSkin.chapter(ui,ui.center,"Состав братства")
 	var q=LineEdit.new();q.placeholder_text="Поиск участника";q.text=member_query;q.custom_minimum_size=Vector2(210,32);q.size_flags_horizontal=Control.SIZE_EXPAND_FILL;tools.add_child(q)
 	q.text_submitted.connect(func(value):member_query=value.strip_edges();member_page=0;ui._render_center())
@@ -445,21 +449,24 @@ func _render_members(guild:Dictionary,actor:Dictionary)->void:
 	for name in ["Все участники","В сети","Не в сети","Руководство","Ветераны","Новички"]:filter.add_item(name)
 	var member_classes=ui._available_classes()
 	for cls in member_classes:filter.add_item(_class_filter_label(cls))
+	var tactic_filter:int=filter.item_count;filter.add_item("Тактик")
+	filter.set_meta("guild_own_role_filter",tactic_filter)
 	member_filter=clampi(member_filter,0,filter.item_count-1)
 	filter.select(member_filter);filter.custom_minimum_size.x=168;filter.item_selected.connect(func(idx):member_filter=idx;member_page=0;ui._render_center());filter_row.add_child(filter)
 	var sort=OptionButton.new()
-	for name in ["По званию","По мощи","По уровню","По взносу","По нику","По ГС"]:sort.add_item(name)
-	sort.select(member_sort);sort.custom_minimum_size.x=140;sort.item_selected.connect(func(idx):member_sort=idx;member_page=0;ui._render_center());filter_row.add_child(sort)
+	for name in ["По званию","По мощи","По уровню","По взносу","По нику","По ГС","По опыту тактики"]:sort.add_item(name)
+	sort.select(member_sort);sort.custom_minimum_size.x=164;sort.set_meta("guild_own_tactics_sort",6);sort.item_selected.connect(func(idx):member_sort=idx;member_page=0;ui._render_center());filter_row.add_child(sort)
 	filter.size_flags_horizontal=Control.SIZE_SHRINK_CENTER;sort.size_flags_horizontal=Control.SIZE_SHRINK_CENTER
 	ui._button(filter_row,"Обязанности",func():_show_roles(),132,32,GOLD)
 	var all_members=Guild.members(ui.game,str(guild.get("id","")))
 	var members:Array=[]
 	for a in all_members:
 		var id=str(a.get("id",""));var rank:String=_role(guild,a);var online=bool(a.get("online",id=="player"))
-		if not member_query.is_empty() and not (str(a.get("nick",""))+" "+ui._class(a)+" "+_role_name(rank)+" "+str(a.get("guild_rank",""))).to_lower().contains(member_query.to_lower()):continue
+		if not member_query.is_empty() and not (str(a.get("nick",""))+" "+ui._class(a)+" "+_role_name(rank)+" "+str(a.get("guild_rank",""))+(" Тактик" if id==tactic_id else "")).to_lower().contains(member_query.to_lower()):continue
 		if member_filter==1 and not online or member_filter==2 and online:continue
 		if member_filter==3 and rank not in ["leader","deputy","officer"] or member_filter==4 and rank!="veteran" or member_filter==5 and rank!="recruit":continue
-		if member_filter>=6 and str(a.get("class_id",""))!=member_classes[member_filter-6]:continue
+		if member_filter==tactic_filter and id!=tactic_id:continue
+		if member_filter>=6 and member_filter<tactic_filter and str(a.get("class_id",""))!=member_classes[member_filter-6]:continue
 		members.append(a)
 	members.sort_custom(func(a,b):
 		match member_sort:
@@ -473,6 +480,9 @@ func _render_members(guild:Dictionary,actor:Dictionary)->void:
 				if int(a.get("guild_contrib",0))!=int(b.get("guild_contrib",0)):return int(a.get("guild_contrib",0))>int(b.get("guild_contrib",0))
 			5:
 				if ui._gear_score(a)!=ui._gear_score(b):return ui._gear_score(a)>ui._gear_score(b)
+			6:
+				var ax:int=TacticExperience.view(a)["xp"];var bx:int=TacticExperience.view(b)["xp"]
+				if ax!=bx:return ax>bx
 		return str(a.get("nick","")).nocasecmp_to(str(b.get("nick","")))<0)
 	var limit=MEMBER_PAGE_SIZE-3 if ui.chat_expanded else MEMBER_PAGE_SIZE
 	var pages=maxi(1,ceili(float(members.size())/float(limit)));member_page=clampi(member_page,0,pages-1)
@@ -485,8 +495,9 @@ func _render_members(guild:Dictionary,actor:Dictionary)->void:
 		var id:String=str(member.get("id",""));var rank:String=_role(guild,member)
 		var row=_table_row(table,idx,false,GOLD if id==str(actor.get("id","")) else Color(0,0,0,0));row.custom_minimum_size.y=47;row.set_meta("guild_member_row",id)
 		_roster_identity(row,member,id,actor,false)
-		_roster_rank(row,guild,member,rank)
+		_roster_rank(row,guild,member,rank,tactic_id)
 		_roster_stats(row,member)
+		_roster_tactic_experience(row,member)
 		var resources=ui._v(row,1);SocialSkin.cols(resources,124,1.15)
 		var energy:int=ui._energy(member)
 		ui._text(resources,"Энергия %d"%energy,15,GREEN if energy>=50 else (GOLD if energy>=20 else RED),true)
@@ -503,6 +514,7 @@ func _roster_header(header:Control,public_view:bool)->void:
 	SocialSkin.cell_label(_column(header,"ГЕРОЙ · КЛАСС",180,14,MUTED),180,2.2)
 	SocialSkin.cell_label(_column(header,"РОЛЬ · СТАТУС",128,14,MUTED),128,1.15)
 	SocialSkin.cell_label(_column(header,"УР. · ГС · МОЩЬ",125,14,MUTED),125,1.15)
+	SocialSkin.cell_label(_column(header,"ТАКТИКА · ОПЫТ",122,14,MUTED),122,1.1)
 	SocialSkin.cell_label(_column(header,"ELO · СТРОЙ" if public_view else "ЭНЕРГИЯ · ВЗНОС",124,14,MUTED),124,1.15)
 	_column(header,"ДЕЙСТВИЯ",240,14,MUTED,false,true)
 
@@ -518,22 +530,61 @@ func _roster_identity(row:Control,a:Dictionary,id:String,viewer:Dictionary,publi
 	name.tooltip_text=str(a.get("nick","?"));name.set_meta("guild_public_actor_id" if public_view else "guild_actor_id",id)
 	ui._text(identity,ui._class(a)+" · ур. %s"%a.get("level",1),15,ui._class_color(str(a.get("class_id","warrior"))),true)
 
-func _roster_rank(row:Control,guild:Dictionary,a:Dictionary,rank:String)->void:
+func _roster_rank(row:Control,guild:Dictionary,a:Dictionary,rank:String,tactic_id:String)->void:
 	var col=ui._v(row,0);SocialSkin.cols(col,128,1.15)
 	var rank_label=ui._text(col,_role_name(rank),16,RANK_COLOR.get(rank,MUTED),true);rank_label.tooltip_text=str(RANK_INFO.get(rank,""))
+	rank_label.set_meta("guild_roster_rank",str(a.get("id","")))
 	if rank=="deputy":ui._text(col,"Звание: "+Guild.rank_name(str(a.get("guild_rank","member"))),14,MUTED,true)
 	var id:String=str(a.get("id",""))
 	var job=Timing.actor_job(ui.game,id);var online:bool=bool(a.get("online",id=="player"))
 	var status=ui._text(col,"Занят" if online and not job.is_empty() else ("В сети" if online else "Офлайн"),15,GOLD if online and not job.is_empty() else (GREEN if online else MUTED),true)
 	if not job.is_empty():status.tooltip_text=Timing.job_caption(job,int(ui.game.time_scale)==0)
-	if Guild.has_method("tactics_status"):
-		var active:Dictionary=Guild.tactics_status(ui.game,a).get("active",{})
-		if active.get("npc_id",active.get("actor_id",""))==id:ui._text(col,"Тактик",14,TEAL,true)
+	# Human records use commander_id; NPC records use npc_id. Both identities
+	# originate in the same validated active appointment.
+	if not tactic_id.is_empty() and id==tactic_id:
+		var badge=ui._text(col,"Тактик",14,TEAL,true);badge.set_meta("guild_roster_tactician",id)
+		badge.tooltip_text="Действующая отдельная роль командования, не карьерное звание и не доступ к казне."
 
 func _roster_stats(row:Control,a:Dictionary)->void:
 	var col=ui._v(row,0);SocialSkin.cols(col,125,1.15)
 	ui._text(col,"Ур. %s · ГС %s"%[a.get("level",1),ui._fmt(ui._gear_score(a))],16,TEAL,true)
 	ui._text(col,"Мощь "+ui._fmt(ui._stat_power(a)),15,IVORY,true)
+
+# Only earned progress totals, no private receipt details or simulated results.
+func _roster_tactic_experience(row:Control,a:Dictionary)->void:
+	var xp:Dictionary=TacticExperience.view(a);var id:String=str(a.get("id",""))
+	var col=ui._v(row,0);SocialSkin.cols(col,122,1.1)
+	var score=ui._text(col,"Ур. %d · %s XP"%[int(xp["level"]),ui._fmt(xp["xp"])],16,TEAL if int(xp["xp"])>0 else MUTED,true)
+	score.set_meta("guild_roster_tactics_xp",id)
+	var battles=ui._text(col,"Боёв с опытом: %d"%int(xp["qualified_battles"]),14,MUTED,true)
+	battles.set_meta("guild_roster_tactics_battles",id)
+
+func _command_overview(parent:Control,guild:Dictionary,public_view:bool)->void:
+	var status:Dictionary=Tactics.status(ui.game,guild)
+	var commander:Dictionary=ui._find_actor(_command_id(status.get("active",{})))
+	var row=ui._h(parent,6)
+	if public_view:
+		var deputy:Dictionary=ui._find_actor(str(guild.get("deputy_id","")))
+		var deputy_card=SocialSkin.surface(ui,row,Color("b8a4d8"),5);SocialSkin.cols(deputy_card,190)
+		var d=ui._h(deputy_card,5);var words=ui._v(d,1);words.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		ui._text(words,"ЗАМЕСТИТЕЛЬ",14,MUTED)
+		if not deputy.is_empty() and _role(guild,deputy)=="deputy":
+			var did:String=str(deputy.get("id",""));var name=ui._button(words,str(deputy.get("nick","—")),func():ui._profile(did),0,29,Color("d4b8ff"));name.flat=true;name.alignment=HORIZONTAL_ALIGNMENT_LEFT;name.set_meta("guild_public_deputy",did)
+			ui._text(words,"Карьерное звание: "+Guild.rank_name(str(deputy.get("guild_rank","member"))),14,MUTED,true)
+		else:ui._text(words,"Не назначен",16,MUTED)
+	var tactic_card=SocialSkin.surface(ui,row,TEAL,5);SocialSkin.cols(tactic_card,240)
+	var t=ui._h(tactic_card,8);var details=ui._v(t,1);details.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	ui._text(details,"ТАКТИК · ОТДЕЛЬНАЯ РОЛЬ",14,MUTED)
+	if not commander.is_empty():
+		var cid:String=str(commander.get("id",""));var portfolio:Dictionary=TacticExperience.view(commander)
+		var name=ui._button(details,str(commander.get("nick","—"))+(" · вы" if cid==str(ui._actor().get("id","")) else ""),func():ui._profile(cid),0,29,TEAL)
+		name.flat=true;name.alignment=HORIZONTAL_ALIGNMENT_LEFT;name.set_meta("guild_tactician_overview",cid)
+		ui._text(details,"Тактика ур. %d · %s XP · боёв с опытом %d"%[int(portfolio["level"]),ui._fmt(portfolio["xp"]),int(portfolio["qualified_battles"])],15,TEAL,true).set_meta("guild_tactician_overview_xp",cid)
+	else:
+		var caption:String="Ожидается ответ на предложение" if not public_view and not status.get("offer",{}).is_empty() else "Не назначен"
+		ui._text(details,caption,16,MUTED,true).set_meta("guild_tactician_unassigned",str(guild.get("id","")))
+	if not public_view:
+		ui._button(t,"Тактика",func():section="tactics";ui._render_center(),104,33,TEAL).set_meta("guild_tactics_overview_open",true)
 
 func _member_manage(target_id:String)->void:
 	var actor:Dictionary=ui._actor();var guild:Dictionary=Guild.guild_of(ui.game,actor)
@@ -873,7 +924,7 @@ func _render_recruit(guild:Dictionary,actor:Dictionary)->void:
 	_pager(ui.center,invite_page,pages,candidates.size(),page_size,func(page):invite_page=page;ui._render_center())
 
 func _command_id(record:Dictionary)->String:
-	return str(record.get("commander_id",record.get("npc_id","")))
+	return Tactics.commander_id(record)
 
 func _render_tactics(guild:Dictionary,actor:Dictionary)->void:
 	if not Guild.has_method("tactics_status"):return
@@ -888,8 +939,9 @@ func _render_tactics(guild:Dictionary,actor:Dictionary)->void:
 		if experience!=null and experience.has_method("view"):
 			var xp:Dictionary=experience.view(commander)
 			ui._text(col,"Тактика · уровень %s · опыт %s"%[xp.get("level","—"),ui._fmt(xp.get("xp",0))],18,TEAL,true)
-		var profile:Dictionary=ui.Combat.tactical_profile(commander)
-		ui._text(col,"Стиль решений: "+str(profile.get("skill_label","—")),16,MUTED,true)
+		if _command_id(active)!="player":
+			var profile:Dictionary=ui.Combat.tactical_profile(commander)
+			ui._text(col,"Стиль решений: "+str(profile.get("skill_label","—")),16,MUTED,true)
 		ui._button(col,"Профиль командира",func():ui._profile(str(commander["id"])),0,34,TEAL)
 	if not offer.is_empty():
 		var invited=ui._find_actor(_command_id(offer))
@@ -1495,7 +1547,7 @@ func public_signature()->String:
 	if public_guild_id.is_empty() or Guild==null or ui==null:return ""
 	var g=Guild.get_guild(ui.game,public_guild_id)
 	if g.is_empty():return "guild_removed"
-	var live=Guild.members(ui.game,public_guild_id).map(func(a):return [a.get("id",""),a.get("level",1),_role(g,a),a.get("guild_rank",""),a.get("online",false),a.get("rating",1000),hash(a.get("equipment",{})),a.get("combat_formation","auto")])
+	var live=Guild.members(ui.game,public_guild_id).map(func(a):return [a.get("id",""),a.get("level",1),_role(g,a),a.get("guild_rank",""),a.get("online",false),a.get("rating",1000),hash(a.get("equipment",{})),a.get("combat_formation","auto"),int(a.get("tactics_experience",{}).get("xp",0)),int(a.get("tactics_experience",{}).get("battles",0))])
 	return str([g.get("level",1),g.get("leader_id",""),g.get("deputy_revision",0),hash(g.get("tactics_appointment",{})),g.get("rating",1000),g.get("raid_count",0),g.get("war_count",0),g.get("mass_war_count",0),live,_public_recruit_signature(g,ui._actor())])
 
 # Only the player's request state belongs in the publicly inspected profile.
@@ -1575,8 +1627,6 @@ func _render_public(guild:Dictionary,actor:Dictionary)->void:
 	var leader_stats=ui._text(sub,"· ур. %d · ГС %s"%[m.leader_level,ui._fmt(m.leader_gs)],15,TEAL)
 	leader_stats.set_meta("guild_public_leader_summary",true)
 	ui._text(identity,"Публичный профиль · гильдия ур. %d"%guild.get("level",1),15,MUTED,true)
-	var deputy:Dictionary=ui._find_actor(str(guild.get("deputy_id","")))
-	if not deputy.is_empty() and _role(guild,deputy)=="deputy":ui._text(identity,"Заместитель: "+str(deputy.get("nick","")),15,Color("d4b8ff"),true)
 	ui._button(row,"‹ Реестр",func():public_guild_id="";browse_mode=true;ui._render_center(),104,34,TEAL).size_flags_vertical=Control.SIZE_SHRINK_CENTER
 	var stats=ui._h(v,5)
 	_guild_stat(stats,"СОСТАВ","%d/%d · %d онлайн"%[m.count,Guild.capacity(guild),m.online],"%d свободных мест"%maxi(0,Guild.capacity(guild)-m.count))
@@ -1598,6 +1648,7 @@ func _render_public(guild:Dictionary,actor:Dictionary)->void:
 				var facts=ui._h(v,6)
 				for pair in [["activity","Активность"],["skill","Мастерство"],["reliability","Надёжность"],["team","Командная игра"],["trust","Доверие"]]:
 					if components.has(pair[0]):_guild_stat(facts,pair[1],"%d/100"%int(components[pair[0]]),"Подтверждённая составляющая отбора, не бонус от доната.")
+	_command_overview(v,guild,true)
 	_public_recruitment(v,guild,actor)
 	var tools=ui._h(ui.center,8)
 	for pair in [["roster","Состав"],["history","Войны, рейды и достижения"]]:
@@ -1617,6 +1668,7 @@ func _class_filter_label(class_id:String)->String:
 	return str({"warrior":"Воины","assassin":"Убийцы","mage":"Маги","berserker":"Берсерки","archer":"Лучники"}.get(class_id,ui.CLASS_NAMES.get(class_id,"Герои")))
 
 func _public_roster(guild:Dictionary,actor:Dictionary)->void:
+	var tactic_id:String=_command_id(Tactics.active(ui.game,guild))
 	var tools=SocialSkin.chapter(ui,ui.center,"Участники")
 	var q=LineEdit.new();q.placeholder_text="Ник, класс, звание, роль";q.text=public_query;q.custom_minimum_size=Vector2(230,32);q.size_flags_horizontal=Control.SIZE_EXPAND_FILL;tools.add_child(q)
 	q.text_submitted.connect(func(value):public_query=value.strip_edges();public_page=0;ui._render_center())
@@ -1627,23 +1679,26 @@ func _public_roster(guild:Dictionary,actor:Dictionary)->void:
 	for name in ["Все участники","В сети","Не в сети","Руководство","Ветераны","Новички"]:filter.add_item(name)
 	var public_classes=ui._available_classes()
 	for cls in public_classes:filter.add_item(_class_filter_label(cls))
+	var tactic_filter:int=filter.item_count;filter.add_item("Тактик")
+	filter.set_meta("guild_public_role_filter",tactic_filter)
 	public_filter=clampi(public_filter,0,filter.item_count-1)
 	filter.select(public_filter);filter.custom_minimum_size.x=168;filter.item_selected.connect(func(idx):public_filter=idx;public_page=0;ui._render_center());filter_row.add_child(filter)
 	var sort=OptionButton.new()
-	for name in ["По званию","По уровню","По ГС","По мощи","По Elo","По нику"]:sort.add_item(name)
-	sort.select(public_sort);sort.custom_minimum_size.x=155;sort.item_selected.connect(func(idx):public_sort=idx;public_page=0;ui._render_center());filter_row.add_child(sort)
+	for name in ["По званию","По уровню","По ГС","По мощи","По Elo","По нику","По опыту тактики"]:sort.add_item(name)
+	sort.select(public_sort);sort.custom_minimum_size.x=164;sort.set_meta("guild_public_tactics_sort",6);sort.item_selected.connect(func(idx):public_sort=idx;public_page=0;ui._render_center());filter_row.add_child(sort)
 	filter.size_flags_horizontal=Control.SIZE_SHRINK_CENTER;sort.size_flags_horizontal=Control.SIZE_SHRINK_CENTER
 	var all=Guild.members(ui.game,str(guild.get("id","")))
 	var members:Array=[]
 	var metrics:Dictionary={}
 	for a in all:
 		var id=str(a.get("id",""));var rank:String=_role(guild,a);var online=bool(a.get("online",id=="player"))
-		if not public_query.is_empty() and not (str(a.get("nick",""))+" "+ui._class(a)+" "+_role_name(rank)+" "+_public_role(a)).to_lower().contains(public_query.to_lower()):continue
+		if not public_query.is_empty() and not (str(a.get("nick",""))+" "+ui._class(a)+" "+_role_name(rank)+" "+_public_role(a)+(" Тактик" if id==tactic_id else "")).to_lower().contains(public_query.to_lower()):continue
 		if public_filter==1 and not online or public_filter==2 and online:continue
 		if public_filter==3 and rank not in ["leader","deputy","officer"] or public_filter==4 and rank!="veteran" or public_filter==5 and rank!="recruit":continue
-		if public_filter>=6 and str(a.get("class_id",""))!=public_classes[public_filter-6]:continue
+		if public_filter==tactic_filter and id!=tactic_id:continue
+		if public_filter>=6 and public_filter<tactic_filter and str(a.get("class_id",""))!=public_classes[public_filter-6]:continue
 		members.append(a)
-		metrics[id]={"gear":ui._gear_score(a),"power":ui._stat_power(a)}
+		metrics[id]={"gear":ui._gear_score(a),"power":ui._stat_power(a),"tactics":TacticExperience.view(a)["xp"]}
 	members.sort_custom(func(a,b):
 		var aa=0;var bb=0
 		match public_sort:
@@ -1652,6 +1707,7 @@ func _public_roster(guild:Dictionary,actor:Dictionary)->void:
 			2:aa=int(metrics[str(a.get("id",""))].gear);bb=int(metrics[str(b.get("id",""))].gear)
 			3:aa=int(metrics[str(a.get("id",""))].power);bb=int(metrics[str(b.get("id",""))].power)
 			4:aa=int(a.get("rating",1000));bb=int(b.get("rating",1000))
+			6:aa=int(metrics[str(a.get("id",""))]["tactics"]);bb=int(metrics[str(b.get("id",""))]["tactics"])
 		if aa!=bb:return aa>bb
 		return str(a.get("nick","")).nocasecmp_to(str(b.get("nick","")))<0)
 	var limit=12 if not ui.chat_expanded else 9
@@ -1662,8 +1718,9 @@ func _public_roster(guild:Dictionary,actor:Dictionary)->void:
 		var member:Dictionary=members[idx];var id:String=str(member.get("id",""));var rank:String=_role(guild,member)
 		var row=_table_row(table,idx,false,GOLD if rank=="leader" else Color(0,0,0,0));row.custom_minimum_size.y=47;row.set_meta("guild_public_member_row",id)
 		_roster_identity(row,member,id,actor,true)
-		_roster_rank(row,guild,member,rank)
+		_roster_rank(row,guild,member,rank,tactic_id)
 		_roster_stats(row,member)
+		_roster_tactic_experience(row,member)
 		var role=ui._v(row,1);SocialSkin.cols(role,124,1.15)
 		ui._text(role,"Elo "+ui._fmt(member.get("rating",1000)),16,IVORY)
 		ui._text(role,_public_role(member),15,MUTED,true)

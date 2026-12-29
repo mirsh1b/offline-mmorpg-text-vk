@@ -242,20 +242,25 @@ func _screen_shop() -> void:
 	var wallet = _card(ui.center,ui.GOLD,5)
 	wallet.set_meta("commerce_compact_shop",true)
 	var w = ui._h(wallet,12)
-	ui._text(w,"%s" % ui.MODE_NAMES.get(str(p.get("budget_mode","f2p")),"Герой"),18,ui.GOLD).size_flags_vertical=Control.SIZE_SHRINK_CENTER
+	var profile=ui._v(w,0);profile.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+	ui._text(profile,"%s" % ui.MODE_NAMES.get(str(p.get("budget_mode","f2p")),"Герой"),18,ui.GOLD)
+	ui._text(profile,"Потрачено: %s ₽"%ui._fmt(p.get("donated",0)),14,ui.MUTED)
 	var budget=int(p.get("budget",0))
 	_compact_value(w,"ВИРТУАЛЬНЫЙ БЮДЖЕТ","Без лимита" if budget<0 else ui._fmt(budget)+" ₽",ui.GOLD)
-	_compact_value(w,"ПОТРАЧЕНО",ui._fmt(p.get("donated",0))+" ₽",ui.TEAL)
+	if ui.Economy==null:return
+	var offers_data:Array=ui.Economy.crystal_offers()
+	var by_budget:int=offers_data.filter(func(offer):return budget<0 or int(offer.get("price",0))<=budget).size()
+	_compact_value(w,"НАБОРОВ ПО БЮДЖЕТУ","%d / %d"%[by_budget,offers_data.size()],ui.TEAL)
 	_compact_value(w,"VIP",str(p.get("vip",0)),ui.GOLD)
-	ui._button(w,"Зал VIP",func():ui._go("vip"),110,32)
-	if ui.Economy == null: return
-	_trade_section(ui.center,"КРИСТАЛЛЫ","За виртуальные ₽ · точная цена и объём")
+	var vip_link=ui._button(w,"Зал VIP",func():ui._go("vip"),110,32)
+	vip_link.tooltip_text="Потрачено: %s виртуальных ₽"%ui._fmt(p.get("donated",0))
+	var crystal_section=_trade_section(ui.center,"КРИСТАЛЛЫ","За виртуальные ₽ · точная цена и объём")
 	var offers = GridContainer.new()
 	offers.columns = 4
 	offers.add_theme_constant_override("h_separation",8)
 	offers.add_theme_constant_override("v_separation",6)
 	ui.center.add_child(offers)
-	for offer in ui.Economy.crystal_offers():
+	for offer in offers_data:
 		var quantity=int(offer.get("crystals",0))
 		var row_card = _card(offers,Color("b28ad9"),6)
 		row_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -271,18 +276,21 @@ func _screen_shop() -> void:
 		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		ui._text(col,str(offer.get("name","Кристаллы")),15,ui.MUTED,true)
 		ui._text(col,"%s кристаллов" % ui._fmt(quantity),22,Color("e2c6fc"),true)
-		ui._text(col,"+%.1f%% к базовому курсу" % float(offer.get("bonus_percent",0)) if float(offer.get("bonus_percent",0))>0 else "Базовый курс",14,ui.GREEN if float(offer.get("bonus_percent",0))>0 else ui.MUTED,true)
+		var bonus:float=float(offer.get("bonus_percent",0))
+		ui._text(col,"Бонус +%.1f%%"%bonus if bonus>0 else "Базовый курс",15,ui.GREEN if bonus>0 else ui.MUTED,true)
 		var price = int(offer.get("price",0))
 		if price>0:ui._text(col,"%.2f кр. за виртуальный ₽" % (float(quantity)/float(price)),14,ui.MUTED,true)
 		var command_row=ui._h(card_col,5)
 		var purchase = ui._timed_button("buy_crystals",command_row,"%s ₽" % ui._fmt(price),func():ui._action("buy_crystals",[str(offer.get("id",""))]),0,34)
 		purchase.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		purchase.disabled = int(p.get("budget",0))>=0 and int(p.get("budget",0))<price
-		purchase.tooltip_text = "Списание только виртуального бюджета; увеличивает реальный в игре счётчик доната и VIP"
+		purchase.tooltip_text="Набор: %s кристаллов за %s виртуальных ₽."%[ui._fmt(quantity),ui._fmt(price)]
+		if purchase.disabled:purchase.tooltip_text+=" Не хватает %s виртуальных ₽."%ui._fmt(maxi(0,price-budget))
 		var ten=ui._timed_button("buy_crystals",command_row,"×10 · %s ₽" % ui._fmt(price*10),func():ui._action("buy_crystals",[str(offer.get("id","")),10]),0,34,ui.TEAL)
 		ten.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		ten.disabled=int(p.get("budget",0))>=0 and int(p.get("budget",0))<price*10
-		ten.tooltip_text="10 наборов: %s виртуальных ₽ · %s кристаллов" % [ui._fmt(price*10),ui._fmt(int(offer.get("crystals",0))*10)]
+		ten.tooltip_text="10 наборов: %s виртуальных ₽ · %s кристаллов" % [ui._fmt(price*10),ui._fmt(quantity*10)]
+		if ten.disabled:ten.tooltip_text+=" Не хватает %s виртуальных ₽."%ui._fmt(maxi(0,price*10-budget))
 	if int(p.get("budget",0))==0:
 		ui._text(ui.center,"F2P: "+ui._free_crystal_note(p)+" Игра остаётся полностью доступной.",16,ui.MUTED,true)
 	var gear_title=_trade_section(ui.center,"ОРУЖЕЙНАЯ ЛАВКА","Снаряжение за игровое золото")
@@ -321,9 +329,15 @@ func _screen_shop() -> void:
 		var b = ui._timed_button("buy_gear",col,"%s зол." % ui._fmt(product.get("price",0)),func():ui._action("buy_gear",[slot]),0,32)
 		b.disabled = p.get("gold",0)<product.get("price",0)
 		b.tooltip_text = "Случайный товар · "+" · ".join(odds)
+	# F2P has no virtual-RUB budget. Put the genuinely useful gold shop
+	# first rather than leading with sixteen disabled purchase controls.
+	# Keep every real offer, quote and callback; only native node order changes.
+	if str(p.get("budget_mode","f2p"))=="f2p":
+		ui.center.move_child(gear_title,crystal_section.get_index())
+		ui.center.move_child(gear,crystal_section.get_index())
 
 func _screen_vip() -> void:
-	ui._scene_banner("shop","Зал привилегий","Привилегии зависят только от виртуальных трат.",116)
+	ui._scene_banner("shop","Зал привилегий","Награды вашего уровня и путь к следующему. Только виртуальные траты.",82)
 	var p = ui._actor()
 	var vip = int(p.get("vip",0))
 	if ui.Economy == null: return
@@ -331,19 +345,26 @@ func _screen_vip() -> void:
 	var current = _card(ui.center,ui.GOLD,10)
 	var v=ui._v(current,5)
 	var current_head=ui._h(v,12)
-	ui._metric_panel(current_head,"УРОВЕНЬ",str(vip),ui.GOLD,ui._fmt(p.get("donated",0))+" виртуальных ₽")
+	ui._metric_panel(current_head,"ВАШ СТАТУС","VIP %d"%vip,Color(str(benefit.get("nick_color","#d8ac69"))).lerp(ui.IVORY,.42),ui._fmt(p.get("donated",0))+" виртуальных ₽")
 	ui._metric_panel(current_head,"БОНУС ЗОЛОТА","+%d%%" % roundi(float(benefit.get("gold_bonus",0))*100),ui.GOLD)
 	ui._metric_panel(current_head,"БОНУС ОПЫТА","+%.1f%%" % (float(benefit.get("xp_bonus",0))*100),ui.TEAL)
 	ui._metric_panel(current_head,"БЕСПЛАТНЫЕ СУНДУКИ",str(benefit.get("free_chests",1)),ui.GREEN,"В день")
 	if vip<10:
 		var next = int(benefit.get("next_threshold",1))
+		var start:int=int(benefit.get("threshold",0))
 		var prog = ProgressBar.new()
-		prog.max_value = maxi(1,next)
-		prog.value = p.get("donated",0)
+		prog.max_value = maxi(1,next-start)
+		prog.value = clampi(int(p.get("donated",0))-start,0,next-start)
+		prog.tooltip_text="Текущая ступень: %s → %s виртуальных ₽"%[ui._fmt(start),ui._fmt(next)]
 		prog.custom_minimum_size.y = 10
 		prog.show_percentage = false
 		v.add_child(prog)
 		ui._text(v,"До VIP %d: %s виртуальных ₽" % [vip+1,ui._fmt(maxi(0,next-int(p.get("donated",0))))],17,ui.MUTED)
+	var key_notes:PackedStringArray=[]
+	for pair in [["daily_normal_keys","обычных"],["daily_elite_keys","элитных"],["daily_legendary_keys","легендарных"]]:
+		var count:int=int(benefit.get(pair[0],0))
+		if count>0:key_notes.append("%s: %d"%[pair[1],count])
+	if not key_notes.is_empty():ui._text(v,"Ключи в ежедневном подарке · "+", ".join(key_notes),15,ui.TEAL,true)
 	var vip_actions=ui._h(v,7)
 	var daily=ui._timed_button("claim_daily",vip_actions,"Получить ежедневный подарок · %s зол. + %s кр." % [ui._fmt(benefit.get("daily_gold",0)),ui._fmt(benefit.get("daily_crystals",0))],func():ui._action("claim_daily"),0,39,ui.GREEN)
 	daily.size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -351,7 +372,7 @@ func _screen_vip() -> void:
 	if daily.disabled:daily.text="Ежедневный подарок уже получен"
 	ui._button(vip_actions,"Пополнить кристаллы виртуально",func():ui._go("shop"),0,39).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	if ui._has_cosmetics():ui._button(vip_actions,"Косметические награды",func():ui._go("wardrobe"),0,39,ui.TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	_section(ui.center,"ВСЕ УРОВНИ VIP","Сравните ежедневные награды и бонусы")
+	_trade_section(ui.center,"УРОВНИ VIP","Пороги в виртуальных рублях · выделен ваш текущий уровень")
 	var table=_card(ui.center,Color("766044"),4)
 	var body=ui._v(table,2)
 	var table_header=ui._panel(body,Color("26343d"),Color("76664d"),3)
@@ -366,6 +387,6 @@ func _screen_vip() -> void:
 		card.add_theme_stylebox_override("panel",_slab(tier_bg,ui.GOLD if level==vip else Color("354651"),4,3,level==vip))
 		var row = ui._h(card,8)
 		card.set_meta("vip_level",level)
-		for col in [["VIP %d" % level,85],[ui._fmt(b.get("threshold",0)),155],["+%d%%" % roundi(float(b.get("gold_bonus",0))*100),115],["+%.1f%%" % (float(b.get("xp_bonus",0))*100),115],["%s / %s" % [ui._fmt(b.get("daily_gold",0)),ui._fmt(b.get("daily_crystals",0))],250],["%d" % b.get("free_chests",1),95]]:
+		for col in [[("VIP %d · ваш" if level==vip else "VIP %d") % level,85],[ui._fmt(b.get("threshold",0)),155],["+%d%%" % roundi(float(b.get("gold_bonus",0))*100),115],["+%.1f%%" % (float(b.get("xp_bonus",0))*100),115],["%s / %s" % [ui._fmt(b.get("daily_gold",0)),ui._fmt(b.get("daily_crystals",0))],250],["%d" % b.get("free_chests",1),95]]:
 			var l = ui._text(row,col[0],16,ui.GOLD if level==vip else ui.IVORY)
 			l.custom_minimum_size.x=col[1];l.size_flags_horizontal=Control.SIZE_EXPAND_FILL;l.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER

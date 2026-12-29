@@ -31,7 +31,7 @@ func render(owner)->void:
 	ui=owner
 	Auction=load("res://scripts/auction.gd")
 	if Auction==null:return
-	ui._scene_banner("shop","Аукционный дом","Реальные лоты мира · только игровое золото",116)
+	ui._scene_banner("shop","Аукционный дом","Торги между жителями мира. Ставки и выкуп только за игровое золото.",82)
 	var p=ui._actor()
 	var wallet=_auction_panel(ui.center,GOLD,8)
 	var header=ui._h(wallet,8)
@@ -150,10 +150,11 @@ func _buy(p:Dictionary)->void:
 		min_level=mini(int(low.value),int(high.value));max_level=maxi(int(low.value),int(high.value));set_filter=set_values[sets.selected];equippable_only=compatibility.button_pressed;affordability_filter=afford.selected;query=input.text.strip_edges();page=0;ui._render_center()
 	,180,37,TEAL)
 	var listings:Array=[]
+	var catalog:Array=_catalog()
 	var terms:Dictionary={}
 	if (affordability_filter!=0 or sort_mode==5) and Auction.has_method("catalog_terms"):
 		terms=Auction.catalog_terms(ui.game,p)
-	for l in _catalog():
+	for l in catalog:
 		var item=l.get("item",{})
 		if rarity_filter>=0 and ui._rarity(item)!=rarity_filter:continue
 		if not slot_filter.is_empty() and str(item.get("slot",""))!=slot_filter:continue
@@ -182,11 +183,31 @@ func _buy(p:Dictionary)->void:
 		if av!=bv:return av<bv
 		return str(a.get("id",""))<str(b.get("id",""))
 	)
-	_pager(ui.center,listings.size())
+	var narrowed:bool=not query.is_empty() or rarity_filter>=0 or not slot_filter.is_empty() or min_level!=1 or max_level!=100 or not set_filter.is_empty() or equippable_only or affordability_filter!=0
+	if narrowed and listings.size()>PAGE_SIZE:ui._button(money,"Сбросить фильтры",_reset_buy_filters,145,37,TEAL)
+	if listings.is_empty():
+		var empty=_auction_panel(ui.center,TEAL,12);var empty_row=ui._h(empty,12)
+		var message=ui._v(empty_row,3);message.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		ui._text(message,"Совпадений нет" if not catalog.is_empty() else "Пока нет лотов",21,IVORY)
+		ui._text(message,"Попробуйте другой запрос. В полном каталоге лотов: %d."%catalog.size() if not catalog.is_empty() else "Новые лоты появятся, когда жители мира выставят предметы на торги.",16,MUTED,true)
+		if narrowed:ui._button(empty_row,"Сбросить фильтры",_reset_buy_filters,170,36,TEAL)
+		return
+	if listings.size()>PAGE_SIZE:
+		_pager(ui.center,listings.size())
+	else:
+		page=0
+		var results_row=ui._h(ui.center,12)
+		ui._text(results_row,"ЛОТЫ · %d"%listings.size(),17,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		if narrowed:ui._button(results_row,"Сбросить фильтры",_reset_buy_filters,145,30,TEAL)
 	_lot_header(ui.center)
-	if listings.is_empty():ui._text(ui.center,"По этому запросу нет активных лотов. NPC выставляют предметы самостоятельно; попробуйте обновить позже.",17,MUTED,true)
 	for l in listings.slice(page*PAGE_SIZE,mini(listings.size(),(page+1)*PAGE_SIZE)):_listing(ui.center,l,p)
-	_pager(ui.center,listings.size())
+	if listings.size()>PAGE_SIZE:_pager(ui.center,listings.size())
+
+func _reset_buy_filters()->void:
+	# Presentation state only. Keep the chosen sort, do not fetch or transact.
+	query="";rarity_filter=-1;slot_filter="";min_level=1;max_level=100
+	set_filter="";equippable_only=false;affordability_filter=0;page=0
+	ui._render_center()
 
 func _matches_affordability(quote:Dictionary,mode:int)->bool:
 	match mode:

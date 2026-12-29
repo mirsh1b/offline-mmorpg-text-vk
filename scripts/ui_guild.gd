@@ -1071,7 +1071,10 @@ func _render_raid(guild:Dictionary,actor:Dictionary)->void:
 	var headline=ui._h(detail,7)
 	ui._text(headline,str(raid.get("boss_name","Босс рейда")),26,GOLD,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var remaining=maxi(0,ceili(float(guild.get("next_raid_at",0))-float(ui.game.time_min)))
-	ui._text(headline,("Гильдия занята" if Timing.pending_record(guild) else ("Готов к рейду" if remaining==0 else "Перезарядка · %d мин."%remaining)),16,GREEN if remaining==0 and not Timing.pending_record(guild) else GOLD)
+	# This badge describes only the boss cooldown, not the availability of
+	# the chosen lineup. Exact booking eligibility is displayed below.
+	var cooldown_badge=ui._text(headline,("Гильдия занята" if Timing.pending_record(guild) else ("Перезарядка завершена" if remaining==0 else "Перезарядка · %d мин."%remaining)),16,TEAL if remaining==0 and not Timing.pending_record(guild) else GOLD)
+	cooldown_badge.set_meta("raid_cooldown_status",true)
 	ui._text(detail,str(raid.get("description","")),16,IVORY,true)
 	if not str(raid.get("trait_description","")).is_empty():ui._text(detail,"Механики: "+str(raid.get("trait_description","")),15,TEAL,true)
 	var rewards=GridContainer.new();rewards.columns=2;rewards.add_theme_constant_override("h_separation",10);rewards.add_theme_constant_override("v_separation",4);detail.add_child(rewards)

@@ -85,6 +85,8 @@ func _run()->void:
 	if not await pointer(meta(ui.center,"raid_member_pick",str(first.id))):stop();return
 	var run:Button=meta(ui.center,"raid_start",true)
 	if not ck(run.disabled and ui.guild_ui.selected_members==[str(first.id)] and meta(ui.center,"raid_plan_reason",true).text.contains(str(quote([str(first.id)]).error)),"incomplete manual remains exact, disabled CTA and true canonical reason"):stop();return
+	var badge:Control=meta(ui.center,"raid_cooldown_status",true)
+	if not ck(badge!=null and badge.text=="Перезарядка завершена" and float(g.next_raid_at)<=float(game.time_min) and run.disabled,"boss cooldown ready never falsely claims incomplete roster is ready"):stop();return
 	ui.center_scroll.ensure_control_visible(run);await frames(3)
 	if not await capture("raid-after-incomplete") or not await pointer(run,false):stop();return
 	if not ck(active_id().is_empty() and world_digest()==before,"blocked manual click changes no world, receipt or RNG"):stop();return
@@ -100,6 +102,8 @@ func _run()->void:
 	if not ck(not blocked.ok and ui.guild_ui.selected_members==ids and meta(ui.center,"raid_member_pick",str(reserved.id)).button_pressed and meta(ui.center,"raid_member_status",str(reserved.id)).text=="Запись команды" and meta(ui.center,"raid_stale_picks",true).text.contains(str(reserved.nick)),"actual late team conflict retains exact manual choice and shows true culprit"):stop();return
 	run=meta(ui.center,"raid_start",true)
 	if not ck(run.disabled and meta(ui.center,"raid_plan_reason",true).text.contains(str(blocked.error)) and world_digest()==before,"actual canonical conflict blocks CTA, no reservation"):stop();return
+	badge=meta(ui.center,"raid_cooldown_status",true)
+	if not ck(badge!=null and badge.text=="Перезарядка завершена" and run.disabled,"boss cooldown badge remains distinct from actual attendance conflict"):stop();return
 	ui.center_scroll.ensure_control_visible(run);await frames(3)
 	ck(ui.center.get_combined_minimum_size().x<=ui.center_scroll.size.x+4,"native raid roster width")
 	if not await capture("raid-conflict-retained"):stop();return
@@ -117,4 +121,14 @@ func _run()->void:
 	var jid:String=active_id()
 	if not ck(not jid.is_empty() and S.job(game,jid).context.left_ids==["player"]+ids,"real booked raid uses exact selected trio, not auto"):stop();return
 	if not ck(await settle(jid) and saved_receipt(jid,"guild_raid") and g.last_raid.participants==["player"]+ids and not g.last_raid.scoreboard.is_empty(),"actual settled raid receipt and exact contribution report"):stop();return
+	await refresh()
+	if ui.current_tab=="battle":
+		if not await pointer(button_with(ui.center,"‹ Вернуться")):stop();return
+	if ui.current_tab!="guilds":
+		if not await pointer(ui.nav_buttons.get("guilds")):stop();return
+	if ui.guild_ui.section!="raid":
+		if not await pointer(button_with(ui.center,"Боссы и рейды")):stop();return
+	var remaining:int=maxi(0,ceili(float(g.next_raid_at)-float(game.time_min)))
+	badge=meta(ui.center,"raid_cooldown_status",true)
+	if not ck(remaining>0 and badge!=null and badge.text=="Перезарядка · %d мин."%remaining and meta(ui.center,"raid_start",true).disabled,"actual completed raid starts exact displayed cooldown; no fake readiness"):stop();return
 	stop()

@@ -115,8 +115,21 @@ static func _mass_fixed_hud(field:TeamBattleView)->Array[Rect2]:
 	# relative transforms; at whole-field fit their scale is quite different.
 	var hud:Node2D=field._mass_hud
 	var relative:Transform2D=field.stage.get_global_transform().affine_inverse()*hud.get_global_transform()
-	var local:Array[Rect2]=[Rect2(18,9,284,50),Rect2(658,9,284,50),Rect2(389,10,182,38),Rect2(18,hud.summary_height-51.0,924,47)]
-	if field.zoom_level>1.001 and field.rows.has(field.hover_index):local.append(Rect2(305,53,350,34))
+	var local:Array[Rect2]=[]
+	# Revised production summary can record the exact boxes actually sent
+	# to the draw call. Do not retain obsolete dimensions after a genuine
+	# layout change, and do not assume a proposed rectangle was drawn.
+	if hud.has_meta("rendered_fixed_hud_rects"):
+		var drawn:Variant=hud.get_meta("rendered_fixed_hud_rects")
+		if not drawn is Array or drawn.size()<4:return out
+		for box in drawn:
+			if not box is Rect2 or not box.has_area():return []
+			local.append(box)
+	else:
+		# Released Beta12 baseline has no draw metadata and its exact old
+		# draw_summary constants are independently known from the source.
+		local=[Rect2(18,9,284,50),Rect2(658,9,284,50),Rect2(389,10,182,38),Rect2(18,hud.summary_height-51.0,924,47)]
+		if field.zoom_level>1.001 and field.rows.has(field.hover_index):local.append(Rect2(305,53,350,34))
 	for box in local:out.append(_box(relative,box))
 	return out
 

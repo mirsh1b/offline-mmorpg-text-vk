@@ -17,6 +17,7 @@ const GREEN=Color("9cd09b")
 const RED=Color("d77772")
 const TEAL=Color("69bfc4")
 var ui
+var _duel:bool=false
 var selected_target:int=-1
 var targets:Array=[]
 var state:Dictionary={}
@@ -78,10 +79,11 @@ func render(owner,snapshot:Dictionary)->void:
 	selected_target=ChoicePresentation.selected_target(choice,selected_target)
 	var recap:Dictionary=ChoicePresentation.latest_personal_action(state)
 	var mass=state.get("units",[]).size()>12
+	_duel=state.get("units",[]).size()==2
 	var header=ui._h(ui.center,8)
 	header.name="BattleCommandHeader"
 	var title=str(state.get("context",{}).get("title","Пошаговое сражение"))
-	ui._text(header,title,29,GOLD,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	ui._text(header,title,27,GOLD,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	ui._text(header,"ХОД %02d" % int(state.get("turn",state.get("rounds",state.get("events",[]).size()+1))),22,TEAL)
 	var available=bool(choice.get("waiting",state.get("waiting",false))) and not ui._catching_up() and not ui.manual_auto_play and manual_wait
 	actions_available=available
@@ -127,12 +129,8 @@ func render(owner,snapshot:Dictionary)->void:
 	# height to the arena. Never size it from the previous tab's scroll rect.
 	arena_row.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	var field_height:int=420 if tactical else 460
-	var side_cards:bool=not mass and not meter_visible
 	_target_card={}
-	if side_cards:
-		var actor_card:Dictionary=CombatantCard.create(ui,arena_row,"ТЕКУЩИЙ ХОД",TEAL,"manual_actor_card")
-		CombatantCard.present(ui,actor_card,acting)
-	var field=ui._panel(arena_row,Color("10151d"),Color("766044"),3)
+	var field=ui._panel(arena_row,Color("10151d"),Color("766044"),1)
 	field.name="BattleArenaField"
 	field.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	field.custom_minimum_size.y=field_height
@@ -175,17 +173,14 @@ func render(owner,snapshot:Dictionary)->void:
 			else:right.append(unit)
 		_put_side(scene,left,0,valid,available,int(choice.get("actor_index",-1)))
 		_put_side(scene,right,1,valid,available,int(choice.get("actor_index",-1)))
-	if side_cards:
-		_target_card=CombatantCard.create(ui,arena_row,"ВЫБРАННАЯ ЦЕЛЬ",GOLD,"manual_target_card")
-		_refresh_target_card()
 	battle_meter=null
 	if meter_visible:
 		battle_meter=BattleMetrics.make_dock(arena_row,ui.center,state,true)
 		if is_instance_valid(battle_meter):
 			if mass:battle_meter.set_mass_compact(true)
 			BattleMetrics.present_snapshot(battle_meter,state)
-	var choice_box=ui._panel(ui.center,Color("17222d"),Color("766044"),6)
-	var body=ui._v(choice_box,4)
+	var choice_box=ui._panel(ui.center,Color("101a23"),Color("766044"),3)
+	var body=ui._v(choice_box,3)
 	choice_box.name="BattleDecisionDock"
 	acting_name=str(acting.get("nick","Герой"))
 	acting_class=ui._class(acting) if acting.has("class_id") else ""
@@ -215,10 +210,19 @@ func render(owner,snapshot:Dictionary)->void:
 		if aimed:
 			ui._text(tactical_aim,"Осталось собственных атак: %d"%actions_left,15,TEAL)
 		aim_label.tooltip_text=("Личный прицел: %s · ещё %d собственных атак. Следующее попадание по этой цели расходует прицел (+14 п.п. крит. шанса)."%[target_name,actions_left]) if aimed else "Прицел не установлен. Прицельный выстрел может отметить живую цель после попадания по здоровью."
-	var chooser=ui._h(body,5)
-	selected_label=ui._text(chooser,_choice_title(),18,TEAL,true)
+	# Identity and selection share one compact native row. The arena's single
+	# individual HP plate remains the source of exact visible combatant stats.
+	var selection=ui._h(body,5)
+	var actor_card:Dictionary=CombatantCard.create(ui,selection,"ХОД",TEAL,"manual_actor_card")
+	CombatantCard.present(ui,actor_card,acting)
+	_target_card=CombatantCard.create(ui,selection,"ЦЕЛЬ",GOLD,"manual_target_card",false)
+	if _duel:_target_card.frame.size_flags_horizontal=Control.SIZE_SHRINK_BEGIN
+	_refresh_target_card()
+	var chooser:HBoxContainer=_target_card.body
+	selected_label=_target_card.caption
+	selected_label.text="ЦЕЛЬ" if selected_target>=0 else "Нет доступной цели"
+	selected_label.tooltip_text=_choice_title()
 	selected_label.set_meta("manual_selected_target",selected_target)
-	selected_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	target_picker=null
 	target_options.clear()
 	if targets.size()>5:
@@ -249,11 +253,17 @@ func render(owner,snapshot:Dictionary)->void:
 			var idx=int(t.get("index",-1))
 			var b=ui._button(chooser,str(t.get("nick","Цель"))+("" if idx in valid else " · защ."),func():_select_target(idx,epoch),0,34,TEAL)
 			b.disabled=not available or idx not in valid;b.toggle_mode=true;b.set_pressed_no_signal(idx==selected_target);b.set_meta("target_index",idx)
+			b.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+			b.size_flags_horizontal=Control.SIZE_SHRINK_BEGIN if _duel else Control.SIZE_EXPAND_FILL
+			if _duel:b.custom_minimum_size.x=270
 			b.tooltip_text=_target_tooltip(t)
 			if not target_widgets.has(idx):target_widgets[idx]=[]
 			target_widgets[idx].append(b)
+	if target_picker!=null:target_picker.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 
-	target_detail=ui._text(body,_target_details(),15,IVORY,true)
+	target_detail=ui._text(selection if _duel else body,_target_details(),14,IVORY,true)
+	target_detail.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	target_detail.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
 	target_detail.set_meta("manual_target_details",true)
 	if tactical and tactical_visible:_cooldowns(body,choice,acting)
 	if tactical and hint_visible and not str(choice.get("recommendation_reason","")).is_empty():
@@ -267,14 +277,14 @@ func render(owner,snapshot:Dictionary)->void:
 		var id=str(skill.get("id","basic"))
 		var legal:Array=skill.get("target_indices",[])
 		skill_targets[id]=legal
-		var card=ui._panel(skill_row,Color("1d2a36"),Color("52606b"),5)
+		var card=ui._panel(skill_row,Color("182630"),Color("52606b"),2)
 		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		# One available action should be an obvious compact CTA, not a
 		# full-width button with its description on another wasted line.
 		var lane:Control=ui._h(card,10) if single_ability else ui._v(card,3)
 		var b=ui._button(lane,str(skill.get("name","Атака")),func():
 			if epoch==_render_epoch and actions_available and selected_target in skill_targets.get(id,[]):ui._action("manual_step",[selected_target,id],false);refresh_timing()
-		,240 if single_ability else 0,43,GOLD)
+		,272 if single_ability else 0,42,GOLD)
 		b.add_theme_font_size_override("font_size",17)
 		if ui.Art!=null and ui.Art.has_method("skill_icon"):
 			b.icon=ui.Art.skill_icon(str(acting.get("class_id","warrior")),id,36)
@@ -291,7 +301,7 @@ func render(owner,snapshot:Dictionary)->void:
 	_refresh_target_skills()
 	var commands=ui._h(body,6)
 	if timed:
-		speed_control=ui._button(commands,"",func():ui._action("set_speed",[1 if int(ui.game.time_scale)==0 else 0],false);refresh_timing(),145,39,TEAL)
+		speed_control=ui._button(commands,"",func():ui._action("set_speed",[1 if int(ui.game.time_scale)==0 else 0],false);refresh_timing(),145,35,TEAL)
 		speed_control.set_meta("manual_world_speed",true)
 		speed_control.tooltip_text="Весь мир замедлен до ×1 на время ручного боя; после него прежний темп восстановится. Пауза останавливает все часы."
 	else:
@@ -299,11 +309,13 @@ func render(owner,snapshot:Dictionary)->void:
 		for speed in [1,2,4]:
 			var b=ui._button(commands,"×%d" % speed,func():ui._set_manual_speed(speed),49,34,TEAL)
 			b.toggle_mode=true;b.set_pressed_no_signal(ui.manual_auto_speed==speed)
-	auto_control=ui._button(commands,"Завершить автобоем",func():ui._action("manual_auto",[],false);refresh_timing(),200,39,TEAL)
+	auto_control=ui._button(commands,"Завершить автобоем",func():ui._action("manual_auto",[],false);refresh_timing(),200,35,TEAL)
 	auto_control.disabled=ui._catching_up() or not manual_wait
-	forfeit_control=ui._button(commands,"Сдаться",_confirm_forfeit,106,39,RED)
+	forfeit_control=ui._button(commands,"Сдаться",_confirm_forfeit,106,35,RED)
 	forfeit_control.disabled=ui._catching_up() or not manual_wait
-	ui._text(commands,"60 игровых секунд на решение, далее автобой. Итог только в назначенный срок." if timed else "Решения NPC выполняются автоматически; результат боя не предрешён.",15,MUTED,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var command_note=ui._text(commands,"60 игровых секунд на решение · затем автобой" if timed else "NPC решают автоматически",14,MUTED,true)
+	command_note.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	command_note.tooltip_text="60 игровых секунд на решение, далее автобой; итог в назначенный срок." if timed else "Решения NPC выполняются автоматически; результат боя не предрешён."
 	refresh_timing()
 	var log:Array=state.get("events",[])
 	if not recap.is_empty():
@@ -367,10 +379,10 @@ func _ability_name(cls:String,id:String)->String:
 func _turn_order(choice:Dictionary,valid:Array,available:bool)->void:
 	var rows:Array=choice.get("turn_order",[])
 	if rows.is_empty():return
-	var plate=ui._panel(ui.center,Color("202e35"),Color("75694f"),4);var bar=ui._h(plate,5)
+	var plate=ui._panel(ui.center,Color("121c25"),Color("554b3c"),2);var bar=ui._h(plate,5)
 	var label=ui._v(bar,0)
-	ui._text(label,"ИНИЦИАТИВА",16,GOLD)
-	ui._text(label,"Прогноз · %d вариантов"%int(choice.get("decision_options_count",0)),13,MUTED).tooltip_text="Порядок может измениться из-за гибели, контроля и других событий боя."
+	ui._text(label,"ИНИЦИАТИВА",14,GOLD)
+	ui._text(label,"%d вариантов"%int(choice.get("decision_options_count",0)),13,MUTED).tooltip_text="Прогноз: порядок может измениться из-за гибели, контроля и других событий боя."
 	var limit=mini(8,rows.size())
 	var epoch:int=_render_epoch
 	for i in range(limit):
@@ -380,10 +392,12 @@ func _turn_order(choice:Dictionary,valid:Array,available:bool)->void:
 			if int(fighter.get("index",-2))==index:a=fighter;break
 		var current=bool(next.get("current",index==int(choice.get("actor_index",-1))))
 		var accent=GOLD if current else (TEAL if side==0 else RED)
-		var cell=ui._panel(bar,Color("202a31").lerp(accent,.07),accent.darkened(.44),3);cell.size_flags_horizontal=Control.SIZE_EXPAND_FILL;cell.custom_minimum_size.x=125
+		var cell=ui._panel(bar,Color("16232d").lerp(accent,.07),accent.darkened(.53),2)
+		cell.size_flags_horizontal=Control.SIZE_SHRINK_BEGIN if _duel else Control.SIZE_EXPAND_FILL
+		cell.custom_minimum_size.x=200 if _duel else 125
 		cell.set_meta("tactic_turn_index",index)
 		var h=ui._h(cell,4)
-		if not a.is_empty():ui._portrait(h,a,28)
+		if not a.is_empty():ui._portrait(h,a,25)
 		var info=ui._v(h,0);info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		var name=str(next.get("name",a.get("nick","Боец")))
 		var can_target=available and index in valid
@@ -423,10 +437,10 @@ func _cooldowns(parent:Control,choice:Dictionary,acting:Dictionary)->void:
 		if not cd is Dictionary:continue
 		var id=str(cd.get("id",""));var count=maxi(0,int(cd.get("actions_remaining",0)));var ready=bool(cd.get("ready",false))
 		var name=str(cd.get("name",_ability_name(str(acting.get("class_id","warrior")),id)))
-		var card=ui._panel(bar,Color("17242c"),Color("526b65") if ready else Color("4a5357"),3)
+		var card=ui._panel(bar,Color("17242c"),Color("526b65") if ready else Color("4a5357"),1)
 		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL;card.set_meta("tactic_cooldown_id",id)
 		var row=ui._h(card,5)
-		if ui.Art!=null and ui.Art.has_method("skill_icon"):ui._texture(row,ui.Art.skill_icon(str(acting.get("class_id","warrior")),id,28),24,24)
+		if ui.Art!=null and ui.Art.has_method("skill_icon"):ui._texture(row,ui.Art.skill_icon(str(acting.get("class_id","warrior")),id,28),20,20)
 		ui._text(row,name,15,IVORY).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		var status="Готова" if ready else ("Атак до готовности: %d"%count if count>0 else "Не готова")
 		var requirement=int(cd.get("rage_required",0))
@@ -565,7 +579,8 @@ func _select_target(id:int,epoch:int=-1)->void:
 		for button in target_widgets[key]:
 			if is_instance_valid(button):button.set_pressed_no_signal(int(key)==id)
 	if is_instance_valid(selected_label):
-		selected_label.text=_choice_title()
+		selected_label.text="ЦЕЛЬ"
+		selected_label.tooltip_text=_choice_title()
 		selected_label.set_meta("manual_selected_target",id)
 	if is_instance_valid(target_detail):target_detail.text=_target_details()
 	_refresh_target_card()
@@ -609,14 +624,14 @@ func _target_details()->String:
 	for t in targets:
 		if int(t.get("index",-1))!=selected_target:continue
 		var parts:PackedStringArray=["Щит: %d"%int(t.get("shield",0))]
-		if t.has("gear_score"):parts.append("ГС "+ui._fmt(t.gear_score))
+		if not _duel and t.has("gear_score"):parts.append("ГС "+ui._fmt(t.gear_score))
 		if t.has("power"):parts.append("Мощь "+ui._fmt(t.power))
 		var effects:Array=t.get("effects",[])
 		if not effects.is_empty():parts.append("Эффекты: "+", ".join(effects))
 		var names:PackedStringArray=[]
 		for skill in state.get("choice",{}).get("skills",[]):
 			if str(skill.get("id","")) in legal_targets.get(selected_target,[]):names.append(str(skill.get("name","")))
-		if not names.is_empty():parts.append("Доступно: "+", ".join(names))
+		if not _duel and not names.is_empty():parts.append("Доступно: "+", ".join(names))
 		return " · ".join(parts)
 	return "Нет доступной цели."
 

@@ -272,7 +272,7 @@ func _screen_shop() -> void:
 					icon_item.merge({"name":label,"affinity":"archer","weapon_type":"bow"})
 				_:
 					label="Случайное оружие"
-					explain="Меч, кинжал или посох; может быть не для вашего класса."
+					explain="Меч, кинжал или посох: все можно надеть. Боевые свойства различаются."
 		# A clearly labelled sample of the lowest possible shop rarity.
 		# An unnamed empty-slot placeholder is intentionally dim in the shared
 		# art renderer; it is not appropriate for this product category.

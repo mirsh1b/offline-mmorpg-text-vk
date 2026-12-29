@@ -29,6 +29,10 @@ var comparison_lot_id=""
 # Keep unsubmitted presentation inputs independent of the applied catalog.
 # Live world refreshes may rebuild every control while a draft is open.
 var _buy_draft:Dictionary={}
+# Physical item ID and entered terms, never array index. A live refresh must
+# not silently replace a chosen item or the seller's explicitly entered price.
+var _sell_draft:Dictionary={}
+var _sell_actor_id:String=""
 
 func render(owner)->void:
 	ui=owner
@@ -443,7 +447,9 @@ func _listing(parent:Control,l:Dictionary,p:Dictionary)->void:
 
 func _sell(p:Dictionary)->void:
 	ui._heading(ui.center,"Выставить предмет","Лот принадлежит вам до продажи, но предмет резервируется на аукционе. Комиссии: 2% при выставлении (минимум 1), 5% при сделке.")
-	var loot:Array=p.get("inventory",[]).duplicate(true)
+	if _sell_actor_id!=str(p.get("id","")):
+		_sell_actor_id=str(p.get("id",""));_sell_draft.clear()
+	var loot:Array=p.get("inventory",[]).duplicate()
 	if loot.is_empty():
 		ui._text(ui.center,"В инвентаре нет свободных предметов для продажи. Добывайте предметы в боях или открывайте паки.",18,MUTED,true)
 		ui._button(ui.center,"Открыть инвентарь",func():ui._go("inventory"),205,40)
@@ -453,7 +459,15 @@ func _sell(p:Dictionary)->void:
 	var item_view=ui._v(item_card,6)
 	ui._text(item_view,"Предмет и реальная оценка",23,GOLD)
 	var select=OptionButton.new()
-	for it in loot:select.add_item("%s · ур. %d · %s · +%d" % [it.get("name","Предмет"),it.get("level",1),ui._rarity_name(ui._rarity(it)),it.get("upgrade",0)])
+	select.set_meta("market_sell_field","item")
+	var ids:Array=[]
+	for it in loot:
+		ids.append(str(it.get("id","")))
+		select.add_item("%s · ур. %d · %s · +%d · ГС %s" % [it.get("name","Предмет"),it.get("level",1),ui._rarity_name(ui._rarity(it)),it.get("upgrade",0),ui._fmt(ui.Economy.gear_item_score(it))])
+	# A stale chosen physical item must be visible as unavailable, never be
+	# replaced by a new first item merely because the bag changed order.
+	var stale:bool=not _sell_draft.is_empty() and not ids.has(str(_sell_draft.get("item_id","")))
+	if stale:select.add_item("Выбранный предмет больше не в сумке")
 	select.custom_minimum_size.y=34;item_view.add_child(select)
 	var item_row=ui._h(item_view,8)
 	var item_art=ui._texture(item_row,null,82,82)
@@ -465,29 +479,40 @@ func _sell(p:Dictionary)->void:
 	var box=ui._panel(split,Color("1f2c34"),EDGE,8);box.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var v=ui._v(box,7);ui._text(v,"Условия лота",23,GOLD)
 	var start_row=ui._h(v,7);ui._text(start_row,"Начальная цена, зол.",16,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	var start=SpinBox.new();start.min_value=1;start.max_value=10000000;start.custom_minimum_size=Vector2(150,34);start_row.add_child(start)
+	var start=SpinBox.new();start.min_value=1;start.max_value=10000000;start.custom_minimum_size=Vector2(150,34);start.set_meta("market_sell_field","start");start_row.add_child(start)
 	var buy_row=ui._h(v,7);ui._text(buy_row,"Выкуп (0 = только ставки)",16,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	var now=SpinBox.new();now.min_value=0;now.max_value=10000000;now.custom_minimum_size=Vector2(150,34);buy_row.add_child(now)
+	var now=SpinBox.new();now.min_value=0;now.max_value=10000000;now.custom_minimum_size=Vector2(150,34);now.set_meta("market_sell_field","buy_now");buy_row.add_child(now)
 	var dur_row=ui._h(v,7);ui._text(dur_row,"Длительность, мин.",16,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	var dur=SpinBox.new();dur.min_value=60;dur.max_value=1440;dur.step=30;dur.value=180;dur.custom_minimum_size=Vector2(150,34);dur_row.add_child(dur)
+	var dur=SpinBox.new();dur.min_value=60;dur.max_value=1440;dur.step=30;dur.value=180;dur.custom_minimum_size=Vector2(150,34);dur.set_meta("market_sell_field","duration");dur_row.add_child(dur)
 	var fee=ui._text(v,"",16,MUTED,true)
-	var selected_item:Dictionary={"id":""}
 	var list=ui._timed_button("auction_list",v,"Выставить на аукцион",func():
-		var quote:Dictionary=Auction.listing_terms(ui.game,ui._actor(),str(selected_item["id"]),int(start.value),int(now.value),int(dur.value))
+		var id:String=str(_sell_draft.get("item_id",""))
+		var quote:Dictionary=Auction.listing_terms(ui.game,ui._actor(),id,int(start.value),int(now.value),int(dur.value))
 		if not quote.get("allowed",false) or not _available():
 			ui._show_notice(str(quote.get("reason","Предмет или условия изменились.")));ui._render_center();return
-		ui._action("auction_list",[str(selected_item["id"]),int(start.value),int(now.value),int(dur.value)])
+		ui._action("auction_list",[id,int(start.value),int(now.value),int(dur.value)])
 	,0,43,GREEN)
 	var update_fee=func():
-		var quote:Dictionary=Auction.listing_terms(ui.game,ui._actor(),str(selected_item["id"]),int(start.value),int(now.value),int(dur.value))
+		# Store entered values even when the quote is currently invalid. Only
+		# the real backend's live quote can enable the final listing action.
+		_sell_draft["start"]=int(start.value);_sell_draft["buy_now"]=int(now.value);_sell_draft["duration"]=int(dur.value)
+		var id:String=str(_sell_draft.get("item_id",""))
+		var quote:Dictionary=Auction.listing_terms(ui.game,ui._actor(),id,int(start.value),int(now.value),int(dur.value))
 		fee.text="Комиссия выставления: %s зол. (не возвращается)." % ui._fmt(quote.get("fee",0))
 		if int(now.value)>0:
 			fee.text+="\nПри выкупе: %s − %s (комиссия сделки) = %s зол. до учёта уже уплаченного сбора."%[ui._fmt(int(now.value)),ui._fmt(quote.get("buy_fee",0)),ui._fmt(quote.get("buy_net",0))]
 		if not quote.get("allowed",false):fee.text+="\n"+str(quote.get("reason","Условия недоступны."))
 		_set_market_button(list,"auction_list",_available() and quote.get("allowed",false),str(quote.get("reason","")))
-	var update=func(index):
+	var update=func(index:int,restore:bool=false):
+		if index<0 or index>=loot.size():
+			item_art.texture=null;name.text="Предмет больше не доступен";name.add_theme_color_override("font_color",RED)
+			estimate.text="Выберите другую вещь в сумке.";details.text="";facts.text=""
+			start.set_value_no_signal(int(_sell_draft.get("start",1)))
+			now.set_value_no_signal(int(_sell_draft.get("buy_now",0)))
+			dur.set_value_no_signal(int(_sell_draft.get("duration",180)))
+			update_fee.call();return
 		var item=loot[index]
-		selected_item["id"]=str(item.get("id",""))
+		_sell_draft["item_id"]=str(item.get("id",""))
 		var suggested=maxi(1,int(Auction.estimate_price(item,ui.game)))
 		item_art.texture=ui.Art.icon(item,ui.RARITY[ui._rarity(item)],160) if ui.Art!=null else null
 		name.text=str(item.get("name","Предмет"));name.add_theme_color_override("font_color",ui._rarity_color(ui._rarity(item)))
@@ -496,8 +521,17 @@ func _sell(p:Dictionary)->void:
 		if ui.game.has_method("item_provenance"):
 			var origin:Dictionary=ui.game.item_provenance(str(item.get("id","")))
 			if origin.get("status")=="confirmed_acquisition":facts.text+="\nПолучен: %s · %s." % [origin["item"].get("source",""),ui._short_time(float(origin["end_ms"])/60000.0)]
-		start.value=suggested;now.value=mini(10000000,ceili(suggested*1.35));update_fee.call()
-	select.item_selected.connect(update);start.value_changed.connect(func(_value):update_fee.call());now.value_changed.connect(func(_value):update_fee.call());dur.value_changed.connect(func(_value):update_fee.call());update.call(0)
+		start.set_value_no_signal(int(_sell_draft.get("start",suggested)) if restore else suggested)
+		now.set_value_no_signal(int(_sell_draft.get("buy_now",mini(10000000,ceili(suggested*1.35)))) if restore else mini(10000000,ceili(suggested*1.35)))
+		dur.set_value_no_signal(int(_sell_draft.get("duration",180)))
+		update_fee.call()
+	select.item_selected.connect(func(index):update.call(index,false))
+	start.value_changed.connect(func(_value):update_fee.call());now.value_changed.connect(func(_value):update_fee.call());dur.value_changed.connect(func(_value):update_fee.call())
+	var selected_index:int=ids.find(str(_sell_draft.get("item_id","")))
+	if stale:selected_index=loot.size();select.set_item_disabled(selected_index,true)
+	elif selected_index<0:selected_index=0
+	select.select(selected_index)
+	update.call(selected_index,not _sell_draft.is_empty())
 
 func _mine(p:Dictionary)->void:
 	ui._heading(ui.center,"Мои лоты и ставки","Предметы с выкупом или выигранной ставкой переходят к покупателю; золото ставки удерживается до расчёта или перебития.")

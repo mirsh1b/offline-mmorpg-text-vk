@@ -54,10 +54,14 @@ func _center_text(parent:Control,caption:String,sz:int,color:Color)->Label:
 	label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	return label
 
-func _segments(parent:Control,current:int,total:int,accent:Color)->void:
+func _segments(parent:Control,current:int,total:int,accent:Color,mask:Array=[])->void:
 	var row=ui._h(parent,4)
+	if mask.size()==total:row.set_meta("collection_progress_mask",true)
 	for i in range(total):
-		var segment=ColorRect.new();segment.color=accent if i<current else Color("344650")
+		# Slot-bearing collections use the exact slot order, rather than a
+		# misleading left-to-right count above differently ordered chips.
+		var discovered:bool=bool(mask[i]) if mask.size()==total else i<current
+		var segment=ColorRect.new();segment.color=accent if discovered else Color("344650")
 		segment.custom_minimum_size.y=7;segment.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		segment.mouse_filter=Control.MOUSE_FILTER_IGNORE;row.add_child(segment)
 
@@ -113,12 +117,16 @@ func _collection_holding_index(p:Dictionary)->Dictionary:
 		if item is Dictionary and str(item.get("slot",""))==slot:_collection_index_piece(worn,item)
 	return {"bag":bag,"worn":worn}
 
+func _collection_slot_records(p:Dictionary,definition:Dictionary)->Dictionary:
+	var book:Dictionary=p.get("collections",{})
+	return book.get("sets",{}).get(str(definition.get("set_id","")),{}) if str(definition.get("kind",""))=="set" else book.get("legendary",{})
+
 func _collection_discovery_view(parent:Control,p:Dictionary,definition:Dictionary,index:Dictionary,achievement:Dictionary)->void:
 	var id:String=str(achievement.get("id",""));var kind:String=str(definition.get("kind",""))
 	var book:Dictionary=p.get("collections",{})
 	if kind in ["set","legendary"]:
 		var family:String=str(definition.get("set_id","")) if kind=="set" else "legendary"
-		var entries:Dictionary=book.get("sets",{}).get(family,{}) if kind=="set" else book.get("legendary",{})
+		var entries:Dictionary=_collection_slot_records(p,definition)
 		var slots=ui._h(parent,4)
 		for slot in ui.SLOT_KEYS:
 			var key:String=family+":"+str(slot)
@@ -182,8 +190,13 @@ func _screen_collection()->void:
 		var text=ui._v(row,2);text.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		ui._text(text,str(achievement.get("name","Коллекция")),21,ui.GREEN if claimed else ui.GOLD,true)
 		ui._text(text,str(achievement.get("description","")),15,ui.MUTED,true)
-		_segments(v,int(achievement.get("progress",0)),int(achievement.get("total",1)),ui.GREEN if claimed or can else ui.TEAL)
-		_collection_discovery_view(v,p,definitions.get(str(achievement.get("id","")),{}),holding_index,achievement)
+		var definition:Dictionary=definitions.get(str(achievement.get("id","")),{})
+		var mask:Array=[]
+		if str(definition.get("kind","")) in ["set","legendary"]:
+			var entries:Dictionary=_collection_slot_records(p,definition)
+			for slot in ui.SLOT_KEYS:mask.append(entries.has(slot))
+		_segments(v,int(achievement.get("progress",0)),int(achievement.get("total",1)),ui.GREEN if claimed or can else ui.TEAL,mask)
+		_collection_discovery_view(v,p,definition,holding_index,achievement)
 		var reward=achievement.get("rewards",{})
 		var words:PackedStringArray=[]
 		if int(reward.get("gold",0))>0:words.append(ui._fmt(reward.get("gold",0))+" зол.")

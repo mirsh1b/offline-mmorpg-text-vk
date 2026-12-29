@@ -7,6 +7,13 @@ func _chip(id:String,slot:String)->Control:return tagged(ui.center,"collection_s
 func _state(id:String,slot:String,expected:String,known:bool)->bool:
 	var chip:Control=_chip(id,slot)
 	return chip!=null and chip.get_meta("collection_record_known")==known and chip.get_meta("collection_record_state")==expected and contains_text(chip,expected)
+func _mask_matches(id:String,discovered:Array,accent:Color)->bool:
+	var row:Control=tagged(_collection(id),"collection_progress_mask",true) as Control
+	if row==null or row.get_child_count()!=ui.SLOT_KEYS.size():return false
+	for i in range(ui.SLOT_KEYS.size()):
+		var segment:ColorRect=row.get_child(i) as ColorRect
+		if segment==null or segment.color!=(accent if ui.SLOT_KEYS[i] in discovered else Color("344650")):return false
+	return true
 func _entry(id:String)->Dictionary:
 	for row in E.collection_catalog(game.player):
 		if row.id==id:return row
@@ -54,6 +61,7 @@ func _run()->void:
 	ui=load("res://scenes/main.tscn").instantiate();root.add_child(ui);await frames(5);ui._close_modal()
 	var initial:Dictionary=_journal()
 	if not await _show_collections():_end();return
+	if not check(_mask_matches("legendary_wardrobe",["chest","ring"],ui.TEAL) and _mask_matches("vanguard_collection",ui.SLOT_KEYS,ui.GREEN) and tagged(_collection("boss_relics"),"collection_progress_mask",true)==null,"exact slot-aligned bars, anonymous boss retains count-only display"):_end();return
 	if not check(_header_exact() and _state("vanguard_collection","weapon","Надето",true) and _state("vanguard_collection","helmet","Надето",true) and _state("vanguard_collection","ring","В сумке",true) and _state("legendary_wardrobe","chest","В сумке",true) and _state("legendary_wardrobe","weapon","Не открыто",false),"actual discovered, worn, held and undiscovered states from true book and holdings"):_end();return
 	var boss:Control=_collection("boss_relics")
 	var known:Label=tagged(boss,"collection_known_names","boss_relics") as Label
@@ -69,6 +77,7 @@ func _run()->void:
 	if sale.is_empty() or not check(game.player.gold==gold and sale.context.args.get("item_ids",[])==[sale_item.id],"actual sale reservation of exact ring, no early payment") or not _advance(int(sale.end_ms)):_end();return
 	if not check(E.find_item(game.player,sale_item.id).is_empty() and game.player.gold==gold+price and _receipt(sale.id,"sell") and _entry("vanguard_collection").progress==7 and _entry("legendary_wardrobe").progress==2,"real sold item no longer owned, discovery retained canonically"):_end();return
 	if not await _show_collections():_end();return
+	if not check(_mask_matches("legendary_wardrobe",["chest","ring"],ui.TEAL),"sold item's segment still aligns with historical discovery chip"):_end();return
 	if not check(_state("vanguard_collection","ring","Открыто",true) and _state("legendary_wardrobe","ring","Открыто",true) and _state("vanguard_collection","weapon","Надето",true) and _state("legendary_wardrobe","chest","В сумке",true) and _header_exact(),"historical sold discovery visibly distinct from current ownership"):_end();return
 	if not await _show_card("legendary_wardrobe"):_end();return
 	await _raw("02-historical-legendary-discovery")

@@ -1,0 +1,175 @@
+name: Rubezh Beta12 narrow manual snapshot native acceptance (artifact only)
+'on':
+  push:
+    branches:
+      - qa/solo-beta12-manual-dfb098acdb01
+permissions:
+  contents: read
+concurrency:
+  group: qa-solo-beta12-manual-dfb098acdb01
+  cancel-in-progress: false
+env:
+  CANDIDATE_SHA: dfb098acdb01f9d8cef3ce4df9e84d8730bf18fe
+  CANDIDATE_TREE: 3f9b46ad4d098f55cccdf0af09df375fd35d957f
+jobs:
+  native_acceptance:
+    if: github.repository == 'mirsh1b/offline-mmorpg-text-vk' && github.ref == 'refs/heads/qa/solo-beta12-manual-dfb098acdb01'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: dfb098acdb01f9d8cef3ce4df9e84d8730bf18fe
+          path: candidate
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Pin reviewed candidate and isolate test data
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$CANDIDATE_TREE"
+          test -z "$(git status --porcelain --untracked-files=normal)"
+          out="$RUNNER_TEMP/rubezh-beta12-native-output"
+          tool="$RUNNER_TEMP/rubezh-beta12-native-tools"
+          mkdir -p "$out/logs" "$out/frames" "$tool/bin"
+          printf 'OUT=%s\nTOOL=%s\nGODOT=%s\n' "$out" "$tool" "$tool/bin/godot" >> "$GITHUB_ENV"
+          printf 'source=%s\ntree=%s\n' "$CANDIDATE_SHA" "$CANDIDATE_TREE" | tee "$out/logs/exact-source.txt"
+      - name: Verify the official Godot 4.8 CLI and Xvfb
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://github.com/godotengine/godot-builds/releases/download/4.8-stable"
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --retry 3 "$base/Godot_v4.8-stable_linux.x86_64.zip" -o "$TOOL/godot.zip"
+          printf '%s  %s\n' 'df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893' "$TOOL/godot.zip" | sha256sum --check --
+          unzip -p "$TOOL/godot.zip" Godot_v4.8-stable_linux.x86_64 > "$GODOT"
+          chmod 755 "$GODOT"
+          test "$("$GODOT" --version)" = 4.8.stable.official.6b1d9928d
+          "$GODOT" --version | tee "$OUT/logs/godot-version.txt"
+          if ! command -v xvfb-run >/dev/null || ! command -v xauth >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb xauth libgl1-mesa-dri
+          fi
+      - name: Import exactly once and compile acceptance entry
+        working-directory: candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XDG_DATA_HOME="$TOOL/import-data"
+          export XDG_CONFIG_HOME="$TOOL/import-config"
+          export XDG_CACHE_HOME="$TOOL/import-cache"
+          export TMPDIR="$TOOL/import-tmp"
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR"
+          "$GODOT" --headless --path . --editor --import 2>&1 | tee "$OUT/logs/import.log"
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|Shader compilation failed|SHADER ERROR' "$OUT/logs/import.log"; then exit 1; fi
+          for s in scripts/game.gd tests/beta12_manual_layout_c04_qa.gd; do
+            name="${s##*/}"
+            "$GODOT" --headless --path . --check-only --script "res://$s" 2>&1 | tee "$OUT/logs/$name-parse.log"
+            if grep -Eq 'SCRIPT ERROR:|Parse Error:' "$OUT/logs/$name-parse.log"; then exit 1; fi
+          done
+      - name: Actual Main manual solo and team decisions 1920x1080
+        id: native1
+        continue-on-error: true
+        timeout-minutes: 14
+        working-directory: candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          size=1920x1080
+          export XDG_DATA_HOME="$TOOL/native-$size/data"
+          export XDG_CONFIG_HOME="$TOOL/native-$size/config"
+          export XDG_CACHE_HOME="$TOOL/native-$size/cache"
+          export TMPDIR="$TOOL/native-$size/tmp"
+          export RUBEZH_SOLO_QA_XDG="$XDG_DATA_HOME"
+          export RUBEZH_UI_QA_XDG="$XDG_DATA_HOME"
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR" "$OUT/frames/$size"
+          xvfb-run -a -s '-screen 0 1920x1080x24 -nolisten tcp' "$GODOT" --rendering-method gl_compatibility --audio-driver Dummy --resolution "$size" --path . --script res://tests/beta12_manual_layout_c04_qa.gd -- --out="$OUT/frames/$size" --source-sha="$CANDIDATE_SHA" --size="$size" 2>&1 | tee "$OUT/logs/native-$size.log"
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|Shader compilation failed|SHADER ERROR|^FAIL |^CHECK FAIL ' "$OUT/logs/native-$size.log"; then exit 1; fi
+          python3 - "$OUT/logs/native-$size.log" "$OUT/frames/$size" "$CANDIDATE_SHA" "$size" <<'PY_VERIFY'
+          import hashlib,pathlib,re,struct,sys
+          logfile,frames,source,size=sys.argv[1:]
+          log=pathlib.Path(logfile).read_text(errors="replace")
+          w,h=map(int,size.split("x"))
+          pattern=rf"^BETA12_MANUAL_LAYOUT PASS checks=(\d+) failures=0 originals=3 source={source} size=\({w}, {h}\) clicks=(\d+) native=true$"
+          matches=re.findall(pattern,log,re.M)
+          assert len(matches)==1 and int(matches[0][0])>100 and int(matches[0][1])>=10,("missing actual native acceptance",matches)
+          paths=sorted(pathlib.Path(frames).glob("*.png"))
+          required={f"beta12-manual-{size}-{kind}.png" for kind in ("solo","team","team-action")}
+          assert {p.name for p in paths}==required,("incorrect original frames",required,[p.name for p in paths])
+          manifest=[]
+          for p in paths:
+              data=p.read_bytes()
+              assert data[:8]==b"\x89PNG\r\n\x1a\n" and len(data)>24,p
+              assert struct.unpack(">II",data[16:24])==tuple(map(int,size.split("x"))),p
+              manifest.append(f"{hashlib.sha256(data).hexdigest()}  {size}/{p.name}")
+          pathlib.Path(logfile).with_name(f"native-{size}-frames-sha256.txt").write_text("\n".join(manifest)+"\n")
+          print("Actual acceptance summary:",matches[0],source,size)
+          PY_VERIFY
+          git diff --exit-code -- .
+      - name: Actual Main manual solo and team decisions 1600x900
+        id: native2
+        continue-on-error: true
+        timeout-minutes: 14
+        working-directory: candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          size=1600x900
+          export XDG_DATA_HOME="$TOOL/native-$size/data"
+          export XDG_CONFIG_HOME="$TOOL/native-$size/config"
+          export XDG_CACHE_HOME="$TOOL/native-$size/cache"
+          export TMPDIR="$TOOL/native-$size/tmp"
+          export RUBEZH_SOLO_QA_XDG="$XDG_DATA_HOME"
+          export RUBEZH_UI_QA_XDG="$XDG_DATA_HOME"
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$TMPDIR" "$OUT/frames/$size"
+          xvfb-run -a -s '-screen 0 1600x900x24 -nolisten tcp' "$GODOT" --rendering-method gl_compatibility --audio-driver Dummy --resolution "$size" --path . --script res://tests/beta12_manual_layout_c04_qa.gd -- --out="$OUT/frames/$size" --source-sha="$CANDIDATE_SHA" --size="$size" 2>&1 | tee "$OUT/logs/native-$size.log"
+          if grep -Eq 'SCRIPT ERROR:|Parse Error:|Shader compilation failed|SHADER ERROR|^FAIL |^CHECK FAIL ' "$OUT/logs/native-$size.log"; then exit 1; fi
+          python3 - "$OUT/logs/native-$size.log" "$OUT/frames/$size" "$CANDIDATE_SHA" "$size" <<'PY_VERIFY'
+          import hashlib,pathlib,re,struct,sys
+          logfile,frames,source,size=sys.argv[1:]
+          log=pathlib.Path(logfile).read_text(errors="replace")
+          w,h=map(int,size.split("x"))
+          pattern=rf"^BETA12_MANUAL_LAYOUT PASS checks=(\d+) failures=0 originals=3 source={source} size=\({w}, {h}\) clicks=(\d+) native=true$"
+          matches=re.findall(pattern,log,re.M)
+          assert len(matches)==1 and int(matches[0][0])>100 and int(matches[0][1])>=10,("missing actual native acceptance",matches)
+          paths=sorted(pathlib.Path(frames).glob("*.png"))
+          required={f"beta12-manual-{size}-{kind}.png" for kind in ("solo","team","team-action")}
+          assert {p.name for p in paths}==required,("incorrect original frames",required,[p.name for p in paths])
+          manifest=[]
+          for p in paths:
+              data=p.read_bytes()
+              assert data[:8]==b"\x89PNG\r\n\x1a\n" and len(data)>24,p
+              assert struct.unpack(">II",data[16:24])==tuple(map(int,size.split("x"))),p
+              manifest.append(f"{hashlib.sha256(data).hexdigest()}  {size}/{p.name}")
+          pathlib.Path(logfile).with_name(f"native-{size}-frames-sha256.txt").write_text("\n".join(manifest)+"\n")
+          print("Actual acceptance summary:",matches[0],source,size)
+          PY_VERIFY
+          git diff --exit-code -- .
+      - name: Retain every original real game frame
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rubezh-beta12-dfb098acdb01-native-originals
+          path: ${{ runner.temp }}/rubezh-beta12-native-output/frames/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Retain raw exact QA logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rubezh-beta12-dfb098acdb01-native-raw-logs
+          path: ${{ runner.temp }}/rubezh-beta12-native-output/logs/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Require each raw native outcome
+        if: always()
+        env:
+          NATIVE_1920: ${{ steps.native1.outcome }}
+          NATIVE_1600: ${{ steps.native2.outcome }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'native1920=%s\nnative1600=%s\n' "$NATIVE_1920" "$NATIVE_1600"
+          test "$NATIVE_1920" = success
+          test "$NATIVE_1600" = success

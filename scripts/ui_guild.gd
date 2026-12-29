@@ -459,7 +459,7 @@ func _render_members(guild:Dictionary,actor:Dictionary)->void:
 	filter.size_flags_horizontal=Control.SIZE_SHRINK_CENTER;sort.size_flags_horizontal=Control.SIZE_SHRINK_CENTER
 	ui._button(filter_row,"Обязанности",func():_show_roles(),132,32,GOLD)
 	var all_members=Guild.members(ui.game,str(guild.get("id","")))
-	var members:Array=[]
+	var members:Array=[];var tactic_scores:Dictionary={}
 	for a in all_members:
 		var id=str(a.get("id",""));var rank:String=_role(guild,a);var online=bool(a.get("online",id=="player"))
 		if not member_query.is_empty() and not (str(a.get("nick",""))+" "+ui._class(a)+" "+_role_name(rank)+" "+str(a.get("guild_rank",""))+(" Тактик" if id==tactic_id else "")).to_lower().contains(member_query.to_lower()):continue
@@ -468,6 +468,7 @@ func _render_members(guild:Dictionary,actor:Dictionary)->void:
 		if member_filter==tactic_filter and id!=tactic_id:continue
 		if member_filter>=6 and member_filter<tactic_filter and str(a.get("class_id",""))!=member_classes[member_filter-6]:continue
 		members.append(a)
+		if member_sort==6:tactic_scores[id]=TacticExperience.view(a)["xp"]
 	members.sort_custom(func(a,b):
 		match member_sort:
 			0:
@@ -481,7 +482,7 @@ func _render_members(guild:Dictionary,actor:Dictionary)->void:
 			5:
 				if ui._gear_score(a)!=ui._gear_score(b):return ui._gear_score(a)>ui._gear_score(b)
 			6:
-				var ax:int=TacticExperience.view(a)["xp"];var bx:int=TacticExperience.view(b)["xp"]
+				var ax:int=tactic_scores[str(a.get("id",""))];var bx:int=tactic_scores[str(b.get("id",""))]
 				if ax!=bx:return ax>bx
 		return str(a.get("nick","")).nocasecmp_to(str(b.get("nick","")))<0)
 	var limit=MEMBER_PAGE_SIZE-3 if ui.chat_expanded else MEMBER_PAGE_SIZE
@@ -584,7 +585,8 @@ func _command_overview(parent:Control,guild:Dictionary,public_view:bool)->void:
 		var caption:String="Ожидается ответ на предложение" if not public_view and not status.get("offer",{}).is_empty() else "Не назначен"
 		ui._text(details,caption,16,MUTED,true).set_meta("guild_tactician_unassigned",str(guild.get("id","")))
 	if not public_view:
-		ui._button(t,"Тактика",func():section="tactics";ui._render_center(),104,33,TEAL).set_meta("guild_tactics_overview_open",true)
+		var open=ui._button(t,"Тактика",func():section="tactics";ui._render_center(),104,33,TEAL)
+		open.size_flags_vertical=Control.SIZE_SHRINK_CENTER;open.set_meta("guild_tactics_overview_open",true)
 
 func _member_manage(target_id:String)->void:
 	var actor:Dictionary=ui._actor();var guild:Dictionary=Guild.guild_of(ui.game,actor)

@@ -67,6 +67,11 @@ var war_page=0
 var war_query=""
 var log_page=0
 var raid_ready_only=false
+var raid_manual_draft:bool=false
+var raid_scope:Array=[]
+var raid_member_query:String=""
+var raid_member_page:int=0
+const RAID_MEMBER_PAGE:int=6
 const PAGE_SIZE = 10
 const MEMBER_PAGE_SIZE=12
 
@@ -1060,7 +1065,7 @@ func _render_raid(guild:Dictionary,actor:Dictionary)->void:
 		ui._text(col,str(data.get("name","Рейд")),20,GOLD if selected else IVORY,true)
 		ui._text(col,"Босс · ур. %d · мощь %s" % [data.get("boss_level",1),ui._fmt(data.get("boss_power",0))],15,MUTED,true)
 		ui._text(col,"Герой %d+ · гильдия %d+ · %d–%d" % [data.get("min_level",1),data.get("min_guild_level",1),data.get("min_members",2),data.get("max_members",5)],14,TEAL,true)
-		var btn=ui._button(row,"Выбран" if selected else "Выбрать",func():selected_raid=int(data.get("id",0));selected_members.clear();ui._render_center(),104,33);btn.toggle_mode=true;btn.set_pressed_no_signal(selected)
+		var btn=ui._button(row,"Выбран" if selected else "Выбрать",func():selected_raid=int(data.get("id",0));selected_members.clear();raid_manual_draft=false;raid_member_page=0;ui._render_center(),104,33);btn.toggle_mode=true;btn.set_pressed_no_signal(selected)
 	var detail_panel=ui._panel(split,Color("1b2933"),EDGE,8);detail_panel.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var detail=ui._v(detail_panel,6)
 	var headline=ui._h(detail,7)
@@ -1073,38 +1078,118 @@ func _render_raid(guild:Dictionary,actor:Dictionary)->void:
 	for pair in [["НАГРАДА",ui._fmt(raid.get("gold",0))+" зол. · "+ui._fmt(raid.get("xp",0))+" XP"],["КАЗНА",ui._fmt(raid.get("treasury",0))+" зол."],["ТРОФЕИ",str(raid.get("loot_count",0))+" предмета"],["ЭНЕРГИЯ",str(raid.get("energy",20))]]:
 		_guild_stat(rewards,pair[0],pair[1],"Реальная награда за победу")
 	ui._line(detail)
-	var members=Guild.members(ui.game,str(guild.get("id","")))
-	var eligible:Array=[]
-	for a in members:
-		var id=str(a.get("id",""))
-		var able=Guild._available(ui.game,a,int(raid.get("min_level",1)),int(raid.get("energy",20)),true)
-		if able:eligible.append(id)
-		else:selected_members.erase(id)
-	var actor_ready=str(actor.get("id","")) in eligible
-	if _is_manager(actor):
-		var roster_head=ui._h(detail,8)
-		ui._text(roster_head,"Готовые · %d / %d" % [eligible.size(),members.size()],21,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		var filter=CheckButton.new();filter.text="Только готовые";filter.button_pressed=raid_ready_only;filter.toggled.connect(func(on):raid_ready_only=on;ui._render_center(true));roster_head.add_child(filter)
-		ui._button(roster_head,"Автоподбор",func():selected_members.clear();ui._render_center(true),120,30,TEAL)
-		ui._text(detail,"Выберите до %d союзников (+ вы) или оставьте список пустым для автоматического подбора." % (int(raid.get("max_members",5))-1),15,MUTED,true)
-		var grid=GridContainer.new();grid.columns=2;grid.add_theme_constant_override("h_separation",5);grid.add_theme_constant_override("v_separation",3);detail.add_child(grid)
-		for a in members:
-			var id=str(a.get("id",""));var able=id in eligible
-			if id==str(actor.get("id","")) or raid_ready_only and not able:continue
-			var check=CheckButton.new();check.text="%s · %d эн." % [a.get("nick","?"),ui._energy(a)];check.add_theme_font_size_override("font_size",15);check.set_pressed_no_signal(id in selected_members);check.disabled=not able;check.tooltip_text="Ур. %d · %s · %s" % [a.get("level",1),ui._class(a),"Готов" if able else "Не готов"]
-			check.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;check.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-			check.toggled.connect(func(on):
-				if on and selected_members.size()<int(raid.get("max_members",5))-1:selected_members.append(id)
-				elif on:check.set_pressed_no_signal(false);ui._show_notice("Отряд уже полон.")
-				else:selected_members.erase(id))
-			grid.add_child(check)
-		var run=ui._button(detail,"Начать ручной рейд" if ui.manual_mode else "Собрать отряд и начать рейд",func():ui._battle_action("guild_raid",[selected_raid,selected_members.duplicate()]),0,45,GREEN)
-		run.disabled=not _available() or Timing.pending_record(guild) or remaining>0 or not actor_ready or eligible.size()<int(raid.get("min_members",2)) or int(guild.get("level",1))<int(raid.get("min_guild_level",1))
-		if run.disabled:run.tooltip_text="Не все требования готовы: уровень гильдии, энергия, уровень участников и срок перезарядки."
-		if _tactical_available(actor):
-			ui._button(detail,"План тактика · авто",func():_tactical_preview("guild_raid",selected_raid,selected_members),0,42,GOLD).disabled=run.disabled
+	if _is_manager(actor):_render_raid_assembly(detail,guild,actor,raid)
 	else:ui._text(detail,"Созвать рейд могут глава, заместитель или офицеры. Вы сможете участвовать, когда вас включат в отряд.",17,MUTED,true)
 	_render_result(guild.get("last_raid",{}),"Последний рейд")
+
+# Availability is the actual guild battle rule, including the same denied
+# confirmed team windows as canonical booking. The explanatory label never
+# makes an unavailable member eligible.
+func _raid_member_status(a:Dictionary,raid:Dictionary,denied:Array)->String:
+	var id:String=str(a.get("id",""))
+	if id in denied:return "Запись команды"
+	var level:int=int(raid.get("min_level",1));var energy:int=int(raid.get("energy",20))
+	if Guild._available(ui.game,a,level,energy,true):return "Готов"
+	if int(a.get("level",1))<level:return "Нужен ур. %d"%level
+	if ui.game.energy_of(a)-Guild._team_energy(ui.game,a)<energy:return "Мало свободной энергии"
+	if Guild._actor_busy(ui.game,a):return "Занят"
+	if id!="player" and not a.get("online",false):return "Офлайн"
+	return "Сейчас недоступен"
+
+func _raid_plan(actor:Dictionary)->Dictionary:
+	# Empty manual draft is intentionally NOT the automatic roster.
+	if raid_manual_draft and selected_members.is_empty():return {"ok":false,"error":"Выберите союзников или явно включите автоподбор."}
+	if not _available():return {"ok":false,"error":"Дождитесь завершения текущего действия."}
+	# This is the exact read-only canonical preparation used by booking.
+	# Nothing is reserved, consumed, started or promised by this preview.
+	return Guild.prepare_scheduled(ui.game,actor,"guild_raid",{"raid_id":selected_raid,"member_ids":selected_members.duplicate()},ui.manual_mode)
+
+func _render_raid_assembly(detail:Control,guild:Dictionary,actor:Dictionary,raid:Dictionary)->void:
+	var scope:Array=[str(guild.get("id","")),str(actor.get("id",""))]
+	if scope!=raid_scope:
+		raid_scope=scope;selected_members.clear();raid_manual_draft=false;raid_member_query="";raid_member_page=0
+	var members:Array=Guild.members(ui.game,scope[0]);var denied:Array=Guild._team_window_denied(ui.game,guild,float(ui.game.time_min))
+	var available:Dictionary={};var statuses:Dictionary={}
+	for a in members:
+		var id:String=str(a.get("id",""));var status:String=_raid_member_status(a,raid,denied)
+		statuses[id]=status
+		if status=="Готов":available[id]=true
+	var head=ui._h(detail,7)
+	ui._text(head,"Состав · готовы %d / %d"%[available.size(),members.size()],19,GOLD,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var auto=ui._button(head,"Автоподбор",func():selected_members.clear();raid_manual_draft=false;ui._render_center(true),118,32,TEAL)
+	auto.set_meta("raid_auto",true);auto.toggle_mode=true;auto.set_pressed_no_signal(not raid_manual_draft)
+	var required:int=int(raid.get("min_members",2));var cap:int=int(raid.get("max_members",5))
+	var mode=ui._text(detail,("Ручной состав · %d / %d · минимум %d (включая вас)"%[selected_members.size()+1,cap,required]) if raid_manual_draft else ("Автоподбор · %d–%d бойцов (включая вас)"%[required,cap]),16,TEAL,true)
+	mode.set_meta("raid_draft_mode",true)
+	var lost:PackedStringArray=[]
+	for id in selected_members:
+		if available.has(id):continue
+		var member:Dictionary=ui._find_actor(id)
+		lost.append("%s (%s)"%[member.get("nick",id),statuses.get(id,"уже не в гильдии")])
+	if not lost.is_empty():
+		var stale=ui._h(detail,6)
+		var bad=ui._text(stale,"Выбранный состав изменился: "+", ".join(lost),15,RED,true);bad.size_flags_horizontal=Control.SIZE_EXPAND_FILL;bad.set_meta("raid_stale_picks",true)
+		ui._button(stale,"Убрать",func():
+			selected_members.assign(selected_members.filter(func(id):return available.has(id)))
+			ui._render_center(true),80,30,RED).set_meta("raid_remove_stale",true)
+	var quote:Dictionary=_raid_plan(actor)
+	var proposed:PackedStringArray=[]
+	if quote.get("ok",false):
+		for id in quote.get("context",{}).get("left_ids",[]):
+			var a:Dictionary=ui._find_actor(str(id));proposed.append(str(a.get("nick",id)))
+	var message:String=("Состав сейчас: "+", ".join(proposed)+" · ещё не забронирован.") if quote.get("ok",false) else str(quote.get("error","Рейд пока недоступен."))
+	if raid_manual_draft and selected_members.size()+1<required:message="Нужно ещё %d союзника(ов) для ручного состава. "%(required-selected_members.size()-1)+message
+	var projection=ui._text(detail,message,15,GREEN if quote.get("ok",false) else RED,true)
+	projection.set_meta("raid_plan_reason",true)
+	projection.set_meta("raid_plan_ids",quote.get("context",{}).get("left_ids",[]))
+	var filters=ui._h(detail,6)
+	var query=LineEdit.new();query.text=raid_member_query;query.placeholder_text="Имя или класс";query.size_flags_horizontal=Control.SIZE_EXPAND_FILL;filters.add_child(query)
+	var find=func():raid_member_query=query.text.strip_edges();raid_member_page=0;ui._render_center(true)
+	query.text_submitted.connect(func(_value):find.call());ui._button(filters,"Найти",find,72,30,TEAL)
+	var filter=CheckButton.new();filter.text="Готовые";filter.button_pressed=raid_ready_only;filter.toggled.connect(func(on):raid_ready_only=on;raid_member_page=0;ui._render_center(true));filters.add_child(filter)
+	var table=_table(detail);var header=_table_row(table,0,true)
+	for pair in [["СОЮЗНИК",112],["КЛАСС / УР.",112],["ГС",65],["ЭН.",42],["СОСТОЯНИЕ",112]]:
+		_column(header,pair[0],pair[1],12,MUTED,pair[0]=="СОЮЗНИК",pair[0] in ["ГС","ЭН."])
+	var filtered:Array=[];var q:String=raid_member_query.to_lower()
+	for a in members:
+		var id:String=str(a.get("id",""))
+		if id==str(actor.get("id","")):continue
+		if not id in selected_members and ((raid_ready_only and not available.has(id)) or (not q.is_empty() and not (str(a.get("nick",""))+" "+ui._class(a)).to_lower().contains(q))):continue
+		filtered.append(a)
+	filtered.sort_custom(func(a,b):
+		var aid:String=str(a.get("id",""));var bid:String=str(b.get("id",""))
+		if (aid in selected_members)!=(bid in selected_members):return aid in selected_members
+		if available.has(aid)!=available.has(bid):return available.has(aid)
+		return ui.Combat.power(a)>ui.Combat.power(b))
+	var pages:int=maxi(1,ceili(float(filtered.size())/RAID_MEMBER_PAGE));raid_member_page=clampi(raid_member_page,0,pages-1)
+	for i in range(raid_member_page*RAID_MEMBER_PAGE,mini(filtered.size(),(raid_member_page+1)*RAID_MEMBER_PAGE)):
+		var a:Dictionary=filtered[i];var id:String=str(a.get("id",""));var able:bool=available.has(id);var selected:bool=id in selected_members
+		var row=_table_row(table,i,false,TEAL if selected else Color(0,0,0,0))
+		var check=CheckButton.new();check.text=str(a.get("nick","?"));check.custom_minimum_size.x=112;check.add_theme_font_size_override("font_size",14);check.set_pressed_no_signal(selected);check.disabled=not able and not selected
+		check.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;check.size_flags_horizontal=Control.SIZE_EXPAND_FILL;check.tooltip_text="%s · мощь %s"%[a.get("nick","?"),ui._fmt(ui.Combat.power(a))];check.set_meta("raid_member_pick",id)
+		check.toggled.connect(func(on):
+			if on and selected_members.size()<cap-1:selected_members.append(id);raid_manual_draft=true
+			elif on:check.set_pressed_no_signal(false);ui._show_notice("Отряд уже полон.");return
+			else:selected_members.erase(id)
+			ui._render_center(true))
+		row.add_child(check)
+		_column(row,"%s / %d"%[ui._class(a),a.get("level",1)],112,14,IVORY)
+		_column(row,ui._fmt(ui._gear_score(a)),65,14,TEAL,false,true).set_meta("raid_member_gs",id)
+		_column(row,str(ui._energy(a)),42,14,IVORY,false,true)
+		var state=_column(row,str(statuses[id]),112,13,GREEN if able else RED);state.set_meta("raid_member_status",id)
+	if filtered.is_empty():_column(_table_row(table,0),"По этому фильтру нет союзников.",0,15,MUTED,true)
+	if pages>1:_pager(detail,raid_member_page,pages,filtered.size(),RAID_MEMBER_PAGE,func(page):raid_member_page=page;ui._render_center(true))
+	var run=ui._button(detail,"Начать ручной рейд" if ui.manual_mode else "Собрать отряд и начать рейд",func():
+		var current:Dictionary=_raid_plan(ui._actor())
+		if not current.get("ok",false):ui._show_notice(str(current.get("error","Рейд пока недоступен.")));ui._render_center(true);return
+		ui._battle_action("guild_raid",[selected_raid,selected_members.duplicate()]),0,45,GREEN)
+	run.set_meta("raid_start",true);run.disabled=not quote.get("ok",false);run.tooltip_text=message
+	if _tactical_available(actor):
+		var tactical=ui._button(detail,"План тактика · авто",func():
+			var current:Dictionary=_raid_plan(ui._actor())
+			if not current.get("ok",false):ui._show_notice(str(current.get("error","Рейд пока недоступен.")));ui._render_center(true);return
+			_tactical_preview("guild_raid",selected_raid,selected_members),0,42,GOLD)
+		tactical.disabled=run.disabled
 
 func _render_war(guild:Dictionary,actor:Dictionary)->void:
 	ui._heading(ui.center,"Войны гильдий","Реальные составы, рейтинг и заслуженные награды. Выберите соперника и соберите отряд.")

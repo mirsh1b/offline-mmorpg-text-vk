@@ -11,13 +11,14 @@ const AbilityPresentation=preload("res://scripts/ability_event_presentation.gd")
 const ChoicePresentation=preload("res://scripts/manual_choice_presentation.gd")
 const CombatantCard=preload("res://scripts/manual_combatant_card.gd")
 const SkillStrip=preload("res://scripts/manual_skill_strip.gd")
+const HudMaterial=preload("res://scripts/manual_hud_skin.gd")
 var _ability_prefix=AbilityPresentation.new()
-const GOLD=Color("d8ac69")
-const IVORY=Color("e6e0d0")
-const MUTED=Color("9baab5")
+const GOLD=HudMaterial.GOLD
+const IVORY=HudMaterial.PARCHMENT
+const MUTED=HudMaterial.MUTED
 const GREEN=Color("9cd09b")
 const RED=Color("d77772")
-const TEAL=Color("69bfc4")
+const TEAL=HudMaterial.CYAN
 var ui
 var _duel:bool=false
 var selected_target:int=-1
@@ -27,6 +28,7 @@ var action_buttons:Array[Button]=[]
 var skill_targets:Dictionary={}
 var _skill_status_labels:Dictionary={}
 var _skill_slots:Dictionary={}
+var _skill_cards:Dictionary={}
 var selected_label:Label
 var target_detail:Label
 var _target_card:Dictionary={}
@@ -55,6 +57,11 @@ var speed_control:Button
 var auto_control:Button
 var forfeit_control:Button
 var timing_job_id=""
+
+func _hud_button(parent:Control,text:String,call:Callable,width:int=0,height:int=34,accent:Color=GOLD)->Button:
+	var b:Button=ui._button(parent,text,call,width,height,accent)
+	HudMaterial.button(b,accent,"danger" if accent==RED else "control",14)
+	return b
 
 func render(owner,snapshot:Dictionary)->void:
 	ui=owner
@@ -90,26 +97,37 @@ func render(owner,snapshot:Dictionary)->void:
 	var recap:Dictionary=ChoicePresentation.latest_personal_action(state)
 	var mass=state.get("units",[]).size()>12
 	_duel=state.get("units",[]).size()==2
-	var header=ui._h(ui.center,8)
+	var header_shell=PanelContainer.new();ui.center.add_child(header_shell)
+	HudMaterial.material(header_shell,HudMaterial.INK,GOLD,8,2,"header")
+	var header=ui._h(header_shell,7)
 	header.name="BattleCommandHeader"
 	var title=str(state.get("context",{}).get("title","Пошаговое сражение"))
-	ui._text(header,title,27,GOLD,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	ui._text(header,"ХОД %02d" % int(state.get("turn",state.get("rounds",state.get("events",[]).size()+1))),22,TEAL)
+	var heading:Label=ui._text(header,title,26,GOLD)
+	HudMaterial.label(heading,24 if mass else 27,GOLD,"title")
+	heading.size_flags_horizontal=Control.SIZE_EXPAND_FILL;heading.clip_text=true;heading.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	heading.vertical_alignment=VERTICAL_ALIGNMENT_CENTER;heading.tooltip_text=title
+	var clock_shell=PanelContainer.new();header.add_child(clock_shell)
+	HudMaterial.material(clock_shell,HudMaterial.LIFT,TEAL,8,2,"active")
+	var clock=ui._v(clock_shell,1)
+	var clock_row=ui._h(clock,7)
+	var turn_label:Label=ui._text(clock_row,"ХОД %02d" % int(state.get("turn",state.get("rounds",state.get("events",[]).size()+1))),17,IVORY)
+	HudMaterial.label(turn_label,17,IVORY,"bold")
 	var available=bool(choice.get("waiting",state.get("waiting",false))) and not ui._catching_up() and not ui.manual_auto_play and manual_wait
 	actions_available=available
 	if timed:
-		timer_label=ui._text(header,"",16,TEAL)
+		timer_label=ui._text(clock_row,"",14,TEAL)
+		HudMaterial.label(timer_label,14,TEAL,"bold")
 		timer_label.set_meta("manual_timing_label",true)
-		timer_bar=ProgressBar.new();timer_bar.max_value=60.0;timer_bar.show_percentage=false;timer_bar.custom_minimum_size=Vector2(80,10)
-		timer_bar.set_meta("manual_timing_meter",true);header.add_child(timer_bar)
-	else:ui._text(header,"АВТОХОДЫ" if ui.manual_auto_play else "РУЧНОЙ РЕЖИМ",16,GOLD)
+		timer_bar=ProgressBar.new();timer_bar.max_value=60.0;timer_bar.show_percentage=false;timer_bar.custom_minimum_size=Vector2(80,6)
+		timer_bar.set_meta("manual_timing_meter",true);clock.add_child(timer_bar);HudMaterial.meter(timer_bar,GOLD)
+	else:ui._text(clock_row,"АВТОХОДЫ" if ui.manual_auto_play else "РУЧНОЙ РЕЖИМ",14,GOLD)
 	if mass:
 		for view in [true,false]:
-			var button=ui._button(header,"Поле боя" if view else "Тактика 3×10",func():mass_visual=view;ui._render_center(true),130,36,TEAL)
+			var button=_hud_button(header,"Поле боя" if view else "Тактика 3×10",func():mass_visual=view;ui._render_center(true),130,36,TEAL)
 			button.toggle_mode=true;button.set_pressed_no_signal(mass_visual==view)
 		if mass_visual:
 			ui._text(header,"Колесо мыши · масштаб",14,MUTED)
-			var plates=ui._button(header,"Имена −" if mass_names_detailed else "Имена +",func():
+			var plates=_hud_button(header,"Имена −" if mass_names_detailed else "Имена +",func():
 				mass_names_detailed=not mass_names_detailed
 				if is_instance_valid(visual):visual.set_mass_nameplates_detailed(mass_names_detailed)
 			,100,33,TEAL)
@@ -121,14 +139,14 @@ func render(owner,snapshot:Dictionary)->void:
 		refresh_catchup()
 	var tactical=choice.has("turn_order") and choice.get("turn_order") is Array
 	if tactical:
-		var overview=ui._button(header,"Тактика" if tactical_visible else "Показать тактику",func():tactical_visible=not tactical_visible;ui._render_center(true),140,33,TEAL)
+		var overview=_hud_button(header,"Тактика" if tactical_visible else "Показать тактику",func():tactical_visible=not tactical_visible;ui._render_center(true),140,33,TEAL)
 		overview.toggle_mode=true;overview.set_pressed_no_signal(tactical_visible)
 		if choice.has("recommendation_reason"):
-			var hints=ui._button(header,"Подсказка",func():hint_visible=not hint_visible;ui._render_center(true),112,33,TEAL)
+			var hints=_hud_button(header,"Подсказка",func():hint_visible=not hint_visible;ui._render_center(true),112,33,TEAL)
 			hints.toggle_mode=true;hints.set_pressed_no_signal(hint_visible)
 	target_widgets.clear()
 	if tactical and tactical_visible:_turn_order(choice,valid,available)
-	var meter_button=ui._button(header,"Боевой метр",func():meter_visible=not meter_visible;ui._render_center(true),126,33,TEAL)
+	var meter_button=_hud_button(header,"Боевой метр",func():meter_visible=not meter_visible;ui._render_center(true),126,33,TEAL)
 	meter_button.set_meta("manual_meter_toggle",true)
 	meter_button.tooltip_text="Показать или скрыть отдельный боевой метр подтверждённых действий."
 	meter_button.toggle_mode=true;meter_button.set_pressed_no_signal(meter_visible)
@@ -144,6 +162,7 @@ func render(owner,snapshot:Dictionary)->void:
 	_target_card={}
 	var field=ui._panel(arena_row,Color("10151d"),Color("766044"),1)
 	field.name="BattleArenaField"
+	HudMaterial.material(field,HudMaterial.INK,GOLD,2,2,"arena")
 	field.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	field.custom_minimum_size.y=field_height
 	var script=load("res://scripts/battle_view.gd")
@@ -197,7 +216,8 @@ func render(owner,snapshot:Dictionary)->void:
 			BattleMetrics.present_snapshot(meter,state)
 		else:
 			arena_row.remove_child(meter);meter.queue_free();battle_meter=null
-	var choice_box=ui._panel(ui.center,Color("101a23"),Color("766044"),3)
+	var choice_box=ui._panel(ui.center,HudMaterial.INK,HudMaterial.GOLD,3)
+	HudMaterial.material(choice_box,HudMaterial.INK,GOLD,6,3,"dock")
 	var body=ui._v(choice_box,3)
 	choice_box.name="BattleDecisionDock"
 	acting_name=str(acting.get("nick","Герой"))
@@ -210,7 +230,7 @@ func render(owner,snapshot:Dictionary)->void:
 		rage_label.tooltip_text="Ресурс берсерка: Кровавый натиск требует заполнения ярости и окончания восстановления."
 		var meter=ProgressBar.new()
 		meter.max_value=maximum;meter.value=rage;meter.show_percentage=false;meter.custom_minimum_size=Vector2(105,12)
-		meter.add_theme_stylebox_override("fill",ui._style(Color("bc5d4b"),RED,1,1))
+		HudMaterial.meter(meter,RED)
 		charge.add_child(meter)
 		var utility_ready=false
 		for skill in choice.get("skills",[]):
@@ -246,6 +266,7 @@ func render(owner,snapshot:Dictionary)->void:
 	if targets.size()>5:
 		target_picker=OptionButton.new()
 		target_picker.custom_minimum_size.x=300
+		HudMaterial.button(target_picker,GOLD,"control",14)
 		target_picker.disabled=not available
 		for t in targets:
 			var idx=int(t.get("index",-1));target_options.append(idx)
@@ -262,14 +283,14 @@ func render(owner,snapshot:Dictionary)->void:
 		chooser.add_child(target_picker)
 		var recommended=int(choice.get("recommended_target",-1))
 		if recommended in target_options:
-			var b=ui._button(chooser,"Совет движка",func():_select_target(recommended,epoch),145,34,TEAL)
+			var b=_hud_button(chooser,"Совет движка",func():_select_target(recommended,epoch),145,34,TEAL)
 			b.disabled=not available or recommended not in valid
 			b.tooltip_text="Выбрать цель рекомендованной пары; решение остаётся за вами."
 			b.set_meta("manual_recommended_target",recommended)
 	else:
 		for t in targets:
 			var idx=int(t.get("index",-1))
-			var b=ui._button(chooser,str(t.get("nick","Цель"))+("" if idx in valid else " · защ."),func():_select_target(idx,epoch),0,34,TEAL)
+			var b=_hud_button(chooser,str(t.get("nick","Цель"))+("" if idx in valid else " · защ."),func():_select_target(idx,epoch),0,34,TEAL)
 			b.disabled=not available or idx not in valid;b.toggle_mode=true;b.set_pressed_no_signal(idx==selected_target);b.set_meta("target_index",idx)
 			b.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 			b.size_flags_horizontal=Control.SIZE_SHRINK_BEGIN if _duel else Control.SIZE_EXPAND_FILL
@@ -289,18 +310,19 @@ func render(owner,snapshot:Dictionary)->void:
 	_build_skill_strip(body,choice,acting,epoch)
 	var commands=ui._h(body,6)
 	if timed:
-		speed_control=ui._button(commands,"",func():ui._action("set_speed",[1 if int(ui.game.time_scale)==0 else 0],false);refresh_timing(),145,35,TEAL)
+		speed_control=_hud_button(commands,"",func():ui._action("set_speed",[1 if int(ui.game.time_scale)==0 else 0],false);refresh_timing(),145,35,TEAL)
 		speed_control.set_meta("manual_world_speed",true)
 		speed_control.tooltip_text="Весь мир замедлен до ×1 на время ручного боя; после него прежний темп восстановится. Пауза останавливает все часы."
 	else:
 		var toggle=CheckButton.new();toggle.text="Авто по ходам";toggle.button_pressed=ui.manual_auto_play;toggle.disabled=ui._catching_up();toggle.toggled.connect(ui._set_manual_auto);commands.add_child(toggle)
 		for speed in [1,2,4]:
-			var b=ui._button(commands,"×%d" % speed,func():ui._set_manual_speed(speed),49,34,TEAL)
+			var b=_hud_button(commands,"×%d" % speed,func():ui._set_manual_speed(speed),49,34,TEAL)
 			b.toggle_mode=true;b.set_pressed_no_signal(ui.manual_auto_speed==speed)
-	auto_control=ui._button(commands,"Завершить автобоем",func():ui._action("manual_auto",[],false);refresh_timing(),200,35,TEAL)
+	auto_control=_hud_button(commands,"Завершить автобоем",func():ui._action("manual_auto",[],false);refresh_timing(),200,35,TEAL)
 	auto_control.disabled=ui._catching_up() or not manual_wait
-	forfeit_control=ui._button(commands,"Сдаться",_confirm_forfeit,106,35,RED)
+	forfeit_control=_hud_button(commands,"Сдаться",_confirm_forfeit,106,35,RED)
 	forfeit_control.disabled=ui._catching_up() or not manual_wait
+	HudMaterial.button(auto_control,GOLD,"primary",14)
 	var command_note=ui._text(commands,"60 игровых секунд на решение · затем автобой" if timed else "NPC решают автоматически",14,MUTED,true)
 	command_note.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	command_note.tooltip_text="60 игровых секунд на решение, далее автобой; итог в назначенный срок." if timed else "Решения NPC выполняются автоматически; результат боя не предрешён."
@@ -366,9 +388,9 @@ func _ability_name(cls:String,id:String)->String:
 func _turn_order(choice:Dictionary,valid:Array,available:bool)->void:
 	var rows:Array=choice.get("turn_order",[])
 	if rows.is_empty():return
-	var plate=ui._panel(ui.center,Color("121c25"),Color("554b3c"),2);var bar=ui._h(plate,5)
+	var plate=ui._panel(ui.center,HudMaterial.INK,HudMaterial.STEEL,2);HudMaterial.material(plate,HudMaterial.INK,HudMaterial.STEEL,5,2,"panel");var bar=ui._h(plate,5)
 	var label=ui._v(bar,0)
-	ui._text(label,"ИНИЦИАТИВА",14,GOLD)
+	HudMaterial.label(ui._text(label,"ИНИЦИАТИВА",14,GOLD),13,GOLD,"bold")
 	ui._text(label,"%d вариантов"%int(choice.get("decision_options_count",0)),13,MUTED).tooltip_text="Прогноз: порядок может измениться из-за гибели, контроля и других событий боя."
 	var limit=mini(8,rows.size())
 	var epoch:int=_render_epoch
@@ -379,18 +401,19 @@ func _turn_order(choice:Dictionary,valid:Array,available:bool)->void:
 			if int(fighter.get("index",-2))==index:a=fighter;break
 		var current=bool(next.get("current",index==int(choice.get("actor_index",-1))))
 		var accent=GOLD if current else (TEAL if side==0 else RED)
-		var cell=ui._panel(bar,Color("16232d").lerp(accent,.07),accent.darkened(.53),2)
+		var cell=ui._panel(bar,HudMaterial.SLATE,accent,2)
+		HudMaterial.material(cell,HudMaterial.LIFT if current else HudMaterial.SLATE,accent,4,2,"active" if current else "panel")
 		cell.size_flags_horizontal=Control.SIZE_SHRINK_BEGIN if _duel else Control.SIZE_EXPAND_FILL
 		cell.custom_minimum_size.x=200 if _duel else 125
 		cell.set_meta("tactic_turn_index",index)
 		var h=ui._h(cell,4)
-		if not a.is_empty():ui._portrait(h,a,25)
+		if not a.is_empty():ui._portrait(h,a,28)
 		var info=ui._v(h,0);info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		var name=str(next.get("name",a.get("nick","Боец")))
 		var can_target=available and index in valid
 		var nick:Control
 		if can_target:
-			var button=ui._button(info,"%d · %s"%[i+1,name],func():_select_target(index,epoch),0,24,accent)
+			var button=_hud_button(info,"%d · %s"%[i+1,name],func():_select_target(index,epoch),0,24,accent)
 			button.flat=true;button.size_flags_horizontal=Control.SIZE_EXPAND_FILL;button.add_theme_font_size_override("font_size",14);button.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 			button.toggle_mode=true;button.set_pressed_no_signal(index==selected_target)
 			if not target_widgets.has(index):target_widgets[index]=[]
@@ -418,30 +441,39 @@ func _turn_order(choice:Dictionary,valid:Array,available:bool)->void:
 func _build_skill_strip(parent:Control,choice:Dictionary,acting:Dictionary,epoch:int)->void:
 	var strip=ui._h(parent,7)
 	strip.name="BattleSkillStrip"
-	action_buttons.clear();skill_targets.clear();_skill_status_labels.clear();_skill_slots.clear()
+	action_buttons.clear();skill_targets.clear();_skill_status_labels.clear();_skill_slots.clear();_skill_cards.clear()
 	var cls:String=str(acting.get("class_id","warrior"))
 	var catalog:Array=ui.Combat.skills(cls) if ui.Combat!=null and ui.Combat.has_method("skills") else []
 	for slot in SkillStrip.slots(choice,catalog):
 		var id:String=slot.id
 		_skill_slots[id]=slot
 		if slot.offered:skill_targets[id]=slot.targets
-		var card=ui._panel(strip,Color("17242c"),Color("52606b"),2)
+		var card=ui._panel(strip,HudMaterial.SLATE,HudMaterial.STEEL,2)
+		_skill_cards[id]=card
+		HudMaterial.material(card,HudMaterial.SLATE,HudMaterial.STEEL,7,3,"panel")
 		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		card.set_meta("manual_skill_slot",id)
 		var lane=ui._v(card,1)
-		var b=ui._button(lane,slot.name,func():
+		var b=_hud_button(lane,slot.name,func():
 			if epoch==_render_epoch and actions_available and selected_target in skill_targets.get(id,[]):ui._action("manual_step",[selected_target,id],false);refresh_timing()
 		,0,42,GOLD)
-		b.add_theme_font_size_override("font_size",18)
-		b.add_theme_color_override("font_disabled_color",MUTED)
+		HudMaterial.button(b,GOLD,"skill",18)
+		b.alignment=HORIZONTAL_ALIGNMENT_LEFT
+		b.add_theme_constant_override("h_separation",10)
 		b.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 		if ui.Art!=null and ui.Art.has_method("skill_icon"):
-			b.icon=ui.Art.skill_icon(cls,id,36)
+			b.icon=ui.Art.skill_icon(cls,id,43)
 			b.icon_alignment=HORIZONTAL_ALIGNMENT_LEFT
 		b.set_meta("skill_id",id);b.set_meta("skill_name",slot.name);b.set_meta("skill_description",slot.description)
 		action_buttons.append(b)
-		var status:Label=ui._text(lane,"",15,MUTED)
-		status.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		var facts=ui._h(lane,6)
+		var status:Label=ui._text(facts,"",15,MUTED)
+		HudMaterial.label(status,14,MUTED,"bold")
+		status.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		status.horizontal_alignment=HORIZONTAL_ALIGNMENT_LEFT
+		var role:Label=ui._text(facts,str({"basic":"БАЗОВЫЙ","primary":"АКТИВНЫЙ I","utility":"АКТИВНЫЙ II"}.get(id,"")),13,MUTED)
+		HudMaterial.label(role,11,MUTED,"bold")
+		role.size_flags_horizontal=Control.SIZE_SHRINK_END
 		status.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 		status.set_meta("manual_skill_status",id)
 		_skill_status_labels[id]=status
@@ -477,7 +509,7 @@ func _mass_formation(parent:Control,valid:Array,available:bool,acting:int)->void
 			var unit_card=ui._panel(grid,Color("172e3b") if health>0 else Color("1b2028"),edge,3);unit_card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			var v=ui._v(unit_card,1)
 			var row=ui._h(v,3);row.alignment=BoxContainer.ALIGNMENT_CENTER;ui._portrait(row,a,31)
-			var nick=ui._button(v,str(a.get("nick","?")),func():_select_target(idx,epoch),55,26,IVORY if health>0 else MUTED)
+			var nick=_hud_button(v,str(a.get("nick","?")),func():_select_target(idx,epoch),55,26,IVORY if health>0 else MUTED)
 			nick.size_flags_horizontal=Control.SIZE_EXPAND_FILL;nick.add_theme_font_size_override("font_size",13);nick.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 			nick.tooltip_text="%s · уровень %d · ряд %d · позиция %d · HP %d/%d · %s" % [a.get("nick","?"),a.get("level",1),int(a.get("formation_row",0))+1,int(a.get("formation_col",0))+1,health,a.get("max_hp",0),", ".join(a.get("effects",[]))]
 			if a.has("gear_score"):nick.tooltip_text+=" · ГС %s" % ui._fmt(a.gear_score)
@@ -606,7 +638,15 @@ func _refresh_target_skills()->void:
 		b.disabled=not display.enabled
 		b.set_meta("manual_recommended_pair",display.recommended)
 		b.text=("✓ " if display.recommended else "")+str(slot.name)
-		ui._button_skin(b,GREEN if display.recommended else GOLD)
+		HudMaterial.button(b,GOLD if display.recommended else TEAL,"skill",18)
+		b.add_theme_color_override("font_color",GOLD if display.recommended else IVORY)
+		b.add_theme_color_override("font_disabled_color",MUTED.lerp(HudMaterial.INK,.20))
+		var card:PanelContainer=_skill_cards.get(id)
+		if is_instance_valid(card):
+			var accent:Color=GOLD if display.recommended else (TEAL if display.enabled else (RED if display.color==RED else HudMaterial.STEEL))
+			var surface:Color=HudMaterial.LIFT if display.enabled else HudMaterial.INK.lightened(.025)
+			HudMaterial.material(card,surface,accent,7,3,"recommended" if display.recommended else ("active" if display.enabled else "disabled"))
+			card.set_meta("manual_hud_skill_ready",display.enabled)
 		b.tooltip_text=str(display.text)+"\n"+str(slot.description)
 		var status:Label=_skill_status_labels.get(id)
 		if is_instance_valid(status):

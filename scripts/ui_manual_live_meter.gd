@@ -3,6 +3,7 @@ extends "res://scripts/ui_battle_meter.gd"
 ## sole source of counters, identities, visible prefix and canonical elapsed.
 ## The inherited replay controls are hidden here, not changed elsewhere.
 signal preferences_changed(preferences:Dictionary)
+const HudMaterial=preload("res://scripts/manual_hud_skin.gd")
 const Presenter=preload("res://scripts/battle_stats_presenter.gd")
 const MANUAL_SORT=["dps","damage","damage_taken","shield_absorbed","cc_applied"]
 const MANUAL_LABELS=["DPS","Урон","Получ.","Щит","Контр."]
@@ -33,17 +34,19 @@ func _ready()->void:
 	custom_minimum_size=Vector2(COMPACT_WIDTH,0)
 	size_flags_horizontal=Control.SIZE_FILL
 	size_flags_vertical=Control.SIZE_EXPAND_FILL
-	add_theme_stylebox_override("panel",_box(PANEL,Color("766044"),6))
+	HudMaterial.material(self,HudMaterial.INK,HudMaterial.GOLD,7,5,"meter")
 	name="ManualLiveCombatMeter";set_meta("manual_live_meter",true)
 	_manual_root=_v(self,5)
 	var header:=_h(_manual_root,4)
-	var title:=_label(header,"БОЕВОЙ МЕТР",17,GOLD)
+	var title:=_label(header,"БОЕВОЙ МЕТР",17,HudMaterial.GOLD)
+	HudMaterial.label(title,17,HudMaterial.GOLD,"title")
 	title.custom_minimum_size.x=125
 	_manual_expand=Button.new();_manual_expand.custom_minimum_size=Vector2(103,28)
-	_manual_expand.add_theme_font_size_override("font_size",13)
+	HudMaterial.button(_manual_expand,HudMaterial.GOLD,"control",13)
 	header.add_child(_manual_expand)
 	_manual_expand.pressed.connect(func():set_expanded(not _expanded))
-	_elapsed_label=_label(_manual_root,"Подтверждённые события · 0 с",13,MUTED)
+	_elapsed_label=_label(_manual_root,"Подтверждённые события · 0 с",13,HudMaterial.MUTED)
+	HudMaterial.label(_elapsed_label,13,HudMaterial.MUTED,"bold")
 	_elapsed_label.tooltip_text="Каноническая длительность боя; ожидание решения и скорость анимации не входят в DPS."
 	_elapsed_label.set_meta("manual_meter_clock",true)
 	var tabs:=_h(_manual_root,4)
@@ -51,17 +54,17 @@ func _ready()->void:
 		var b:=Button.new()
 		b.text="Ваши" if side==0 else "Противники"
 		b.toggle_mode=true;b.custom_minimum_size.y=29;b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		b.add_theme_font_size_override("font_size",14)
+		HudMaterial.button(b,HudMaterial.CYAN if side==0 else HudMaterial.RED,"control",14)
 		b.set_meta("manual_meter_team",side);tabs.add_child(b);_manual_tabs.append(b)
 		var captured:int=side
 		b.pressed.connect(func():set_team(captured))
-	_label(_manual_root,"РЕЙТИНГ ПО",11,MUTED)
+	HudMaterial.label(_label(_manual_root,"РЕЙТИНГ ПО",11,HudMaterial.MUTED),11,HudMaterial.MUTED,"bold")
 	var sort_row:=_h(_manual_root,3)
 	for option in MANUAL_SORT.size():
 		var button:=Button.new();button.text=MANUAL_LABELS[option]
 		button.tooltip_text="Сортировка: "+MANUAL_TOOLTIPS[option]
 		button.toggle_mode=true;button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		button.custom_minimum_size.y=26;button.add_theme_font_size_override("font_size",12)
+		button.custom_minimum_size.y=26;HudMaterial.button(button,HudMaterial.CYAN,"control",12)
 		sort_row.add_child(button);_manual_sort_tabs.append(button)
 		button.set_meta("manual_meter_sort",MANUAL_SORT[option])
 		var key:String=MANUAL_SORT[option]
@@ -75,11 +78,12 @@ func _ready()->void:
 	_manual_scroll.get_v_scroll_bar().value_changed.connect(func(value:float):
 		if _restoring or not _ready_manual:return
 		_scroll_by_side[_team]=int(value);_emit_preferences())
-	var detail:=PanelContainer.new();detail.add_theme_stylebox_override("panel",_box(INNER,TEAL.darkened(.55),5))
+	var detail:=PanelContainer.new();HudMaterial.material(detail,HudMaterial.SLATE,HudMaterial.CYAN,6,4,"active")
 	detail.set_meta("manual_meter_detail",true);_manual_root.add_child(detail)
 	var contents:=_v(detail,2)
-	_label(contents,"РАЗБОР БОЙЦА · не выбор цели",12,MUTED)
-	_detail_name=_label(contents,"—",15,IVORY)
+	HudMaterial.label(_label(contents,"РАЗБОР БОЙЦА · не выбор цели",12,HudMaterial.MUTED),12,HudMaterial.MUTED,"bold")
+	_detail_name=_label(contents,"—",16,HudMaterial.PARCHMENT)
+	HudMaterial.label(_detail_name,16,HudMaterial.PARCHMENT,"bold")
 	_detail_name.set_meta("manual_meter_detail_actor",true)
 	_detail_line=_label(contents,"—",12,MUTED)
 	_detail_grid=GridContainer.new();_detail_grid.columns=2
@@ -101,7 +105,8 @@ static func _manual_long_caption(key:String)->String:
 	return str({"damage":"Фактически нанесено HP","dps":"HP-урон в каноническую секунду","damage_taken":"Фактически получено HP","shield_absorbed":"Поглощено щитом","cc_applied":"Применения контроля","cc_turns":"Фактические ходы контроля","shield_granted":"Выданный щит","armor_prevented":"Предотвращено бронёй","hits":"Попадания","crits":"Критические попадания","turns":"Выполненные ходы","lifesteal_healed":"Восстановлено вампиризмом"}.get(key,key))
 
 func _metric_cell(parent:Control,key:String,px:int)->Label:
-	var label:=_label(parent,_manual_caption(key)+" —",px,TEAL if key=="dps" else IVORY)
+	var label:=_label(parent,_manual_caption(key)+" —",px,HudMaterial.CYAN if key=="dps" else HudMaterial.PARCHMENT)
+	HudMaterial.label(label,px,HudMaterial.CYAN if key=="dps" else HudMaterial.PARCHMENT,"bold" if key=="dps" else "regular")
 	label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	label.custom_minimum_size.x=126
 	label.set_meta("manual_meter_metric",key)
@@ -166,15 +171,18 @@ func _make_row(index:int)->Dictionary:
 	frame.set_meta("manual_meter_row",index);frame.set_meta("manual_meter_actor_id",str(_roster[index].id))
 	_list.add_child(frame)
 	var body:=_v(frame,1)
-	var top:=_h(body,4)
+	var top:=_h(body,5)
+	var rank:=_label(top,"—",13,HudMaterial.GOLD)
+	HudMaterial.label(rank,13,HudMaterial.GOLD,"bold");rank.custom_minimum_size.x=25;rank.size_flags_horizontal=Control.SIZE_SHRINK_BEGIN
 	var choose:=Button.new();choose.flat=true;choose.alignment=HORIZONTAL_ALIGNMENT_LEFT
 	choose.clip_text=true;choose.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 	choose.custom_minimum_size.y=25;choose.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	choose.add_theme_font_size_override("font_size",14);top.add_child(choose)
-	choose.add_theme_color_override("font_color",IVORY)
+	HudMaterial.button(choose,HudMaterial.PARCHMENT,"skill",14);top.add_child(choose)
+	choose.add_theme_color_override("font_color",HudMaterial.PARCHMENT)
 	choose.set_meta("manual_meter_select_actor",index)
 	choose.pressed.connect(func():select_actor(index))
-	var dps:=_label(top,"DPS —",14,TEAL)
+	var dps:=_label(top,"DPS —",16,HudMaterial.CYAN)
+	HudMaterial.label(dps,16,HudMaterial.CYAN,"bold")
 	dps.size_flags_horizontal=Control.SIZE_SHRINK_END;dps.custom_minimum_size.x=90
 	dps.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT;dps.set_meta("manual_meter_metric","dps")
 	var metrics:=GridContainer.new();metrics.columns=2
@@ -183,12 +191,11 @@ func _make_row(index:int)->Dictionary:
 	var values:Dictionary={"dps":dps}
 	for key in ["damage","damage_taken","shield_absorbed","cc_applied"]:
 		values[key]=_metric_cell(metrics,key,13)
-	var bar:=ProgressBar.new();bar.max_value=1.0;bar.show_percentage=false;bar.custom_minimum_size.y=3
+	var bar:=ProgressBar.new();bar.max_value=1.0;bar.show_percentage=false;bar.custom_minimum_size.y=5
 	bar.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	bar.add_theme_stylebox_override("background",_box(Color("1d2a36"),Color.TRANSPARENT,0))
-	bar.add_theme_stylebox_override("fill",_box(TEAL if _team==0 else RED,Color.TRANSPARENT,0))
+	HudMaterial.meter(bar,HudMaterial.CYAN if _team==0 else HudMaterial.RED)
 	body.add_child(bar)
-	return {"frame":frame,"choose":choose,"values":values,"bar":bar}
+	return {"frame":frame,"choose":choose,"values":values,"bar":bar,"rank":rank}
 
 func _refresh(now:bool=true)->void:
 	if not _ready_manual:
@@ -226,12 +233,13 @@ func _refresh(now:bool=true)->void:
 		if not _manual_rows.has(index):_manual_rows[index]=_make_row(index)
 		var widget:Dictionary=_manual_rows[index];var frame:Control=widget.frame
 		if frame.get_index()!=position:_list.move_child(frame,position)
-		var accent:Color=GOLD if selected==index else (TEAL if _team==0 else RED)
-		var bg:Color=Color("202e38") if selected==index else (Color("192631") if position%2==0 else INNER)
-		frame.add_theme_stylebox_override("panel",_box(bg,accent.darkened(.48 if selected==index else .78),3))
+		var accent:Color=HudMaterial.GOLD if selected==index else (HudMaterial.CYAN if _team==0 else HudMaterial.RED)
+		var bg:Color=HudMaterial.LIFT if selected==index else (HudMaterial.SLATE if position%2==0 else HudMaterial.INK.lightened(.025))
+		HudMaterial.material(frame,bg,accent,5,3,"selected" if selected==index else "panel")
+		widget.rank.text="%02d"%(position+1)
 		widget.choose.text=str(actor.nick)
 		widget.choose.tooltip_text=str(actor.nick)+" · место "+str(position+1)+" · нажмите для разбора, не меняет цель"
-		widget.choose.add_theme_color_override("font_color",GOLD if selected==index else IVORY)
+		widget.choose.add_theme_color_override("font_color",HudMaterial.GOLD if selected==index else HudMaterial.PARCHMENT)
 		for key in widget.values:_write_metric(widget.values[key],actor,key)
 		var value:Variant=_rank_value(index)
 		var show_bar:bool=top!=null and float(top)>0.0 and value!=null

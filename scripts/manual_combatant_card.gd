@@ -1,17 +1,21 @@
 extends RefCounted
+const HudMaterial=preload("res://scripts/manual_hud_skin.gd")
 ## Compact identities in the command deck. Exact health/GS live on the
 ## rendered fighter, not a second portrait panel. Keep full live row details
 ## available as native tooltip and stable selection index metadata.
 
 static func create(ui,parent:Control,title:String,accent:Color,tag:String,show_identity:bool=true)->Dictionary:
 	var frame:PanelContainer=ui._panel(parent,Color("141e27"),accent.darkened(.51),2)
+	HudMaterial.material(frame,HudMaterial.SLATE,accent,6,2,"active" if show_identity else "selected")
 	frame.set_meta(tag,true)
 	frame.size_flags_horizontal=Control.SIZE_SHRINK_BEGIN if show_identity else Control.SIZE_EXPAND_FILL
 	var body:HBoxContainer=ui._h(frame,7)
 	var caption:Label=ui._text(body,title,14,accent)
+	HudMaterial.label(caption,13,accent,"bold")
 	var nick:Label=null
 	if show_identity:
-		nick=ui._text(body,"",17,Color("e6e0d0"))
+		nick=ui._text(body,"",17,HudMaterial.PARCHMENT)
+		HudMaterial.label(nick,16,HudMaterial.PARCHMENT,"bold")
 		nick.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 		nick.custom_minimum_size.x=168.0
 		nick.size_flags_horizontal=Control.SIZE_EXPAND_FILL

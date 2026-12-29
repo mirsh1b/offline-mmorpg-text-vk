@@ -116,7 +116,42 @@ func _remember_buy_draft(key:String,value:Variant,status:Label)->void:
 func _buy_draft_caption()->String:
 	return "Изменения не применены. Нажмите «Применить фильтры» или «Найти»." if not _buy_draft.is_empty() else "Поиск, сортировка и фильтры применяются вместе."
 
+func _own_purchase(p:Dictionary,record:Dictionary)->bool:
+	return record.get("status","")=="sold" and str(record.get("buyer_id",""))==str(p.get("id","")) and not str(record.get("item_id","")).is_empty()
+
+func _purchase_custody(p:Dictionary,item_id:String)->String:
+	if not ui.workshop_ui._owned_bag_item(p,item_id).is_empty():return "bag"
+	for worn in p.get("equipment",{}).values():
+		if str(worn.get("id",""))==item_id:return "worn"
+	return "absent"
+
+func _purchase_link(parent:Control,item_id:String,source:String)->void:
+	var button=ui._button(parent,"Найти в сумке",func():
+		if not ui.workshop_ui.open_owned_bag_item(item_id):ui._render_center()
+	,174,36,TEAL)
+	button.set_meta("market_purchase_route",item_id)
+	button.set_meta("market_purchase_source",source)
+	button.tooltip_text="Откроет точный предмет и его сравнение. Старые фильтры сумки сбросятся; сортировка сохранится."
+
+# The most recent purchase is a real settled history record; never display
+# an unconfirmed bid or reservation as a reward. Earlier purchases remain
+# accessible in the durable history if their item is still in the bag.
+func _latest_purchase(p:Dictionary)->void:
+	for record in Auction.history(ui.game,str(p.get("id","")),100):
+		if not _own_purchase(p,record):continue
+		var id:String=str(record.get("item_id",""))
+		if _purchase_custody(p,id)=="bag":
+			var card=_auction_panel(ui.center,TEAL,5)
+			var row=ui._h(card,9)
+			ui._item_icon(row,ui.workshop_ui._owned_bag_item(p,id),42)
+			var caption=ui._v(row,1);caption.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			ui._text(caption,"ПОСЛЕДНЯЯ ПОКУПКА · В СУМКЕ",13,TEAL)
+			ui._text(caption,"%s · %s зол."%[str(record.get("item_name","Предмет")),ui._fmt(record.get("price",0))],18,IVORY,true)
+			_purchase_link(row,id,"latest")
+		return
+
 func _buy(p:Dictionary)->void:
+	_latest_purchase(p)
 	var filter_panel=_auction_panel(ui.center,EDGE,7)
 	var filter_body=ui._v(filter_panel,5)
 	var draft:Dictionary=_applied_buy_filters()
@@ -606,8 +641,16 @@ func _history(p:Dictionary)->void:
 		var v=ui._v(row,3)
 		v.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		ui._text(v,str(e.get("item_name","Предмет")),18,ui._rarity_color(int(e.get("rarity",0))),true)
-		var status={"sold":"Продано","cancelled":"Снято","unsold":"Не продано","expired":"Не продано"}.get(str(e.get("status","")),str(e.get("status","")))
+		var own_purchase:bool=_own_purchase(p,e)
+		var status={"sold":"Куплено" if own_purchase else "Продано","cancelled":"Снято","unsold":"Не продано","expired":"Не продано"}.get(str(e.get("status","")),str(e.get("status","")))
 		ui._text(v,"%s · %s → %s · %s" % [status,e.get("seller_nick","?"),e.get("buyer_nick","—"),ui._short_time(float(e.get("time",0)))],14,MUTED,true)
+		if own_purchase:
+			var id:String=str(e.get("item_id",""))
+			var custody:String=_purchase_custody(p,id)
+			var location=ui._text(row,{"bag":"В сумке","worn":"Сейчас надето","absent":"Нет в сумке/экипировке"}[custody],14,TEAL if custody=="bag" else MUTED)
+			location.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+			location.set_meta("market_purchase_custody",id)
+			if custody=="bag":_purchase_link(row,id,"history")
 		ui._text(row,"%s зол." % ui._fmt(e.get("price",0)),18,GOLD)
 	if entries.is_empty():ui._text(ui.center,"Записей пока нет.",17,MUTED)
 	_pager(ui.center,entries.size())

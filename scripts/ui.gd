@@ -3,15 +3,15 @@ extends Control
 # Main game shell. All visible game state is pulled from the persistent Game.
 # Midnight steel, muted parchment, antique gold. Use saturated colour for
 # actual item rarity/status and selection rather than outlining everything.
-const GOLD = Color("d8ac69")
-const TEAL = Color("69bfc4")
+const GOLD = Color("ddb77c")
+const TEAL = Color("77c9cd")
 const BLUE = Color("6ca2c0")
-const IVORY = Color("e6e0d0")
-const MUTED = Color("9baab5")
+const IVORY = Color("eee7d8")
+const MUTED = Color("a8b5bc")
 const GREEN = Color("98c69c")
 const RED = Color("d77772")
-const OBSIDIAN = Color("10151d")
-const SURFACE = Color("17222d")
+const OBSIDIAN = Color("0c1118")
+const SURFACE = Color("151f29")
 const BRONZE = Color("766044")
 const Heraldry=preload("res://scripts/ui_heraldry.gd")
 const UIArtwork=preload("res://scripts/ui_artwork.gd")
@@ -329,6 +329,17 @@ func _build_backdrop() -> void:
 	back.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	back.color=OBSIDIAN
 	back.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	# Quiet, code-native slate grain and vignette. No animated distraction.
+	var shader=Shader.new()
+	shader.code="""shader_type canvas_item;
+render_mode unshaded;
+void fragment(){
+ float fog=exp(-length((UV-vec2(.48,.16))*vec2(.9,1.35))*2.2);
+ float grain=fract(sin(dot(floor(FRAGCOORD.xy),vec2(12.9898,78.233)))*43758.5453)-.5;
+ vec3 tone=mix(vec3(.032,.045,.061),vec3(.074,.10,.118),fog);
+ COLOR=vec4(tone+grain*.013,1.0);
+}"""
+	var material=ShaderMaterial.new();material.shader=shader;back.material=material
 	add_child(back)
 
 func _style(bg: Color, edge: Color = BRONZE, width_px: int = 1, pad: int = 8) -> StyleBoxFlat:
@@ -357,10 +368,10 @@ func _apply_premium_theme(t:Theme)->void:
 	# One readable hierarchy for all menus. Wrapped descriptive text uses
 	# the regular face; only headings and controls use display weight.
 	t.default_font_size=16
-	var panel=PremiumSkin.plate(SURFACE,Color("3b4851"),10,7,"panel")
-	var normal=PremiumSkin.plate(Color("1d2a36"),Color("434e58"),9,4)
-	var hover=PremiumSkin.plate(Color("293a45"),GOLD,9,4)
-	var selected=PremiumSkin.plate(Color("3a3225"),GOLD,9,4,"selected")
+	var panel=PremiumSkin.plate(SURFACE,Color("3a4549"),10,7,"panel")
+	var normal=PremiumSkin.plate(Color("1a2832"),Color("3a4549"),9,4)
+	var hover=PremiumSkin.plate(Color("293944"),GOLD,9,4)
+	var selected=PremiumSkin.plate(Color("322a20"),GOLD,9,4,"selected")
 	var disabled=PremiumSkin.plate(Color("151d26"),Color("2d3740"),9,4,"disabled")
 	var edit=_flat_box(Color("111a22"),Color("3e4c56"),10,5)
 	var focus=_flat_box(Color(0,0,0,0),GOLD,0,0)
@@ -474,9 +485,9 @@ func _metal_frame(bg:Color,edge:Color,pad:int,compact:bool=false)->StyleBox:
 		toned=bg.lerp(SURFACE,.35)
 	var border:=edge
 	if edge.a>.99 and maxf(edge.r,maxf(edge.g,edge.b))<.75:
-		border=edge.lerp(Color("46535b"),.55)
+		border=edge.lerp(Color("364349"),.62)
 	var st:=_style(toned,border,1,mini(pad,14))
-	st.set_corner_radius_all(2)
+	st.set_corner_radius_all(4 if not compact else 2)
 	if not compact:
 		st.content_margin_top=mini(pad,9)
 		st.content_margin_bottom=mini(pad,9)
@@ -484,14 +495,14 @@ func _metal_frame(bg:Color,edge:Color,pad:int,compact:bool=false)->StyleBox:
 	return st
 
 func _button_skin(b:Button, accent:Color=GOLD, primary:bool=false) -> void:
-	var fill=Color("202e39")
-	var edge=Color("46535b")
+	var fill=Color("1a2832")
+	var edge=Color("3a4549")
 	if accent==GREEN:
 		fill=Color("24342e");edge=Color("5a745f")
 	elif accent==RED:
 		fill=Color("38282c");edge=Color("765050")
 	elif accent==TEAL:
-		fill=Color("20323c");edge=Color("527579")
+		fill=Color("1a3038");edge=Color("42646b")
 	if primary:
 		fill=GOLD;edge=GOLD.lightened(.14)
 	var hover=fill.lightened(.09)
@@ -535,22 +546,22 @@ func _style_native_confirmation(child:Node)->void:
 			button.add_theme_stylebox_override(state,plate)
 		button.add_theme_color_override("font_focus_color",GOLD if button==confirm else IVORY)
 
-func _nav_skin(b:Button) -> void:
-	# A destination reads as navigation, not another purchase button.
-	var idle=_flat_box(Color(0,0,0,0),Color(0,0,0,0),6,3,true)
-	idle.border_width_bottom=0
-	var hover=_flat_box(Color("263541"),Color("5c6e75"),6,3,true)
-	var active=_flat_box(Color("342d23"),GOLD,6,3,true)
-	active.border_width_bottom=3
+func _nav_skin(b:Button,primary:bool=false) -> void:
+	# Destinations are calm until selected. Cyan is the actual shell context;
+	# gold denotes active subnavigation and keyboard focus.
+	var idle=_flat_box(Color(0,0,0,0),Color(0,0,0,0),6,3,true);idle.border_width_bottom=0
+	var accent:Color=TEAL if primary else GOLD
+	var hot=PremiumSkin.plate(Color("202e38"),Color("46585d"),6,3)
+	var active=PremiumSkin.plate(Color("20363b") if primary else Color("30291f"),accent,6,3,"selected")
 	b.add_theme_stylebox_override("normal",idle)
-	b.add_theme_stylebox_override("hover",hover)
+	b.add_theme_stylebox_override("hover",hot)
 	b.add_theme_stylebox_override("pressed",active)
 	b.add_theme_stylebox_override("hover_pressed",active)
-	b.add_theme_stylebox_override("focus",_flat_box(Color(0,0,0,0),GOLD,0,0))
-	b.add_theme_color_override("font_color",Color("c4cbd0"))
+	b.add_theme_stylebox_override("focus",_style(Color(0,0,0,0),GOLD,2,0))
+	b.add_theme_color_override("font_color",MUTED)
 	b.add_theme_color_override("font_hover_color",IVORY)
-	b.add_theme_color_override("font_pressed_color",GOLD)
-	b.add_theme_color_override("font_hover_pressed_color",GOLD)
+	b.add_theme_color_override("font_pressed_color",IVORY if primary else GOLD)
+	b.add_theme_color_override("font_hover_pressed_color",IVORY if primary else GOLD)
 	b.add_theme_font_size_override("font_size",16)
 	b.add_theme_font_override("font",display_font)
 
@@ -1518,7 +1529,8 @@ func _build_shell() -> void:
 	last_top_key = ""
 	last_chat_key = ""
 	var top=_panel(shell,OBSIDIAN,Color("4b493c"),5)
-	top.add_theme_stylebox_override("panel",_flat_box(Color("17222d"),Color("766044"),11,6,true))
+	top.add_theme_stylebox_override("panel",PremiumSkin.plate(Color("151f29"),Color("756447"),11,6,"panel"))
+	PremiumSkin.decorate_header(top)
 	shell_top=top
 	var head=_h(top,9)
 	var brand_row=_h(head,4)
@@ -1528,7 +1540,7 @@ func _build_shell() -> void:
 		badge.set_meta("premium_frontier_sigil",true)
 	var brand=_v(brand_row,0)
 	brand.custom_minimum_size.x=125 if seal!=null else 145
-	var logo=_text(brand,"РУБЕЖ",28,GOLD)
+	var logo=_text(brand,"РУБЕЖ",30,GOLD)
 	logo.tooltip_text="Одиночная MMORPG · живой локальный мир"
 	var server=_text(brand,game.server_name,14,MUTED)
 	server.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -1590,7 +1602,7 @@ func _build_shell() -> void:
 		speed_h.add_child(toggle)
 		header_labels["manual_toggle"]=toggle
 	var tab_panel=_panel(shell,OBSIDIAN,Color("373c40"),1)
-	tab_panel.add_theme_stylebox_override("panel",_flat_box(Color("10151d"),Color("36434c"),10,4,true))
+	tab_panel.add_theme_stylebox_override("panel",PremiumSkin.plate(Color("101923"),Color("3a4549"),10,4,"panel"))
 	shell_nav=tab_panel
 	var tabs=_h(tab_panel,8)
 	var groups=[["МИР",["city","hero","inventory"]],["СРАЖЕНИЯ",["dungeon","tower","arena","boss"]],["ТОРГОВЛЯ",["shop","auction","packs"]],["ПРИВИЛЕГИИ",["donation","vip"]],["СООБЩЕСТВО",["ranking","guilds","seasons","party","chat"]]]
@@ -1598,11 +1610,11 @@ func _build_shell() -> void:
 	for pair in TAB_DATA:names[pair[0]]=pair[1]
 	for group in groups:
 		if tabs.get_child_count()>0:
-			var divider:=ColorRect.new();divider.color=Color("34434a");divider.custom_minimum_size=Vector2(1,29)
+			var divider:=ColorRect.new();divider.color=Color("564b3d");divider.custom_minimum_size=Vector2(1,29)
 			divider.size_flags_vertical=Control.SIZE_SHRINK_CENTER;divider.mouse_filter=Control.MOUSE_FILTER_IGNORE;tabs.add_child(divider)
 		var group_col=_v(tabs,1)
 		group_col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		var group_label:=_text(group_col,group[0],14,Color("abbabf"))
+		var group_label:=_text(group_col,group[0],14,MUTED)
 		group_label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 		group_label.add_theme_font_override("font",display_font)
 		nav_group_labels[group[0]]=group_label
@@ -1614,8 +1626,7 @@ func _build_shell() -> void:
 			if pair[0]=="party" and (party_ui==null or not game.has_method("party_create")):continue
 			var button=_button(group_tabs,pair[1],func():_go(pair[0]),0,35)
 			button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-			_nav_skin(button)
-			FrontierSkin.navigation(button) # Only primary world routes, not other menus.
+			_nav_skin(button,true) # Actual primary shell context only.
 			button.tooltip_text=str({"shop":"Лавка снаряжения за игровое золото","donation":"Наборы кристаллов за виртуальные рубли · без реальных платежей","vip":"Привилегии и ежедневный подарок","auction":"Торги между игроками мира за игровое золото"}.get(key,pair[1]))
 			button.toggle_mode=true
 			# Visible double-purpose distinction: teal selection, gold keyboard
@@ -1644,7 +1655,7 @@ func _build_shell() -> void:
 	var body = _h(shell,7)
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var left_panel=_panel(body,Color("17222b"),Color("3a4247"),8)
-	left_panel.add_theme_stylebox_override("panel",_flat_box(SURFACE,Color("3b4851"),9,8))
+	left_panel.add_theme_stylebox_override("panel",PremiumSkin.plate(Color("151f29"),Color("3a4549"),9,8,"panel"))
 	shell_left=left_panel
 	left_panel.custom_minimum_size.x=284
 	var left_scroll = ScrollContainer.new()
@@ -1653,7 +1664,7 @@ func _build_shell() -> void:
 	left = _v(left_scroll,5)
 	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var center_panel=_panel(body,Color("131e26"),Color("3b4146"),8)
-	center_panel.add_theme_stylebox_override("panel",_flat_box(OBSIDIAN,Color("27343e"),8,6))
+	center_panel.add_theme_stylebox_override("panel",PremiumSkin.plate(Color("0e161e"),Color("303c43"),8,6,"panel"))
 	center_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	center_scroll = ScrollContainer.new()
 	center_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -1662,7 +1673,7 @@ func _build_shell() -> void:
 	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	center.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var right_panel=_panel(body,Color("17222b"),Color("3a4247"),8)
-	right_panel.add_theme_stylebox_override("panel",_flat_box(SURFACE,Color("3b4851"),9,8))
+	right_panel.add_theme_stylebox_override("panel",PremiumSkin.plate(Color("151f29"),Color("3a4549"),9,8,"panel"))
 	shell_right=right_panel
 	right_panel.custom_minimum_size.x=320
 	var right_scroll=ScrollContainer.new()
@@ -1672,7 +1683,8 @@ func _build_shell() -> void:
 	right.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	right.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	var feed_head=_h(right,5)
-	_text(feed_head,"ХРОНИКА",20,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var feed_title=_text(feed_head,"ХРОНИКА",20,GOLD);feed_title.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	feed_title.add_theme_font_override("font",title_font)
 	_button(feed_head,"Все записи",func():_go("chronicle"),106,30,TEAL)
 	var filter=OptionButton.new()
 	var filters=["Важное","Всё","Лут","Арена","VIP","Гильдии","Торговля","PvE","Сервер","Мир"]
@@ -1685,14 +1697,15 @@ func _build_shell() -> void:
 	right_feed.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_line(right)
 	var top_header = _h(right,7)
-	_text(top_header,"ВЛАСТИТЕЛИ",19,GOLD).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var leaders_title=_text(top_header,"ВЛАСТИТЕЛИ",19,GOLD);leaders_title.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	leaders_title.add_theme_font_override("font",title_font)
 	_button(top_header,"Топ",func():_open_ranking_metric("rating"),62,30)
 	right_top = _v(right,3)
 	_line(right)
-	_text(right,"РЕДКИЕ НАХОДКИ",19,GOLD)
+	_text(right,"РЕДКИЕ НАХОДКИ",19,GOLD).add_theme_font_override("font",title_font)
 	rare_list=_v(right,4)
 	var chat_panel=_panel(shell,Color("151e27"),Color("484b45"),3)
-	chat_panel.add_theme_stylebox_override("panel",_flat_box(Color("151e27"),Color("5d5547"),8,4,true))
+	chat_panel.add_theme_stylebox_override("panel",PremiumSkin.plate(Color("151f29"),Color("5b5140"),8,4,"panel"))
 	shell_chat=chat_panel
 	var chat_col=_v(chat_panel,3)
 	var chat_head=_h(chat_col,7)
@@ -1784,6 +1797,7 @@ func _refresh_live() -> void:
 			_portrait(row,a,26)
 			var name = _button(row,str(a.get("nick","?")),func():_profile(str(a.get("id",""))),0,30,_nick_color(a))
 			name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			name.flat=true;name.alignment=HORIZONTAL_ALIGNMENT_LEFT
 			name.add_theme_font_size_override("font_size",14)
 			name.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 			name.custom_minimum_size.x=90
@@ -1938,8 +1952,8 @@ func _render_left(p: Dictionary) -> void:
 		card.accessibility_name=item_name+" · "+detail+". Открыть экипировку героя"
 		card.pressed.connect(func():_go("hero"))
 		var edge:Color=accent.darkened(.5) if occupied else Color("534b42")
-		var fill:Color=Color("1b2731").lerp(accent,.06)
-		var idle:=_style(fill,edge,1,0);idle.border_width_left=3
+		var fill:Color=Color("16232c").lerp(accent,.045)
+		var idle:=_style(fill,edge.darkened(.20),0,0);idle.border_width_left=2;idle.border_width_bottom=1
 		var hot:=_style(fill.lightened(.12),accent,1,0);hot.border_width_left=3
 		card.add_theme_stylebox_override("normal",idle)
 		card.add_theme_stylebox_override("hover",hot)
@@ -1969,7 +1983,7 @@ func _render_left(p: Dictionary) -> void:
 		if current_tab=="city" and slot==focused_slot and card.is_visible_in_tree():card.grab_focus()
 
 	_line(left)
-	_text(left,"ХАРАКТЕРИСТИКИ",19,GOLD)
+	_text(left,"ХАРАКТЕРИСТИКИ",19,GOLD).add_theme_font_override("font",title_font)
 	var stats = Combat.stats(p) if Combat != null else {}
 	var grid = GridContainer.new()
 	grid.columns = 2
@@ -2129,7 +2143,7 @@ func _scene_banner(scene: String, title: String, sub: String, height_px: int = 1
 	var canvas=Control.new()
 	canvas.clip_contents=true
 	var requested=clampi(height_px,72,148)
-	canvas.custom_minimum_size.y=210 if current_tab=="city" else mini(requested,105)
+	canvas.custom_minimum_size.y=228 if current_tab=="city" else mini(requested,105)
 	canvas.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	frame.add_child(canvas)
 	_background(canvas,scene)
@@ -2152,29 +2166,40 @@ void fragment(){
 	inset.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	canvas.add_child(inset)
 	var v=_v(inset,1);v.alignment=BoxContainer.ALIGNMENT_CENTER;v.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	_text(v,title,29,GOLD)
-	var description=_text(v,sub,16,IVORY,true)
+	_text(v,title,36 if current_tab=="city" else 29,GOLD)
+	var description=_text(v,sub,17 if current_tab=="city" else 16,IVORY,true)
 	description.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	if current_tab=="city":PremiumSkin.decorate_art(canvas)
 	return canvas
 
 func _activity_tile(parent: Control, scene: String, title: String, subtitle: String) -> void:
-	var plate=_panel(parent,Color("17222d"),Color("3d4b53"),1)
+	var plate=_panel(parent,Color("151f29"),Color("665842"),1)
+	plate.add_theme_stylebox_override("panel",PremiumSkin.plate(Color("101a23"),Color("675642"),3,3,"panel"))
 	plate.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var b=Button.new()
-	b.custom_minimum_size=Vector2(0,114)
+	b.custom_minimum_size=Vector2(0,142)
 	b.focus_mode=Control.FOCUS_ALL
 	b.clip_contents=true
 	b.flat=true
-	b.tooltip_text=subtitle
+	b.tooltip_text=title+" · "+subtitle
 	plate.add_child(b)
-	_background(b,scene)
+	# The treasury's dedicated artwork is the actual approved closed-chest
+	# source composition, not a different kind of reward or extra chance.
+	var treasury:Texture2D=PremiumSkin.decoration("res://assets/art/generated/b12_city_treasury_card.webp") if scene=="packs" else null
+	if treasury!=null:
+		var art=TextureRect.new();art.texture=treasury;art.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+		art.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_COVERED;art.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
+		art.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);art.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		art.set_meta("premium_city_treasury_art",true);b.add_child(art)
+	else:_background(b,scene)
 	_gradient_scrim(b,true)
-	# Foreground iconography distinguishes the treasury and market even when
-	# their environment backdrop is the same capital district.
+	# Only the fallback needs the small chest; the dedicated composition
+	# already contains the original closed chest at the appropriate scale.
 	if Art!=null:
 		var feature:Texture2D=null
 		match scene:
-			"packs":feature=Art.chest("legendary",false,150)
+			"packs":
+				if treasury==null:feature=Art.chest("legendary",false,150)
 			"shop":feature=Art.icon("gold","legendary",132)
 			"boss":
 				if Combat!=null:feature=Art.sprite(Combat.world_boss(int(game.boss_status().get("level",5))),230,0)
@@ -2194,18 +2219,25 @@ func _activity_tile(parent: Control, scene: String, title: String, subtitle: Str
 	b.add_child(tint)
 	var wrap=MarginContainer.new()
 	wrap.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	wrap.offset_top=-58
-	wrap.add_theme_constant_override("margin_left",13)
+	wrap.offset_top=-62
+	wrap.add_theme_constant_override("margin_left",12)
+	wrap.add_theme_constant_override("margin_right",11)
 	wrap.add_theme_constant_override("margin_bottom",8)
 	wrap.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	b.add_child(wrap)
 	var v=_v(wrap,1)
 	v.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	var label=_text(v,title,23,IVORY)
+	var label_row=_h(v,4);label_row.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	var label=_text(label_row,title,22,IVORY);label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	if title_font!=null:label.add_theme_font_override("font",title_font)
-	label.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	var sub=_text(v,subtitle,14,IVORY,true)
+	label.mouse_filter=Control.MOUSE_FILTER_IGNORE;label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	label.set_meta("premium_tile_title",scene);label.tooltip_text=title
+	var arrow=_text(label_row,"›",22,GOLD);arrow.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	var sub=_text(v,subtitle,14,MUTED,true)
 	sub.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	var ring=Panel.new();ring.mouse_filter=Control.MOUSE_FILTER_IGNORE;ring.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	ring.add_theme_stylebox_override("panel",_style(Color(0,0,0,0),GOLD,2,0));ring.visible=false;b.add_child(ring)
+	b.focus_entered.connect(func():ring.show());b.focus_exited.connect(func():ring.hide())
 	b.mouse_entered.connect(func():tint.color=Color(.75,.57,.29,.12);label.add_theme_color_override("font_color",Color("fff0cb")))
 	b.mouse_exited.connect(func():tint.color=Color(0,0,0,0);label.add_theme_color_override("font_color",IVORY))
 	b.set_meta("city_activity_route",scene)
@@ -2214,7 +2246,7 @@ func _activity_tile(parent: Control, scene: String, title: String, subtitle: Str
 func _screen_city() -> void:
 	_scene_banner("city","Столица мира","%s · город авантюристов и забытых клятв" % game.server_name,220)
 	var p=_actor()
-	var dashboard=_h(center,12)
+	var dashboard=_h(center,10)
 	var routes=_v(dashboard,7)
 	routes.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	routes.size_flags_stretch_ratio=2.25
@@ -2222,7 +2254,7 @@ func _screen_city() -> void:
 	_text(city_heading,"Пути героя",27,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	city_online=_text(city_heading,"%d жителей онлайн"%game.online_count(),15,GREEN)
 	var grid=GridContainer.new()
-	grid.columns=2
+	grid.columns=3
 	grid.add_theme_constant_override("h_separation",7)
 	grid.add_theme_constant_override("v_separation",7)
 	routes.add_child(grid)
@@ -2237,16 +2269,16 @@ func _screen_city() -> void:
 	var journal=_panel(dashboard,SURFACE,Color("4a5355"),8)
 	journal.custom_minimum_size.x=300
 	journal.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	journal.add_theme_stylebox_override("panel",FrontierSkin.surface(Color("17242c"),BRONZE,11,8))
+	journal.add_theme_stylebox_override("panel",PremiumSkin.plate(Color("17232c"),Color("62553f"),11,8,"panel"))
 	var tasks=_v(journal,6)
 	_text(tasks,"ГОРОДСКАЯ СВОДКА",13,MUTED)
-	_text(tasks,"Сегодня в Рубеже",24,IVORY)
+	_text(tasks,"Сегодня в Рубеже",24,IVORY).add_theme_font_override("font",title_font)
 	_button(tasks,"Календарь",func():_go("calendar"),0,33,TEAL)
 	city_daily=_city_metric(tasks,"Подарок дня","", "vip","Посмотреть",Art.icon("gold","legendary",48) if Art!=null else null)
 	city_chest=_city_metric(tasks,"Бесплатные сундуки","", "packs","Открыть",Art.icon("pack","rare",48) if Art!=null else null)
 	city_boss=_city_metric(tasks,"Мировой босс","", "boss","Событие",null)
 	city_crystals=_city_metric(tasks,"Кристаллы за победы","", "dungeon","Сражаться",Art.icon("crystal","rare",48) if Art!=null else null)
-	_line(center)
+	if not PremiumSkin.section_rule(center):_line(center)
 	var donor_title=_h(center,10)
 	_text(donor_title,"Лидеры виртуального доната",26,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	_button(donor_title,"Рейтинг доната",func():_open_ranking_metric("donated"),166,32)
@@ -2268,7 +2300,7 @@ func _open_city_guild()->void:
 
 func _city_metric(parent:Control,caption:String,value:String,tab:String,cta:String,tex:Texture2D)->Label:
 	var card=_panel(parent,Color("1d2a36"),Color("3e4c55"),7)
-	card.add_theme_stylebox_override("panel",FrontierSkin.surface(Color("19262f"),Color("34444c"),5,6))
+	card.add_theme_stylebox_override("panel",FrontierSkin.surface(Color("17232c"),Color("36434a"),5,6))
 	card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var row=_h(card,7)
 	var icon:=_texture(row,tex,32,32)

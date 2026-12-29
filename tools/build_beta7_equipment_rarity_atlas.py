@@ -6,6 +6,7 @@ index. Source art is retained in the repository. No image/model service used.
 """
 from pathlib import Path
 import math
+import argparse
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
@@ -214,9 +215,26 @@ def crop_variant(src,cell,r):
     return im.convert('RGB').resize((S,S),Image.Resampling.LANCZOS)
 
 def main():
+    # The committed production atlas now includes hand-authored rarity cells.
+    # Broad Beta7 reconstruction is useful only as an experimental scratch
+    # reference. It must never silently erase approved painted equipment.
+    parser=argparse.ArgumentParser(description="Build a legacy Beta7 atlas in a NEW scratch WebP outside the repository; production art is protected.")
+    parser.add_argument("--output",required=True,type=Path,help="new .webp outside this repository (no overwrite)")
+    args=parser.parse_args()
+    supplied=args.output.expanduser().absolute()
+    if supplied.is_symlink() or any(p.is_symlink() for p in supplied.parents):
+        parser.error("scratch output must not use a symbolic link")
+    output=supplied.resolve()
+    if output==OUT.resolve() or output==ROOT or ROOT in output.parents:
+        parser.error("scratch output must be outside the repository; committed atlas is protected")
+    if output.suffix.lower()!='.webp' or not output.parent.is_dir() or output.exists():
+        parser.error("output must be a NEW .webp in an existing scratch directory; no overwrite")
     src=Image.open(BASE).convert('RGB');atlas=Image.new('RGB',(16*S,6*S),BG)
     for r in range(6):
         for c in range(16):atlas.paste(crop_variant(src,c,r),(c*S,r*S))
-    atlas.save(OUT,'WEBP',quality=93,method=6)
-    print(OUT,atlas.size,OUT.stat().st_size)
+    # Exclusive creation closes the race with a pre-existing regular file or
+    # an unexpected final-component symlink after the initial validation.
+    with output.open('xb') as scratch:
+        atlas.save(scratch,'WEBP',quality=93,method=6)
+    print(output,atlas.size,output.stat().st_size)
 if __name__=='__main__':main()

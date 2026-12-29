@@ -517,6 +517,46 @@ def current_solo_journey_gate(godot: Path, project: Path, scratch: Path,
             checked_run(command, cwd=project, env={**env, "XDG_DATA_HOME": str(data),
                         "RUBEZH_SOLO_QA_XDG": str(data), "RUBEZH_UI_QA_XDG": str(data)},
                         log=logs / (name + ".log"), timeout=timeout)
+    if version == "beta12-rolling7-ui":
+        # Fresh selected real actions on the redesigned presentation, in
+        # addition to the current standalone create/restart/market journey.
+        # Prior immutable beta.6 gates remain unmodified. Exact change-scope
+        # proof (below) protects all canonical and historical chat code.
+        for name, script, args, timeout in (
+            ("rolling7-shell-routes", "ui_logic_routes_q04.gd",
+             ["--mode=f2p", "--source-sha=" + source_sha], 240),
+            ("rolling7-shell-structure", "rolling_shell_q04_structure_qa.gd", [], 240),
+            ("rolling7-chat-privacy", "rolling_shell_chat_privacy_q04_qa.gd", [], 300),
+            ("rolling7-market-reveal", "frontier_market_bag_logic_q01_qa.gd",
+             ["--size=1600x900"], 300),
+            ("rolling7-tower-cap", "tower_cap_progression_q02.gd",
+             ["--size=1600x900", "--source-sha=" + source_sha], 240),
+            ("rolling7-wardrobe", "rolling_equipment_wardrobe_q05_qa.gd",
+             ["--size=1600x900"], 300),
+            ("rolling7-armory", "rolling_equipment_armory_q05_qa.gd",
+             ["--size=1600x900"], 300),
+            ("rolling7-purchase-route", "rolling_equipment_purchase_route_q05_qa.gd",
+             ["--size=1600x900"], 300),
+            ("rolling7-skill-strip", "manual_skill_strip_q03_qa.gd",
+             ["--headless-structure", "--mode=1", "--source-sha=" + source_sha,
+              "--out=" + str(scratch / "rolling7-skill-structure")], 240),
+            ("rolling7-mass-meter", "manual_live_meter_q03_qa.gd",
+             ["--headless-structure", "--mode=30", "--size=1600x900",
+              "--source-sha=" + source_sha, "--out=" + str(scratch / "rolling7-mass-structure")], 360),
+            ("rolling7-group-visual", "rolling_group_visual_q06_qa.gd",
+             ["--size=1600x900"], 300),
+            ("rolling7-guild-mass-war", "rolling_guild_mass_war_q06_qa.gd",
+             ["--size=1600x900"], 420),
+        ):
+            data = scratch / name
+            data.mkdir()
+            command = [str(godot), "--headless", "--path", str(project), "--script",
+                       "res://tests/" + script]
+            if args:
+                command += ["--", *args]
+            checked_run(command, cwd=project, env={**env, "XDG_DATA_HOME": str(data),
+                        "RUBEZH_SOLO_QA_XDG": str(data), "RUBEZH_UI_QA_XDG": str(data)},
+                        log=logs / (name + ".log"), timeout=timeout)
     if version == "beta12":
         # Exact reviewed current solo endgame changes. The integrated native
         # manual/boss replay and 1000-NPC coarse/fine parity are independently
@@ -696,10 +736,134 @@ def rolling_goal_chat_parity(godot: Path, source: Path, project: Path, scratch: 
                 cwd=project, env=parity_env, log=logs / "rolling6-goal-parity.log", timeout=300)
 
 
+def reviewed_premium_scope(source: Path) -> None:
+    # Exact immutable beta.6 completed its full canonical VIP/goal chain and
+    # 8033 game checks in official run 52473585267. This deliberately narrow
+    # presentation release may reuse that historical parity only if every
+    # path outside the explicitly reviewed diff is byte-identical.
+    baseline = "240997ee3c0317b0f1c477e4a6572697f6fbd96c"
+    subprocess.run(["git", "-C", str(source), "merge-base", "--is-ancestor", baseline, "HEAD"], check=True)
+    expected = {
+        "README.md",
+        "assets/art/generated/b12_city_treasury_card.webp",
+        "assets/art/generated/b12_ui_forged_divider.png",
+        "assets/art/generated/b12_ui_forged_frame.png",
+        "assets/art/generated/b12_ui_forged_steel_tile.png",
+        "assets/art/source/b12_city_treasury_card.json",
+        "assets/art/source/b12_ui_forged_materials.json",
+        "docs/ROLLING_RELEASES.md",
+        "export_presets.cfg",
+        "project.godot",
+        "release/channels.json",
+        "release/prepare_release.py",
+        "scripts/manual_combatant_card.gd",
+        "scripts/manual_hud_skin.gd",
+        "scripts/team_battle_view.gd",
+        "scripts/ui.gd",
+        "scripts/ui_auction.gd",
+        "scripts/ui_group_visual.gd",
+        "scripts/ui_guild.gd",
+        "scripts/ui_manual.gd",
+        "scripts/ui_manual_live_meter.gd",
+        "scripts/ui_party.gd",
+        "scripts/ui_premium_skin.gd",
+        "scripts/ui_rankings.gd",
+        "scripts/ui_social_skin.gd",
+        "scripts/ui_workshop.gd",
+        "tests/manual_hud_material_q03_qa.gd",
+        "tests/rolling_equipment_armory_q05_qa.gd",
+        "tests/rolling_equipment_purchase_route_q05_qa.gd",
+        "tests/rolling_group_visual_q06_qa.gd",
+        "tests/rolling_guild_mass_war_q06_qa.gd",
+        "tests/rolling_premium_pilot_q04_native.gd",
+        "tests/rolling_season_progress_q04_native.gd",
+        "tests/rolling_treasury_card_q04_native.gd",
+        "tests/warrior_steel_motion_q03_qa.gd",
+        "tools/build_beta7_equipment_rarity_atlas.py",
+        "tools/build_city_treasury_card.py",
+        "tools/build_ui_forged_materials.py",
+    }
+    raw = subprocess.check_output(["git", "-C", str(source), "diff", "--name-only", "-z", baseline, "HEAD"])
+    changed = {p.decode("utf-8") for p in raw.split(b"\0") if p}
+    rel.require(changed == expected, "Unexpected premium release scope; canonical changes require separate reviewed parity")
+    def prior(path: str) -> bytes:
+        return subprocess.check_output(["git", "-C", str(source), "show", baseline + ":" + path])
+    rel.require((source / "project.godot").read_bytes() == prior("project.godot").replace(
+        b'config/version.rubezh_qa="0.2.1-beta.6"', b'config/version.rubezh_qa="0.2.1-beta.7"'),
+        "Only the reviewed beta feature version may change")
+    rel.require((source / "export_presets.cfg").read_bytes() == prior("export_presets.cfg").replace(
+        b'version="0.2.1.6"', b'version="0.2.1.7"'), "Only the reviewed Windows beta version may change")
+    previous = rel.strict_json(prior("release/channels.json"))
+    current = rel.strict_json((source / "release/channels.json").read_bytes())
+    rel.require(current["stable"] == previous["stable"] and
+                current["beta"]["launcher"] == previous["beta"]["launcher"] and
+                current["beta"]["enabled"] == previous["beta"]["enabled"] and
+                current["beta"]["changelog"][1:] == previous["beta"]["changelog"],
+                "Stable, launcher or earlier changelog changed")
+    for path in ("scripts/world_chat.gd", "scripts/game.gd", "scripts/activity_combat_worker.gd",
+                 "scripts/economy.gd", "scripts/combat.gd", "scripts/guilds.gd",
+                 "tests/rolling_vip_chat_q04_parity.gd", "tests/rolling_goal_chat_q04_parity.gd"):
+        rel.require((source / path).read_bytes() == prior(path), "Canonical/parity dependency changed: " + path)
+    print("ROLLING7_CANONICAL_SCOPE", len(changed), "exact reviewed presentation/art/test/tool/docs/version paths; "
+          "all other paths unchanged. Historical VIP/goal parity retained at immutable beta.6 run 52473585267; "
+          "fresh relevant UI/permissions/receipt gates below.", flush=True)
+
+
+def strict_premium_art(source: Path) -> None:
+    # Exact reviewed manual derivatives of existing authored assets. No
+    # regeneration or third-party dependency is needed during official export.
+    forge = rel.strict_json((source / "assets/art/source/b12_ui_forged_materials.json").read_bytes())
+    original = "assets/art/generated/b10_ui_frontier_sigil.png"
+    rel.require(forge["source"] == original and forge["source_git_blob"] == "b71705f08b1813fa111879f3c156a028067b31ca"
+                and rel.sha256_file(source / original) == forge["source_sha256"]
+                and forge["source_sha256"] == "b73485ec2afb219a48f6f1838e07e88186622d545d500aff502903b467e982e9",
+                "Forged UI source provenance changed")
+    expected = {
+        "assets/art/generated/b12_ui_forged_steel_tile.png": ([128,128], "dce358f93a0772b814fc0dc09d20ee8a43167e695627fcb5bd517d49f6ca2aa0"),
+        "assets/art/generated/b12_ui_forged_frame.png": ([256,128], "cca2e19846acb3dcecadc682461e2b6f4294eb3331e748bb82f3f9b913bcaece"),
+        "assets/art/generated/b12_ui_forged_divider.png": ([256,12], "e9a5f97740302f810d33088fabb781ecf2ea404766fe5827c2f590d2d2512911"),
+    }
+    rel.require(len(forge["files"]) == len(expected) and set(row["file"] for row in forge["files"]) == set(expected),
+                "Unexpected forged UI materials")
+    for row in forge["files"]:
+        path = source / row["file"]
+        dims, digest = expected[row["file"]]
+        with path.open("rb") as f:
+            head = f.read(24)
+        rel.require(row["dimensions"] == dims and row["sha256"] == digest and rel.sha256_file(path) == digest
+                    and head[:8] == bytes.fromhex("89504e470d0a1a0a") and head[12:16] == b"IHDR"
+                    and list(struct.unpack(">II", head[16:24])) == dims, "Forged material source proof mismatch")
+    treasury = rel.strict_json((source / "assets/art/source/b12_city_treasury_card.json").read_bytes())
+    for name, path, digest in (
+        ("source_shop", "assets/art/generated/background_shop_painted.png", "a43b2d156887bcf3cae5783ccd42ea47b4837b050b600c7c55378f5dfebe6c77"),
+        ("source_closed_chest", "assets/art/generated/chest_painted.png", "81bcc4ac21539181a50dabcc6c7a6fdaa132df41faac8826abf01253639c1cf7"),
+    ):
+        rel.require(treasury[name]["path"] == path and treasury[name]["sha256"] == digest
+                    and rel.sha256_file(source / path) == digest, "Treasury source proof mismatch")
+    path = source / "assets/art/generated/b12_city_treasury_card.webp"
+    digest = "88127c09da254c0a6d17dc4a76270ebb45c23b7ba88b9978a77363d0186ce69f"
+    with path.open("rb") as f:
+        head = f.read(25)
+    rel.require(treasury["output"] == "assets/art/generated/b12_city_treasury_card.webp"
+                and treasury["dimensions"] == [960,480] and treasury["sha256"] == digest
+                and treasury["bytes"] == path.stat().st_size == 540020 and rel.sha256_file(path) == digest
+                and head[:4] == b"RIFF" and head[8:16] == b"WEBPVP8L" and head[20] == 0x2f,
+                "Treasury derivative proof mismatch")
+    bits = struct.unpack_from("<I", head, 21)[0]
+    rel.require([(bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1] == [960,480], "Treasury derivative dimensions changed")
+    print("ROLLING7_PREMIUM_ART four exact derivative files and authored source proofs", flush=True)
+
+
 def game_qa(godot: Path, source: Path, project: Path, scratch: Path, env: dict, logs: Path, channel: str) -> None:
     checked_run([str(godot), "--headless", "--path", str(project), "--check-only", "--script", "res://scripts/game.gd"],
                 cwd=project, env=env, log=logs / "game-parse.log")
     versions, _ = rel.read_config(source, channel)
+    if channel == "beta" and versions == {"game": "0.2.1-beta.7", "launcher": "1.0.0-beta.3"}:
+        source_sha = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
+        reviewed_premium_scope(source)
+        strict_premium_art(source)
+        current_solo_journey_gate(godot, project, scratch, env, logs, "beta12-rolling7-ui", source_sha)
+        return
     if channel == "beta" and versions == {"game": "0.2.1-beta.6", "launcher": "1.0.0-beta.3"}:
         source_sha = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
         current_solo_journey_gate(godot, project, scratch, env, logs, "beta12-rolling6", source_sha)

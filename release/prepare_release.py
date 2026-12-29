@@ -369,7 +369,7 @@ def current_solo_journey_gate(godot: Path, project: Path, scratch: Path,
             ("beta12-combat-endgame", "beta12_combat_endgame_c02_qa.gd", [], 300),
             ("beta12-mature-set", "beta12_progression_intent_c05_qa.gd", ["591205", "partial"], 240),
             ("beta12-market-enhance", "beta12_progression_market_c05_qa.gd", [], 240),
-            ("beta12-offline-custody", "beta12_offline_frame_c06_qa.gd", ["--tag=release"], 420),
+            ("beta12-offline-custody", "beta12_offline_frame_c06_qa.gd", ["--tag=integrated"], 420),
             ("beta12-due-order", "beta12_due_order_c06_qa.gd", [], 180),
             ("beta12-tournament-mass", "beta12_tournament_queue_c01_qa.gd", ["--mass"], 420),
         ):

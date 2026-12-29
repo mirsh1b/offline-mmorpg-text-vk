@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        size: [1920x1080] # candidate adds 1600x900 after exact source approval
+        size: [1920x1080, 1600x900]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,7 +33,7 @@ jobs:
           [[ "$strict" == baseline || "$strict" == candidate ]]
           test "$(git rev-parse "$source_sha^{commit}")" = "$source_sha"
           # No production source, assets, release files or existing QA may differ.
-          git diff --name-only "$source_sha" HEAD | grep -vE '^([.]github/workflows/visualfix-native-artifact[.]yml|tests/(visualfix_native_capture_q06[.]gd|visualfix_native_source_q06[.]txt|combat_visual_overlap_q03[.]gd))$' > "$RUNNER_TEMP/unapproved-delta.txt" || test "$?" = 1
+          git diff --name-only "$source_sha" HEAD | grep -vE '^([.]github/workflows/visualfix-native-artifact[.]yml|tests/(visualfix_native_capture_q06[.]gd|visualfix_native_source_q06[.]txt|combat_visual_overlap_q03[.]gd|combat_skin_q04_qa[.]gd))$' > "$RUNNER_TEMP/unapproved-delta.txt" || test "$?" = 1
           test ! -s "$RUNNER_TEMP/unapproved-delta.txt"
           printf 'SOURCE_SHA=%s\nCAPTURE_POLICY=%s\n' "$source_sha" "$strict" >> "$GITHUB_ENV"
       - name: Verify official Godot 4.8 and native X11 renderer
@@ -61,19 +61,26 @@ jobs:
           rc=0
           args=()
           if [[ "$CAPTURE_POLICY" == candidate ]]; then args+=(--strict); fi
-          for mode in 1 2 5 30; do
-            out="$dest/${mode}v${mode}"; data="$RUNNER_TEMP/qa-${CAPTURE_SIZE}-${mode}"
+          for case in 1 2 5 30 dungeon; do
+            mode="$case"; extra=(); name="${mode}v${mode}"
+            if [[ "$case" == dungeon ]]; then mode=1; name=dungeon; extra+=(--pve); fi
+            out="$dest/$name"; data="$RUNNER_TEMP/qa-${CAPTURE_SIZE}-${case}"
             mkdir -p "$out" "$data"
             printf 'Pinned source %s, runner %s, genuine X11/OpenGL, mode %s, size %s\n' "$SOURCE_SHA" "$GITHUB_SHA" "$mode" "$CAPTURE_SIZE" | tee "$out/run.log"
-            if ! XDG_DATA_HOME="$data" RUBEZH_SOLO_QA_XDG="$data" xvfb-run -a -s '-screen 0 1920x1080x24 -nolisten tcp' timeout 180 "$GODOT" --path . --rendering-method gl_compatibility --resolution "$CAPTURE_SIZE" --script res://tests/visualfix_native_capture_q06.gd -- --source-sha="$SOURCE_SHA" --out="$out" --mode="$mode" --size="$CAPTURE_SIZE" "${args[@]}" >> "$out/run.log" 2>&1; then rc=1; fi
+            if ! XDG_DATA_HOME="$data" RUBEZH_SOLO_QA_XDG="$data" xvfb-run -a -s '-screen 0 1920x1080x24 -nolisten tcp' timeout 180 "$GODOT" --path . --rendering-method gl_compatibility --resolution "$CAPTURE_SIZE" --script res://tests/visualfix_native_capture_q06.gd -- --source-sha="$SOURCE_SHA" --out="$out" --mode="$mode" --size="$CAPTURE_SIZE" "${args[@]}" "${extra[@]}" >> "$out/run.log" 2>&1; then rc=1; fi
             tail -8 "$out/run.log"
           done
+          if [[ "$CAPTURE_SIZE" == 1920x1080 ]]; then
+            mkdir -p "$RUNNER_TEMP/qa-skin"
+            if ! XDG_DATA_HOME="$RUNNER_TEMP/qa-skin" xvfb-run -a -s '-screen 0 1920x1080x24 -nolisten tcp' timeout 60 "$GODOT" --path . --rendering-method gl_compatibility --resolution 400x240 --audio-driver Dummy --script res://tests/combat_skin_q04_qa.gd > "$dest/q04-pixel.log" 2>&1; then rc=1; fi
+            tail -8 "$dest/q04-pixel.log"
+          fi
           python3 - "$dest" "$CAPTURE_SIZE" "$SOURCE_SHA" <<'PY'
           import hashlib,json,pathlib,struct,sys
           dest,size,source=pathlib.Path(sys.argv[1]),tuple(map(int,sys.argv[2].split('x'))),sys.argv[3]
           result=[]
-          for mode in (1,2,5,30):
-              sub=dest/f'{mode}v{mode}'; manifest=json.loads((sub/'manifest.json').read_text())
+          for case in ('1v1','2v2','5v5','30v30','dungeon'):
+              sub=dest/case; manifest=json.loads((sub/'manifest.json').read_text())
               assert manifest['source']==source and tuple(manifest['resolution'])==size and manifest['renderer']!='headless'
               for name in manifest['originals']:
                   p=sub/name; data=p.read_bytes(); assert data[:8]==b'\x89PNG\r\n\x1a\n' and struct.unpack('>II',data[16:24])==size

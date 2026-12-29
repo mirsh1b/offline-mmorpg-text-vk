@@ -20,6 +20,13 @@ const AbilityPresentation=preload("res://scripts/ability_event_presentation.gd")
 const ChoicePresentation=preload("res://scripts/manual_choice_presentation.gd")
 const AbilityFX=preload("res://scripts/ability_fx.gd")
 const Grounded=preload("res://scripts/grounded_actor_visual.gd")
+const PlateLayout=preload("res://scripts/team_plate_layout.gd")
+const DuelLayout=preload("res://scripts/duel_battle_layout.gd")
+var _plate_geometry=PlateLayout.new()
+var _plate_rects:Dictionary={}
+var _visible_body_rects:Dictionary={}
+var _plate_frame:int=-1
+var _plate_draw_phase:bool=false
 const Footwork=preload("res://scripts/battle_footwork.gd")
 const FloatingCue=preload("res://scripts/battle_floating_cue.gd")
 var _footwork_layer:Node2D
@@ -109,6 +116,7 @@ class Field extends Node2D:
 	func _short(s:String,max_n:int)->String:
 		return s if s.length()<=max_n else s.substr(0,max_n-1)+"…"
 	func _draw_summary()->void:
+		if host._is_duel():DuelLayout.draw_summary(self,host);return
 		var total:Array[int]=[0,0]
 		var alive:Array[int]=[0,0]
 		var hps:Array[int]=[0,0]
@@ -210,6 +218,7 @@ class Overlay extends Node2D:
 		draw_string(f,p,value,HORIZONTAL_ALIGNMENT_CENTER,width,px,col)
 	func _draw()->void:
 		if host==null:return
+		host._refresh_plate_layout(true)
 		# Fixed mass plates keep their proven no-overlap layout. A moving
 		# fighter gets an unobtrusive leader line under all the text.
 		if host.mass_mode:
@@ -237,7 +246,7 @@ class Overlay extends Node2D:
 				# Actual screen-physical font minimum at whole-field fit. Long
 				# NICKNAMES alone are elided instead of shrinking the font.
 				var box:Rect2=host.mass_nameplate_rect(id)
-				if not host.mass_label_visible(box):continue
+				if not box.has_area() or not host.mass_label_visible(box):continue
 				var values:Dictionary=host.mass_nameplate_fields(id)
 				var m:Dictionary=host.mass_text_metrics()
 				var stats:Dictionary=host.mass_stats_layout(id)
@@ -321,11 +330,21 @@ class Overlay extends Node2D:
 						draw_line(Vector2(bx,bar.position.y-2),Vector2(bx,bar.end.y+2),GOLD,1.5,true)
 				continue
 			var w:float=host.small_plate_width(int(id))
-			# Follow the live actor horizontally; lift only the moving
-			# attacker if two small-mode headers would otherwise collide.
+			var plate_rect:Rect2=host.small_nameplate_rect(int(id))
+			if not plate_rect.has_area():
+				set_meta("rendered_local_rect",Rect2());continue
 			var anchor:Vector2=host.small_nameplate_anchor(int(id))
-			var y:float=anchor.y-host.actor_render_position(int(id)).y if actor_index>=0 else anchor.y
-			if actor_index>=0:set_meta("rendered_local_anchor",Vector2(pos.x,y))
+			if actor_index>=0:
+				pos=anchor-position
+				set_meta("rendered_local_anchor",pos)
+				set_meta("rendered_local_rect",Rect2(plate_rect.position-position,plate_rect.size))
+			else:pos=anchor
+			var y:float=pos.y
+			if not host._is_duel():
+				var link:Dictionary=host.team_nameplate_tether(int(id),plate_rect)
+				if not link.is_empty():
+					draw_line(Vector2(link.from)-position,Vector2(link.to)-position,Color(col,.66),1.0,true)
+					draw_circle(Vector2(link.to)-position,1.7,Color(col,.84))
 			var active:bool=id in [host.active_index,host.target_index,host.hover_index]
 			var edge:Color=GOLD if active else col.darkened(.24)
 			if host._manual and id==host.active_index and id!=host.target_index:edge=ALLY
@@ -334,44 +353,63 @@ class Overlay extends Node2D:
 			if str(frame.get("style","none"))!="none" and not active:edge=Color.html(str(frame.get("color","d4b68f")))
 			var fields:Dictionary=host.small_nameplate_fields(int(id))
 			var name_text:String=fields.nick
-			var name_px:int=14 if host._is_duel() else 13
-			while font.get_string_size(name_text,HORIZONTAL_ALIGNMENT_LEFT,-1,name_px).x>w-8.0 and name_text.length()>1:
+			var name_px:int=16 if host._is_duel() else 13
+			var meta:Dictionary=host.actor_presentation(int(id)) if not host._is_duel() else {}
+			var crest:Texture2D=meta.get("guild_crest")
+			var vip_icon:Texture2D=meta.get("vip_icon")
+			var vip_number:String=str(meta.get("vip","")) if vip_icon!=null else ""
+			var vip_w:float=ceilf(font.get_string_size(vip_number,HORIZONTAL_ALIGNMENT_LEFT,-1,9).x)+2.0 if not vip_number.is_empty() else 0.0
+			var left_w:float=13.0 if crest!=null or meta.has("league_index") else 0.0
+			var right_w:float=12.0+vip_w if vip_icon!=null else 0.0
+			var name_w:float=w-8-left_w-right_w
+			while font.get_string_size(name_text,HORIZONTAL_ALIGNMENT_LEFT,-1,name_px).x>name_w and name_text.length()>1:
 				name_text=name_text.trim_suffix("…").substr(0,name_text.trim_suffix("…").length()-1)+"…"
-			var bar:=Rect2(pos.x-w*.5+4,y-8,w-8,12)
+			var bar:=Rect2(pos.x-w*.5+7,y+3,w-14,2.7)
 			var badge:=Rect2(pos.x-w*.5,y-38,w,44)
-			HUD.plate(self,badge,Color(.063,.082,.114,.95),edge,active)
-			if host._manual and id==host.target_index and id in host._valid_targets:
-				# The selected legal target, not a hit marker or a second actor.
-				for direction:float in [-1.0,1.0]:
-					var x:float=pos.x+direction*(w*.5+4.0)
-					draw_line(Vector2(x,y-27),Vector2(x,y-4),GOLD,2.0,true)
-			var name_pos:=Vector2(pos.x-w*.5+4,y-24)
-			_mass_text(name_text,name_pos,name_px,w-8,TEXT if hp>0 else Color("#9baab5"),2)
+			HUD.nameplate(self,badge,edge,active)
+			var name_pos:=Vector2(pos.x-w*.5+4+left_w,y-24)
+			var name_color:Color=TEXT if hp>0 else Color("#9baab5")
+			if hp>0 and meta.has("vip_color"):name_color=Color(meta.vip_color).lerp(Color("#fff0cf"),.34)
+			if crest!=null:
+				var icon_rect:=Rect2(badge.position+Vector2(4,4),Vector2(11,11))
+				draw_texture_rect(crest,icon_rect,false,Color(1,1,1,.95 if hp>0 else .5))
+				if meta.has("guild_rank_color"):draw_rect(icon_rect,Color(meta.guild_rank_color),false,.8)
+			if meta.has("league_index"):
+				var rank_at:=badge.position+(Vector2(14,14) if crest!=null else Vector2(9,9))
+				var rank_col:Color=Color(meta.get("league_color",TEXT))
+				draw_colored_polygon(PackedVector2Array([rank_at+Vector2(0,-2.5),rank_at+Vector2(2.5,0),rank_at+Vector2(0,2.5),rank_at+Vector2(-2.5,0)]),rank_col)
+			if vip_icon!=null:
+				var icon_pos:=Vector2(badge.end.x-4-right_w,y-34)
+				draw_texture_rect(vip_icon,Rect2(icon_pos,Vector2(10,10)),false)
+				HUD.text(self,font,icon_pos+Vector2(10,9),vip_number,HORIZONTAL_ALIGNMENT_CENTER,vip_w,9,name_color)
+			HUD.text(self,font,name_pos,name_text,HORIZONTAL_ALIGNMENT_CENTER,name_w,name_px,name_color)
 			# Numeric fields retain every digit at minimum readable height;
 			# very large actual values are narrowed horizontally only.
 			var detail:String=fields.detail
-			var stat_px:int=12 if host._is_duel() else 10
+			if not host._is_duel() and int(r.get("group_size",1))>1:detail+=" · %d/%d"%[r.get("alive_count",1),r.get("group_size",1)]
+			var stat_px:int=13 if host._is_duel() else 10
 			var text_w:float=maxf(w-8,ceilf(font.get_string_size(detail,HORIZONTAL_ALIGNMENT_LEFT,-1,stat_px).x)+2)
 			draw_set_transform(Vector2(pos.x,y-12),0,Vector2((w-8)/text_w,1))
-			_mass_text(detail,Vector2(-text_w*.5,0),stat_px,text_w,GOLD,1)
+			HUD.text(self,font,Vector2(-text_w*.5,0),detail,HORIZONTAL_ALIGNMENT_CENTER,text_w,stat_px,Color("#daccb5"))
 			draw_set_transform(Vector2.ZERO)
 			var ratio:float=clampf(float(host.shown_hp.get(id,hp))/maxf(1,int(r.get("max_hp",1))),0,1)
 			HUD.health(self,bar,ratio,col,clampf(float(r.get("shield",0))/maxf(1,int(r.get("max_hp",1))),0,1))
 			var hp_label:String=fields.hp
-			var hp_w:float=maxf(bar.size.x,ceilf(font.get_string_size(hp_label,HORIZONTAL_ALIGNMENT_LEFT,-1,10).x)+2)
-			draw_set_transform(Vector2(pos.x,y+1),0,Vector2(bar.size.x/hp_w,1))
-			_mass_text(hp_label,Vector2(-hp_w*.5,0),10,hp_w,Color("#ffffff"),2)
+			var hp_px:int=13 if host._is_duel() else 10
+			var hp_w:float=maxf(bar.size.x,ceilf(font.get_string_size(hp_label,HORIZONTAL_ALIGNMENT_LEFT,-1,hp_px).x)+2)
+			draw_set_transform(Vector2(pos.x,y-1),0,Vector2(bar.size.x/hp_w,1))
+			HUD.text(self,font,Vector2(-hp_w*.5,0),hp_label,HORIZONTAL_ALIGNMENT_CENTER,hp_w,hp_px,Color("#f2f4ef"))
 			draw_set_transform(Vector2.ZERO)
 			var wing:Dictionary=visuals.get("wing",{})
 			if str(wing.get("style","none"))!="none":
 				var wc:Color=Color.html(str(wing.get("color","99dddf")))
 				draw_circle(badge.end-Vector2(5,20),2.3,wc)
 			var ef:Array=r.get("effects",[])
-			if active:
+			if active and host._is_duel():
 				for j in mini(4,ef.size()):
 					var rr:=Rect2(bar.position.x+j*13,y+8,12,12)
 					draw_texture_rect(Art.status_icon(str(ef[j]),24),rr,false)
-			if int(r.get("group_size",1))>1:
+			if host._is_duel() and int(r.get("group_size",1))>1:
 				draw_string_outline(font,Vector2(bar.position.x,y+32),"%d/%d отряд"%[r.get("alive_count",1),r.get("group_size",1)],HORIZONTAL_ALIGNMENT_CENTER,w,10,2,Color("#081117"))
 				draw_string(font,Vector2(bar.position.x,y+32),"%d/%d отряд"%[r.get("alive_count",1),r.get("group_size",1)],HORIZONTAL_ALIGNMENT_CENTER,w,10,col)
 
@@ -439,8 +477,8 @@ func actor_render_position(index:int)->Vector2:
 
 func small_plate_width(index:int)->float:
 	if not sizes.has(index):return 108.0
-	if _is_duel():return 158.0
-	return 126.0 if rows.size()<=4 else 100.0
+	if _is_duel():return DuelLayout.plate_width(rows.get(index,{}))
+	return 132.0 if rows.size()<=4 else 112.0
 
 func small_nameplate_fields(index:int)->Dictionary:
 	if not rows.has(index):return {}
@@ -462,9 +500,83 @@ func small_plate_lift(index:int,width:float)->float:
 
 func small_nameplate_anchor(index:int)->Vector2:
 	if not sizes.has(index):return Vector2.ZERO
-	var p:Vector2=actor_render_position(index)
-	var s:float=float(sizes[index])
-	return Vector2(p.x,p.y-s-9.0-small_plate_lift(index,small_plate_width(index)))
+	if _is_duel():
+		var p:Vector2=actor_render_position(index)
+		var s:float=float(sizes[index])
+		var half:float=small_plate_width(index)*.5
+		return Vector2(clampf(p.x,half+5.0,W-half-5.0),maxf(82.0,p.y-s-9.0-small_plate_lift(index,half*2.0)))
+	var box:Rect2=small_nameplate_rect(index)
+	return Vector2(box.get_center().x,box.position.y+38.0) if box.has_area() else Vector2.ZERO
+
+func small_nameplate_rect(index:int)->Rect2:
+	if not sizes.has(index):return Rect2()
+	if _is_duel():
+		var w:float=small_plate_width(index)
+		return Rect2(small_nameplate_anchor(index)-Vector2(w*.5,38),Vector2(w,44))
+	_refresh_plate_layout()
+	return _plate_rects.get(index,Rect2())
+
+# Real opaque raster envelope at the actual current transform; include
+# visible pack sprites and attached wings, but not translucent aura/FX.
+func actor_visible_bounds(index:int)->Rect2:
+	var out:Rect2=Rect2()
+	if not bodies.has(index) or not is_instance_valid(bodies[index]):return out
+	var sprites:Array[Sprite2D]=_pack_sprites(index)
+	var rig:Node2D=bodies[index].get_node_or_null("EquippedCosmetics")
+	if is_instance_valid(rig):
+		var wing:Sprite2D=rig.get_node_or_null("Wing")
+		if not is_instance_valid(wing):wing=rig.get("wing")
+		if is_instance_valid(wing) and wing.visible:sprites.append(wing)
+	for sp in sprites:
+		if not is_instance_valid(sp) or sp.modulate.a<=.15:continue
+		var used:Rect2=_plate_geometry.visible_sprite_bounds(sp,stage)
+		if used.has_area():out=out.merge(used) if out.has_area() else used
+	return out
+
+func _refresh_plate_layout(drawing:bool=false)->void:
+	if _is_duel() or rows.is_empty():return
+	var frame:int=Engine.get_process_frames()
+	if _plate_frame==frame and (_plate_draw_phase or not drawing):return
+	_plate_frame=frame;_plate_draw_phase=drawing
+	_visible_body_rects.clear()
+	var preferred:Dictionary={}
+	var mass_plate_height:float=float(mass_text_metrics()["height"]) if mass_mode else 0.0
+	for id in rows:
+		var body:Rect2=actor_visible_bounds(int(id))
+		if not body.has_area():
+			var p:Vector2=actor_render_position(int(id));var s:float=float(sizes[id])
+			body=Rect2(p-Vector2(s*.34,s),Vector2(s*.68,s))
+		_visible_body_rects[id]=body
+		if mass_mode:
+			var at:Vector2=positions[id];var ps:=Vector2(MASS_PLATE_WIDTH,mass_plate_height)
+			preferred[id]=Rect2(at-Vector2(ps.x*.5,float(sizes[id])+ps.y+3.0),ps)
+		else:
+			var w:float=small_plate_width(int(id))
+			var x:float=actor_render_position(int(id)).x-w*.5
+			var below:bool=Vector2(positions[id]).y>340.0 and body.end.y+7.0+44.0<=422.0
+			var py:float=body.end.y+7.0 if below else body.position.y-51.0
+			preferred[id]=Rect2(x,py,w,44.0)
+	var safe:=Rect2(5,64,950,359) if not mass_mode else Rect2(7,96,MASS_W-14,MASS_H-184)
+	_plate_rects=PlateLayout.place(preferred,_visible_body_rects,safe,[active_index,target_index,hover_index],.25 if mass_mode else 3.0)
+
+func team_nameplate_tether(index:int,box:Rect2)->Dictionary:
+	if not box.has_area():return {}
+	var body:Rect2=_visible_body_rects.get(index,Rect2())
+	if not body.has_area():return {}
+	var at:Vector2=actor_render_position(index)
+	var from:Vector2=box.get_center()
+	var dest:Vector2=Vector2(at.x,body.get_center().y).clamp(body.position,body.end)
+	if from.y<body.position.y:
+		from.y=box.end.y;dest.y=body.position.y
+	elif from.y>body.end.y:
+		from.y=box.position.y;dest.y=body.end.y
+	elif from.x<body.position.x:
+		from.x=box.end.x;dest.x=body.position.x
+	else:
+		from.x=box.position.x;dest.x=body.end.x
+	from.x=clampf(dest.x,box.position.x+3,box.end.x-3) if dest.y!=body.get_center().y else from.x
+	if from.distance_to(dest)<12.0 and absf(box.get_center().x-at.x)<4.0:return {}
+	return {"from":from,"to":dest}
 
 ## Actual drawn small-name layer transform, not just expected arithmetic.
 ## A raw native acceptance samples this AFTER frame_post_draw while moving.
@@ -473,27 +585,29 @@ func small_plate_render_error(index:int)->float:
 	var body:Node2D=bodies.get(index) as Node2D
 	if not is_instance_valid(plate) or not is_instance_valid(body) or not plate.has_meta("rendered_local_anchor"):return INF
 	var anchor:Vector2=plate.get_meta("rendered_local_anchor")
-	if absf(anchor.x)>.01:return INF
-	return stage.to_local(plate.global_position).distance_to(stage.to_local(body.global_position))
+	var rendered:Vector2=stage.to_local(plate.to_global(anchor))
+	return maxf(rendered.distance_to(small_nameplate_anchor(index)),stage.to_local(plate.global_position).distance_to(stage.to_local(body.global_position)))
 
 func mass_nameplate_tether(index:int)->Dictionary:
 	if not mass_mode or not positions.has(index):return {}
-	var live:Vector2=actor_render_position(index)
-	if Vector2(positions[index]).distance_to(live)<15.0:return {}
 	var box:Rect2=mass_nameplate_rect(index)
 	if not mass_label_visible(box):return {}
-	return {"from":Vector2(box.get_center().x,box.end.y+2.0),"to":live-Vector2(0,float(sizes[index])+2.0)}
+	var live:Vector2=actor_render_position(index)
+	# Default mass placements and modest in-place leans read naturally;
+	# tethers are reserved for genuine movement or lateral badge relocation.
+	if absf(box.get_center().x-live.x)<8.0 and Vector2(positions[index]).distance_to(live)<10.0:return {}
+	return team_nameplate_tether(index,box)
 
 func mass_nameplate_rect(index:int)->Rect2:
 	if not mass_mode or not positions.has(index):return Rect2()
-	var at:Vector2=positions[index];var m:Dictionary=mass_text_metrics()
-	var ps:=Vector2(MASS_PLATE_WIDTH,float(m["height"]))
-	return Rect2(at-Vector2(ps.x*.5,float(sizes[index])+ps.y+3.0),ps)
+	_refresh_plate_layout()
+	return _plate_rects.get(index,Rect2())
 
 # At whole-field fit preserve the verified sixty-plate layout exactly.
 # During pan/zoom hide partially occluded plates behind fixed HUD strips
 # instead of offering broken text, with full actual hover readout below.
 func mass_label_visible(box:Rect2)->bool:
+	if not box.has_area():return false
 	if not mass_mode or zoom_level<=1.001 or not is_instance_valid(stage) or not is_instance_valid(_mass_hud):return true
 	var local:=Rect2(stage.position+box.position*stage.scale,box.size*stage.scale)
 	var top:float=62.0*_mass_hud.scale.y
@@ -532,6 +646,7 @@ func actor_presentation(index:int)->Dictionary:
 
 func set_mass_nameplates_detailed(enabled:bool)->void:
 	mass_nameplates_detailed=enabled
+	_plate_frame=-1
 
 func mass_nameplate_fields(index:int)->Dictionary:
 	if not rows.has(index):return {}
@@ -542,6 +657,7 @@ func mass_nameplate_fields(index:int)->Dictionary:
 
 func _fit()->void:
 	if not is_instance_valid(stage):return
+	_plate_frame=-1
 	var extent:Vector2=arena_dimensions()
 	var f:float=maxf(.001,minf(size.x/extent.x,size.y/extent.y))
 	var scaled:float=f*zoom_level
@@ -616,6 +732,7 @@ func _clear()->void:
 	positions.clear()
 	sizes.clear()
 	shown_hp.clear()
+	_plate_rects.clear();_visible_body_rects.clear();_plate_frame=-1
 	_effects.clear()
 	mass_mode=false
 	zoom_level=1.0
@@ -722,15 +839,16 @@ func _layout(initial:Array)->void:
 			x=rank_x+diagonal if side==0 else MASS_W-rank_x-diagonal
 			y=256.0+float(lane)*158.0+float(file)*64.0+float(depth%2)*4.0
 			sp_size=clampf(88.0+(y-264.0)*.014,88.0,98.0)
+		elif initial.size()==2:
+			var duel_geometry:Vector3=DuelLayout.actor_geometry(row,side)
+			x=duel_geometry.x;y=duel_geometry.y;sp_size=duel_geometry.z
 		elif count>=2:
 			var depth:int=clampi(int(row.get("formation_row",0)),0,2)
 			var col:int=int(row.get("formation_col",0))
 			var row_count:int=maxi(1,int(rank_counts.get(Vector2i(side,depth),1)))
-			var rank_x:float=[388.0,282.0,177.0][depth]
-			y=[375.0,305.0,242.0][depth] if row_count==1 else 274.0+float(col)*103.0/maxf(1.0,row_count-1)
-			var offset:float=(y-308.0)*.16+float(depth%2)*9.0
-			x=rank_x+offset if side==0 else W-rank_x-offset
-			sp_size=clampf(100.0+(y-240.0)*.26,100.0,137.0)
+			var geometry:Vector3=PlateLayout.geometry(side,depth,col,row_count,count)
+			x=geometry.x;y=geometry.y;sp_size=geometry.z
+			if pack_size>1:sp_size=minf(sp_size,114.0)
 
 		positions[id]=Vector2(x,y)
 		sizes[id]=sp_size
@@ -758,6 +876,7 @@ func _layout(initial:Array)->void:
 			companion.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
 			companion.set_meta("pack_member",member)
 			var floor:=Vector2(-mirror*(28.0+float(member-1)*31.0),-12.0+float(member%2)*18.0)
+			if initial.size()==2:floor=DuelLayout.pack_floor(member,pack_size,side)
 			Grounded.plant(companion,row,roundi(sp_size*2),"idle",floor)
 			var shadow_pivot:=Node2D.new()
 			shadow_pivot.position=floor
@@ -892,9 +1011,10 @@ func _unit_at(local:Vector2,legal_only:bool=false)->int:
 			var top:float=62.0*_mass_hud.scale.y
 			var bottom:float=size.y-55.0*_mass_hud.scale.y
 			if screen.y<top or screen.y>bottom:return -1
-		for id in candidates:
-			var plate:Rect2=mass_nameplate_rect(int(id))
-			if mass_label_visible(plate) and plate.has_point(local):return int(id)
+	for id in rows:
+		var plate:Rect2=mass_nameplate_rect(int(id)) if mass_mode else small_nameplate_rect(int(id))
+		if plate.has_area() and (not mass_mode or mass_label_visible(plate)) and plate.has_point(local):
+			return int(id) if id in candidates else -1
 	for id in candidates:
 		if not positions.has(id):continue
 		var p:Vector2=actor_render_position(int(id))-Vector2(0,float(sizes[id])*.42)
@@ -920,6 +1040,8 @@ func _gui_input(event:InputEvent)->void:
 			if row.has("power"):tooltip_text+=" · Сила: %s"%row.power
 			if int(row.get("shield",0))>0:tooltip_text+="\nЩит: %d"%int(row["shield"])
 			if _manual and active_index>=0 and int(row.get("side",0))!=int(rows.get(active_index,{}).get("side",0)) and int(row.get("hp",0))>0 and hover_index not in _valid_targets:tooltip_text+="\nЗащищён линией: нет доступной способности."
+			var effects:Array=row.get("effects",[])
+			if not effects.is_empty():tooltip_text+="\nЭффекты: "+", ".join(effects.map(func(e):return str(e)))
 			for line in MassPresentation.tooltip_lines(actor_presentation(hover_index)):tooltip_text+="\n"+line
 		else:tooltip_text="Колесо: зум · СКМ: панорама · ПКМ: вся арена" if mass_mode else ""
 		return
@@ -1711,8 +1833,8 @@ func _damage(value:String,at:Vector2,col:Color,critical:bool,target:int=-1)->voi
 		var extent:=Vector2(maxf(52.0,text_width),36.0 if critical else 30.0)
 		var obstacles:Array[Rect2]=[]
 		for id in rows:
-			var anchor:Vector2=small_nameplate_anchor(int(id));var w:float=small_plate_width(int(id))
-			obstacles.append(Rect2(anchor-Vector2(w*.5,38),Vector2(w,44)).grow(5.0))
+			var box:Rect2=small_nameplate_rect(int(id))
+			if box.has_area():obstacles.append(box.grow(5.0))
 		for previous in live:
 			if is_instance_valid(previous) and previous.visible:
 				obstacles.append(Rect2(previous.position,previous.size).grow(3.0))

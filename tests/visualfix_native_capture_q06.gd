@@ -6,6 +6,7 @@ const Economy=preload("res://scripts/economy.gd")
 var _source:String=""
 var _out:String=""
 var _mode:int=1
+var _pve:bool=false
 var _size:=Vector2i(1920,1080)
 var _native:bool=true
 var _strict:bool=false
@@ -24,6 +25,7 @@ func _initialize()->void:
 		if arg=="--size=1600x900":_size=Vector2i(1600,900)
 		if arg=="--headless-structure":_native=false
 		if arg=="--strict":_strict=true
+		if arg=="--pve":_pve=true
 	if _native:RenderingServer.frame_post_draw.connect(_native_frame)
 	super._initialize()
 
@@ -91,6 +93,9 @@ func _mass_fixture()->Dictionary:
 	return game.guild_mass_war(str(r.id),l.members.duplicate(),true)
 
 func _start()->Dictionary:
+	if _pve:
+		if not await pointer(ui.nav_buttons.get("dungeon")) or not await pointer(ui.header_labels.get("manual_toggle")) or not await pointer(find_meta(ui.center,"timed_action","player_dungeon")):return {}
+		return {"ok":true,"pending":true,"job_id":active_id()}
 	if _mode==30:return await _mass_fixture()
 	if _mode in [2,5]:return await _arena_fixture(_mode)
 	_ready_actor(game.player)
@@ -137,11 +142,13 @@ func _surface(id:String,phase:String)->bool:
 	print("VISUALFIX_FRAME ",phase," ",JSON.stringify(details))
 	return true
 
+func _case_name()->String:return "dungeon" if _pve else "%dv%d"%[_mode,_mode]
+
 func _write_frame(phase:String)->bool:
 	if not _native:return true
 	var img:Image=root.get_texture().get_image()
 	if img==null or img.is_empty() or img.get_size()!=_size or DisplayServer.window_get_size()!=_size:return false
-	var filename:String="%dv%d-%dx%d-%s.png"%[_mode,_mode,_size.x,_size.y,phase]
+	var filename:String="%s-%dx%d-%s.png"%[_case_name(),_size.x,_size.y,phase]
 	if img.save_png(_out.path_join(filename))!=OK:return false
 	_originals.append(filename)
 	print("VISUALFIX_RAW ",filename," ",img.get_size()," source=",_source)
@@ -161,12 +168,30 @@ func _native_frame()->void:
 	if not effect:return
 	_impact_written=_write_frame("impact")
 	if _impact_written:
-		_manifest["impact"]={"event_count":f.events.size(),"events_digest":Worker.digest(snap.events),"selected_target":f.target_index}
+		var impact_geometry:Dictionary={}
+		if _geometry!=null:
+			impact_geometry=_geometry.inspect(f,"%s-%dx%d-impact"%[_case_name(),_size.x,_size.y],_strict,_native and _strict)
+			if _strict:ck(impact_geometry.get("ok",false),"independent q03 alpha and geometry during actual action")
+		_manifest["impact"]={"event_count":f.events.size(),"events_digest":Worker.digest(snap.events),"selected_target":f.target_index,"geometry":impact_geometry}
 
 func _capture(phase:String)->bool:
 	if not _native:return true
 	await RenderingServer.frame_post_draw
 	return ck(_write_frame(phase),"original native viewport "+phase)
+
+func _click_field(f:TeamBattleView,target:int)->bool:
+	var local:Vector2=f.mass_nameplate_rect(target).get_center() if f.mass_mode else f.small_nameplate_rect(target).get_center()
+	var at:Vector2=f.stage.get_global_transform()*local
+	if not ck(root.get_visible_rect().has_point(at),"actual target plate pointer inside viewport "+str(target)):return false
+	var fired:Array=[]
+	var observer:Callable=func(idx:int):fired.append(idx)
+	f.target_selected.connect(observer)
+	var motion:=InputEventMouseMotion.new();motion.position=at;motion.global_position=at;root.push_input(motion,true)
+	for down in [true,false]:
+		var ev:=InputEventMouseButton.new();ev.button_index=MOUSE_BUTTON_LEFT;ev.pressed=down;ev.position=at;ev.global_position=at;root.push_input(ev,true);await process_frame
+	await frames(2)
+	if is_instance_valid(f):f.target_selected.disconnect(observer)
+	return ck(fired==[target],"exact actual field pointer target "+str(target)+" emitted "+str(fired))
 
 func _run()->void:
 	var expected:String=OS.get_environment("RUBEZH_SOLO_QA_XDG").simplify_path()
@@ -175,13 +200,13 @@ func _run()->void:
 	if not ck(_source.length()==40 and _mode in [1,2,5,30] and _out.is_absolute_path() and DirAccess.make_dir_recursive_absolute(_out)==OK and (not _native or DisplayServer.get_name()!="headless"),"pinned source and mode, real renderer and output"):stop();return
 	if ResourceLoader.exists("res://tests/combat_visual_overlap_q03.gd"):_geometry=load("res://tests/combat_visual_overlap_q03.gd")
 	if _strict and not ck(_geometry!=null,"independent candidate geometry QA available"):stop();return
-	_manifest={"source":_source,"mode":_mode,"resolution":[_size.x,_size.y],"renderer":DisplayServer.get_name(),"seed":549813,"strict":_strict,"fixture":"isolated actual Game with explicit levels/schedules and canonical combat jobs; no user save"}
+	_manifest={"source":_source,"mode":_mode,"case":_case_name(),"resolution":[_size.x,_size.y],"renderer":DisplayServer.get_name(),"seed":928137 if _pve else 549813,"strict":_strict,"fixture":"isolated actual Game with explicit levels/schedules and canonical combat jobs; no user save"}
 	Engine.max_fps=60;root.borderless=true;root.position=Vector2i.ZERO;root.size=_size
 	game=root.get_node_or_null("Game")
 	if not ck(is_instance_valid(game) and game.player.is_empty() and not FileAccess.file_exists(game.save_path) and root.get_node_or_null("CoopSession")==null,"fresh standalone Game, no existing save"):stop();return
 	game.set_process(false);game.activity_worker_count=1;game.save_enabled=false;game.save_path="user://visualfix-native.save"
-	var cls:String="archer" if _mode==1 else "warrior"
-	if not ck(game.create_character("QA Рубеж",0,cls,"QA Визуал", "f2p",549813).get("ok",false) and game.npcs.size()==1000,"actual new seeded world"):stop();return
+	var cls:String="assassin" if _pve else ("archer" if _mode==1 else "warrior")
+	if not ck(game.create_character("QA Combat" if _pve else "QA Рубеж",0,cls,"QA Combat World" if _pve else "QA Визуал", "f2p",928137 if _pve else 549813).get("ok",false) and game.npcs.size()==1000,"actual new seeded world"):stop();return
 	game.set_speed(0)
 	if not ck(change_scene_to_file("res://scenes/main.tscn")==OK,"actual Main scene entry"):stop();return
 	await frames(8);ui=current_scene
@@ -193,6 +218,15 @@ func _run()->void:
 	var snap:Dictionary=game.manual_state();_initial_count=snap.events.size()
 	var chosen:int=int(snap.choice.recommended_target)
 	var skill:String=str(snap.choice.recommended_skill)
+	if _strict:
+		var f:TeamBattleView=_field()
+		var geometry_target:int=chosen
+		for idx in exact_choices(snap).keys():
+			if idx!=chosen:geometry_target=int(idx);break
+		var before_digest:String=Worker.digest(S.job(game,id).session)
+		if not await _click_field(f,geometry_target) or not ck(ui.manual_ui.selected_target==geometry_target and Worker.digest(S.job(game,id).session)==before_digest,"actual field selection exact index does not mutate canonical session"):stop();return
+		if geometry_target!=chosen and not await _click_field(f,chosen):stop();return
+		if not ck(ui.manual_ui.selected_target==chosen and Worker.digest(S.job(game,id).session)==before_digest,"restore recommended target via actual field click with identical canonical digest"):stop();return
 	if ui.manual_ui.selected_target!=chosen:
 		var target:Control=find_meta(ui.center,"target_index",chosen)
 		if not is_instance_valid(target):target=find_meta(ui.center,"manual_recommended_target",chosen)
@@ -211,7 +245,7 @@ func _run()->void:
 
 func stop()->void:
 	if is_instance_valid(game):game.save_enabled=false
-	if _native:ck(_originals.size()>=2 and _originals.has("%dv%d-%dx%d-idle.png"%[_mode,_mode,_size.x,_size.y]) and _originals.has("%dv%d-%dx%d-committed.png"%[_mode,_mode,_size.x,_size.y]),"two required original native checkpoints")
+	if _native:ck(_originals.size()>=2 and _originals.has("%s-%dx%d-idle.png"%[_case_name(),_size.x,_size.y]) and _originals.has("%s-%dx%d-committed.png"%[_case_name(),_size.x,_size.y]),"two required original native checkpoints")
 	_manifest["originals"]=_originals;_manifest["checks"]=checks;_manifest["failures"]=failures
 	if _out.is_absolute_path():
 		var file:=FileAccess.open(_out.path_join("manifest.json"),FileAccess.WRITE)

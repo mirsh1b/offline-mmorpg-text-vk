@@ -3,6 +3,7 @@ extends RefCounted
 # Guild interface exclusively presents and invokes the persistent Guild/Game API.
 const SocialSkin=preload("res://scripts/ui_social_skin.gd")
 const GroupVisual=preload("res://scripts/ui_group_visual.gd")
+const VaultVisual=preload("res://scripts/ui_vault_visual.gd")
 const Present=preload("res://scripts/battle_stats_presenter.gd")
 const Timing=preload("res://scripts/ui_group_timing.gd")
 const CalendarRules=preload("res://scripts/ui_calendar.gd")
@@ -107,8 +108,7 @@ func render(owner) -> void:
 	# Art is a contained backdrop; hierarchy and all live information are
 	# still ordinary native controls. The actual crest and chief stay first.
 	var hero=GroupVisual.hero(ui,ui.center,true,134);hero.set_meta("guild_visual_masthead",true)
-	var crest=GroupVisual.panel(hero,GOLD,5,GroupVisual.INK);crest.size_flags_vertical=Control.SIZE_SHRINK_CENTER
-	ui._texture(crest,Heraldry.crest(str(guild.get("id",""))),75,75)
+	VaultVisual.banner(hero,Heraldry.crest(str(guild.get("id",""))))
 	var info=ui._v(hero,2);info.size_flags_horizontal=Control.SIZE_EXPAND_FILL;info.alignment=BoxContainer.ALIGNMENT_CENTER
 	ui._text(info,"СВОЁ БРАТСТВО  ·  РУБЕЖ",13,GroupVisual.GOLD)
 	GroupVisual.title(ui,info,str(guild.get("name","Гильдия")),32)
@@ -588,7 +588,7 @@ func _command_overview(parent:Control,guild:Dictionary,public_view:bool)->void:
 		var deputy:Dictionary=ui._find_actor(str(guild.get("deputy_id","")))
 		var deputy_card=GroupVisual.panel(row,Color("b8a4d8"),6);SocialSkin.cols(deputy_card,190)
 		var d=ui._h(deputy_card,5)
-		if not deputy.is_empty() and _role(guild,deputy)=="deputy":ui._portrait(d,deputy,40)
+		if not deputy.is_empty() and _role(guild,deputy)=="deputy":VaultVisual.portrait(ui,d,deputy,Color("b8a4d8"),42)
 		var words=ui._v(d,1);words.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		ui._text(words,"ЗАМЕСТИТЕЛЬ",14,MUTED)
 		if not deputy.is_empty() and _role(guild,deputy)=="deputy":
@@ -597,7 +597,7 @@ func _command_overview(parent:Control,guild:Dictionary,public_view:bool)->void:
 		else:ui._text(words,"Не назначен",16,MUTED)
 	var tactic_card=GroupVisual.panel(row,GroupVisual.TEAL,6);SocialSkin.cols(tactic_card,240)
 	var t=ui._h(tactic_card,8)
-	if not commander.is_empty():ui._portrait(t,commander,40)
+	if not commander.is_empty():VaultVisual.portrait(ui,t,commander,GroupVisual.TEAL,42)
 	var details=ui._v(t,1);details.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	ui._text(details,"ТАКТИК · ОТДЕЛЬНАЯ РОЛЬ",14,MUTED)
 	if not commander.is_empty():
@@ -675,7 +675,7 @@ func _deputy_controls(guild:Dictionary,actor:Dictionary,parent:Control=null)->vo
 	var body=ui._v(card,3);var head=ui._h(body,7)
 	var deputy:Dictionary=ui._find_actor(str(guild.get("deputy_id","")))
 	var current:bool=not deputy.is_empty() and _role(guild,deputy)=="deputy"
-	if current:ui._portrait(head,deputy,40)
+	if current:VaultVisual.portrait(ui,head,deputy,Color("b8a4d8"),42)
 	var col=ui._v(head,1);col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	ui._text(col,"ЗАМЕСТИТЕЛЬ",13,Color("b8a4d8"))
 	ui._text(col,str(deputy.get("nick","")) if current else "Не назначен",19,GroupVisual.IVORY,true)
@@ -1595,7 +1595,10 @@ func _confirm_treasury(scope:Array,kind:String,args:Dictionary)->void:
 
 func _render_treasury(guild:Dictionary,actor:Dictionary)->void:
 	var scope:Array=_treasury_scope_for(guild,actor)
-	ui._heading(ui.center,"Казна и банк трофеев","Только реальные взносы, заработанное золото и трофеи совместных боёв.")
+	var chapter=ui._h(ui.center,12)
+	GroupVisual.title(ui,chapter,"Казна и банк трофеев",30).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	ui._text(chapter,"ХРАНИЛИЩЕ БРАТСТВА · ВНУТРЕННИЙ УЧЁТ",13,VaultVisual.GOLD)
+	ui._text(ui.center,"Только реальные взносы, заработанное золото и трофеи совместных боёв.",15,GroupVisual.MUTED,true)
 	var audit:Dictionary={}
 	if Guild.has_method("treasury_snapshot"):audit=Guild.treasury_snapshot(ui.game,str(guild.get("id","")),actor)
 	if not audit.is_empty():
@@ -1605,37 +1608,37 @@ func _render_treasury(guild:Dictionary,actor:Dictionary)->void:
 			GroupVisual.button(button,GroupVisual.GOLD,true);button.toggle_mode=true;button.set_pressed_no_signal(treasury_view==pair[0]);button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		if treasury_view=="ledger":_render_treasury_ledger(audit);return
 		if treasury_view=="decisions":_render_treasury_decisions(guild,actor);return
-	var funds=GroupVisual.panel(ui.center,GroupVisual.GOLD,6);var v=ui._v(funds,5)
-	var row=ui._h(v,12)
-	_guild_stat(row,"КАЗНА ГИЛЬДИИ",ui._fmt(guild.get("treasury",0))+" зол.","Реальные накопления гильдии")
-	_guild_stat(row,"ВАШ КОШЕЛЁК",ui._fmt(actor.get("gold",0))+" зол.","Личные средства")
-	_guild_stat(row,"ЛИЧНЫЙ ВЗНОС",ui._fmt(actor.get("guild_contrib",0)),"Вклад в развитие братства")
-	var spacer=ui._spacer(row,0,1);spacer.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var workspace=ui._h(ui.center,8);workspace.set_meta("guild_vault_workspace",true)
+	VaultVisual.vault(ui,workspace,guild,actor,audit)
+	var v=VaultVisual.operation_panel(ui,workspace)
+	var row=ui._h(v,7);ui._text(row,"Личный взнос",16,GroupVisual.IVORY).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var amount:SpinBox=_treasury_amount(row,"contribute_amount",1,int(actor.get("gold",0)),120)
-	var contribute=ui._button(row,"Внести в казну",func():_treasury_dispatch(scope,"guild_contribute",{"gold":int(amount.value)}),152,35,GREEN)
+	var contribute=GroupVisual.button(ui._button(row,"Внести в казну",func():_treasury_dispatch(scope,"guild_contribute",{"gold":int(amount.value)}),152,35,GREEN),GroupVisual.GREEN)
 	var sync_contribute=func():_treasury_button_state(contribute,scope,"guild_contribute",{"gold":int(amount.value)},"Личный взнос: "+ui._fmt(amount.value)+" зол.")
 	amount.value_changed.connect(func(_value):sync_contribute.call());sync_contribute.call()
 	var members=Guild.members(ui.game,str(guild.get("id","")))
 	if _is_leader(actor) and not members.is_empty():
 		ui._line(v)
-		var admin=ui._h(v,7);ui._text(admin,"Выдать золото",18,GOLD)
+		var admin=ui._h(v,7);ui._text(admin,"Выдать золото",16,GroupVisual.IVORY).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		var target:OptionButton=_treasury_picker(admin,"grant_target",members)
 		var gold:SpinBox=_treasury_amount(admin,"grant_amount",1,int(guild.get("treasury",0)),105)
-		var grant=ui._button(admin,"Проверить",func():_confirm_treasury(scope,"guild_grant_treasury",{"target_id":_treasury_target(target),"gold":int(gold.value)}),100,34)
+		var grant=GroupVisual.button(ui._button(admin,"Проверить",func():_confirm_treasury(scope,"guild_grant_treasury",{"target_id":_treasury_target(target),"gold":int(gold.value)}),100,34),GroupVisual.GOLD)
 		grant.set_meta("treasury_operation","guild_grant_treasury")
 		var sync_grant=func():_treasury_button_state(grant,scope,"guild_grant_treasury",{"target_id":_treasury_target(target),"gold":int(gold.value)},"Проверить точного получателя и сумму.")
 		target.item_selected.connect(func(_index):sync_grant.call());gold.value_changed.connect(func(_value):sync_grant.call());sync_grant.call()
-		var gap=ui._spacer(admin,0,0);gap.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		if ui.game.has_method("guild_invest"):
-			ui._text(admin,"Развитие братства",18,GOLD)
-			var investment:SpinBox=_treasury_amount(admin,"invest_amount",100,mini(5000,int(guild.get("treasury",0))),105)
-			var invest=ui._button(admin,"Вложить в опыт",func():_confirm_treasury(scope,"guild_invest",{"amount":int(investment.value)}),146,34,GREEN)
+			var invest_row=ui._h(v,7);ui._text(invest_row,"Развитие братства",16,GroupVisual.IVORY).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			var investment:SpinBox=_treasury_amount(invest_row,"invest_amount",100,mini(5000,int(guild.get("treasury",0))),105)
+			var invest=GroupVisual.button(ui._button(invest_row,"Вложить в опыт",func():_confirm_treasury(scope,"guild_invest",{"amount":int(investment.value)}),146,34,GREEN),GroupVisual.GREEN)
 			invest.set_meta("treasury_operation","guild_invest")
 			var sync_invest=func():_treasury_button_state(invest,scope,"guild_invest",{"amount":int(investment.value)},"Безвозвратное вложение 100–5000 золота из казны. Каждые 8 золота дают 1 XP гильдии.")
 			investment.value_changed.connect(func(_value):sync_invest.call());sync_invest.call()
+		ui._text(v,"Рабочие распоряжения главы и заместителя · каждое решение проверяется перед расходом.",14,GroupVisual.MUTED,true)
+	else:ui._text(v,"Выдачи, распределение трофеев и развитие доступны главе и заместителю. Ваш личный взнос сохраняется.",15,GroupVisual.MUTED,true)
 	if Guild.has_method("loot_policy_name"):
-		var policy_row=ui._h(ui.center,8)
-		ui._text(policy_row,"Правило трофеев",18,GOLD)
+		var policy_panel=GroupVisual.panel(ui.center,GroupVisual.GOLD,6,GroupVisual.ELEVATED)
+		var policy_row=ui._h(policy_panel,8)
+		GroupVisual.title(ui,policy_row,"Правило трофеев",19)
 		var policy=str(guild.get("loot_policy","need_contribution"))
 		ui._text(policy_row,Guild.loot_policy_name(policy),17,TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		if _is_leader(actor) and ui.game.has_method("guild_set_loot_policy"):
@@ -1651,34 +1654,34 @@ func _render_treasury(guild:Dictionary,actor:Dictionary)->void:
 	for key in treasury_draft.keys():
 		if str(key).begins_with("loot:") and not key in item_keys:treasury_draft.erase(key)
 	var title=ui._h(ui.center,8)
-	ui._text(title,"Банк добычи · %d предметов"%bank.size(),23,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	if not _is_leader(actor):ui._text(title,"Выдачи разрешены главе и заместителю",15,MUTED)
-	var table=_table(ui.center)
-	if bank.is_empty():_column(_table_row(table,0),"Банк пуст. Рейды и гильдейские победы принесут настоящую добычу.",0,17,MUTED,true)
+	GroupVisual.title(ui,title,"Банк добычи · %d предметов"%bank.size(),27).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	if not _is_leader(actor):ui._text(title,"Выдачи разрешены главе и заместителю",15,GroupVisual.MUTED)
+	if bank.is_empty():
+		var empty=GroupVisual.panel(ui.center,EDGE,8);ui._text(empty,"Банк пуст. Рейды и гильдейские победы принесут настоящую добычу.",17,GroupVisual.MUTED,true)
 	else:
-		var head=_table_row(table,0,true)
-		_column(head,"ТРОФЕЙ",350,13,MUTED,true)
-		_column(head,"УРОВЕНЬ",110,13,MUTED,false,true)
-		_column(head,"РЕДКОСТЬ",170,13,MUTED,false,true)
-		_column(head,"ГС",115,13,MUTED,false,true)
-		if Guild.has_method("loot_candidates"):_column(head,"ОБСУЖДЕНИЕ",135,13,MUTED,false,true)
-		if _is_leader(actor):_column(head,"ПОЛУЧАТЕЛЬ И ВЫДАЧА",310,13,MUTED,false,true)
-		for i in range(bank.size()):
-			var item=bank[i];var item_id=str(item.get("id",""));var row_item=_table_row(table,i)
-			var trophy=ui._h(row_item,7);trophy.custom_minimum_size.x=350;trophy.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-			ui._item_icon(trophy,item,34)
-			var label=_column(trophy,str(item.get("name","Предмет")),290,17,ui._rarity_color(ui._rarity(item)),true);label.tooltip_text=ui._item_details(item)
-			_column(row_item,str(item.get("level",1)),110,16,IVORY,false,true)
-			_column(row_item,ui._rarity_name(ui._rarity(item)),170,16,ui._rarity_color(ui._rarity(item)),false,true)
-			_column(row_item,ui._fmt(ui.Economy.gear_item_score(item)) if ui.Economy.has_method("gear_item_score") else "—",115,16,TEAL,false,true)
+		var grid=GridContainer.new();grid.columns=2;grid.add_theme_constant_override("h_separation",8);grid.add_theme_constant_override("v_separation",7);ui.center.add_child(grid)
+		grid.set_meta("guild_vault_trophies",true)
+		for item in bank:
+			var item_id:String=str(item.get("id",""));var rarity=ui._rarity(item);var tint:Color=ui._rarity_color(rarity)
+			var card=VaultVisual.trophy_card(ui,grid,tint);card.set_meta("guild_vault_trophy",item_id)
+			var identity=ui._h(card,9)
+			var art=GroupVisual.panel(identity,tint,4,GroupVisual.INK);art.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+			ui._item_icon(art,item,56)
+			var details=ui._v(identity,2);details.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			var label=ui._text(details,str(item.get("name","Предмет")),20,tint);label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+			label.tooltip_text=ui._item_details(item);label.set_meta("guild_vault_trophy_name",item_id)
+			var facts=ui._h(details,7)
+			GroupVisual.badge(ui,facts,ui._rarity_name(rarity),tint,14)
+			ui._text(facts,"Ур. %s · ГС %s"%[item.get("level",1),ui._fmt(ui.Economy.gear_item_score(item)) if ui.Economy.has_method("gear_item_score") else "—"],15,GroupVisual.TEAL,true)
+			var row_item=ui._h(card,5)
 			if Guild.has_method("loot_candidates"):
 				var candidates=Guild.loot_candidates(ui.game,str(guild.get("id","")),item_id)
-				var inspect=ui._button(row_item,"Кандидаты · %d"%candidates.size(),func():_loot_candidates(scope,item_id),135,31,TEAL)
+				var inspect=GroupVisual.button(ui._button(row_item,"Кандидаты · %d"%candidates.size(),func():_loot_candidates(scope,item_id),135,31,TEAL),GroupVisual.TEAL)
 				inspect.set_meta("guild_loot_candidate_button",item_id)
 				inspect.tooltip_text="Сохранённый вклад и правило добычи; потребность и доступность проверяются сейчас."
 			if _is_leader(actor) and not members.is_empty():
-				var recipient:OptionButton=_treasury_picker(row_item,"loot:"+item_id,members)
-				var give=ui._button(row_item,"Проверить",func():_confirm_treasury(scope,"guild_allocate_loot",{"item_id":item_id,"target_id":_treasury_target(recipient)}),105,32,GREEN)
+				var recipient:OptionButton=_treasury_picker(row_item,"loot:"+item_id,members);recipient.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+				var give=GroupVisual.button(ui._button(row_item,"Проверить",func():_confirm_treasury(scope,"guild_allocate_loot",{"item_id":item_id,"target_id":_treasury_target(recipient)}),105,32,GREEN),GroupVisual.GREEN)
 				give.set_meta("treasury_operation","guild_allocate_loot");give.set_meta("treasury_item_id",item_id)
 				var sync_give=func():_treasury_button_state(give,scope,"guild_allocate_loot",{"item_id":item_id,"target_id":_treasury_target(recipient)},"Проверить этот трофей, получателя и сохранённый вклад.")
 				recipient.item_selected.connect(func(_index):sync_give.call());sync_give.call()
@@ -1686,24 +1689,32 @@ func _render_treasury(guild:Dictionary,actor:Dictionary)->void:
 
 func _render_treasury_ledger(audit:Dictionary)->void:
 	var labels={"player_choice":"Решения игрока","generous":"Щедрый","balanced":"Взвешенный","selfish":"Корыстный"}
-	var plate=ui._panel(ui.center,Color("222c33"),Color("776448"),8);var v=ui._v(plate,5)
-	var bar=ui._h(v,10)
-	_guild_stat(bar,"ТЕКУЩАЯ КАЗНА",ui._fmt(audit.get("balance",0))+" зол.","Реальный баланс гильдии")
-	_guild_stat(bar,"СТИЛЬ ГЛАВЫ",str(labels.get(str(audit.get("style","")),"—")),"Наблюдаемая политика игрового главы")
-	_guild_stat(bar,"РЕЗЕРВ",ui._fmt(audit.get("reserve_target",0))+" зол.","Целевой резерв")
-	_guild_stat(bar,"ПРАВИЛО ТРОФЕЕВ",str(audit.get("loot_policy_name","—")),"Объявленное правило; выдачу вручную определяет глава или заместитель")
-	ui._text(v,str(audit.get("reserve_rule","")),15,MUTED,true)
-	ui._heading(ui.center,"История казны","Операции текущего братства: фактические поступления и расходы. Доступ членам; публично не раскрывается.")
 	var ledger:Array=audit.get("ledger",[]).duplicate()
 	ledger.sort_custom(func(a,b):return int(a.get("seq",0))>int(b.get("seq",0)))
+	var inflow:int=0;var outflow:int=0
+	for entry in ledger:
+		var delta:int=int(entry.get("after",0))-int(entry.get("before",0))
+		if delta>0:inflow+=delta
+		elif delta<0:outflow-=delta
+	var plate=GroupVisual.panel(ui.center,VaultVisual.GOLD,9,VaultVisual.WARM);var v=ui._v(plate,5);plate.set_meta("guild_vault_ledger",true)
+	var heading=ui._h(v,12);GroupVisual.title(ui,heading,"Книга казны",29).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var balance=GroupVisual.title(ui,heading,ui._fmt(audit.get("balance",0))+" зол.",31);balance.set_meta("guild_vault_ledger_balance",int(audit.get("balance",0)))
+	var bar=ui._h(v,6)
+	GroupVisual.metric(ui,bar,"ПОСТУПЛЕНИЯ","+"+ui._fmt(inflow)+" зол.","Сохранённые операции",GroupVisual.GREEN)
+	GroupVisual.metric(ui,bar,"РАСХОДЫ","−"+ui._fmt(outflow)+" зол.","Сохранённые операции",GroupVisual.RED)
+	GroupVisual.metric(ui,bar,"РЕЗЕРВ",ui._fmt(audit.get("reserve_target",0))+" зол.","Целевой ориентир",GroupVisual.GOLD)
+	GroupVisual.metric(ui,bar,"СТИЛЬ ГЛАВЫ",str(labels.get(str(audit.get("style","")),"—")),"Наблюдаемая политика",GroupVisual.TEAL)
+	ui._text(v,"Правило трофеев: "+str(audit.get("loot_policy_name","—"))+" · "+str(audit.get("reserve_rule","")),15,GroupVisual.IVORY,true)
+	ui._text(v,"Поступления и расходы суммированы только по сохранённым строкам журнала, не за всё время.",14,GroupVisual.MUTED,true)
+	ui._heading(ui.center,"История казны","Фактические поступления и расходы. Доступ членам; публично не раскрывается.")
 	var limit=15 if not ui.chat_expanded else 12
 	var pages=maxi(1,ceili(float(ledger.size())/float(limit)));treasury_page=clampi(treasury_page,0,pages-1)
-	var table=_table(ui.center);var header=_table_row(table,0,true)
+	var table=ui._v(ui.center,1);var header=VaultVisual.ledger_row(ui,table,0,true)
 	for pair in [["ВРЕМЯ",100],["ОПЕРАЦИЯ",190],["КТО",250],["ПОЛУЧАТЕЛЬ",250],["ИЗМЕНЕНИЕ",135],["ДО",145],["ПОСЛЕ",145]]:
 		_column(header,pair[0],pair[1],13,MUTED,pair[0] in ["КТО","ПОЛУЧАТЕЛЬ"],true)
 	var kinds={"founding":"Основание","deposit":"Взнос","investment":"Развитие","grant":"Выдача","withdrawal":"Изъятие","raid_reward":"Награда рейда","war_reward":"Награда войны"}
 	for i in range(treasury_page*limit,mini(ledger.size(),(treasury_page+1)*limit)):
-		var entry=ledger[i];var row=_table_row(table,i);row.set_meta("guild_treasury_transaction",str(entry.get("receipt","")))
+		var entry=ledger[i];var delta:int=int(entry.get("after",0))-int(entry.get("before",0));var row=VaultVisual.ledger_row(ui,table,i,false,GroupVisual.GREEN if delta>0 else (GroupVisual.RED if delta<0 else GroupVisual.GOLD));row.set_meta("guild_treasury_transaction",str(entry.get("receipt","")))
 		_column(row,ui._short_time(float(entry.get("time",0))),100,15,MUTED,false,true)
 		_column(row,str(kinds.get(str(entry.get("kind","")),"Операция")),190,16,IVORY,false,true)
 		for key in ["actor_id","target_id"]:
@@ -1713,7 +1724,7 @@ func _render_treasury_ledger(audit:Dictionary)->void:
 		_column(row,"%s%s"%["+" if change>0 else ("−" if change<0 else ""),ui._fmt(absi(change))],135,17,GREEN if change>0 else (RED if change<0 else MUTED),false,true)
 		_column(row,ui._fmt(before),145,16,MUTED,false,true)
 		_column(row,ui._fmt(after),145,16,GOLD,false,true)
-	if ledger.is_empty():_column(_table_row(table,0),"В журнале ещё нет операций.",0,16,MUTED,true)
+	if ledger.is_empty():_column(VaultVisual.ledger_row(ui,table,0),"В журнале ещё нет операций.",0,16,MUTED,true)
 	_pager(ui.center,treasury_page,pages,ledger.size(),limit,func(page):treasury_page=page;ui._render_center())
 
 # Only already-recorded private guild announcements. A complaint is an
@@ -1732,7 +1743,8 @@ func _render_treasury_decisions(guild:Dictionary,actor:Dictionary)->void:
 	var trophy_count:int=all.filter(func(row):return row.event.get("category")=="Трофеи").size()
 	var loot_disputes:int=all.filter(func(row):return row.event.get("category")=="Спор о трофеях").size()
 	var gold_disputes:int=all.filter(func(row):return row.event.get("category")=="Спор о казне").size()
-	var plate=SocialSkin.surface(ui,ui.center,GOLD,6);var v=ui._v(plate,5)
+	var plate=GroupVisual.panel(ui.center,VaultVisual.GOLD,8,VaultVisual.WARM);var v=ui._v(plate,5)
+	GroupVisual.title(ui,v,"Решения хранителей",27)
 	var summary=ui._h(v,6)
 	_guild_stat(summary,"ТРОФЕИ · ЗАПИСИ",str(trophy_count),"Сохранённые выдачи и объявления правил, не количество предметов за всё время.")
 	_guild_stat(summary,"СПОРЫ О ТРОФЕЯХ",str(loot_disputes),"Только фактически объявленные споры.")
@@ -1744,12 +1756,12 @@ func _render_treasury_decisions(guild:Dictionary,actor:Dictionary)->void:
 		ui._nav_skin(button);button.toggle_mode=true;button.set_pressed_no_signal(decision_filter==pair[0]);button.size_flags_horizontal=Control.SIZE_EXPAND_FILL;button.set_meta("guild_decision_filter",pair[0])
 	var rows:Array=all.filter(func(row):return decision_filter=="all" or (decision_filter=="loot" and row.event.get("category")=="Трофеи") or (decision_filter=="disputes" and str(row.event.get("category","")) in ["Спор о трофеях","Спор о казне"]))
 	var limit:int=12 if not ui.chat_expanded else 9;var pages:int=maxi(1,ceili(float(rows.size())/float(limit)));decision_page=clampi(decision_page,0,pages-1)
-	var table=_table(ui.center);var header=_table_row(table,0,true)
+	var table=ui._v(ui.center,1);var header=VaultVisual.ledger_row(ui,table,0,true)
 	_column(header,"ВРЕМЯ",145,14,MUTED);_column(header,"ЗАПИСЬ",188,14,MUTED);_column(header,"ТОЧНЫЙ ТЕКСТ ХРОНИКИ",300,14,MUTED,true)
-	if rows.is_empty():_column(_table_row(table,0),"Нет сохранённых объявлений спора." if decision_filter=="disputes" else "Записей о трофеях пока нет.",0,17,MUTED,true)
+	if rows.is_empty():_column(VaultVisual.ledger_row(ui,table,0),"Нет сохранённых объявлений спора." if decision_filter=="disputes" else "Записей о трофеях пока нет.",0,17,MUTED,true)
 	for index in range(decision_page*limit,mini(rows.size(),(decision_page+1)*limit)):
 		var entry:Dictionary=rows[index];var event:Dictionary=entry.event;var category:String=str(event.get("category",""));var dispute:bool=category!="Трофеи"
-		var row=_table_row(table,index,false,RED if dispute else TEAL);row.set_meta("guild_decision_record",int(entry.index))
+		var row=VaultVisual.ledger_row(ui,table,index,false,GroupVisual.RED if dispute else GroupVisual.TEAL);row.set_meta("guild_decision_record",int(entry.index))
 		_column(row,ui._time_string(float(ui.game.clock_origin_min)+float(event.get("time",0))),145,15,MUTED)
 		_column(row,category,188,16,RED if dispute else TEAL)
 		var text=ui._text(row,str(event.get("text","")),16,IVORY,true);text.size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -1924,8 +1936,7 @@ func _public_recruitment(parent:Control,g:Dictionary,actor:Dictionary)->void:
 func _render_public(guild:Dictionary,actor:Dictionary)->void:
 	var m=_public_metrics(guild)
 	var row=GroupVisual.hero(ui,ui.center,true,128);row.set_meta("guild_public_visual_masthead",true)
-	var crest=GroupVisual.panel(row,GOLD,5,GroupVisual.INK);crest.size_flags_vertical=Control.SIZE_SHRINK_CENTER
-	ui._texture(crest,Heraldry.crest(str(guild.get("id",""))),70,70)
+	VaultVisual.banner(row,Heraldry.crest(str(guild.get("id",""))))
 	var identity=ui._v(row,1);identity.size_flags_horizontal=Control.SIZE_EXPAND_FILL;identity.alignment=BoxContainer.ALIGNMENT_CENTER
 	ui._text(identity,"ПУБЛИЧНОЕ БРАТСТВО  ·  РЕЕСТР",13,GroupVisual.GOLD)
 	GroupVisual.title(ui,identity,str(guild.get("name","Гильдия")),30)

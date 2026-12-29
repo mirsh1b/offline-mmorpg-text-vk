@@ -2,6 +2,7 @@ extends RefCounted
 
 const SocialSkin=preload("res://scripts/ui_social_skin.gd")
 const GroupVisual=preload("res://scripts/ui_group_visual.gd")
+const VaultVisual=preload("res://scripts/ui_vault_visual.gd")
 const Present=preload("res://scripts/battle_stats_presenter.gd")
 const Timing=preload("res://scripts/ui_group_timing.gd")
 const GroupTiming=preload("res://scripts/group_timing.gd")
@@ -364,8 +365,7 @@ func _members(party:Dictionary,p:Dictionary)->void:
 	var head=GroupVisual.hero(ui,ui.center,false,124);head.set_meta("party_visual_masthead",true)
 	var leader_actor:Dictionary=ui._find_actor(str(party.get("leader_id","")))
 	if not leader_actor.is_empty():
-		var portrait=GroupVisual.panel(head,GroupVisual.TEAL,4,GroupVisual.INK);portrait.size_flags_vertical=Control.SIZE_SHRINK_CENTER
-		ui._portrait(portrait,leader_actor,68)
+		var portrait=VaultVisual.portrait(ui,head,leader_actor,GroupVisual.GOLD,72);portrait.size_flags_vertical=Control.SIZE_SHRINK_CENTER
 	var words=ui._v(head,2);words.size_flags_horizontal=Control.SIZE_EXPAND_FILL;words.alignment=BoxContainer.ALIGNMENT_CENTER
 	ui._text(words,"ПОСТОЯННЫЙ ОТРЯД  ·  СОВМЕСТНЫЙ ПОХОД",13,GroupVisual.GOLD)
 	GroupVisual.title(ui,words,str(party.get("name","Отряд")),31)
@@ -393,7 +393,7 @@ func _members(party:Dictionary,p:Dictionary)->void:
 		var card=GroupVisual.panel(holder,tint,7,GroupVisual.ELEVATED);card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		card.custom_minimum_size.x=220;card.set_meta("social_party_member_row",id);card.set_meta("party_visual_member",id)
 		var r=ui._v(card,5);var identity=ui._h(r,6)
-		ui._portrait(identity,a,64)
+		VaultVisual.portrait(ui,identity,a,tint,62)
 		var who=ui._v(identity,1);who.size_flags_horizontal=Control.SIZE_EXPAND_FILL;who.alignment=BoxContainer.ALIGNMENT_CENTER
 		var nickname=ui._text(who,str(a.get("nick","?"))+(" · вы" if id==str(p.get("id","")) else ""),18,ui._nick_color(a))
 		nickname.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;nickname.tooltip_text=str(a.get("nick","?"))

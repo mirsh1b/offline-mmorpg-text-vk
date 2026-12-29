@@ -15,6 +15,8 @@ var _originals:Array=[]
 var _manifest:Dictionary={}
 var _initial_count:int=0
 var _impact_written:bool=false
+var _impact_samples:Array=[]
+var _impact_failure_saved:bool=false
 var _capture_impact:bool=false
 
 func _initialize()->void:
@@ -130,8 +132,8 @@ func _surface(id:String,phase:String)->bool:
 	var tgt:Dictionary=f.rows[m.selected_target]
 	if not ck(plate.get("nick")==tgt.nick and str(plate.get("hp","")).contains("%s/%s"%[tgt.hp,tgt.max_hp]),"actual nickname/HP plate bound to current selected target"):return false
 	var geometry:Dictionary={}
-	if _geometry!=null:
-		geometry=_geometry.inspect(f,"%dx%d-%dv%d-%s"%[_size.x,_size.y,_mode,_mode,phase],_strict,_native and _strict)
+	if _geometry!=null and not _native:
+		geometry=_geometry.inspect(f,"%dx%d-%dv%d-%s"%[_size.x,_size.y,_mode,_mode,phase],_strict,false)
 		if _strict:ck(geometry.get("ok",false),"independent q03 alpha and geometry checks")
 	var field_size:Vector2=f.arena_dimensions()*f.stage.scale
 	var committed:Array=[]
@@ -155,7 +157,7 @@ func _write_frame(phase:String)->bool:
 	return true
 
 func _native_frame()->void:
-	if not _capture_impact or _impact_written:return
+	if not _capture_impact or _impact_samples.size()>=10:return
 	var f:TeamBattleView=_field()
 	if not is_instance_valid(f) or f.events.size()<=_initial_count:return
 	var snap:Dictionary=game.manual_state()
@@ -166,17 +168,28 @@ func _native_frame()->void:
 		for clip in f._ability_layer.clips:
 			if clip.get("phase")!="windup":effect=true;break
 	if not effect:return
-	_impact_written=_write_frame("impact")
-	if _impact_written:
-		var impact_geometry:Dictionary={}
-		if _geometry!=null:
-			impact_geometry=_geometry.inspect(f,"%s-%dx%d-impact"%[_case_name(),_size.x,_size.y],_strict,_native and _strict)
-			if _strict:ck(impact_geometry.get("ok",false),"independent q03 alpha and geometry during actual action")
-		_manifest["impact"]={"event_count":f.events.size(),"events_digest":Worker.digest(snap.events),"selected_target":f.target_index,"geometry":impact_geometry}
+	var frame:int=Engine.get_process_frames()
+	if not _impact_samples.is_empty() and frame<=int(_impact_samples.back().process_frame):return
+	var idx:int=_impact_samples.size()+1
+	var sample:Dictionary={"event_count":f.events.size(),"events_digest":Worker.digest(snap.events),"selected_target":f.target_index,"process_frame":frame,"geometry":{}}
+	if _geometry!=null:
+		sample.geometry=_geometry.inspect(f,"%s-%dx%d-impact-%02d"%[_case_name(),_size.x,_size.y,idx],_strict,_native and _strict)
+		if _strict:ck(sample.geometry.get("ok",false),"independent actual action frame %02d"%idx)
+		if not sample.geometry.get("ok",false) and not _impact_failure_saved:
+			_impact_failure_saved=_write_frame("impact-failure-%02d"%idx)
+	_impact_samples.append(sample)
+	if not _impact_written:
+		_impact_written=_write_frame("impact")
+		if _impact_written:_manifest["impact"]=sample
 
 func _capture(phase:String)->bool:
 	if not _native:return true
 	await RenderingServer.frame_post_draw
+	var f:TeamBattleView=_field()
+	if _geometry!=null and is_instance_valid(f):
+		var geom:Dictionary=_geometry.inspect(f,"%s-%dx%d-%s"%[_case_name(),_size.x,_size.y,phase],_strict,_strict)
+		_manifest[phase]["geometry"]=geom
+		if _strict:ck(geom.get("ok",false),"independent q03 alpha and geometry at exact native "+phase+" frame")
 	return ck(_write_frame(phase),"original native viewport "+phase)
 
 func _click_field(f:TeamBattleView,target:int)->bool:
@@ -238,9 +251,11 @@ func _run()->void:
 	if not ck(not S.job(game,id).is_empty() and game.manual_state().get("events",[]).size()>_initial_count,"actual additional committed event, not speculative preview"):stop();return
 	if not _surface(id,"committed") or not await _capture("committed"):stop();return
 	# Give real effect clips time to draw; no domain time advances here.
-	if _native and not _impact_written:await frames(30)
-	_manifest["impact_written"]=_impact_written
-	if _native and _strict:ck(_impact_written,"required real action impact original + strict independent same-frame geometry")
+	if _native and _impact_samples.size()<10:await frames(40)
+	_manifest["impact_written"]=_impact_written;_manifest["impact_samples"]=_impact_samples
+	if _native and _strict:
+		ck(_impact_written,"required real action impact original + strict independent same-frame geometry")
+		ck(_impact_samples.size()>=6,"at least six actual effect-bearing frame_post_draw geometry samples (six to ten, no arbitrary lucky frame)")
 	ck(not FileAccess.file_exists(game.save_path),"no QA or user save written")
 	stop()
 

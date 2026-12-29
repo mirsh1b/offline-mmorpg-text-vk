@@ -40,6 +40,8 @@ var catalog_filter=0
 var catalog_sort=0
 var browse_mode=false
 var public_guild_id=""
+# UI-only navigation intent; only actual committed membership opens own workspace.
+var public_join_target:String=""
 var public_section="roster"
 var public_query=""
 var public_filter=0
@@ -69,6 +71,12 @@ func render(owner) -> void:
 	if Guild==null:return
 	var actor=ui._actor()
 	var guild=Guild.guild_of(ui.game,actor)
+	if not public_join_target.is_empty():
+		if str(guild.get("id",""))==public_join_target:
+			if public_guild_id==public_join_target:
+				public_guild_id="";browse_mode=false;section="members";member_page=0
+			public_join_target=""
+		elif not Timing.busy(ui.game):public_join_target=""
 	_treasury_scope_for(guild,actor)
 	if not public_guild_id.is_empty():
 		var inspected=Guild.get_guild(ui.game,public_guild_id)
@@ -1479,7 +1487,67 @@ func public_signature()->String:
 	var g=Guild.get_guild(ui.game,public_guild_id)
 	if g.is_empty():return "guild_removed"
 	var live=Guild.members(ui.game,public_guild_id).map(func(a):return [a.get("id",""),a.get("level",1),_role(g,a),a.get("guild_rank",""),a.get("online",false),a.get("rating",1000),hash(a.get("equipment",{})),a.get("combat_formation","auto")])
-	return str([g.get("level",1),g.get("leader_id",""),g.get("deputy_revision",0),hash(g.get("tactics_appointment",{})),g.get("rating",1000),g.get("raid_count",0),g.get("war_count",0),g.get("mass_war_count",0),live])
+	return str([g.get("level",1),g.get("leader_id",""),g.get("deputy_revision",0),hash(g.get("tactics_appointment",{})),g.get("rating",1000),g.get("raid_count",0),g.get("war_count",0),g.get("mass_war_count",0),live,_public_recruit_signature(g,ui._actor())])
+
+# Only the player's request state belongs in the publicly inspected profile.
+# Expiry, policy, rank, level and affected lock state are live, not inferred
+# from a once-rendered score or a stale invitation button.
+func _public_recruit_signature(g:Dictionary,actor:Dictionary)->Array:
+	var current:Dictionary=Guild.guild_of(ui.game,actor)
+	var aid:String=str(actor.get("id",""))
+	return [str(current.get("id","")),actor.get("level",1),actor.get("guild_rank",""),g.get("open",false),g.get("min_level",1),g.get("recruit_target",0),g.get("strategy",""),_pending_application(g,actor),Guild._active_invitation_index(ui.game,g,aid),g.get("pending_action",""),current.get("pending_action",""),Timing.busy(ui.game),int(ui.game.time_min)]
+
+func _public_recruit_status(g:Dictionary,actor:Dictionary)->Dictionary:
+	if g.is_empty():return {"method":"","reason":"Гильдия больше не существует."}
+	var current:Dictionary=Guild.guild_of(ui.game,actor)
+	var invitation:bool=Guild._active_invitation_index(ui.game,g,str(actor.get("id","")))>=0
+	if not current.is_empty():
+		if current.get("id")==g.get("id"):return {"method":"own","reason":"Это ваше братство.","label":"Моя гильдия"}
+		if invitation:return {"method":"career","reason":"Есть действительное приглашение. Условия перехода и подтверждение — в карьере.","label":"Открыть карьеру"}
+		return {"method":"","reason":"Вы состоите в «%s». Переход возможен только по действительному приглашению."%current.get("name","Гильдия")}
+	var method:String="guild_accept_invite" if invitation else "guild_apply"
+	var label:String="Принять приглашение" if invitation else ("Вступить" if g.get("open",false) else "Подать заявку")
+	var reason:String=""
+	if invitation:
+		var state:Dictionary=Guild.career_snapshot(ui.game,actor,str(g.get("id","")))
+		if not state.get("can_accept_invite",false):reason=str(state.get("invite_reason","Приглашение недоступно."))
+	else:
+		var admission:Dictionary=_admission(g,actor)
+		if not admission.get("eligible",false):reason=_admission_detail(admission)
+		if _pending_application(g,actor):label="Заявка на рассмотрении"
+	if reason.is_empty() and (not _available() or ui._timing_blocked(method,[str(g.get("id",""))])):reason="Герой занят; дождитесь завершения действия."
+	if reason.is_empty() and Guild._timed(ui.game):
+		var quote:Dictionary=Guild._quote_action(ui.game,actor,"guild_join" if invitation else "guild_apply",{"guild_id":str(g.get("id",""))})
+		if not quote.get("ok",false):reason=str(quote.get("error","Действие недоступно."))
+	return {"method":method,"label":label,"reason":reason,"invitation":invitation}
+
+func _public_recruit_dispatch(id:String,expected:String)->void:
+	var current:Dictionary=Guild.get_guild(ui.game,id)
+	var state:Dictionary=_public_recruit_status(current,ui._actor())
+	if expected!=str(state.get("method","")) or not str(state.get("reason","")).is_empty():
+		ui._show_notice(str(state.get("reason","Условия изменились. Проверьте текущий набор.")) if not str(state.get("reason","")).is_empty() else "Условия изменились. Проверьте текущий набор.")
+		ui._render_center(true);return
+	# Stay on the inspected guild for a queued application or failed request.
+	# A reservation is never claimed to be membership.
+	var result:Variant=ui._action(expected,[id],false)
+	if result is Dictionary and result.get("ok",false) and (expected=="guild_accept_invite" or current.get("open",false)):
+		public_join_target=id
+	ui._render_center(true)
+
+func _public_recruitment(parent:Control,g:Dictionary,actor:Dictionary)->void:
+	var status:Dictionary=_public_recruit_status(g,actor)
+	var method:String=str(status.get("method",""));var reason:String=str(status.get("reason",""));var gid:String=str(g.get("id",""))
+	var panel=SocialSkin.surface(ui,parent,TEAL,4);var row=ui._h(panel,8);var words=ui._v(row,1);words.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	ui._text(words,"НАБОР В БРАТСТВО",14,MUTED)
+	var detail:String=reason if not reason.is_empty() else ("Действительное приглашение · решение за вами." if status.get("invitation",false) else ("Открытый набор · вступление после подтверждённого действия." if g.get("open",false) else "Закрытый набор · заявку рассмотрит руководство."))
+	var label=ui._text(words,detail,16,GREEN if reason.is_empty() else MUTED,true);label.set_meta("guild_public_recruit_status",gid)
+	if method in ["own","career"]:
+		var go=ui._button(row,str(status.get("label","Моя гильдия")),func():public_guild_id="";browse_mode=false;section="career" if method=="career" else "members";ui._render_center(),188,36,TEAL)
+		go.set_meta("guild_public_recruit_navigation",gid)
+	elif not method.is_empty():
+		var apply=ui._button(row,str(status.get("label","Вступить")),func():_public_recruit_dispatch(gid,method),200,36,GREEN)
+		apply.disabled=not reason.is_empty();apply.tooltip_text=detail;apply.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+		apply.set_meta("guild_public_recruit_action",gid)
 
 func _render_public(guild:Dictionary,actor:Dictionary)->void:
 	var m=_public_metrics(guild)
@@ -1519,6 +1587,7 @@ func _render_public(guild:Dictionary,actor:Dictionary)->void:
 				var facts=ui._h(v,6)
 				for pair in [["activity","Активность"],["skill","Мастерство"],["reliability","Надёжность"],["team","Командная игра"],["trust","Доверие"]]:
 					if components.has(pair[0]):_guild_stat(facts,pair[1],"%d/100"%int(components[pair[0]]),"Подтверждённая составляющая отбора, не бонус от доната.")
+	_public_recruitment(v,guild,actor)
 	var tools=ui._h(ui.center,8)
 	for pair in [["roster","Состав"],["history","Войны, рейды и достижения"]]:
 		var button=ui._button(tools,pair[1],func():public_section=pair[0];ui._render_center(),0,36)

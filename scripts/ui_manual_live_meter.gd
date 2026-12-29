@@ -5,13 +5,14 @@ extends "res://scripts/ui_battle_meter.gd"
 signal preferences_changed(preferences:Dictionary)
 const Presenter=preload("res://scripts/battle_stats_presenter.gd")
 const MANUAL_SORT=["dps","damage","damage_taken","shield_absorbed","cc_applied"]
-const MANUAL_LABELS=["DPS","Нанесено HP","Получено HP","Поглощено щитом","Контроль"]
+const MANUAL_LABELS=["DPS","Урон","Получ.","Щит","Контр."]
+const MANUAL_TOOLTIPS=["HP-урон за каноническую секунду","Фактически нанесено HP","Фактически получено HP","Фактически поглощено щитом","Применения контроля"]
 const COMPACT_WIDTH:float=330.0
 var _ready_manual:bool=false
 var _manual_root:VBoxContainer
 var _elapsed_label:Label
 var _manual_tabs:Array[Button]=[]
-var _manual_sort:OptionButton
+var _manual_sort_tabs:Array[Button]=[]
 var _manual_expand:Button
 var _list:VBoxContainer
 var _manual_scroll:ScrollContainer
@@ -54,15 +55,17 @@ func _ready()->void:
 		b.set_meta("manual_meter_team",side);tabs.add_child(b);_manual_tabs.append(b)
 		var captured:int=side
 		b.pressed.connect(func():set_team(captured))
-	var sort_row:=_h(_manual_root,4)
-	var caption:=_label(sort_row,"Сортировка",13,MUTED);caption.custom_minimum_size.x=82
-	_manual_sort=OptionButton.new();_manual_sort.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	_manual_sort.custom_minimum_size.y=28;_manual_sort.add_theme_font_size_override("font_size",13)
-	for label in MANUAL_LABELS:_manual_sort.add_item(label)
-	sort_row.add_child(_manual_sort)
-	_manual_sort.set_meta("manual_meter_sort",true)
-	_manual_sort.item_selected.connect(func(option:int):
-		if option in range(MANUAL_SORT.size()):set_sort_metric(MANUAL_SORT[option]);_emit_preferences())
+	_label(_manual_root,"РЕЙТИНГ ПО",11,MUTED)
+	var sort_row:=_h(_manual_root,3)
+	for option in MANUAL_SORT.size():
+		var button:=Button.new();button.text=MANUAL_LABELS[option]
+		button.tooltip_text="Сортировка: "+MANUAL_TOOLTIPS[option]
+		button.toggle_mode=true;button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		button.custom_minimum_size.y=26;button.add_theme_font_size_override("font_size",12)
+		sort_row.add_child(button);_manual_sort_tabs.append(button)
+		button.set_meta("manual_meter_sort",MANUAL_SORT[option])
+		var key:String=MANUAL_SORT[option]
+		button.pressed.connect(func():set_sort_metric(key);_emit_preferences())
 	_manual_scroll=ScrollContainer.new();_manual_scroll.name="ManualCombatMeterScroll"
 	_manual_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
 	_manual_scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
@@ -123,7 +126,6 @@ func restore_preferences(preferences:Dictionary)->void:
 	var key:String=str(preferences.get("sort","dps"))
 	if not key in MANUAL_SORT:key="dps"
 	_sort=key
-	_manual_sort.select(MANUAL_SORT.find(key))
 	_restoring=false
 	_refresh(true)
 	_restore_scroll.call_deferred()
@@ -207,6 +209,7 @@ func _refresh(now:bool=true)->void:
 	_manual_expand.text="Компактно" if _expanded else "Развернуть"
 	_extra_grid.visible=_expanded
 	for side in 2:_manual_tabs[side].set_pressed_no_signal(side==_team)
+	for option in MANUAL_SORT.size():_manual_sort_tabs[option].set_pressed_no_signal(_sort==MANUAL_SORT[option])
 	var selected:int=int(_selection.get(_team,-1))
 	if not selected in ranked:
 		selected=ranked.front() if not ranked.is_empty() else -1

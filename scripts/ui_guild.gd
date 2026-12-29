@@ -1524,7 +1524,8 @@ func _loot_candidates(scope:Array,item_id:String)->void:
 	if item.is_empty():ui._show_notice("Трофей больше не находится в банке.");ui._render_center();return
 	var rows:Array=Guild.loot_candidates(ui.game,str(guild.get("id","")),item_id)
 	var dialog=AcceptDialog.new();dialog.title="Кандидаты на трофей · "+str(item.get("name","Предмет"));dialog.ok_button_text="Закрыть";dialog.set_meta("guild_loot_candidate_dialog",item_id)
-	var scroll=ScrollContainer.new();scroll.custom_minimum_size=Vector2(1030,550);scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;dialog.add_child(scroll)
+	var body_height:int=clampi(190+rows.size()*38,280,550)
+	var scroll=ScrollContainer.new();scroll.custom_minimum_size=Vector2(1030,body_height);scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;dialog.add_child(scroll)
 	var body=ui._v(scroll,7);body.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var policy:String=str(item.get("guild_loot_policy",guild.get("loot_policy","need_contribution")))
 	ui._text(body,("Правило при получении трофея: " if item.has("guild_loot_policy") else "Текущее правило (историческое не сохранено): ")+Guild.loot_policy_name(policy),21,GOLD,true).set_meta("guild_loot_policy_at_drop",item_id)
@@ -1550,7 +1551,7 @@ func _loot_candidates(scope:Array,item_id:String)->void:
 	watch.timeout.connect(func():
 		var a:Dictionary=ui._actor();var g:Dictionary=Guild.guild_of(ui.game,a)
 		if scope!=[str(a.get("id","")),str(g.get("id",""))] or Guild._find_bank_item(g,item_id).is_empty():dialog.queue_free())
-	ui.add_child(dialog);dialog.confirmed.connect(dialog.queue_free);dialog.canceled.connect(dialog.queue_free);dialog.popup_centered(Vector2i(1070,590));watch.start()
+	ui.add_child(dialog);dialog.confirmed.connect(dialog.queue_free);dialog.canceled.connect(dialog.queue_free);dialog.popup_centered(Vector2i(1070,body_height+40));watch.start()
 
 func _render_result(result, title:String)->void:
 	if not result is Dictionary or result.is_empty() or Timing.status(ui.game).get("pending_save",false):return

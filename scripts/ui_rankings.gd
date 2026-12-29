@@ -207,13 +207,9 @@ func _rank_table(board:Array,matching:Array,player_id:String)->void:
 		name.set_meta("rank_identity_id",id)
 		_rank_cell(who,"%s · ур. %s"%[ui._class(a),str(a.get("level",1))],188,15,ui._class_color(str(a.get("class_id","warrior"))),true)
 		var metric_value:String=_metric_value(a,ui.ranking_by)
-		var metric_plate=PanelContainer.new()
-		SocialSkin.cols(metric_plate,220,1.0)
-		metric_plate.size_flags_vertical=Control.SIZE_SHRINK_CENTER
 		var accent:Color=ui.GOLD if own else ui.TEAL
-		metric_plate.add_theme_stylebox_override("panel",ui._flat_box(Color("17252e").lerp(accent,.06),accent.darkened(.68),9,1))
-		row.add_child(metric_plate)
-		var metric=ui._text(metric_plate,metric_value,19,accent)
+		var metric=ui._text(row,metric_value,20,accent)
+		SocialSkin.cols(metric,220,1.0)
 		metric.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;metric.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
 		metric.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 		metric.tooltip_text=metric_title+" · "+metric_value
@@ -222,6 +218,7 @@ func _rank_table(board:Array,matching:Array,player_id:String)->void:
 		var history=ui._button(actions,"История",func():_rank_history(id),123,29,ui.TEAL)
 		history.tooltip_text="История сражений арены героя "+str(a.get("nick","?"));history.set_meta("rank_history_id",id)
 		var profile=ui._button(actions,"Профиль",func():_rank_profile(id),123,29,ui.TEAL)
+		profile.flat=true
 		profile.tooltip_text="Экипировка, ГС, мощь и профиль героя "+str(a.get("nick","?"))
 		_mount_rank_anchor(row,id)
 	if matching.is_empty():ui._text(table,"По этому нику никого не найдено.",17,ui.MUTED,true)

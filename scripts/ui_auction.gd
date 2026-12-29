@@ -26,6 +26,7 @@ var page=0
 var mine_history=true
 var detailed_item_id=""
 var comparison_lot_id=""
+var properties_lot_id=""
 # Keep unsubmitted presentation inputs independent of the applied catalog.
 # Live world refreshes may rebuild every control while a draft is open.
 var _buy_draft:Dictionary={}
@@ -348,7 +349,9 @@ func _equipment_comparison(parent:Control,p:Dictionary,item:Dictionary,lot_id:St
 	expand.set_meta("market_compare_lot",lot_id)
 	if comparison_lot_id!=lot_id:return
 	var current:Dictionary=projection["current"]
-	ui._text(parent,"Надето: %s → этот лот · ГС %s → %s · мощь %s → %s"%[str(current.get("name","Пустой слот")),ui._fmt(projection["gs_before"]),ui._fmt(projection["gs_after"]),ui._fmt(projection["power_before"]),ui._fmt(projection["power_after"])],14,IVORY,true)
+	var current_name:String=str(current.get("name","Пустой слот"))
+	if not current.is_empty():current_name+=" · ур. %d · +%d"%[int(current.get("level",1)),int(current.get("upgrade",0))]
+	ui._text(parent,"Надето: %s → этот лот · ГС %s → %s · мощь %s → %s"%[current_name,ui._fmt(projection["gs_before"]),ui._fmt(projection["gs_after"]),ui._fmt(projection["power_before"]),ui._fmt(projection["power_after"])],14,IVORY,true)
 	var delta:Dictionary=projection["delta"]
 	var details:PackedStringArray=[]
 	for key in delta:
@@ -359,6 +362,39 @@ func _equipment_comparison(parent:Control,p:Dictionary,item:Dictionary,lot_id:St
 	var stats=ui._text(parent,"Боевые характеристики: "+("без изменений" if details.is_empty() else " · ".join(details)),14,MUTED,true)
 	stats.set_meta("market_comparison_stats",lot_id)
 	stats.tooltip_text="Учтены класс героя, бонусы комплекта и боевые ограничения. Покупка не надевает предмет автоматически."
+
+# Absolute owned/escrow item properties are useful even when a hero cannot
+# wear the item yet. They are distinct from the legal replacement projection,
+# auction asking price, and completed market observations.
+func _lot_properties(parent:Control,p:Dictionary,item:Dictionary,id:String,own:bool)->void:
+	var card=_auction_panel(parent,ui._rarity_color(ui._rarity(item)),5)
+	card.set_meta("market_item_properties",id)
+	var body=ui._v(card,3)
+	var row=ui._h(body,6)
+	ui._text(row,"Суммарные свойства предмета · ГС "+ui._fmt(ui.Economy.gear_item_score(item)),16,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var rejection:String=ui._equip_error(p,item)
+	var status:String="Подходит по классу и уровню" if rejection.is_empty() else rejection
+	if rejection.is_empty():status+=" · в лоте" if own else " · после покупки"
+	var eligibility=ui._text(body,status,14,GREEN if rejection.is_empty() else RED,true)
+	eligibility.set_meta("market_property_eligibility",id)
+	if str(item.get("slot",""))=="weapon":
+		ui._text(body,"Специализация: "+str(Auction.comparison_label(item)),14,TEAL,true)
+	var grid=GridContainer.new();grid.columns=3;grid.size_flags_horizontal=Control.SIZE_SHRINK_BEGIN
+	grid.add_theme_constant_override("h_separation",5);grid.add_theme_constant_override("v_separation",3);body.add_child(grid)
+	for key in ui.Economy.STAT_KEYS:
+		if not item.get("stats",{}).has(key):continue
+		var chip=ui._panel(grid,Color("172731"),Color("35454e"),3);chip.custom_minimum_size.x=194
+		var cell=ui._h(chip,6)
+		ui._text(cell,ui._stat_name(str(key))+":",14,MUTED,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		var value=ui._text(cell,ui._stat_value(str(key),item["stats"][key]),14,IVORY)
+		value.set_meta("market_property_stat",str(key))
+	var affix:Dictionary=item.get("special_affix",{}) if item.get("special_affix",{}) is Dictionary else {}
+	if not affix.is_empty():
+		ui._text(body,"Особый аффикс (учтён): %s · %s %s"%[str(affix.get("name","")),ui._stat_name(str(affix.get("stat",""))),ui._stat_value(str(affix.get("stat","")),affix.get("bonus",0))],14,GOLD,true)
+	if not str(item.get("set_id","" )).is_empty():ui._text(body,"Комплект: "+str(item.get("set_name",item.get("set_id",""))),14,GOLD,true)
+	var details:String="Продажа в лавку: %s зол. (не цена аукциона)"%ui._fmt(item.get("sell_price",0))
+	if not str(item.get("source","" )).is_empty():details+=" · источник: "+str(item["source"])
+	ui._text(body,details,14,MUTED,true)
 
 func _listing(parent:Control,l:Dictionary,p:Dictionary)->void:
 	var item=l.get("item",{});var id=str(l.get("id",""));var player_id=str(p.get("id",""))
@@ -377,19 +413,27 @@ func _listing(parent:Control,l:Dictionary,p:Dictionary)->void:
 	var seller=ui._button(heading,"Продавец: %s"%l.get("seller_nick","?"),func():ui._profile(seller_id),0,29,GOLD)
 	seller.flat=true;seller.add_theme_font_size_override("font_size",14);seller.disabled=ui._find_actor(seller_id).is_empty()
 	var meta=ui._h(desc,9)
-	ui._text(meta,"Ур. %d · %s · +%d · осталось %d мин." % [item.get("level",1),ui._rarity_name(r),item.get("upgrade",0),ceili(float(l.get("remaining",0)))],14,MUTED,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var slot:String=str(item.get("slot",""))
+	var item_meta=ui._text(meta,"%s · ур. %d · %s · +%d · ГС %s · осталось %d мин." % [str(ui.SLOT_NAMES.get(slot,slot)),item.get("level",1),ui._rarity_name(r),item.get("upgrade",0),ui._fmt(ui.Economy.gear_item_score(item)),ceili(float(l.get("remaining",0)))],14,MUTED,true)
+	item_meta.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	item_meta.set_meta("market_item_summary",id)
 	var rejection=ui._equip_error(p,item)
 	if not rejection.is_empty():
-		var warning=ui._text(desc,"Нельзя надеть: "+rejection,14,RED,true)
+		var unmet:String=" · требуется ур. %d, у героя %d"%[int(item.get("level",1)),int(p.get("level",1))] if int(item.get("level",1))>int(p.get("level",1)) else ""
+		var warning=ui._text(desc,"Нельзя надеть: "+(rejection.trim_suffix(".") if not unmet.is_empty() else rejection)+unmet,14,RED,true)
 		warning.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		warning.set_meta("commerce_auction_rejection_caption",true)
 		warning.tooltip_text="Торговля предметом не ограничена."
 	elif not own:
 		_equipment_comparison(desc,p,item,id)
 	ui._text(desc,_insight_text(item),14,TEAL,true)
+	var extra=ui._h(desc,4)
+	var property_button=ui._button(extra,"Скрыть свойства" if properties_lot_id==id else "Свойства",func():
+		properties_lot_id="" if properties_lot_id==id else id
+		ui._render_center(true),0,29,TEAL)
+	property_button.set_meta("market_item_properties_lot",id)
 	if ui.game.has_method("market_observation"):
 		var item_id:String=str(item.get("id",""))
-		var extra=ui._h(desc,4)
 		ui._button(extra,"Скрыть факты" if detailed_item_id==item_id else "Факты рынка",func():_toggle_observations(item_id),100,29,TEAL)
 		if not own and ui.game.has_method("contextual_dialogue_preview") and ui.game.activity_scheduler_enabled():
 			var request:Dictionary={"target":seller_id,"intent":"ask_lot","source":id,"scope":"direct","expected":{}}
@@ -399,6 +443,7 @@ func _listing(parent:Control,l:Dictionary,p:Dictionary)->void:
 			ask.set_meta("contextual_dialogue",request)
 			ui._timing_control_refresh(ask)
 		if detailed_item_id==item_id:ui._text(desc,_observations_text(item_id),14,MUTED,true)
+	if properties_lot_id==id:_lot_properties(desc,p,item,id,own)
 	var divider=ColorRect.new();divider.color=Color("3a4b53");divider.custom_minimum_size.x=1;divider.mouse_filter=Control.MOUSE_FILTER_IGNORE;row.add_child(divider)
 	var controls=ui._v(row,3);controls.custom_minimum_size.x=420
 	controls.set_meta("commerce_auction_price_column",true)

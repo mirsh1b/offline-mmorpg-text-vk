@@ -26,12 +26,15 @@ var page=0
 var mine_history=true
 var detailed_item_id=""
 var comparison_lot_id=""
+# Keep unsubmitted presentation inputs independent of the applied catalog.
+# Live world refreshes may rebuild every control while a draft is open.
+var _buy_draft:Dictionary={}
 
 func render(owner)->void:
 	ui=owner
 	Auction=load("res://scripts/auction.gd")
 	if Auction==null:return
-	ui._scene_banner("shop","Аукционный дом","Реальные лоты мира · только игровое золото",116)
+	ui._scene_banner("shop","Аукционный дом","Торги между жителями мира. Ставки и выкуп только за игровое золото.",82)
 	var p=ui._actor()
 	var wallet=_auction_panel(ui.center,GOLD,8)
 	var header=ui._h(wallet,8)
@@ -92,39 +95,56 @@ func _pager(parent:Control,count:int)->void:
 	var next=ui._button(row,"Далее ›",func():page+=1;ui._render_center(),95,34)
 	next.disabled=page>=pages-1
 
+func _applied_buy_filters()->Dictionary:
+	return {"query":query,"rarity":rarity_filter,"slot":slot_filter,"sort":sort_mode,
+		"min_level":min_level,"max_level":max_level,"set":set_filter,
+		"compatible":equippable_only,"afford":affordability_filter}
+
+func _remember_buy_draft(key:String,value:Variant,status:Label)->void:
+	if not status.is_inside_tree():return
+	var applied:Dictionary=_applied_buy_filters()
+	if value==applied.get(key):_buy_draft.erase(key)
+	else:_buy_draft[key]=value
+	status.text=_buy_draft_caption()
+	status.add_theme_color_override("font_color",GOLD if not _buy_draft.is_empty() else MUTED)
+
+func _buy_draft_caption()->String:
+	return "Изменения не применены. Нажмите «Применить фильтры» или «Найти»." if not _buy_draft.is_empty() else "Поиск, сортировка и фильтры применяются вместе."
+
 func _buy(p:Dictionary)->void:
 	var filter_panel=_auction_panel(ui.center,EDGE,7)
 	var filter_body=ui._v(filter_panel,5)
+	var draft:Dictionary=_applied_buy_filters()
+	draft.merge(_buy_draft,true)
 	var filters=ui._h(filter_body,6)
 	var input=LineEdit.new()
 	input.placeholder_text="Название предмета или продавца"
-	input.text=query
+	input.text=draft["query"]
 	input.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	input.custom_minimum_size.y=41
-	input.text_submitted.connect(func(value):query=value.strip_edges();page=0;ui._render_center())
+	input.set_meta("market_filter","query")
 	filters.add_child(input)
 	var rarity=OptionButton.new()
 	rarity.add_item("Все редкости")
 	for r in range(6):rarity.add_item(ui._rarity_name(r))
-	rarity.select(rarity_filter+1)
-	rarity.item_selected.connect(func(idx):rarity_filter=idx-1;page=0;ui._render_center())
+	rarity.select(int(draft["rarity"])+1)
+	rarity.set_meta("market_filter","rarity")
 	filters.add_child(rarity)
 	var slot=OptionButton.new()
 	var slots=[""]+ui.SLOT_KEYS
 	slot.add_item("Все слоты")
 	for k in ui.SLOT_KEYS:slot.add_item(str(ui.SLOT_NAMES[k]))
-	slot.select(maxi(0,slots.find(slot_filter)))
-	slot.item_selected.connect(func(idx):slot_filter=slots[idx];page=0;ui._render_center())
+	slot.select(maxi(0,slots.find(draft["slot"])))
+	slot.set_meta("market_filter","slot")
 	filters.add_child(slot)
 	var sort=OptionButton.new()
 	for label in ["Скоро истекают","Цена лота (полная)","Редкие","Уровень","Новые","Минимум к списанию"]:sort.add_item(label)
-	sort.select(sort_mode);sort.item_selected.connect(func(idx):sort_mode=idx;page=0;ui._render_center());filters.add_child(sort)
-	ui._button(filters,"Найти",func():query=input.text.strip_edges();page=0;ui._render_center(),90,41)
+	sort.select(int(draft["sort"]));sort.set_meta("market_filter","sort");filters.add_child(sort)
 	var more=ui._h(filter_body,8)
 	ui._text(more,"Уровень от",15,MUTED)
-	var low=SpinBox.new();low.min_value=1;low.max_value=100;low.value=min_level;low.custom_minimum_size.x=96;more.add_child(low)
+	var low=SpinBox.new();low.min_value=1;low.max_value=100;low.value=float(draft["min_level"]);low.custom_minimum_size.x=96;low.set_meta("market_filter","min_level");more.add_child(low)
 	ui._text(more,"до",15,MUTED)
-	var high=SpinBox.new();high.min_value=1;high.max_value=100;high.value=max_level;high.custom_minimum_size.x=96;more.add_child(high)
+	var high=SpinBox.new();high.min_value=1;high.max_value=100;high.value=float(draft["max_level"]);high.custom_minimum_size.x=96;high.set_meta("market_filter","max_level");more.add_child(high)
 	var sets=OptionButton.new()
 	var set_values=["","any","none"]
 	for label in ["Все предметы","Только комплекты","Без комплекта"]:sets.add_item(label)
@@ -133,27 +153,51 @@ func _buy(p:Dictionary)->void:
 			var id=str(family.get("id",""))
 			if id.is_empty() or id in set_values:continue
 			set_values.append(id);sets.add_item(str(family.get("name","Комплект")))
-	sets.select(maxi(0,set_values.find(set_filter)))
+	sets.select(maxi(0,set_values.find(draft["set"])))
+	sets.set_meta("market_filter","set")
 	more.add_child(sets)
 	var compatibility=CheckButton.new()
 	compatibility.text="Можно надеть"
-	compatibility.button_pressed=equippable_only
+	compatibility.button_pressed=bool(draft["compatible"])
 	compatibility.tooltip_text="Показывать только лоты, которые герой может надеть прямо сейчас: уровень и совместимость класса."
+	compatibility.set_meta("market_filter","compatible")
 	more.add_child(compatibility)
 	var money=ui._h(filter_body,8)
 	ui._text(money,"Доступность по кошельку",15,MUTED)
 	var afford=OptionButton.new()
 	for label in ["Все лоты","Доступная ставка или выкуп","Доступна ставка","Доступен выкуп"]:afford.add_item(label)
-	afford.select(affordability_filter);money.add_child(afford)
+	afford.select(int(draft["afford"]));afford.set_meta("market_filter","afford");money.add_child(afford)
 	var money_note=ui._text(money,"С учётом уже удержанной вашей ставки. Ставка не гарантирует покупку.",14,MUTED,true);money_note.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	ui._button(money,"Применить фильтры",func():
-		min_level=mini(int(low.value),int(high.value));max_level=maxi(int(low.value),int(high.value));set_filter=set_values[sets.selected];equippable_only=compatibility.button_pressed;affordability_filter=afford.selected;query=input.text.strip_edges();page=0;ui._render_center()
-	,180,37,TEAL)
+	var status:Label=ui._text(filter_body,_buy_draft_caption(),14,GOLD if not _buy_draft.is_empty() else MUTED,true)
+	status.set_meta("market_filter_status",true)
+	input.text_changed.connect(func(value):_remember_buy_draft("query",value,status))
+	rarity.item_selected.connect(func(idx):_remember_buy_draft("rarity",idx-1,status))
+	slot.item_selected.connect(func(idx):_remember_buy_draft("slot",slots[idx],status))
+	sort.item_selected.connect(func(idx):_remember_buy_draft("sort",idx,status))
+	low.value_changed.connect(func(value):_remember_buy_draft("min_level",int(value),status))
+	high.value_changed.connect(func(value):_remember_buy_draft("max_level",int(value),status))
+	sets.item_selected.connect(func(idx):_remember_buy_draft("set",set_values[idx],status))
+	compatibility.toggled.connect(func(pressed):_remember_buy_draft("compatible",pressed,status))
+	afford.item_selected.connect(func(idx):_remember_buy_draft("afford",idx,status))
+	# Both entry points commit the exact same complete filter state. SpinBox
+	# applies a pending typed value before its normalized bounds are read.
+	var apply_filters=func():
+		low.apply();high.apply()
+		query=input.text.strip_edges();rarity_filter=rarity.selected-1;slot_filter=slots[slot.selected];sort_mode=sort.selected
+		min_level=mini(int(low.value),int(high.value));max_level=maxi(int(low.value),int(high.value))
+		set_filter=set_values[sets.selected];equippable_only=compatibility.button_pressed;affordability_filter=afford.selected
+		_buy_draft.clear();page=0;ui._render_center()
+	input.text_submitted.connect(func(_value):apply_filters.call())
+	var find:Button=ui._button(filters,"Найти",apply_filters,90,41)
+	find.tooltip_text="Применить поиск, сортировку и все фильтры"
+	ui._button(money,"Применить фильтры",apply_filters,180,37,TEAL)
+	ui._button(money,"Сбросить фильтры",_reset_buy_filters,145,37,TEAL)
 	var listings:Array=[]
+	var catalog:Array=_catalog()
 	var terms:Dictionary={}
 	if (affordability_filter!=0 or sort_mode==5) and Auction.has_method("catalog_terms"):
 		terms=Auction.catalog_terms(ui.game,p)
-	for l in _catalog():
+	for l in catalog:
 		var item=l.get("item",{})
 		if rarity_filter>=0 and ui._rarity(item)!=rarity_filter:continue
 		if not slot_filter.is_empty() and str(item.get("slot",""))!=slot_filter:continue
@@ -182,11 +226,28 @@ func _buy(p:Dictionary)->void:
 		if av!=bv:return av<bv
 		return str(a.get("id",""))<str(b.get("id",""))
 	)
-	_pager(ui.center,listings.size())
+	if listings.is_empty():
+		var empty=_auction_panel(ui.center,TEAL,12);var empty_row=ui._h(empty,12)
+		var message=ui._v(empty_row,3);message.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		ui._text(message,"Совпадений нет" if not catalog.is_empty() else "Пока нет лотов",21,IVORY)
+		ui._text(message,"Попробуйте другой запрос. В полном каталоге лотов: %d."%catalog.size() if not catalog.is_empty() else "Новые лоты появятся, когда жители мира выставят предметы на торги.",16,MUTED,true)
+		return
+	if listings.size()>PAGE_SIZE:
+		_pager(ui.center,listings.size())
+	else:
+		page=0
+		var results_row=ui._h(ui.center,12)
+		ui._text(results_row,"ЛОТЫ · %d"%listings.size(),17,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	_lot_header(ui.center)
-	if listings.is_empty():ui._text(ui.center,"По этому запросу нет активных лотов. NPC выставляют предметы самостоятельно; попробуйте обновить позже.",17,MUTED,true)
 	for l in listings.slice(page*PAGE_SIZE,mini(listings.size(),(page+1)*PAGE_SIZE)):_listing(ui.center,l,p)
-	_pager(ui.center,listings.size())
+	if listings.size()>PAGE_SIZE:_pager(ui.center,listings.size())
+
+func _reset_buy_filters()->void:
+	# Presentation state only. Keep the chosen sort, do not fetch or transact.
+	query="";rarity_filter=-1;slot_filter="";min_level=1;max_level=100
+	set_filter="";equippable_only=false;affordability_filter=0;page=0
+	_buy_draft.clear()
+	ui._render_center()
 
 func _matches_affordability(quote:Dictionary,mode:int)->bool:
 	match mode:

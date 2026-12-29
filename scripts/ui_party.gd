@@ -1,6 +1,7 @@
 extends RefCounted
 
 const SocialSkin=preload("res://scripts/ui_social_skin.gd")
+const Present=preload("res://scripts/battle_stats_presenter.gd")
 const Timing=preload("res://scripts/ui_group_timing.gd")
 const GroupTiming=preload("res://scripts/group_timing.gd")
 const Locks=preload("res://scripts/group_activity_lock.gd")
@@ -332,9 +333,12 @@ func _members(party:Dictionary,p:Dictionary)->void:
 	if not last.is_empty() and not Timing.status(ui.game).get("pending_save",false):
 		var card=ui._panel(ui.center,PANEL,EDGE,8);var v=ui._v(card,5);ui._text(v,"Последний совместный поход",22,GOLD);ui._text(v,str(last.get("summary","")),17,IVORY,true)
 		if ui._has_scoreboard(last):ui._button(v,"Подробная таблица участников",func():ui._show_scoreboard(last),0,40,TEAL)
+		var ms:int=Present.group_duration_ms(last,Callable(ui.game,"battle_report_archive"),str(p.get("id","player")))
 		for id in last.get("participants",[]):
-			var a=ui._find_actor(str(id));var contribution=last.get("contributions",{}).get(str(id),{})
-			if not a.is_empty() and contribution is Dictionary:ui._text(v,"%s · урон %s · лечение %s" % [a.get("nick","?"),ui._fmt(contribution.get("damage",0)),ui._fmt(contribution.get("healing",0))],15,MUTED,true)
+			var actor_id:String=str(id);var a=ui._find_actor(actor_id)
+			if a.is_empty():continue
+			var contribution_label=ui._text(v,"%s · %s"%[a.get("nick","?"),Present.group_contribution(last,actor_id,ms)],15,MUTED,true)
+			contribution_label.set_meta("group_contribution_summary",actor_id)
 	var log=party.get("log",[])
 	if not log.is_empty():
 		ui._text(ui.center,"Хроника группы",22,GOLD)

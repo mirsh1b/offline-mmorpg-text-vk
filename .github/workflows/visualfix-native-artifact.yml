@@ -33,7 +33,7 @@ jobs:
           [[ "$strict" == baseline || "$strict" == candidate ]]
           test "$(git rev-parse "$source_sha^{commit}")" = "$source_sha"
           # No production source, assets, release files or existing QA may differ.
-          git diff --name-only "$source_sha" HEAD | grep -vE '^([.]github/workflows/visualfix-native-artifact[.]yml|tests/(visualfix_native_capture_q06[.]gd|visualfix_native_source_q06[.]txt|combat_visual_overlap_q03[.]gd|combat_skin_q04_qa[.]gd|manual_live_meter_q03_qa[.]gd))$' > "$RUNNER_TEMP/unapproved-delta.txt" || test "$?" = 1
+          git diff --name-only "$source_sha" HEAD | grep -vE '^([.]github/workflows/visualfix-native-artifact[.]yml|tests/(visualfix_native_capture_q06[.]gd|visualfix_native_source_q06[.]txt|combat_visual_overlap_q03[.]gd|combat_skin_q04_qa[.]gd|manual_live_meter_q03_qa[.]gd|combined_review_q06_qa[.]gd))$' > "$RUNNER_TEMP/unapproved-delta.txt" || test "$?" = 1
           test ! -s "$RUNNER_TEMP/unapproved-delta.txt"
           printf 'SOURCE_SHA=%s\nCAPTURE_POLICY=%s\n' "$source_sha" "$strict" >> "$GITHUB_ENV"
       - name: Verify official Godot 4.8 and native X11 renderer
@@ -70,12 +70,25 @@ jobs:
             if ! XDG_DATA_HOME="$data" RUBEZH_SOLO_QA_XDG="$data" xvfb-run -a -s '-screen 0 1920x1080x24 -nolisten tcp' timeout 180 "$GODOT" --path . --rendering-method gl_compatibility --resolution "$CAPTURE_SIZE" --script res://tests/manual_live_meter_q03_qa.gd -- --source-sha="$SOURCE_SHA" --out="$out" --mode="$mode" --size="$CAPTURE_SIZE" "${args[@]}" "${extra[@]}" >> "$out/run.log" 2>&1; then rc=1; fi
             tail -8 "$out/run.log"
           done
+          # One actual cross-scope smoke at each exact resolution, not the
+          # broad screen or commerce suite already accepted individually.
+          out="$dest/combined-ui"; data="$RUNNER_TEMP/qa-${CAPTURE_SIZE}-combined-ui"
+          mkdir -p "$out" "$data"
+          if ! XDG_DATA_HOME="$data" RUBEZH_SOLO_QA_XDG="$data" xvfb-run -a -s '-screen 0 1920x1080x24 -nolisten tcp' timeout 180 "$GODOT" --path . --rendering-method gl_compatibility --resolution "$CAPTURE_SIZE" --script res://tests/combined_review_q06_qa.gd -- --source-sha="$SOURCE_SHA" --capture-dir="$out" --size="$CAPTURE_SIZE" > "$out/run.log" 2>&1; then rc=1; fi
+          tail -10 "$out/run.log"
           # Q04 pixel primitive test already passed 16/16 on exact unchanged skin.
           # Rerun only the affected visual frames, not a broader independent suite.
           python3 - "$dest" "$CAPTURE_SIZE" "$SOURCE_SHA" <<'PY'
           import hashlib,json,pathlib,struct,sys
           dest,size,source=pathlib.Path(sys.argv[1]),tuple(map(int,sys.argv[2].split('x'))),sys.argv[3]
           result=[]
+          previous={
+             '5v5': {
+               'idle': ('299f254101a07238e7f3b466096c6865942754d7ccb5f92cdb55b66d232df6c2','1b412fd6571d335548058edf2fdb707f6e21af4a756a963d457793645e27d36e',7),
+               'committed': ('fad39dbabc93dcdb076340d3807a4c9c518b77f05e8605805e25f8b142dc5ccc','a9c334aadc4cdb289535432a453b66249576e3c7337d467d9cc83d8c03f3fab6',32)},
+             '30v30': {
+               'idle': ('c2015f02eb2a9a284f449a9714e20850a8a672e553f2ebb4460d67b1df6cbaf7','3c88bf13b58cba9ca7fe10c55db47931f52b52975cf1e9eaa0c9b0ec29c7c6be',0),
+               'committed': ('c77badfb444c39f7c1f05b139d7bda09310c389fe131b16070691284916b8600','ec2c7b3107c927d769f4434043a5a711d04ceff379a43276ececed10d6baea96',67)}}
           for case in ('5v5','30v30'):
               sub=dest/case; manifest=json.loads((sub/'manifest.json').read_text())
               assert manifest['source']==source and tuple(manifest['resolution'])==size and manifest['renderer']!='headless'
@@ -85,6 +98,9 @@ jobs:
               assert all(any(x.endswith(f'-{phase}.png') for x in manifest['originals']) for phase in ('idle','committed','impact','meter-expanded'))
               if case=='30v30': assert any(x.endswith('-meter-scrolled.png') for x in manifest['originals'])
               assert manifest['idle']['meter']['rows']==manifest['idle']['unit_count'] and manifest['committed']['meter']['events']==manifest['committed']['event_count']
+              for phase,expected in previous[case].items():
+                  row=manifest[phase]
+                  assert (row['rows_digest'],row['events_digest'],row['event_count']) == expected, ('canonical-prefix-mismatch',case,phase)
               aggregate=manifest['aggregate_summary']
               required=['idle','impact','committed','meter-expanded','meter-hidden']+(['meter-scrolled'] if case=='30v30' else [])
               for phase in required:
@@ -95,6 +111,13 @@ jobs:
                       if row['canonical_elapsed_ms']>0:
                           assert all(abs(a['dps']-b)<1e-6 for a,b in zip(actual,row['fighter_sum_dps']))
                       else: assert all(x['dps'] is None and x['dps_text']=='—' for x in actual)
+          ui=dest/'combined-ui'
+          needed=['shop','donation','party-draft','mage-equipped','mage-tier-gallery','bag-selected','auction-listing']+(['party-own'] if size==(1600,900) else [])
+          for phase in needed:
+              p=ui/(f'{size[0]}x{size[1]}_{phase}.png'); data=p.read_bytes()
+              assert data[:8]==b'\x89PNG\r\n\x1a\n' and struct.unpack('>II',data[16:24])==size
+              result.append({'file':str(p.relative_to(dest)),'sha256':hashlib.sha256(data).hexdigest(),'bytes':len(data)})
+          assert 'Q06_COMBINED_UI source='+source in (ui/'run.log').read_text()
           (dest/'raw-sha256.json').write_text(json.dumps(result,indent=2))
           PY
           exit "$rc"

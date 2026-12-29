@@ -562,17 +562,23 @@ func _refresh_plate_layout(drawing:bool=false)->void:
 		else:
 			var w:float=small_plate_width(int(id))
 			var x:float=actor_render_position(int(id)).x-w*.5
-			# Human duel attacks can crouch sharply between render updates. The
-			# planted sole, unlike the top of an attack sprite, remains a stable
-			# point of affiliation; put this exact actor's plate in the clear
-			# floor lane below it. The collision solver still moves a badge if
-			# actual artwork occupies that lane, and its own tether follows it.
-			# PvE and all team/mass preferences remain exactly unchanged.
-			var duel_floor:bool=_is_duel() and not _is_pve()
+			# Manual human duel attacks can crouch and then stand in one frame.
+			# Reserve a genuine lower floor band across those pose transitions;
+			# the planted sole is stable, while the actual opaque envelope still
+			# guards against lower-reaching weapons. The same collision solver and
+			# exact actor tether keep each plate distinct. Automatic replay retains
+			# its original upper preferences and bottom recap, and PvE/team/mass
+			# layouts remain byte-for-byte unchanged.
+			var duel_floor:bool=_manual and _is_duel() and not _is_pve()
 			var below:bool=not _is_duel() and Vector2(positions[id]).y>340.0 and body.end.y+7.0+44.0<=422.0
-			var py:float=maxf(body.end.y,actor_render_position(int(id)).y)+7.0 if duel_floor else (body.end.y+7.0 if below else body.position.y-51.0)
+			var py:float=body.end.y+7.0 if below else body.position.y-51.0
+			if duel_floor:py=maxf(body.end.y+7.0,maxf(Vector2(positions[id]).y,actor_render_position(int(id)).y)+35.0)
 			preferred[id]=Rect2(x,py,w,44.0)
 	var safe:=Rect2(5,44,950,379) if _is_duel() else Rect2(5,64,950,359)
+	# Only the manual human duel has no internal recap after y425. The
+	# footer-free space to y468 prevents a low weapon from forcing a plate
+	# to the actor's flank, where the next upright pose could cover it.
+	if _manual and _is_duel() and not _is_pve():safe=Rect2(5,44,950,424)
 	if mass_mode:safe=_mass_hud_safe_world()
 	_plate_rects=PlateLayout.place(preferred,_visible_body_rects,safe,[active_index,target_index,hover_index],.25 if mass_mode else 3.0)
 

@@ -71,6 +71,7 @@ func _native_frame()->void:
 		if actual.kind=="miss":
 			var target_sprite:Sprite2D=f.bodies[int(actual.target)].get_node("BaseSprite")
 			if not ck(ArcherGeometry.flight_clear(f.stage,target_sprite,arrow.position,axis) and float(arrow.get_meta("team_archer_target_alpha"))<.01,"actual whiff shaft never reaches opaque target"):return
+			if not _baseline_observe and not ck(a.distance_to(b)>60.0,"actual clear whiff travels beyond the bow while preserving full opaque clearance"):return
 		else:
 			if not ck(float(arrow.get_meta("team_archer_target_alpha"))>=.44,"actual hit path ends at measured opaque target"):return
 		if arrow.has_meta("measured_arrow_tip"):
@@ -88,9 +89,14 @@ func _native_frame()->void:
 			var cue:Dictionary=clip.cue;var target_sprite:Sprite2D=f.bodies[int(actual.target)].get_node("BaseSprite")
 			if not ck(cue.damage==actual.damage and cue.absorbed==actual.absorbed and cue.crit==actual.crit and cue.actor==actual.actor and cue.target==actual.target,"exact committed hit or miss cue"):return
 			if actual.kind=="miss" and not ck(cue.damage==0 and not cue.contact,"real whiff has no damaging contact cue"):return
-			_landing_verified=ArcherGeometry.impact_verified(f.stage,target_sprite,clip.anchors)
-			if not ck(_landing_verified,"actual visible contact or clear whiff at recorded endpoint"):return
-			_record("whiff" if actual.kind=="miss" else "impact",base.merged({"landing":str(clip.anchors.to),"contact":cue.contact}))
+			# Check the actual first drawn resolved contact; its harmless
+			# fading aftermath remains at that real historical point after
+			# the later genuine opponent response moves the target away.
+			var resolved:String="whiff" if actual.kind=="miss" else "impact"
+			if not _phase_frames.has(resolved):
+				_landing_verified=ArcherGeometry.impact_verified(f.stage,target_sprite,clip.anchors)
+				if not ck(_landing_verified,"actual first resolved contact or clear whiff at recorded endpoint"):return
+				_record(resolved,base.merged({"landing":str(clip.anchors.to),"contact":cue.contact}))
 	var label:String="ПРОМАХ" if actual.kind=="miss" else (("КРИТ! " if actual.crit else "")+"−%d"%actual.damage)
 	for node in f._effects:
 		if is_instance_valid(node) and node is Label and node.has_meta("combat_cue_target") and int(node.get_meta("combat_cue_target"))==int(actual.target) and node.text==label:_label_seen=true

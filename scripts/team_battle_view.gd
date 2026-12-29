@@ -1107,6 +1107,7 @@ func show_snapshot(snapshot:Dictionary,presentation_start:int=-1)->void:
 			if not rest.any(func(r):return r.event.get("actor")!=active_index and r.event.get("kind") in ["attack","miss"]):continue
 			# Retain the same bounded three highlights. The earlier real
 			# shot gets one; the latest two actual reply cues follow it.
+			if cue.style=="arrow":cue["ordered_solo_reply"]=true
 			_present_manual_suffix([item],1)
 			var generation:int=_generation
 			var delay:Tween=_track(create_tween().set_speed_scale(speed_multiplier))
@@ -1551,7 +1552,12 @@ func _launch_archer(shot:Dictionary)->void:
 	# Concurrent committed motion can approach the flight path. Leave room
 	# for the current renderer's bounded depth motion; every whiff frame
 	# also checks the actual current target bounds without changing HP.
-	var margin:float=26.0 if mass_mode else (65.0 if _manual else 10.0)
+	# The explicitly ordered manual solo reply cannot lunge into this
+	# shaft until after the resolved visual. Retain the full 44-unit actual
+	# raster clearance and live check, without the unnecessary extra 65px
+	# movement allowance that used to make a miss fizzle at the bow.
+	var ordered:bool=bool(shot.cue.get("ordered_solo_reply",false)) and _manual and _is_duel() and not mass_mode
+	var margin:float=26.0 if mass_mode else (65.0 if _manual and not ordered else 10.0)
 	var landing:Dictionary=TeamArcher.landing(stage,target_sprite,a,desired,bool(shot.miss),margin)
 	if landing.is_empty():return
 	var b:Vector2=landing.to

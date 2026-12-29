@@ -2824,7 +2824,7 @@
     "weapon_sha256": "5831c6d2d56d41db481c5362e9c50ac8d6b4048a59b6796651df4d4bef2886b0"
   },
   "hero_mage_prestige_3": {
-    "atlas_sha256": "21b3c786b767617064584bac6095a69ad69664c42039245c4e6b9f1b8eae1a75",
+    "atlas_sha256": "38e2639cdeee905e282052f178d772197a680ee8695e95bee3f43aa4b2befa77",
     "layout": [
       [
         892,
@@ -2893,11 +2893,11 @@
         ]
       ]
     ],
-    "source_sha256": "7d351cc44178a25f3aa8bf3358bf006a7701e4cca2dbdf916bbf7c8c14961551",
+    "source_sha256": "a1849c8b0907a5b2d3e3173ea8d52b11acdcb8ed6013b14d39a7b33117761b66",
     "weapon_sha256": "434a74520de1efc50c2ae91edbfa4cac5c29d74620714f6036c430e4737177fb"
   },
   "hero_mage_prestige_4": {
-    "atlas_sha256": "fd1be79921ba793251daa1bf2aae6c529d009ad668cf01737f09cba6cfd56b70",
+    "atlas_sha256": "db16eefefa968bca1607107de773a6a8dbbb44f8c5e0d0e0a0af3e25c76791d7",
     "layout": [
       [
         978,
@@ -2966,7 +2966,7 @@
         ]
       ]
     ],
-    "source_sha256": "1e6e754849ee19385e3b0981797c1f9eaf7b80d629350c307d6a9c03784697e1",
+    "source_sha256": "e337a5391a3441f8e477195bbe5de093428f5945c2ef60b052fe0074fac2f70e",
     "weapon_sha256": "a686c382974ea940f4fb3de717acee3df1d21c824e3f07e4fdef4fa62f7ea2e6"
   },
   "hero_warrior": {

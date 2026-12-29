@@ -91,6 +91,8 @@ func _observe_headless_damage()->void:
 func _native_frame()->void:
 	if _pending.is_empty() or not is_instance_valid(ui) or ui.current_tab!="manual" or not is_instance_valid(game) or _pending!=active_id():return
 	var snap:Dictionary=game.manual_state()
+	# A rendered frame can occur between authoritative manual snapshots.
+	if not snap.get("events") is Array or not snap.get("units") is Array:return
 	var view:Variant=ui.manual_ui.visual
 	if not is_instance_valid(view) or not is_instance_valid(view.team_view):return
 	var field:TeamBattleView=view.team_view

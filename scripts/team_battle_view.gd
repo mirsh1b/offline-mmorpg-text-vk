@@ -1094,17 +1094,42 @@ func show_snapshot(snapshot:Dictionary,presentation_start:int=-1)->void:
 	if start<0:start=_standalone_manual_cursor.advance(snapshot,"team-view:%d"%get_instance_id(),true)
 	start=clampi(maxi(start,es.size()-6),0,es.size())
 	var recent:Array=AbilityPresentation.prefix_cues(snapshot,start)
+	# In a small manual ranged duel, a later committed reply used to
+	# lunge while the actual spell/shaft was airborne, invalidating the
+	# genuine target landing. Play the player's entered basic shot first,
+	# then that already-committed reply. This delays cosmetics only; the same
+	# complete prefix, live meter and next canonical choice are present.
+	if _is_duel() and not mass_mode:
+		for i in recent.size():
+			var item:Dictionary=recent[i];var cue:Dictionary=item.cue
+			if i>=recent.size()-1 or not cue.get("style") in ["arcane_orb","arrow"] or int(cue.get("actor",-1))!=active_index or not rows.has(active_index) or int(rows[active_index].get("side",1))!=0 or int(rows[active_index].get("hp",0))<=0:continue
+			var rest:Array=recent.slice(i+1)
+			if not rest.any(func(r):return r.event.get("actor")!=active_index and r.event.get("kind") in ["attack","miss"]):continue
+			# Retain the same bounded three highlights. The earlier real
+			# shot gets one; the latest two actual reply cues follow it.
+			if cue.style=="arrow":cue["ordered_solo_reply"]=true
+			_present_manual_suffix([item],1)
+			var generation:int=_generation
+			var delay:Tween=_track(create_tween().set_speed_scale(speed_multiplier))
+			delay.tween_interval(BowVFX.MEASURED_DRAW+BowVFX.MEASURED_FLIGHT+BowVFX.MEASURED_REPLY_GAP if cue.style=="arrow" else .48)
+			delay.tween_callback(func():
+				if generation==_generation and _manual and not complete:_present_manual_suffix(rest,2)
+			)
+			return
+	_present_manual_suffix(recent,3)
+
+func _present_manual_suffix(recent:Array,highlight_limit:int)->void:
 	var moved:Dictionary={};var highlighted:int=0;var close_contact_used:bool=false
 	for i in range(recent.size()-1,-1,-1):
 		var item:Dictionary=recent[i];var ev:Dictionary=item.event;var cue:Dictionary=item.cue
 		var actor:int=int(ev.get("actor",-1))
 		if not moved.has(actor) and moved.size()<3 and str(ev.get("kind","")) in ["attack","miss"]:
 			moved[actor]=true
-			var near_melee:bool=highlighted<3 and _mass_front_contact(cue)
-			var flew:bool=_mass_actor_motion(ev,cue,int(item.index),highlighted<3 and (not near_melee or not close_contact_used))
+			var near_melee:bool=highlighted<highlight_limit and _mass_front_contact(cue)
+			var flew:bool=_mass_actor_motion(ev,cue,int(item.index),highlighted<highlight_limit and (not near_melee or not close_contact_used))
 			if near_melee and bool(cue.get("team_direct_defer_label",false)):close_contact_used=true
 			if not cue.is_empty():cue["external_arrow"]=flew
-		if highlighted<3:
+		if highlighted<highlight_limit:
 			_mass_effect(ev,cue,int(item.index));highlighted+=1
 		elif moved.has(actor) and not _named_direct(cue):_ability_emit(cue,"windup")
 
@@ -1399,7 +1424,11 @@ func _schedule_direct(t:Tween,ev:Dictionary,cue:Dictionary,index:int,compact:boo
 	var face:float=-1.0 if is_instance_valid(sprite) and sprite.flip_h else 1.0
 	var lean_back:float=-face*float(p.lean_back)
 	var lean_forward:float=face*float(p.lean_forward)
-	var factor:float=minf(1.0,.26/(float(p.anticipation)+float(p.strike)+float(p.hold)+float(p.recovery))) if compact else 1.0
+	# The compact non-mass Mage bolt needs enough real screen frames to
+	# read preparation, single flight and contact separately. The bigger
+	# allowance is only for the existing cosmetic Tween, never domain time.
+	var visual_budget:float=.48 if not mass_mode and ranged and cue.style=="arcane_orb" else .26
+	var factor:float=minf(1.0,visual_budget/(float(p.anticipation)+float(p.strike)+float(p.hold)+float(p.recovery))) if compact else 1.0
 	var back:Vector2=_safe_step(actor,start,start-move*float(p.back)*(.64 if compact else 1.0))
 	var key:Dictionary={"from":back,"to":start,"anchors":{},"began":false,"restored":false}
 	_named_motion_actors[actor]=index
@@ -1523,11 +1552,17 @@ func _launch_archer(shot:Dictionary)->void:
 	# Concurrent committed motion can approach the flight path. Leave room
 	# for the current renderer's bounded depth motion; every whiff frame
 	# also checks the actual current target bounds without changing HP.
-	var margin:float=26.0 if mass_mode else (65.0 if _manual else 10.0)
+	# The explicitly ordered manual solo reply cannot lunge into this
+	# shaft until after the resolved visual. Retain the full 44-unit actual
+	# raster clearance and live check, without the unnecessary extra 65px
+	# movement allowance that used to make a miss fizzle at the bow.
+	var ordered:bool=bool(shot.cue.get("ordered_solo_reply",false)) and _manual and _is_duel() and not mass_mode
+	var margin:float=26.0 if mass_mode else (65.0 if _manual and not ordered else 10.0)
 	var landing:Dictionary=TeamArcher.landing(stage,target_sprite,a,desired,bool(shot.miss),margin)
 	if landing.is_empty():return
 	var b:Vector2=landing.to
-	var arrow:Node2D=BowVFX.make(a,b,false,mass_mode) # future crit is never painted before impact
+	var measured:bool=_manual and not mass_mode and _is_duel() and shot.cue.style=="arrow"
+	var arrow:Node2D=BowVFX.make_measured(a,b) if measured else BowVFX.make(a,b,false,mass_mode) # no future crit before impact
 	arrow.set_meta("team_archer_event",int(shot.event));arrow.set_meta("team_archer_actor",actor);arrow.set_meta("team_archer_target",target)
 	arrow.set_meta("team_archer_from",a);arrow.set_meta("team_archer_to",b);arrow.set_meta("team_archer_origin_alpha",float(origin.alpha))
 	arrow.set_meta("team_archer_target_alpha",float(landing.alpha));arrow.set_meta("team_archer_miss",bool(shot.miss));arrow.set_meta("team_archer_release_idle",true)
@@ -1554,6 +1589,11 @@ func _move_archer(shot:Dictionary,u:float)->void:
 	arrow.position=point
 	var actor:int=int(shot.actor)
 	var axis:Vector2=(Vector2(positions[shot.target])-Vector2(positions[actor])).normalized()
+	if arrow.has_meta("measured_arrow_tip"):
+		BowVFX.progress_measured(arrow,u)
+		# Approved idle raster is already present; a tiny natural release
+		# follow-through pivots the real planted sole, not a second bow pose.
+		_lean_actor(actor,signf(axis.x)*.034*sin(PI*u))
 	_mark_motion(actor,int(shot.event),shot.cue,"release",axis,u,bool(shot.paint))
 	if is_instance_valid(_team_visual_layer):_team_visual_layer.progress(int(shot.event),u)
 
@@ -1575,7 +1615,11 @@ func _schedule_archer(t:Tween,shot:Dictionary)->void:
 	var p:Dictionary=TeamVisual.profile(str(shot.get("cue",{}).get("style","")))
 	var draw:float=float(p.get("anticipation",TeamArcher.DRAW_SECONDS))
 	var flight:float=float(p.get("strike",TeamArcher.FLIGHT_SECONDS))
-	if mass_mode or _manual:
+	if _manual and not mass_mode and _is_duel() and str(shot.get("cue",{}).get("style",""))=="arrow":
+		# This only changes the real manual solo display Tween. A longer
+		# read of the owner's bow art leaves Game timing/skill untouched.
+		draw=BowVFX.MEASURED_DRAW;flight=BowVFX.MEASURED_FLIGHT
+	elif mass_mode or _manual:
 		var compact:float=minf(1.0,.238/maxf(.001,draw+flight))
 		draw*=compact;flight*=compact
 	var charge:bool=false

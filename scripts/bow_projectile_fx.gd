@@ -53,3 +53,39 @@ static func make(from:Vector2,to:Vector2,crit:bool,mass:bool=false)->Node2D:
 	head.vertex_colors=PackedColorArray([Color("fff6d8"),Color("c2d7e5"),Color("899cae"),Color("f0eee3")])
 	arrow.add_child(head)
 	return arrow
+
+# Only the deliberate, non-mass manual solo basic shot opts into this
+# measured-tip variant. Existing legacy/mass/automatic arrow art stays put.
+const MEASURED_DRAW:=.20
+const MEASURED_FLIGHT:=.30
+const MEASURED_REPLY_GAP:=.12
+
+static func make_measured(from:Vector2,to:Vector2)->Node2D:
+	var arrow:=Node2D.new();arrow.name="RealArcherProjectile";arrow.position=from;arrow.rotation=(to-from).angle();arrow.z_index=8
+	arrow.set_meta("measured_arrow_tip",true)
+	# One authentic-looking fletched shaft, in native geometry. The tip is
+	# exactly local zero, so the real measured landing is its head, not its
+	# centre or a forward polygon beyond the verified contact/clearance.
+	var wake:=Line2D.new();wake.name="FlightWake"
+	wake.points=PackedVector2Array([Vector2(-61,0),Vector2(-42,0),Vector2(-30,0)])
+	wake.width=2.7;wake.antialiased=true
+	var fade:=Gradient.new();fade.offsets=PackedFloat32Array([0.0,.62,1.0]);fade.colors=PackedColorArray([Color(.75,.89,.87,0),Color(.77,.90,.91,.26),Color(.99,.88,.59,.65)])
+	wake.gradient=fade;wake.modulate.a=0.0;arrow.add_child(wake)
+	var shaft:=Line2D.new();shaft.name="Shaft";shaft.points=PackedVector2Array([Vector2(-38,0),Vector2(-5,0)])
+	shaft.width=2.5;shaft.default_color=Color("9a6f42");shaft.antialiased=true;arrow.add_child(shaft)
+	var ridge:=Line2D.new();ridge.name="ShaftRidge";ridge.points=PackedVector2Array([Vector2(-36,-.63),Vector2(-5,-.63)])
+	ridge.width=.95;ridge.default_color=Color("f1d0a0");ridge.antialiased=true;arrow.add_child(ridge)
+	var feather:=Polygon2D.new();feather.name="Fletching"
+	feather.polygon=PackedVector2Array([Vector2(-38,0),Vector2(-42,-3.7),Vector2(-32,-2.5),Vector2(-27,0),Vector2(-32,2.5),Vector2(-42,3.7)])
+	feather.vertex_colors=PackedColorArray([Color("a4b7b4"),Color("dedfca"),Color("94aaa9"),Color("e9dec2"),Color("8c9fa0"),Color("c7d2ca")]);arrow.add_child(feather)
+	var tip:=Polygon2D.new();tip.name="ArrowTip"
+	tip.polygon=PackedVector2Array([Vector2.ZERO,Vector2(-8,-3.3),Vector2(-6,0),Vector2(-8,3.3)])
+	tip.vertex_colors=PackedColorArray([Color("f4f3e5"),Color("b8d2dc"),Color("74878d"),Color("d4e1dd")]);arrow.add_child(tip)
+	return arrow
+
+static func progress_measured(arrow:Node2D,u:float)->void:
+	if not arrow.has_meta("measured_arrow_tip"):return
+	var wake:Line2D=arrow.get_node_or_null("FlightWake") as Line2D
+	# Wake starts only once the real shaft has left the bow and dissipates
+	# before the tip lands. It is light, not another simultaneous shaft.
+	if is_instance_valid(wake):wake.modulate.a=smoothstep(.04,.31,u)*(1.0-smoothstep(.71,1.0,u))

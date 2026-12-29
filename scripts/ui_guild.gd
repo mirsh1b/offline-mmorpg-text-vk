@@ -5,6 +5,8 @@ const SocialSkin=preload("res://scripts/ui_social_skin.gd")
 const Present=preload("res://scripts/battle_stats_presenter.gd")
 const Timing=preload("res://scripts/ui_group_timing.gd")
 const CalendarRules=preload("res://scripts/ui_calendar.gd")
+const Tactics=preload("res://scripts/guild_tactics.gd")
+const TacticExperience=preload("res://scripts/tactics_experience.gd")
 const Heraldry=preload("res://scripts/ui_heraldry.gd")
 const GOLD = Color("e4c28a")
 const IVORY = Color("eee9df")
@@ -51,6 +53,8 @@ var public_page=0
 var public_history_page=0
 var treasury_page=0
 var treasury_view="bank"
+var decision_filter:String="all"
+var decision_page:int=0
 # Drafts are UI-only, never part of a save or a queued action.
 var treasury_scope:Array=[]
 var treasury_draft:Dictionary={}
@@ -435,6 +439,8 @@ func _confirm_leave()->void:
 
 func _render_members(guild:Dictionary,actor:Dictionary)->void:
 	_deputy_controls(guild,actor)
+	_command_overview(ui.center,guild,false)
+	var tactic_id:String=_command_id(Tactics.active(ui.game,guild))
 	var tools=SocialSkin.chapter(ui,ui.center,"Состав братства")
 	var q=LineEdit.new();q.placeholder_text="Поиск участника";q.text=member_query;q.custom_minimum_size=Vector2(210,32);q.size_flags_horizontal=Control.SIZE_EXPAND_FILL;tools.add_child(q)
 	q.text_submitted.connect(func(value):member_query=value.strip_edges();member_page=0;ui._render_center())
@@ -445,22 +451,26 @@ func _render_members(guild:Dictionary,actor:Dictionary)->void:
 	for name in ["Все участники","В сети","Не в сети","Руководство","Ветераны","Новички"]:filter.add_item(name)
 	var member_classes=ui._available_classes()
 	for cls in member_classes:filter.add_item(_class_filter_label(cls))
+	var tactic_filter:int=filter.item_count;filter.add_item("Тактик")
+	filter.set_meta("guild_own_role_filter",tactic_filter)
 	member_filter=clampi(member_filter,0,filter.item_count-1)
 	filter.select(member_filter);filter.custom_minimum_size.x=168;filter.item_selected.connect(func(idx):member_filter=idx;member_page=0;ui._render_center());filter_row.add_child(filter)
 	var sort=OptionButton.new()
-	for name in ["По званию","По мощи","По уровню","По взносу","По нику","По ГС"]:sort.add_item(name)
-	sort.select(member_sort);sort.custom_minimum_size.x=140;sort.item_selected.connect(func(idx):member_sort=idx;member_page=0;ui._render_center());filter_row.add_child(sort)
+	for name in ["По званию","По мощи","По уровню","По взносу","По нику","По ГС","По опыту тактики"]:sort.add_item(name)
+	sort.select(member_sort);sort.custom_minimum_size.x=164;sort.set_meta("guild_own_tactics_sort",6);sort.item_selected.connect(func(idx):member_sort=idx;member_page=0;ui._render_center());filter_row.add_child(sort)
 	filter.size_flags_horizontal=Control.SIZE_SHRINK_CENTER;sort.size_flags_horizontal=Control.SIZE_SHRINK_CENTER
 	ui._button(filter_row,"Обязанности",func():_show_roles(),132,32,GOLD)
 	var all_members=Guild.members(ui.game,str(guild.get("id","")))
-	var members:Array=[]
+	var members:Array=[];var tactic_scores:Dictionary={}
 	for a in all_members:
 		var id=str(a.get("id",""));var rank:String=_role(guild,a);var online=bool(a.get("online",id=="player"))
-		if not member_query.is_empty() and not (str(a.get("nick",""))+" "+ui._class(a)+" "+_role_name(rank)+" "+str(a.get("guild_rank",""))).to_lower().contains(member_query.to_lower()):continue
+		if not member_query.is_empty() and not (str(a.get("nick",""))+" "+ui._class(a)+" "+_role_name(rank)+" "+str(a.get("guild_rank",""))+(" Тактик" if id==tactic_id else "")).to_lower().contains(member_query.to_lower()):continue
 		if member_filter==1 and not online or member_filter==2 and online:continue
 		if member_filter==3 and rank not in ["leader","deputy","officer"] or member_filter==4 and rank!="veteran" or member_filter==5 and rank!="recruit":continue
-		if member_filter>=6 and str(a.get("class_id",""))!=member_classes[member_filter-6]:continue
+		if member_filter==tactic_filter and id!=tactic_id:continue
+		if member_filter>=6 and member_filter<tactic_filter and str(a.get("class_id",""))!=member_classes[member_filter-6]:continue
 		members.append(a)
+		if member_sort==6:tactic_scores[id]=TacticExperience.view(a)["xp"]
 	members.sort_custom(func(a,b):
 		match member_sort:
 			0:
@@ -473,6 +483,9 @@ func _render_members(guild:Dictionary,actor:Dictionary)->void:
 				if int(a.get("guild_contrib",0))!=int(b.get("guild_contrib",0)):return int(a.get("guild_contrib",0))>int(b.get("guild_contrib",0))
 			5:
 				if ui._gear_score(a)!=ui._gear_score(b):return ui._gear_score(a)>ui._gear_score(b)
+			6:
+				var ax:int=tactic_scores[str(a.get("id",""))];var bx:int=tactic_scores[str(b.get("id",""))]
+				if ax!=bx:return ax>bx
 		return str(a.get("nick","")).nocasecmp_to(str(b.get("nick","")))<0)
 	var limit=MEMBER_PAGE_SIZE-3 if ui.chat_expanded else MEMBER_PAGE_SIZE
 	var pages=maxi(1,ceili(float(members.size())/float(limit)));member_page=clampi(member_page,0,pages-1)
@@ -485,8 +498,9 @@ func _render_members(guild:Dictionary,actor:Dictionary)->void:
 		var id:String=str(member.get("id",""));var rank:String=_role(guild,member)
 		var row=_table_row(table,idx,false,GOLD if id==str(actor.get("id","")) else Color(0,0,0,0));row.custom_minimum_size.y=47;row.set_meta("guild_member_row",id)
 		_roster_identity(row,member,id,actor,false)
-		_roster_rank(row,guild,member,rank)
+		_roster_rank(row,guild,member,rank,tactic_id)
 		_roster_stats(row,member)
+		_roster_tactic_experience(row,member)
 		var resources=ui._v(row,1);SocialSkin.cols(resources,124,1.15)
 		var energy:int=ui._energy(member)
 		ui._text(resources,"Энергия %d"%energy,15,GREEN if energy>=50 else (GOLD if energy>=20 else RED),true)
@@ -503,6 +517,7 @@ func _roster_header(header:Control,public_view:bool)->void:
 	SocialSkin.cell_label(_column(header,"ГЕРОЙ · КЛАСС",180,14,MUTED),180,2.2)
 	SocialSkin.cell_label(_column(header,"РОЛЬ · СТАТУС",128,14,MUTED),128,1.15)
 	SocialSkin.cell_label(_column(header,"УР. · ГС · МОЩЬ",125,14,MUTED),125,1.15)
+	SocialSkin.cell_label(_column(header,"ТАКТИКА · ОПЫТ",122,14,MUTED),122,1.1)
 	SocialSkin.cell_label(_column(header,"ELO · СТРОЙ" if public_view else "ЭНЕРГИЯ · ВЗНОС",124,14,MUTED),124,1.15)
 	_column(header,"ДЕЙСТВИЯ",240,14,MUTED,false,true)
 
@@ -518,22 +533,62 @@ func _roster_identity(row:Control,a:Dictionary,id:String,viewer:Dictionary,publi
 	name.tooltip_text=str(a.get("nick","?"));name.set_meta("guild_public_actor_id" if public_view else "guild_actor_id",id)
 	ui._text(identity,ui._class(a)+" · ур. %s"%a.get("level",1),15,ui._class_color(str(a.get("class_id","warrior"))),true)
 
-func _roster_rank(row:Control,guild:Dictionary,a:Dictionary,rank:String)->void:
+func _roster_rank(row:Control,guild:Dictionary,a:Dictionary,rank:String,tactic_id:String)->void:
 	var col=ui._v(row,0);SocialSkin.cols(col,128,1.15)
 	var rank_label=ui._text(col,_role_name(rank),16,RANK_COLOR.get(rank,MUTED),true);rank_label.tooltip_text=str(RANK_INFO.get(rank,""))
+	rank_label.set_meta("guild_roster_rank",str(a.get("id","")))
 	if rank=="deputy":ui._text(col,"Звание: "+Guild.rank_name(str(a.get("guild_rank","member"))),14,MUTED,true)
 	var id:String=str(a.get("id",""))
 	var job=Timing.actor_job(ui.game,id);var online:bool=bool(a.get("online",id=="player"))
 	var status=ui._text(col,"Занят" if online and not job.is_empty() else ("В сети" if online else "Офлайн"),15,GOLD if online and not job.is_empty() else (GREEN if online else MUTED),true)
 	if not job.is_empty():status.tooltip_text=Timing.job_caption(job,int(ui.game.time_scale)==0)
-	if Guild.has_method("tactics_status"):
-		var active:Dictionary=Guild.tactics_status(ui.game,a).get("active",{})
-		if active.get("npc_id",active.get("actor_id",""))==id:ui._text(col,"Тактик",14,TEAL,true)
+	# Human records use commander_id; NPC records use npc_id. Both identities
+	# originate in the same validated active appointment.
+	if not tactic_id.is_empty() and id==tactic_id:
+		var badge=ui._text(col,"Тактик",14,TEAL,true);badge.set_meta("guild_roster_tactician",id)
+		badge.tooltip_text="Действующая отдельная роль командования, не карьерное звание и не доступ к казне."
 
 func _roster_stats(row:Control,a:Dictionary)->void:
 	var col=ui._v(row,0);SocialSkin.cols(col,125,1.15)
 	ui._text(col,"Ур. %s · ГС %s"%[a.get("level",1),ui._fmt(ui._gear_score(a))],16,TEAL,true)
 	ui._text(col,"Мощь "+ui._fmt(ui._stat_power(a)),15,IVORY,true)
+
+# Only earned progress totals, no private receipt details or simulated results.
+func _roster_tactic_experience(row:Control,a:Dictionary)->void:
+	var xp:Dictionary=TacticExperience.view(a);var id:String=str(a.get("id",""))
+	var col=ui._v(row,0);SocialSkin.cols(col,122,1.1)
+	var score=ui._text(col,"Ур. %d · %s XP"%[int(xp["level"]),ui._fmt(xp["xp"])],16,TEAL if int(xp["xp"])>0 else MUTED,true)
+	score.set_meta("guild_roster_tactics_xp",id)
+	var battles=ui._text(col,"Боёв с опытом: %d"%int(xp["qualified_battles"]),14,MUTED,true)
+	battles.set_meta("guild_roster_tactics_battles",id)
+
+func _command_overview(parent:Control,guild:Dictionary,public_view:bool)->void:
+	var status:Dictionary=Tactics.status(ui.game,guild)
+	var commander:Dictionary=ui._find_actor(_command_id(status.get("active",{})))
+	var row=ui._h(parent,6)
+	if public_view:
+		var deputy:Dictionary=ui._find_actor(str(guild.get("deputy_id","")))
+		var deputy_card=SocialSkin.surface(ui,row,Color("b8a4d8"),5);SocialSkin.cols(deputy_card,190)
+		var d=ui._h(deputy_card,5);var words=ui._v(d,1);words.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		ui._text(words,"ЗАМЕСТИТЕЛЬ",14,MUTED)
+		if not deputy.is_empty() and _role(guild,deputy)=="deputy":
+			var did:String=str(deputy.get("id",""));var name=ui._button(words,str(deputy.get("nick","—")),func():ui._profile(did),0,29,Color("d4b8ff"));name.flat=true;name.alignment=HORIZONTAL_ALIGNMENT_LEFT;name.set_meta("guild_public_deputy",did)
+			ui._text(words,"Карьерное звание: "+Guild.rank_name(str(deputy.get("guild_rank","member"))),14,MUTED,true)
+		else:ui._text(words,"Не назначен",16,MUTED)
+	var tactic_card=SocialSkin.surface(ui,row,TEAL,5);SocialSkin.cols(tactic_card,240)
+	var t=ui._h(tactic_card,8);var details=ui._v(t,1);details.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	ui._text(details,"ТАКТИК · ОТДЕЛЬНАЯ РОЛЬ",14,MUTED)
+	if not commander.is_empty():
+		var cid:String=str(commander.get("id",""));var portfolio:Dictionary=TacticExperience.view(commander)
+		var name=ui._button(details,str(commander.get("nick","—"))+(" · вы" if cid==str(ui._actor().get("id","")) else ""),func():ui._profile(cid),0,29,TEAL)
+		name.flat=true;name.alignment=HORIZONTAL_ALIGNMENT_LEFT;name.set_meta("guild_tactician_overview",cid)
+		ui._text(details,"Тактика ур. %d · %s XP · боёв с опытом %d"%[int(portfolio["level"]),ui._fmt(portfolio["xp"]),int(portfolio["qualified_battles"])],15,TEAL,true).set_meta("guild_tactician_overview_xp",cid)
+	else:
+		var caption:String="Ожидается ответ на предложение" if not public_view and not status.get("offer",{}).is_empty() else "Не назначен"
+		ui._text(details,caption,16,MUTED,true).set_meta("guild_tactician_unassigned",str(guild.get("id","")))
+	if not public_view:
+		var open=ui._button(t,"Тактика",func():section="tactics";ui._render_center(),104,33,TEAL)
+		open.size_flags_vertical=Control.SIZE_SHRINK_CENTER;open.set_meta("guild_tactics_overview_open",true)
 
 func _member_manage(target_id:String)->void:
 	var actor:Dictionary=ui._actor();var guild:Dictionary=Guild.guild_of(ui.game,actor)
@@ -873,7 +928,7 @@ func _render_recruit(guild:Dictionary,actor:Dictionary)->void:
 	_pager(ui.center,invite_page,pages,candidates.size(),page_size,func(page):invite_page=page;ui._render_center())
 
 func _command_id(record:Dictionary)->String:
-	return str(record.get("commander_id",record.get("npc_id","")))
+	return Tactics.commander_id(record)
 
 func _render_tactics(guild:Dictionary,actor:Dictionary)->void:
 	if not Guild.has_method("tactics_status"):return
@@ -888,8 +943,9 @@ func _render_tactics(guild:Dictionary,actor:Dictionary)->void:
 		if experience!=null and experience.has_method("view"):
 			var xp:Dictionary=experience.view(commander)
 			ui._text(col,"Тактика · уровень %s · опыт %s"%[xp.get("level","—"),ui._fmt(xp.get("xp",0))],18,TEAL,true)
-		var profile:Dictionary=ui.Combat.tactical_profile(commander)
-		ui._text(col,"Стиль решений: "+str(profile.get("skill_label","—")),16,MUTED,true)
+		if _command_id(active)!="player":
+			var profile:Dictionary=ui.Combat.tactical_profile(commander)
+			ui._text(col,"Стиль решений: "+str(profile.get("skill_label","—")),16,MUTED,true)
 		ui._button(col,"Профиль командира",func():ui._profile(str(commander["id"])),0,34,TEAL)
 	if not offer.is_empty():
 		var invited=ui._find_actor(_command_id(offer))
@@ -1189,7 +1245,7 @@ func _treasury_scope_for(guild:Dictionary,actor:Dictionary)->Array:
 	var scope:Array=[str(actor.get("id","")),str(guild.get("id",""))]
 	if scope!=treasury_scope:
 		treasury_scope=scope.duplicate()
-		treasury_draft.clear()
+		treasury_draft.clear();treasury_view="bank";treasury_page=0;decision_filter="all";decision_page=0
 	return scope
 
 func _treasury_amount(parent:Control,key:String,floor_value:int,live_max:int,width:int)->SpinBox:
@@ -1278,13 +1334,14 @@ func _confirm_treasury(scope:Array,kind:String,args:Dictionary)->void:
 		"guild_allocate_loot":
 			var item:Dictionary=Guild._find_bank_item(guild,str(frozen["item_id"]))
 			lines.append("Трофей: %s · ур. %s · %s"%[item.get("name","Предмет"),item.get("level",1),ui._rarity_name(ui._rarity(item))])
+			if item.has("guild_loot_policy"):lines.append("Правило при добыче: "+Guild.loot_policy_name(str(item["guild_loot_policy"])))
 			var evidence:Dictionary={}
 			for candidate in Guild.loot_candidates(ui.game,str(guild["id"]),str(frozen["item_id"])):
 				if candidate.get("actor_id")==frozen["target_id"]:evidence=candidate;break
 			if evidence.is_empty():
 				lines.append("Для этого получателя нет сохранённого вклада именно в этот бой.")
 			else:
-				lines.append("Подтверждённый вклад %.1f%% · потребность %+.1f%% · служба %s"%[float(evidence.get("contribution",0))*100.0,float(evidence.get("need",0))*100.0,evidence.get("service",0)])
+				lines.append("Подтверждённый вклад %.1f%% · потребность сейчас %+.1f%% · служба %s"%[float(evidence.get("contribution",0))*100.0,float(evidence.get("need",0))*100.0,evidence.get("service",0)])
 				if not str(evidence.get("reason","")).is_empty():lines.append(str(evidence["reason"]))
 			lines.append("Рекомендация не ограничивает право главы или заместителя решить, кому передать трофей.")
 	lines.append("Если получатель, полномочия или доступность перестанут соответствовать условиям, решение не будет выполнено.")
@@ -1301,10 +1358,11 @@ func _render_treasury(guild:Dictionary,actor:Dictionary)->void:
 	if Guild.has_method("treasury_snapshot"):audit=Guild.treasury_snapshot(ui.game,str(guild.get("id","")),actor)
 	if not audit.is_empty():
 		var tabs=ui._h(ui.center,7)
-		for pair in [["bank","Казна и трофеи"],["ledger","Журнал операций"]]:
+		for pair in [["bank","Казна и трофеи"],["ledger","Журнал операций"],["decisions","Выдачи и споры"]]:
 			var button=ui._button(tabs,pair[1],func():treasury_view=pair[0];ui._render_center(),0,35)
 			ui._nav_skin(button);button.toggle_mode=true;button.set_pressed_no_signal(treasury_view==pair[0]);button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		if treasury_view=="ledger":_render_treasury_ledger(audit);return
+		if treasury_view=="decisions":_render_treasury_decisions(guild,actor);return
 	var funds=ui._panel(ui.center,PANEL,EDGE,6);var v=ui._v(funds,5)
 	var row=ui._h(v,12)
 	_guild_stat(row,"КАЗНА ГИЛЬДИИ",ui._fmt(guild.get("treasury",0))+" зол.","Реальные накопления гильдии")
@@ -1373,8 +1431,9 @@ func _render_treasury(guild:Dictionary,actor:Dictionary)->void:
 			_column(row_item,ui._fmt(ui.Economy.gear_item_score(item)) if ui.Economy.has_method("gear_item_score") else "—",115,16,TEAL,false,true)
 			if Guild.has_method("loot_candidates"):
 				var candidates=Guild.loot_candidates(ui.game,str(guild.get("id","")),item_id)
-				var inspect=ui._button(row_item,"Кандидаты · %d"%candidates.size(),func():_loot_candidates(guild,item,candidates),135,31,TEAL)
-				inspect.tooltip_text="Подтверждённый вклад в бой, потребность и оценка по правилу на момент добычи."
+				var inspect=ui._button(row_item,"Кандидаты · %d"%candidates.size(),func():_loot_candidates(scope,item_id),135,31,TEAL)
+				inspect.set_meta("guild_loot_candidate_button",item_id)
+				inspect.tooltip_text="Сохранённый вклад и правило добычи; потребность и доступность проверяются сейчас."
 			if _is_leader(actor) and not members.is_empty():
 				var recipient:OptionButton=_treasury_picker(row_item,"loot:"+item_id,members)
 				var give=ui._button(row_item,"Проверить",func():_confirm_treasury(scope,"guild_allocate_loot",{"item_id":item_id,"target_id":_treasury_target(recipient)}),105,32,GREEN)
@@ -1390,7 +1449,7 @@ func _render_treasury_ledger(audit:Dictionary)->void:
 	_guild_stat(bar,"ТЕКУЩАЯ КАЗНА",ui._fmt(audit.get("balance",0))+" зол.","Реальный баланс гильдии")
 	_guild_stat(bar,"СТИЛЬ ГЛАВЫ",str(labels.get(str(audit.get("style","")),"—")),"Наблюдаемая политика игрового главы")
 	_guild_stat(bar,"РЕЗЕРВ",ui._fmt(audit.get("reserve_target",0))+" зол.","Целевой резерв")
-	_guild_stat(bar,"ПРАВИЛО ТРОФЕЕВ",str(audit.get("loot_policy_name","—")),"Объявленное правило; выдача вручную остаётся решением главы")
+	_guild_stat(bar,"ПРАВИЛО ТРОФЕЕВ",str(audit.get("loot_policy_name","—")),"Объявленное правило; выдачу вручную определяет глава или заместитель")
 	ui._text(v,str(audit.get("reserve_rule","")),15,MUTED,true)
 	ui._heading(ui.center,"История казны","Операции текущего братства: фактические поступления и расходы. Доступ членам; публично не раскрывается.")
 	var ledger:Array=audit.get("ledger",[]).duplicate()
@@ -1415,25 +1474,84 @@ func _render_treasury_ledger(audit:Dictionary)->void:
 	if ledger.is_empty():_column(_table_row(table,0),"В журнале ещё нет операций.",0,16,MUTED,true)
 	_pager(ui.center,treasury_page,pages,ledger.size(),limit,func(page):treasury_page=page;ui._render_center())
 
-func _loot_candidates(guild:Dictionary,item:Dictionary,rows:Array)->void:
-	var dialog=AcceptDialog.new();dialog.title="Кандидаты на трофей · "+str(item.get("name","Предмет"));dialog.ok_button_text="Закрыть"
-	var scroll=ScrollContainer.new();scroll.custom_minimum_size=Vector2(1030,550);scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;dialog.add_child(scroll)
+# Only already-recorded private guild announcements. A complaint is an
+# actual statement made in the game, not a retrospective objective verdict.
+func _recorded_decisions(guild:Dictionary)->Array:
+	var rows:Array=[];var log:Array=guild.get("log",[])
+	for index in range(log.size()-1,-1,-1):
+		var event:Dictionary=log[index]
+		if str(event.get("category","")) not in ["Трофеи","Спор о трофеях","Спор о казне"]:continue
+		rows.append({"index":index,"event":event.duplicate(true)})
+	return rows
+
+func _render_treasury_decisions(guild:Dictionary,actor:Dictionary)->void:
+	if Guild.guild_of(ui.game,actor)!=guild:return
+	var all:Array=_recorded_decisions(guild)
+	var trophy_count:int=all.filter(func(row):return row.event.get("category")=="Трофеи").size()
+	var loot_disputes:int=all.filter(func(row):return row.event.get("category")=="Спор о трофеях").size()
+	var gold_disputes:int=all.filter(func(row):return row.event.get("category")=="Спор о казне").size()
+	var plate=SocialSkin.surface(ui,ui.center,GOLD,6);var v=ui._v(plate,5)
+	var summary=ui._h(v,6)
+	_guild_stat(summary,"ТРОФЕИ · ЗАПИСИ",str(trophy_count),"Сохранённые выдачи и объявления правил, не количество предметов за всё время.")
+	_guild_stat(summary,"СПОРЫ О ТРОФЕЯХ",str(loot_disputes),"Только фактически объявленные споры.")
+	_guild_stat(summary,"СПОРЫ О КАЗНЕ",str(gold_disputes),"Только фактически объявленные споры.")
+	ui._text(v,"Закрытая хроника братства. Здесь только сохранённые решения и объявленные возражения; отсутствие записи не доказывает справедливость. Старые записи могут вытесняться.",15,MUTED,true)
+	var controls=ui._h(ui.center,6)
+	for pair in [["all","Все записи"],["loot","Трофеи"],["disputes","Споры"]]:
+		var button=ui._button(controls,pair[1],func():decision_filter=pair[0];decision_page=0;ui._render_center(),0,34,TEAL)
+		ui._nav_skin(button);button.toggle_mode=true;button.set_pressed_no_signal(decision_filter==pair[0]);button.size_flags_horizontal=Control.SIZE_EXPAND_FILL;button.set_meta("guild_decision_filter",pair[0])
+	var rows:Array=all.filter(func(row):return decision_filter=="all" or (decision_filter=="loot" and row.event.get("category")=="Трофеи") or (decision_filter=="disputes" and str(row.event.get("category","")) in ["Спор о трофеях","Спор о казне"]))
+	var limit:int=12 if not ui.chat_expanded else 9;var pages:int=maxi(1,ceili(float(rows.size())/float(limit)));decision_page=clampi(decision_page,0,pages-1)
+	var table=_table(ui.center);var header=_table_row(table,0,true)
+	_column(header,"ВРЕМЯ",145,14,MUTED);_column(header,"ЗАПИСЬ",188,14,MUTED);_column(header,"ТОЧНЫЙ ТЕКСТ ХРОНИКИ",300,14,MUTED,true)
+	if rows.is_empty():_column(_table_row(table,0),"Нет сохранённых объявлений спора." if decision_filter=="disputes" else "Записей о трофеях пока нет.",0,17,MUTED,true)
+	for index in range(decision_page*limit,mini(rows.size(),(decision_page+1)*limit)):
+		var entry:Dictionary=rows[index];var event:Dictionary=entry.event;var category:String=str(event.get("category",""));var dispute:bool=category!="Трофеи"
+		var row=_table_row(table,index,false,RED if dispute else TEAL);row.set_meta("guild_decision_record",int(entry.index))
+		_column(row,ui._time_string(float(ui.game.clock_origin_min)+float(event.get("time",0))),145,15,MUTED)
+		_column(row,category,188,16,RED if dispute else TEAL)
+		var text=ui._text(row,str(event.get("text","")),16,IVORY,true);text.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		text.set_meta("guild_decision_text",int(entry.index))
+	_pager(ui.center,decision_page,pages,rows.size(),limit,func(page):decision_page=page;ui._render_center())
+
+func _loot_candidates(scope:Array,item_id:String)->void:
+	# Re-read exact custody and membership after the click; never keep an old
+	# candidate list captured when the table was constructed.
+	var actor:Dictionary=ui._actor();var guild:Dictionary=Guild.guild_of(ui.game,actor)
+	if scope!=[str(actor.get("id","")),str(guild.get("id",""))] or guild.is_empty():
+		ui._show_notice("Гильдия или герой изменились. Проверьте текущий банк.");ui._render_center();return
+	var item:Dictionary=Guild._find_bank_item(guild,item_id)
+	if item.is_empty():ui._show_notice("Трофей больше не находится в банке.");ui._render_center();return
+	var rows:Array=Guild.loot_candidates(ui.game,str(guild.get("id","")),item_id)
+	var dialog=AcceptDialog.new();dialog.title="Кандидаты на трофей · "+str(item.get("name","Предмет"));dialog.ok_button_text="Закрыть";dialog.set_meta("guild_loot_candidate_dialog",item_id)
+	var body_height:int=clampi(190+rows.size()*38,280,550)
+	var scroll=ScrollContainer.new();scroll.custom_minimum_size=Vector2(1030,body_height);scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;dialog.add_child(scroll)
 	var body=ui._v(scroll,7);body.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	var policy=str(item.get("guild_loot_policy",guild.get("loot_policy","need_contribution")))
-	ui._text(body,"Правило при получении трофея: "+Guild.loot_policy_name(policy),21,GOLD,true)
-	ui._text(body,"Вклад — доля подтверждённого участия в бою. Потребность — изменение оценки предмета. Выдачу определяет глава; рекомендация не является обещанием.",16,MUTED,true)
+	var policy:String=str(item.get("guild_loot_policy",guild.get("loot_policy","need_contribution")))
+	ui._text(body,("Правило при получении трофея: " if item.has("guild_loot_policy") else "Текущее правило (историческое не сохранено): ")+Guild.loot_policy_name(policy),21,GOLD,true).set_meta("guild_loot_policy_at_drop",item_id)
+	ui._text(body,"Вклад сохранён из боя. Потребность, доступность и оценка пересчитаны на момент открытия. Выдачу определяет глава или заместитель; рекомендация не обещает получение.",16,MUTED,true)
+	if not rows.is_empty() and rows[0].get("available",false):
+		var best:Dictionary=rows[0];var top=ui._text(body,"Текущая рекомендация: %s · оценка %.2f"%[best.get("nick","?"),float(best.get("score",0))],18,GREEN,true);top.set_meta("guild_loot_recommendation",str(best.get("actor_id","")))
+	else:ui._text(body,"Среди сохранённых участников сейчас нет доступного кандидата.",16,MUTED,true)
 	var table=_table(body);var header=_table_row(table,0,true)
 	for pair in [["ГЕРОЙ",210],["ПОТРЕБНОСТЬ",125],["ВКЛАД",90],["СЛУЖБА",90],["ОЦЕНКА",95],["УСЛОВИЯ",240]]:_column(header,pair[0],pair[1],13,MUTED,pair[0]=="УСЛОВИЯ",pair[0]!="ГЕРОЙ")
 	if rows.is_empty():_column(_table_row(table,0),"Для этого трофея нет сохранённых данных вклада.",0,16,MUTED,true)
 	for i in range(rows.size()):
-		var c=rows[i];var row=_table_row(table,i)
+		var c=rows[i];var row=_table_row(table,i);row.set_meta("guild_loot_candidate",str(c.get("actor_id","")))
 		_column(row,str(c.get("nick","?")),210,16,IVORY)
 		_column(row,"%+.1f%%"%(100.0*float(c.get("need",0))),125,15,TEAL,false,true)
 		_column(row,"%.1f%%"%(100.0*float(c.get("contribution",0))),90,15,IVORY,false,true)
 		_column(row,str(c.get("service",0)),90,15,MUTED,false,true)
 		_column(row,"%.2f"%float(c.get("score",0)),95,16,GOLD,false,true)
-		_column(row,"Подходит" if c.get("available",c.get("eligible",false)) else str(c.get("reason","Недоступен")),240,15,GREEN if c.get("available",c.get("eligible",false)) else MUTED,true)
-	ui.add_child(dialog);dialog.confirmed.connect(dialog.queue_free);dialog.canceled.connect(dialog.queue_free);dialog.popup_centered(Vector2i(1070,590))
+		var available:bool=c.get("available",false);var condition=_column(row,"Подходит" if available else str(c.get("reason","Недоступен")),240,15,GREEN if available else MUTED,true)
+		condition.set_meta("guild_loot_candidate_condition",str(c.get("actor_id","")))
+	# Read-only snapshot; if membership/custody disappears, close rather than
+	# keep presenting a bank entry the member no longer has access to inspect.
+	var watch=Timer.new();watch.wait_time=0.5;dialog.add_child(watch)
+	watch.timeout.connect(func():
+		var a:Dictionary=ui._actor();var g:Dictionary=Guild.guild_of(ui.game,a)
+		if scope!=[str(a.get("id","")),str(g.get("id",""))] or Guild._find_bank_item(g,item_id).is_empty():dialog.queue_free())
+	ui.add_child(dialog);dialog.confirmed.connect(dialog.queue_free);dialog.canceled.connect(dialog.queue_free);dialog.popup_centered(Vector2i(1070,body_height+40));watch.start()
 
 func _render_result(result, title:String)->void:
 	if not result is Dictionary or result.is_empty() or Timing.status(ui.game).get("pending_save",false):return
@@ -1495,7 +1613,7 @@ func public_signature()->String:
 	if public_guild_id.is_empty() or Guild==null or ui==null:return ""
 	var g=Guild.get_guild(ui.game,public_guild_id)
 	if g.is_empty():return "guild_removed"
-	var live=Guild.members(ui.game,public_guild_id).map(func(a):return [a.get("id",""),a.get("level",1),_role(g,a),a.get("guild_rank",""),a.get("online",false),a.get("rating",1000),hash(a.get("equipment",{})),a.get("combat_formation","auto")])
+	var live=Guild.members(ui.game,public_guild_id).map(func(a):return [a.get("id",""),a.get("level",1),_role(g,a),a.get("guild_rank",""),a.get("online",false),a.get("rating",1000),hash(a.get("equipment",{})),a.get("combat_formation","auto"),int(a.get("tactics_experience",{}).get("xp",0)),int(a.get("tactics_experience",{}).get("battles",0))])
 	return str([g.get("level",1),g.get("leader_id",""),g.get("deputy_revision",0),hash(g.get("tactics_appointment",{})),g.get("rating",1000),g.get("raid_count",0),g.get("war_count",0),g.get("mass_war_count",0),live,_public_recruit_signature(g,ui._actor())])
 
 # Only the player's request state belongs in the publicly inspected profile.
@@ -1575,8 +1693,6 @@ func _render_public(guild:Dictionary,actor:Dictionary)->void:
 	var leader_stats=ui._text(sub,"· ур. %d · ГС %s"%[m.leader_level,ui._fmt(m.leader_gs)],15,TEAL)
 	leader_stats.set_meta("guild_public_leader_summary",true)
 	ui._text(identity,"Публичный профиль · гильдия ур. %d"%guild.get("level",1),15,MUTED,true)
-	var deputy:Dictionary=ui._find_actor(str(guild.get("deputy_id","")))
-	if not deputy.is_empty() and _role(guild,deputy)=="deputy":ui._text(identity,"Заместитель: "+str(deputy.get("nick","")),15,Color("d4b8ff"),true)
 	ui._button(row,"‹ Реестр",func():public_guild_id="";browse_mode=true;ui._render_center(),104,34,TEAL).size_flags_vertical=Control.SIZE_SHRINK_CENTER
 	var stats=ui._h(v,5)
 	_guild_stat(stats,"СОСТАВ","%d/%d · %d онлайн"%[m.count,Guild.capacity(guild),m.online],"%d свободных мест"%maxi(0,Guild.capacity(guild)-m.count))
@@ -1598,6 +1714,7 @@ func _render_public(guild:Dictionary,actor:Dictionary)->void:
 				var facts=ui._h(v,6)
 				for pair in [["activity","Активность"],["skill","Мастерство"],["reliability","Надёжность"],["team","Командная игра"],["trust","Доверие"]]:
 					if components.has(pair[0]):_guild_stat(facts,pair[1],"%d/100"%int(components[pair[0]]),"Подтверждённая составляющая отбора, не бонус от доната.")
+	_command_overview(v,guild,true)
 	_public_recruitment(v,guild,actor)
 	var tools=ui._h(ui.center,8)
 	for pair in [["roster","Состав"],["history","Войны, рейды и достижения"]]:
@@ -1617,6 +1734,7 @@ func _class_filter_label(class_id:String)->String:
 	return str({"warrior":"Воины","assassin":"Убийцы","mage":"Маги","berserker":"Берсерки","archer":"Лучники"}.get(class_id,ui.CLASS_NAMES.get(class_id,"Герои")))
 
 func _public_roster(guild:Dictionary,actor:Dictionary)->void:
+	var tactic_id:String=_command_id(Tactics.active(ui.game,guild))
 	var tools=SocialSkin.chapter(ui,ui.center,"Участники")
 	var q=LineEdit.new();q.placeholder_text="Ник, класс, звание, роль";q.text=public_query;q.custom_minimum_size=Vector2(230,32);q.size_flags_horizontal=Control.SIZE_EXPAND_FILL;tools.add_child(q)
 	q.text_submitted.connect(func(value):public_query=value.strip_edges();public_page=0;ui._render_center())
@@ -1627,23 +1745,26 @@ func _public_roster(guild:Dictionary,actor:Dictionary)->void:
 	for name in ["Все участники","В сети","Не в сети","Руководство","Ветераны","Новички"]:filter.add_item(name)
 	var public_classes=ui._available_classes()
 	for cls in public_classes:filter.add_item(_class_filter_label(cls))
+	var tactic_filter:int=filter.item_count;filter.add_item("Тактик")
+	filter.set_meta("guild_public_role_filter",tactic_filter)
 	public_filter=clampi(public_filter,0,filter.item_count-1)
 	filter.select(public_filter);filter.custom_minimum_size.x=168;filter.item_selected.connect(func(idx):public_filter=idx;public_page=0;ui._render_center());filter_row.add_child(filter)
 	var sort=OptionButton.new()
-	for name in ["По званию","По уровню","По ГС","По мощи","По Elo","По нику"]:sort.add_item(name)
-	sort.select(public_sort);sort.custom_minimum_size.x=155;sort.item_selected.connect(func(idx):public_sort=idx;public_page=0;ui._render_center());filter_row.add_child(sort)
+	for name in ["По званию","По уровню","По ГС","По мощи","По Elo","По нику","По опыту тактики"]:sort.add_item(name)
+	sort.select(public_sort);sort.custom_minimum_size.x=164;sort.set_meta("guild_public_tactics_sort",6);sort.item_selected.connect(func(idx):public_sort=idx;public_page=0;ui._render_center());filter_row.add_child(sort)
 	filter.size_flags_horizontal=Control.SIZE_SHRINK_CENTER;sort.size_flags_horizontal=Control.SIZE_SHRINK_CENTER
 	var all=Guild.members(ui.game,str(guild.get("id","")))
 	var members:Array=[]
 	var metrics:Dictionary={}
 	for a in all:
 		var id=str(a.get("id",""));var rank:String=_role(guild,a);var online=bool(a.get("online",id=="player"))
-		if not public_query.is_empty() and not (str(a.get("nick",""))+" "+ui._class(a)+" "+_role_name(rank)+" "+_public_role(a)).to_lower().contains(public_query.to_lower()):continue
+		if not public_query.is_empty() and not (str(a.get("nick",""))+" "+ui._class(a)+" "+_role_name(rank)+" "+_public_role(a)+(" Тактик" if id==tactic_id else "")).to_lower().contains(public_query.to_lower()):continue
 		if public_filter==1 and not online or public_filter==2 and online:continue
 		if public_filter==3 and rank not in ["leader","deputy","officer"] or public_filter==4 and rank!="veteran" or public_filter==5 and rank!="recruit":continue
-		if public_filter>=6 and str(a.get("class_id",""))!=public_classes[public_filter-6]:continue
+		if public_filter==tactic_filter and id!=tactic_id:continue
+		if public_filter>=6 and public_filter<tactic_filter and str(a.get("class_id",""))!=public_classes[public_filter-6]:continue
 		members.append(a)
-		metrics[id]={"gear":ui._gear_score(a),"power":ui._stat_power(a)}
+		metrics[id]={"gear":ui._gear_score(a),"power":ui._stat_power(a),"tactics":TacticExperience.view(a)["xp"]}
 	members.sort_custom(func(a,b):
 		var aa=0;var bb=0
 		match public_sort:
@@ -1652,6 +1773,7 @@ func _public_roster(guild:Dictionary,actor:Dictionary)->void:
 			2:aa=int(metrics[str(a.get("id",""))].gear);bb=int(metrics[str(b.get("id",""))].gear)
 			3:aa=int(metrics[str(a.get("id",""))].power);bb=int(metrics[str(b.get("id",""))].power)
 			4:aa=int(a.get("rating",1000));bb=int(b.get("rating",1000))
+			6:aa=int(metrics[str(a.get("id",""))]["tactics"]);bb=int(metrics[str(b.get("id",""))]["tactics"])
 		if aa!=bb:return aa>bb
 		return str(a.get("nick","")).nocasecmp_to(str(b.get("nick","")))<0)
 	var limit=12 if not ui.chat_expanded else 9
@@ -1662,8 +1784,9 @@ func _public_roster(guild:Dictionary,actor:Dictionary)->void:
 		var member:Dictionary=members[idx];var id:String=str(member.get("id",""));var rank:String=_role(guild,member)
 		var row=_table_row(table,idx,false,GOLD if rank=="leader" else Color(0,0,0,0));row.custom_minimum_size.y=47;row.set_meta("guild_public_member_row",id)
 		_roster_identity(row,member,id,actor,true)
-		_roster_rank(row,guild,member,rank)
+		_roster_rank(row,guild,member,rank,tactic_id)
 		_roster_stats(row,member)
+		_roster_tactic_experience(row,member)
 		var role=ui._v(row,1);SocialSkin.cols(role,124,1.15)
 		ui._text(role,"Elo "+ui._fmt(member.get("rating",1000)),16,IVORY)
 		ui._text(role,_public_role(member),15,MUTED,true)

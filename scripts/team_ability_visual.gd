@@ -10,6 +10,7 @@ const Brush=preload("res://scripts/team_ability_brushes.gd")
 const Shape=preload("res://scripts/ability_motion_shapes.gd")
 const Presentation=preload("res://scripts/ability_event_presentation.gd")
 const ContactArt=preload("res://scripts/battle_impact_art.gd")
+const ArcaneOrb=preload("res://scripts/arcane_orb_visual.gd")
 # anticipation, strike, hold, recovery, rest, back-step, backward lean,
 # forward lean, contact gap, FX scale.
 const PROFILES={
@@ -214,7 +215,7 @@ func _process(delta:float)->void:
 	if not live:set_process(false)
 
 func _ranged_center(style:String,a:Vector2,b:Vector2,t:float,s:float)->Vector2:
-	if style=="arcane_orb":return a.lerp(b,pow(t,.68))+Vector2(0,-9*s*sin(PI*t))
+	if style=="arcane_orb":return ArcaneOrb.center(a,b,t,s)
 	if style=="fire_wave":return a.lerp(b,pow(t,.70))+Vector2(0,-9*s*sin(PI*t))
 	if style=="arcane_bolt":return a.lerp(b,pow(t,.70))
 	return a.lerp(b,t)
@@ -229,7 +230,8 @@ func _draw()->void:
 			if not is_instance_valid(actor_sprite) or actor_sprite.texture!=c.texture:continue
 			var point:Vector2=to_local(actor_sprite.to_global(c.local))
 			var second:Variant=to_local(actor_sprite.to_global(c.secondary_local)) if c.has("secondary_local") else null
-			Shape.charge(self,str(cue.style),point,float(c.face),float(c.progress),s,second)
+			if not mass and cue.style=="arcane_orb":c["rendered_arcane_orb"]=ArcaneOrb.charge(self,point,float(c.face),float(c.progress),s)
+			else:Shape.charge(self,str(cue.style),point,float(c.face),float(c.progress),s,second)
 			continue
 		var a:Vector2=c.anchors.from;var b:Vector2=c.anchors.to
 		if c.phase=="windup":
@@ -262,6 +264,9 @@ func _draw()->void:
 				Brush.stamp(self,"brush",center-dir*span*.42*s,Vector2(span,6.0)*s,dir.angle(),cue.color,alpha*.85)
 				if not bool(c.arrow):Brush.stamp(self,"spark",center,Vector2(15,9)*s,dir.angle(),cue.color.lightened(.5),alpha*.9)
 				continue
+			if not mass and cue.style=="arcane_orb":
+				c["rendered_arcane_orb"]=ArcaneOrb.flight(self,a,b,t,s)
+				continue
 			if str(c.anchors.get("source_kind",""))=="weapon_mask":painted=Shape.sweep(self,str(cue.style),a,float(cue.visual_facing),t,s,secondary)
 			if not painted:Brush.windup(self,cue,a,b,t,s)
 		else:
@@ -277,4 +282,7 @@ func _draw()->void:
 				continue
 			for passive in cue.get("passives",[]):
 				if passive is Dictionary:Brush.passive(self,passive,a if passive.get("at")=="actor" else b,t,s)
+			if cue.style=="arcane_orb":
+				var arcane:Dictionary=ArcaneOrb.contact(self,cue,b,Vector2(c.anchors.direction),t,s)
+				if not arcane.is_empty():c["rendered_arcane_orb"]=arcane;continue
 			if not Shape.contact(self,cue,b,Vector2(c.anchors.direction),t,s):Brush.impact(self,cue,a,b,t,s)

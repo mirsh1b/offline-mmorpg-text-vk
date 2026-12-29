@@ -17,6 +17,9 @@ const HISTORY_PAGE_SIZE=14
 var rich:RichTextLabel
 var quick:HBoxContainer
 var compact_context:Label
+var compact_clear:Button
+var compact_anchor_paragraph:int=-1
+var compact_anchor_generation:int=0
 var compact_tabs:Dictionary={}
 var full_tabs:Dictionary={}
 var context_refs:Dictionary={}
@@ -35,6 +38,7 @@ func build_compact(owner,parent:Control)->void:
 	var bar=ui._h(parent,4)
 	compact_tabs.clear()
 	full_tabs.clear()
+	compact_anchor_paragraph=-1;compact_anchor_generation+=1
 	last_private_entries.clear();last_private_channel=""
 	last_full_private_entries.clear();last_full_private_channel=""
 	context_refs.clear()
@@ -45,11 +49,19 @@ func build_compact(owner,parent:Control)->void:
 		ui._nav_skin(button);button.toggle_mode=true
 		button.set_pressed_no_signal(key==channel)
 		compact_tabs[key]=button
-	compact_context=ui._text(bar,"",15,MUTED,true)
+	compact_context=ui._text(bar,"",15,MUTED)
 	compact_context.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	compact_context.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	compact_context.mouse_filter=Control.MOUSE_FILTER_PASS
+	compact_clear=ui._button(bar,"Сброс",_clear_context,75,29,TEAL)
+	compact_clear.tooltip_text="Снять выбор и вернуться к новым сообщениям"
+	compact_clear.hide()
 	ui._button(bar,"Полная история",func():ui._go("chat"),130,29)
 	rich=ui._rich(parent,48,16)
 	rich.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	rich.visibility_changed.connect(func():
+		if is_instance_valid(rich) and rich.is_visible_in_tree():_anchor_compact(compact_anchor_paragraph)
+	)
 	rich.meta_clicked.connect(func(meta):
 		var key=str(meta)
 		if context_refs.has(key):select_context(context_refs[key]);refresh(true)
@@ -197,7 +209,43 @@ func _current_option(chosen:Dictionary)->Dictionary:
 
 func _context_label()->String:
 	if selected_context.is_empty() or selected_target.is_empty():return "Выберите сообщение NPC, чтобы увидеть действия"
-	return "Ответ: %s" % selected_context.get("nick",str(ui._find_actor(selected_target).get("nick","Событие")))
+	return "Ответ: %s · %s · %s" % [selected_context.get("nick",str(ui._find_actor(selected_target).get("nick","Событие"))),channel,ui._short_time(float(selected_context.get("time",0)))]
+
+func _sync_compact_context()->void:
+	if not is_instance_valid(compact_context):return
+	var chosen:bool=not selected_context.is_empty() and not selected_target.is_empty()
+	compact_context.text=_context_label()
+	compact_context.tooltip_text=""
+	compact_context.add_theme_color_override("font_color",TEAL if chosen else MUTED)
+	if chosen:
+		var words:String=str(selected_context.get("text",""))
+		compact_context.text+=" · "+words.replace("\r"," ").replace("\n"," ")
+		# Private text is shown only in the already-authorized mounted label
+		# and history, never in an additional cached native tooltip window.
+		if not _private_channel(channel):compact_context.tooltip_text=_context_label()+"\n"+words
+	if is_instance_valid(compact_clear):compact_clear.visible=chosen
+
+func _clear_context()->void:
+	if _pending_freeze():return
+	selected_context.clear();selected_target=""
+	refresh(true)
+	if ui.current_tab=="chat":ui._render_center(true)
+
+func _anchor_compact(paragraph:int)->void:
+	compact_anchor_paragraph=paragraph
+	compact_anchor_generation+=1
+	var generation:int=compact_anchor_generation
+	var widget:=rich
+	# The RichTextLabel has to finish its new BBCode/layout before its range
+	# and paragraph offsets agree. Guard against stale callbacks on another
+	# channel, a rebuilt shell, or private revocation meanwhile.
+	await ui.get_tree().process_frame
+	await ui.get_tree().process_frame
+	if generation!=compact_anchor_generation or not is_instance_valid(widget) or widget!=rich or not widget.is_visible_in_tree():return
+	var scroll:VScrollBar=widget.get_v_scroll_bar()
+	var upper:float=maxf(scroll.min_value,scroll.max_value-scroll.page)
+	var target:float=widget.get_paragraph_offset(paragraph) if paragraph>=0 and paragraph<widget.get_paragraph_count() else upper
+	scroll.value=clampf(target,scroll.min_value,upper)
 
 func refresh(force:bool=false)->void:
 	if not is_instance_valid(rich) or not is_instance_valid(quick):return
@@ -213,7 +261,7 @@ func refresh(force:bool=false)->void:
 		if private_changed:last_private_entries=entries.duplicate(true)
 	else:
 		last_private_entries.clear();last_private_channel=""
-	var key=str([channel,entries.size(),entries.back() if not entries.is_empty() else {},selected_target,selected_context.get("time",-1)])
+	var key=str([channel,entries.size(),entries.back() if not entries.is_empty() else {},selected_target,selected_context])
 	var changed:bool=key!=last_history_key or private_changed or invalidated
 	if ui.current_tab=="chat" and not force and (invalidated or private_changed or (changed and history_page==0)):center_refresh_pending=true
 	var refresh_center:bool=center_refresh_pending and ui.current_tab=="chat" and not force and (private_changed or invalidated or not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))
@@ -223,6 +271,8 @@ func refresh(force:bool=false)->void:
 		context_refs.clear()
 		var lines:PackedStringArray=[]
 		var index=0
+		var chosen_paragraph:int=-1
+		var paragraph:int=0
 		for msg in entries.slice(maxi(0,entries.size()-35)):
 			var ref="msg_%d" % index
 			index+=1
@@ -232,10 +282,17 @@ func refresh(force:bool=false)->void:
 			var words=ui._escape(str(msg.get("text","")))
 			var color="#f6d590"
 			if str(msg.get("actor_id",""))==str(ui._actor().get("id","")):color="#a2dfae"
-			lines.append("[color=#93aab6]%s[/color] [url=%s][color=%s]%s[/color][/url]: [url=%s]%s[/url]" % [stamp,ref,color,nick,ref,words])
+			var line:String="[color=#93aab6]%s[/color] [url=%s][color=%s]%s[/color][/url]: [url=%s]%s[/url]" % [stamp,ref,color,nick,ref,words]
+			if not selected_target.is_empty() and selected_context==msg:
+				chosen_paragraph=paragraph
+				line="[bgcolor=#263b45][color=#e4c28a]›[/color] "+line+"[/bgcolor]"
+			lines.append(line)
+			paragraph+=line.count("\n")+1
 		rich.text="\n".join(lines) if not lines.is_empty() else "[color=#a0b7c4]В этом канале пока тихо.[/color]"
-		rich.scroll_to_line(maxi(0,rich.get_line_count()-1))
-	if is_instance_valid(compact_context):compact_context.text=_context_label()
+		# Keep the selected exact source in sight instead of jumping to a
+		# newer message after a reply selection. Clearing resumes the tail.
+		_anchor_compact(chosen_paragraph)
+	_sync_compact_context()
 	var options=_options(entries)
 	var reply_key=str([channel,selected_target,selected_context,options])
 	if reply_key==last_reply_key and not force:
@@ -283,8 +340,13 @@ func redact_private_pending()->void:
 	last_private_entries.clear();last_private_channel=""
 	last_full_private_entries.clear();last_full_private_channel="";full_tabs.clear()
 	context_refs.clear();last_history_key="";last_reply_key=""
+	compact_anchor_paragraph=-1;compact_anchor_generation+=1
 	if is_instance_valid(rich):rich.text=""
-	if is_instance_valid(compact_context):compact_context.text="Личные сообщения обновятся после сохранения."
+	if is_instance_valid(compact_context):
+		compact_context.text="Личные сообщения обновятся после сохранения."
+		compact_context.tooltip_text=""
+		compact_context.add_theme_color_override("font_color",MUTED)
+	if is_instance_valid(compact_clear):compact_clear.hide()
 	if is_instance_valid(quick):ui._clear(quick)
 	if ui.current_tab=="chat" and is_instance_valid(ui.center):
 		ui._clear(ui.center)
@@ -389,6 +451,8 @@ func render(owner)->void:
 	var v=ui._v(context,6)
 	SocialSkin.chapter(ui,v,"Действия собеседника")
 	ui._text(v,_context_label(),17,TEAL,true)
+	if not selected_context.is_empty() and not selected_target.is_empty():
+		ui._button(v,"Сбросить выбор",_clear_context,0,30,TEAL)
 	if not selected_context.is_empty():
 		var a=ui._find_actor(selected_target)
 		if not a.is_empty():
@@ -445,6 +509,7 @@ func render(owner)->void:
 		var identity=ui._h(info,6)
 		var speaker=ui._text(identity,str(msg.get("nick","Мир")),16,ui._nick_color(actor) if not actor.is_empty() else GOLD)
 		speaker.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		if selected and not selected_target.is_empty():ui._text(identity,"ВЫБРАНО",13,TEAL)
 		ui._text(identity,ui._short_time(float(msg.get("time",0))),14,MUTED)
 		ui._text(info,str(msg.get("text","")),16,IVORY,true)
 		if channel!="Система" and actor_id!="player" and not actor.is_empty():

@@ -237,12 +237,94 @@ func _loadout_item(parent:Control,p:Dictionary,slot:String,bag_count:int)->void:
 		if ui.game.has_method("unequip"):ui._timed_button("unequip",actions,"Снять",func():ui._action("unequip",[slot]),70,32)
 	else:_slot_bag_button(content,slot,bag_count,false)
 
+# Display-only breakdown mirrors the current qualifying gear thresholds in
+# Economy.gear_visual_tier. The real current tier always comes exclusively
+# from that canonical method; this does not grant, persist or simulate it.
+func _visual_gate_counts(a:Dictionary,tier:int)->Dictionary:
+	var total:int=0;var visible:int=0;var mythic:int=0
+	var seen:Dictionary={}
+	for slot in ui.Economy.SLOTS:
+		var it:Variant=a.get("equipment",{}).get(slot,{})
+		if not it is Dictionary or str(it.get("slot",""))!=slot or not it.get("stats") is Dictionary or it["stats"].is_empty():continue
+		var id:String=str(it.get("id",""))
+		if id.is_empty() or seen.has(id):continue
+		seen[id]=true
+		var level:int=clampi(int(it.get("level",1)),1,ui.Economy.MAX_LEVEL)
+		var rarity:int=clampi(int(it.get("rarity",0)),0,5)
+		var rank:int=clampi(int(it.get("upgrade",0)),0,ui.Economy.MAX_UPGRADE)
+		var qualifies:bool=false
+		match tier:
+			1:qualifies=rarity>=2 or level>=15 or rank>=4
+			2:qualifies=rarity>=4 or (rarity>=3 and level>=30) or (rarity>=2 and level>=65) or rank>=9
+			3:qualifies=rarity>=3 and level>=40
+			4:qualifies=(rarity>=4 and level>=60) or (rarity>=3 and level>=70 and rank>=6)
+			5:qualifies=rarity>=4 and level>=75 and rank>=5
+			6:qualifies=rarity>=4 and level>=90 and rank>=8
+		if not qualifies:continue
+		total+=1
+		if slot in ui.Economy.VISIBLE_GEAR_SLOTS:visible+=1
+		if rarity==5:mythic+=1
+	return {"total":total,"visible":visible,"mythic":mythic}
+
+func _visual_gate_requirements(tier:int)->String:
+	match tier:
+		1:return "Каждая подходящая вещь: редкая или выше, либо ур. 15+, либо заточка +4+."
+		2:return "Каждая: легендарная+, или эпическая+ ур. 30+, или редкая+ ур. 65+, или заточка +9+."
+		3:return "Каждая: эпическая+ ур. 40+."
+		4:return "Каждая: легендарная+ ур. 60+ или эпическая+ ур. 70+ с заточкой +6+. Бои: ур. 30+ и все 5 обычных и элитных подземелий до этапа 4, либо Башня 60."
+		5:return "Каждая: легендарная+ ур. 75+ с заточкой +5+. Бои: полная элита и хотя бы одно из трёх: геройское подземелье до этапа 4 при ур. 75+, Башня 80 или 10 побед в рейдах, включая Кузницу Пепла или выше."
+		6:return "Каждая: легендарная+ ур. 90+ с заточкой +8+, среди них 2 мифические. Бои: ур. 75+ и все 5 обычных, элитных и геройских подземелий до этапа 4, плюс Башня 100 или завершённый сезон в топ-10 с 20 активными победами, или 10 побед в рейдах, включая Кузницу Пепла или выше."
+	return ""
+
+func _visual_gate_battles(a:Dictionary,tier:int)->String:
+	if tier<4:return "Боевых условий для этого уровня нет."
+	# Query the actual existing read-only achievement checks, never stored
+	# badge flags, vanity purchases, imaginary raid victories or projections.
+	var elite:bool=ui.Economy._difficulty_cleared(a,"elite")
+	var tower:int=int(a.get("tower",0))
+	if tier==4:return "Элита: %s · Башня: %d / 60"%["выполнена" if elite else "не выполнена",tower]
+	var raid:bool=ui.Economy._raid_cosmetic_earned(a)
+	if tier==5:return "Полная элита: %s · Одно геройское: %s · Башня: %d / 80 · Рейды: %s"%["да" if elite else "нет","да" if ui.Economy._any_heroic_cleared(a) else "нет",tower,"да" if raid else "нет"]
+	return "Полное геройское: %s · Башня: %d / 100 · Сезон топ-10: %s · Рейды: %s"%["да" if ui.Economy._difficulty_cleared(a,"heroic") else "нет",tower,"да" if ui.Economy._season_cosmetic_earned(a,10,20) else "нет","да" if raid else "нет"]
+
+func _visual_gate_panel(parent:Control,a:Dictionary,current:int)->void:
+	var panel=ui._panel(parent,Color("172b32"),Color("5b827e"),6)
+	panel.set_meta("visual_gate_panel",true)
+	var body=ui._v(panel,4)
+	var row=ui._h(body,8)
+	ui._text(row,"Условия обликов",20,ui.GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var menu=OptionButton.new();menu.set_meta("visual_gate_selector",true)
+	for tier in range(1,7):menu.add_item("%d · %s"%[tier,ui._visual_tier_name(tier)])
+	row.add_child(menu)
+	var status:Label=ui._text(body,"",15,ui.GOLD,true)
+	status.set_meta("visual_gate_status",true)
+	var conditions:Label=ui._text(body,"",15,ui.IVORY,true)
+	conditions.set_meta("visual_gate_conditions",true)
+	var progress:Label=ui._text(body,"",15,ui.TEAL,true)
+	progress.set_meta("visual_gate_progress",true)
+	var battles:Label=ui._text(body,"",14,ui.MUTED,true)
+	battles.set_meta("visual_gate_battles",true)
+	ui._text(body,"Видимые слоты: оружие, шлем, доспех, перчатки и сапоги. Условия уровней выполняются последовательно.",14,ui.MUTED,true)
+	var apply=func(index:int):
+		var tier:int=index+1
+		status.text="Следующий облик" if tier==current+1 else ("Текущий облик" if tier==current else ("Образец выше текущего" if tier>current else "Образец ниже текущего"))
+		conditions.text=_visual_gate_requirements(tier)
+		var count:Dictionary=_visual_gate_counts(a,tier)
+		var required:Array=[0,3,4,5,5,6,7];var visible_required:Array=[0,2,3,3,4,4,5]
+		progress.text="Надето подходящих: %d / %d · видимых: %d / %d"%[count.total,required[tier],count.visible,visible_required[tier]]
+		if tier==6:progress.text+=" · мифических из подходящих: %d / 2"%count.mythic
+		battles.text=_visual_gate_battles(a,tier)
+	menu.item_selected.connect(apply)
+	var selected:int=mini(current,5);menu.select(selected);apply.call(selected)
+
 func _visual_tier_gallery(parent:Control,a:Dictionary)->Control:
 	var current=ui._visual_tier(a)
 	var box=ui._panel(parent,Color("17222d"),Color("766044"),10)
 	var body=ui._v(box,7)
 	ui._text(body,"Семь обликов снаряжения · "+ui._class(a),24,ui.GOLD,true)
-	ui._text(body,"Текущий облик: %d/6 · %s. Меняется только от фактически надетых вещей и подтверждённых достижений; ниже — образцы, не экипировка." % [current,ui._visual_tier_name(current)],15,ui.MUTED,true)
+	var live:bool=a.get("equipment") is Dictionary
+	ui._text(body,"Текущий облик: %d/6 · %s. Зависит от надетых вещей и подтверждённых достижений; замена или снятие вещи может снизить уровень. Остальные изображения — образцы, не экипировка." % [current,ui._visual_tier_name(current)],15,ui.MUTED,true)
+	if live:_visual_gate_panel(body,a,current)
 	var gallery_textures:Array=[]
 	var cell_width:int=100
 	var nominal_height:float=182.0
@@ -250,7 +332,9 @@ func _visual_tier_gallery(parent:Control,a:Dictionary)->Control:
 		var tex:Texture2D=null
 		if ui._tier_art(a,tier)!=null:
 			var snapshot:Dictionary={"class_id":str(a.get("class_id","warrior")),"gear_visual_tier":tier}
-			tex=ui.Art.normalized_hero(snapshot,420,int(a.get("avatar",0)))
+			# The current card is the actual worn silhouette, including genuine
+			# earned/worn variations. Other cards remain neutral class examples.
+			tex=preload("res://scripts/weapon_glow.gd").hero(a,420,int(a.get("avatar",0))) if live and tier==current else ui.Art.normalized_hero(snapshot,420,int(a.get("avatar",0)))
 			if tex!=null:cell_width=maxi(cell_width,ceili(float(tex.get_width())*nominal_height/420.0))
 		gallery_textures.append(tex)
 	var grid=GridContainer.new()
@@ -266,7 +350,9 @@ func _visual_tier_gallery(parent:Control,a:Dictionary)->Control:
 		card.set_meta("visual_tier",tier)
 		card.set_meta("active_visual_tier",is_current)
 		var content=ui._v(card,3)
-		var state=ui._text(content,"ВАШ УРОВЕНЬ" if is_current else "ОБРАЗЕЦ",13,ui.TEAL if is_current else ui.MUTED)
+		var state_text:String="СЕЙЧАС · НАДЕТО" if is_current and live else ("ОБРАЗЕЦ · ВЫШЕ" if tier>current else ("ОБРАЗЕЦ · НИЖЕ" if tier<current else "ОБРАЗЕЦ"))
+		var state=ui._text(content,state_text,13,ui.TEAL if is_current else ui.MUTED)
+		state.set_meta("visual_tier_state",tier)
 		state.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 		var name_label=ui._text(content,"%d · %s" % [tier,ui._visual_tier_name(tier)],16,ui.GOLD if is_current else ui.IVORY,true)
 		name_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
@@ -283,7 +369,7 @@ func _visual_tier_gallery(parent:Control,a:Dictionary)->Control:
 			missing_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 		card.set_meta("visual_art_available",tex!=null)
 		var snapshot:Dictionary={"class_id":str(a.get("class_id","warrior")),"gear_visual_tier":tier}
-		var caption:String=ui._outfit_caption(snapshot)
+		var caption:String=ui._outfit_caption(a if live and is_current else snapshot)
 		if not caption.is_empty():
 			var note=ui._text(content,caption,14,ui.TEAL if is_current else ui.MUTED,true)
 			note.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER

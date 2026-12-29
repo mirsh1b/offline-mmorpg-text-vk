@@ -107,6 +107,12 @@ func _screen_hero() -> void:
 	ui._text(loadout_head,"%d / %d надето" % [equipped_count,ui.SLOT_KEYS.size()],16,ui.TEAL)
 	ui._button(loadout_head,"Инвентарь",func():ui._go("inventory"),115,34,ui.TEAL)
 	ui._timed_button("quick_equip",loadout_head,"Лучшая экипировка",func():ui._action("quick_equip"),180,34)
+	# Count physical owned alternatives once, for all seven slots. Navigation
+	# itself does not equip or inspect an assumed future reward.
+	var bag_counts:Dictionary={}
+	for item in p.get("inventory",[]):
+		var slot:String=str(item.get("slot",""))
+		if slot in ui.SLOT_KEYS:bag_counts[slot]=int(bag_counts.get(slot,0))+1
 	# Two genuine categories use every column: no oversized cards with an
 	# unused half-row, and no fabricated eighth equipment slot.
 	for group in [["Оружие и аксессуары",["weapon","ring","amulet"]],["Броня",["helmet","chest","gloves","boots"]]]:
@@ -116,7 +122,7 @@ func _screen_hero() -> void:
 		grid.add_theme_constant_override("h_separation",5)
 		grid.add_theme_constant_override("v_separation",5)
 		loadout.add_child(grid)
-		for slot in group[1]:_loadout_item(grid,p,str(slot))
+		for slot in group[1]:_loadout_item(grid,p,str(slot),int(bag_counts.get(slot,0)))
 	ui._line(loadout)
 	var stats_heading=ui._h(loadout,7)
 	ui._text(stats_heading,"Боевые характеристики",23,ui.GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -176,7 +182,22 @@ func _screen_hero() -> void:
 				for key in tier_stats:words.append(ui._stat_name(str(key))+" "+ui._stat_value(str(key),tier_stats[key]))
 				ui._text(v,"%d предмета · %s%s" % [tier,"Активно: " if active else "Закрыто: ",", ".join(words)],16,ui.GREEN if active else ui.MUTED,true)
 
-func _loadout_item(parent:Control,p:Dictionary,slot:String)->void:
+func _open_slot_inventory(slot:String)->void:
+	if slot not in ui.SLOT_KEYS:return
+	# An explicit contextual route resets earlier filters/search so no
+	# matching item can be hidden by an unrelated old inventory view.
+	reset_inventory_view()
+	_inventory_slot=slot
+	ui._go("inventory")
+
+func _slot_bag_button(parent:Control,slot:String,count:int,equipped:bool)->void:
+	var caption:String=("Сумка · %s" if equipped else "Найти в сумке · %s")%ui._fmt(count)
+	var find=ui._button(parent,caption,func():_open_slot_inventory(slot),0,32,ui.TEAL if count>0 else ui.MUTED)
+	find.add_theme_font_size_override("font_size",14 if equipped else 16)
+	find.set_meta("hero_bag_slot",slot);find.set_meta("hero_bag_count",count)
+	find.tooltip_text="В сумке %s предметов этого слота. Показать их все и сравнить с надетым. Старые фильтры сбросятся; экипировка не меняется."%ui._fmt(count)
+
+func _loadout_item(parent:Control,p:Dictionary,slot:String,bag_count:int)->void:
 	var it:Dictionary=p.get("equipment",{}).get(slot,{})
 	var equipped:bool=not it.is_empty()
 	var rarity_color:Color=ui._rarity_color(ui._rarity(it)) if equipped else Color("50616b")
@@ -204,10 +225,9 @@ func _loadout_item(parent:Control,p:Dictionary,slot:String)->void:
 		if not str(it.get("set_name","")).is_empty():rarity_label.text+=" · "+str(it.get("set_name"))
 		var actions=ui._h(content,5)
 		ui._upgrade_button(actions,it,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		_slot_bag_button(actions,slot,bag_count,true)
 		if ui.game.has_method("unequip"):ui._timed_button("unequip",actions,"Снять",func():ui._action("unequip",[slot]),70,32)
-	else:
-		var find=ui._button(content,"Найти в сумке",func():reset_inventory_view();ui.inventory_query=str(ui.SLOT_NAMES[slot]);ui._go("inventory"),0,32,ui.TEAL)
-		find.tooltip_text="Показать предметы этого слота в инвентаре"
+	else:_slot_bag_button(content,slot,bag_count,false)
 
 func _visual_tier_gallery(parent:Control,a:Dictionary)->Control:
 	var current=ui._visual_tier(a)

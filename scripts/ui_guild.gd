@@ -755,14 +755,15 @@ func _render_calendar(guild:Dictionary,actor:Dictionary)->void:
 		var planned:bool=str(activity.get("state",""))=="planned"
 		var status=ui._text(ready,"Запланировано" if planned else "Не раньше",15,GREEN if planned else MUTED,true)
 		status.tooltip_text="Подтверждённое игровое окно" if planned else "Только окончание перезарядки, точное время события не обещано"
-		ui._text(ready,"Готовы %d из %d"%[activity.get("ready",0),activity.get("required",0)],15,TEAL,true)
+		ui._text(ready,"Готовы %d · нужно %d"%[activity.get("ready",0),activity.get("required",0)],15,TEAL,true)
 		var reserved=bool(activity.get("reserved",false))
 		if planned and activity.has("can_reserve") and ui.game.has_method("guild_set_attendance") and (not reserved or activity.get("can_cancel",false) or not str(activity.get("reason","")).is_empty()):
 			var button=ui._button(row,"Снять участие" if reserved else "Участвовать",func():_guild_calendar_attend(activity,not reserved),130,34,TEAL if reserved else GREEN)
 			button.disabled=not _available() or ui._manual_active() or not bool(activity.get("can_cancel",false) if reserved else activity.get("can_reserve",false))
 			button.tooltip_text=str(activity.get("reason",""));button.set_meta("guild_calendar_attendance_action",str(activity.get("id","")))
+			button.size_flags_vertical=Control.SIZE_SHRINK_CENTER
 			if not button.tooltip_text.is_empty():
-				var reason=ui._text(ready,button.tooltip_text,14,RED,true);reason.set_meta("guild_calendar_attendance_reason",str(activity.get("id","")))
+				var reason=ui._text(event,button.tooltip_text,14,RED,true);reason.set_meta("guild_calendar_attendance_reason",str(activity.get("id","")))
 		else:
 			var label=ui._text(row,"Отмечено" if reserved else ("Добровольно" if bool(activity.get("optional",false)) else "—"),15,MUTED,true);label.custom_minimum_size.x=130
 	ui._button(ui.center,"Открыть общий календарь",func():ui._go("calendar"),0,34,TEAL)

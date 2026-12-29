@@ -117,6 +117,10 @@ func _event_row(table:Control,event:Dictionary,index:int)->void:
 		var warning=ui._text(description,"Ваша запись: "+", ".join(names.slice(0,2))+(" и ещё %d"%[names.size()-2] if names.size()>2 else ""),14,RED,true)
 		warning.tooltip_text="Пересечение с отмеченными: "+", ".join(names)
 		warning.set_meta("calendar_conflict_detail",str(event.get("id","")))
+	elif _is_commitment(event) and not event.get("overlaps_with",[]).is_empty():
+		var names:Array=event["overlaps_with"].map(func(row):return str(row.get("title","Событие")))
+		var alternate=ui._text(description,"Другое окно (без записи): "+", ".join(names.slice(0,2))+(" и ещё %d"%[names.size()-2] if names.size()>2 else ""),14,MUTED,true)
+		alternate.tooltip_text=", ".join(names)
 	var state:String=str(event.get("state",""))
 	var readiness=ui._v(r,1);SocialSkin.cols(readiness,146,1.0)
 	var state_text:String=str({"planned":"Запланировано","available":"Доступно не раньше","active":"Активно","world_cycle":"Цикл мира","season_end":"Конец сезона","due":"Выполняется","decision":"До решения","turn":"До хода","save":"Ожидает сохранения"}.get(state,"—"))
@@ -124,7 +128,7 @@ func _event_row(table:Control,event:Dictionary,index:int)->void:
 	if event.has("rsvp_count"):
 		ui._text(readiness,"Записаны %d / %d"%[event["rsvp_count"],event.get("required",0)],15,IVORY,true)
 	elif event.has("required") and event.has("ready"):
-		ui._text(readiness,"Сейчас готовы %d / %d"%[event["ready"],event["required"]],15,IVORY,true)
+		ui._text(readiness,"Готовы %d · нужно %d"%[event["ready"],event["required"]],15,IVORY,true)
 	var reason:String=str(event.get("reason",""))
 	if event.get("sleep_conflict",false):ui._text(readiness,"Пересекается со сном",14,RED,true)
 	if not reason.is_empty():ui._text(readiness,reason,14,RED,true)
@@ -406,7 +410,11 @@ static func _compare_commitment(candidate:Dictionary,other:Dictionary,now:float)
 			var records:Array=candidate.get("conflicts_with",[])
 			records.append({"id":str(other.get("id","")),"title":str(other.get("title","Событие"))})
 			candidate["conflicts_with"]=records
-	elif intersects:candidate["overlap"]=true
+	elif intersects:
+		candidate["overlap"]=true
+		var optional:Array=candidate.get("overlaps_with",[])
+		optional.append({"id":str(other.get("id","")),"title":str(other.get("title","Событие"))})
+		candidate["overlaps_with"]=optional
 
 func _open(event:Dictionary)->void:
 	match str(event.get("group","")):

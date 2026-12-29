@@ -153,12 +153,13 @@ func _profile_journey()->void:
 
 func _resolution_journey(size:Vector2i)->void:
 	await _resize(size)
-	var tabs:Array=["city","hero","inventory","dungeon","tower","arena","boss","packs","shop","vip","ranking","guilds","auction","seasons","party","chat"]
+	var tabs:Array=["city","hero","inventory","dungeon","tower","arena","boss","packs","shop","donation","vip","ranking","guilds","auction","seasons","party","chat"]
 	for tab in tabs:
 		if not await _nav(tab):continue
 		await snapshot(tab)
 		match tab:
-			"shop":check_shop()
+			"shop":check(metanodes(ui.center,"premium_crystal_offer").is_empty(),"gold shop excludes donor packs")
+			"donation":check_donation()
 			"packs":await check_pack()
 			"guilds":
 				check_guild_catalog()
@@ -175,8 +176,8 @@ func _resolution_journey(size:Vector2i)->void:
 					if str(board[i].get("id",""))=="player":rank=i+1;break
 				check(own!=null and rank>0 and int(own.get_meta("ranking_own_place"))==rank,"actual player's place from real leaderboard")
 			"chat":check(ui.chat_ui.selected_context.is_empty() and ui.chat_ui._options().is_empty(),"no anonymous reply in actual initial chat")
-	if await _nav("shop"):
-		if await _open_in_center("vip","Зал VIP","shop_linked_vip"):
+	if await _nav("donation"):
+		if await _open_in_center("vip","Зал VIP","donation_linked_vip"):
 			await _open_in_center("wardrobe","Косметические награды","vip_linked_wardrobe")
 	if await _nav("city"):
 		await _open_in_center("calendar","Календарь","calendar")

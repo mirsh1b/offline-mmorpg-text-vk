@@ -2,6 +2,7 @@ extends RefCounted
 
 # Guild interface exclusively presents and invokes the persistent Guild/Game API.
 const SocialSkin=preload("res://scripts/ui_social_skin.gd")
+const Present=preload("res://scripts/battle_stats_presenter.gd")
 const Timing=preload("res://scripts/ui_group_timing.gd")
 const Heraldry=preload("res://scripts/ui_heraldry.gd")
 const GOLD = Color("e4c28a")
@@ -1424,16 +1425,16 @@ func _render_result(result, title:String)->void:
 	ui._text(v,title+" · "+("ПОБЕДА" if result.get("won",false) else "ПОРАЖЕНИЕ"),22,GREEN if result.get("won",false) else RED)
 	ui._text(v,str(result.get("summary",result.get("title",""))),16,IVORY,true)
 	var participants=result.get("participants",[])
-	var contributions=result.get("contributions",{})
+	var ms:int=Present.group_duration_ms(result,Callable(ui.game,"battle_report_archive"),str(ui._actor().get("id","player")))
 	if ui._has_scoreboard(result):
 		var report=result.duplicate(true);report["title"]=str(report.get("title",title));report["winner"]=int(report.get("winner",0 if result.get("won",false) else 1))
 		ui._button(v,"Итоговая таблица боя · все участники",func():ui._show_scoreboard(report),0,40,GOLD)
 	for id in participants.slice(0,10):
 		var a=ui._find_actor(str(id))
 		if a.is_empty():continue
-		var value=contributions.get(str(id),0) if contributions is Dictionary else 0
-		var details="Урон %s · лечение %s" % [ui._fmt(value.get("damage",0)),ui._fmt(value.get("healing",0))] if value is Dictionary else str(value)
-		ui._text(v,"%s · %s" % [a.get("nick","?"),details],15,MUTED,true)
+		var actor_id:String=str(id)
+		var contribution_label=ui._text(v,"%s · %s"%[a.get("nick","?"),Present.group_contribution(result,actor_id,ms)],15,MUTED,true)
+		contribution_label.set_meta("group_contribution_summary",actor_id)
 	if participants.size()>10:ui._text(v,"И ещё %d участников в таблице." % (participants.size()-10),15,MUTED)
 
 func _render_log(guild:Dictionary,_actor:Dictionary)->void:

@@ -45,7 +45,7 @@ func check_original_art()->void:
 	var icons=metanodes(ui, "premium_frontier_sigil")
 	check(icons.size()==1 and icons[0] is TextureRect and icons[0].texture==sigil and icons[0].mouse_filter==Control.MOUSE_FILTER_IGNORE,"actual decorative sigil in native shell, not hit target")
 
-func check_shop()->void:
+func check_donation()->void:
 	var cards=metanodes(ui.center,"premium_crystal_offer")
 	var offers:Array=ui.Economy.crystal_offers()
 	check(cards.size()==offers.size() and cards.size()==8,"actual canonical eight offer cards")
@@ -171,7 +171,7 @@ func _run()->void:
 	check(game.npcs.size()==1000,"1000 actual NPCs")
 	ui._close_modal()
 	check_original_art()
-	var tabs:Array=["city","hero","inventory","dungeon","tower","arena","boss","packs","shop","vip","ranking","guilds","auction","seasons","party","chat"]
+	var tabs:Array=["city","hero","inventory","dungeon","tower","arena","boss","packs","shop","donation","vip","ranking","guilds","auction","seasons","party","chat"]
 	for res in [Vector2i(1920,1080),Vector2i(1600,900)]:
 		resolution=res;root.size=res;label="%dx%d"%[res.x,res.y];await frames(6)
 		check(root.size==res,"actual size "+label)
@@ -180,11 +180,12 @@ func _run()->void:
 			check(ui.current_tab==tab and ui.nav_buttons[tab].button_pressed,"actual selected "+tab)
 			await snapshot(tab)
 			match tab:
-				"shop":check_shop()
+				"shop":check(metanodes(ui.center,"premium_crystal_offer").is_empty(),"gold shop excludes donor packs")
+				"donation":check_donation()
 				"packs":await check_pack()
 				"guilds":check_guild_catalog()
-		if await press(ui.nav_buttons.get("shop"),"shop actual linked VIP"):
-			check(await press(find_button(ui.center,"Зал VIP"),"shop actual VIP button") and ui.current_tab=="vip","actual shop VIP navigation")
+		if await press(ui.nav_buttons.get("donation"),"donation actual linked VIP"):
+			check(await press(find_button(ui.center,"Зал VIP"),"donation actual VIP button") and ui.current_tab=="vip","actual donation VIP navigation")
 			check(await press(find_button(ui.center,"Косметические награды"),"VIP actual wardrobe button") and ui.current_tab=="wardrobe","actual VIP wardrobe navigation")
 		if await press(ui.nav_buttons.get("city"),"city secondary"):
 			await subpage("calendar","calendar","Календарь")

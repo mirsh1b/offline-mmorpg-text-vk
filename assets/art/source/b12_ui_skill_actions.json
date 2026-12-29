@@ -1,0 +1,228 @@
+{
+  "manual_derivative": true,
+  "source_files": [
+    {
+      "file": "assets/art/generated/b6_ui_equipment_atlas.png",
+      "git_blob": "b3c3aca9189697b78ec951e1b6bdd39a7cfdace3",
+      "sha256": "fd5b37a42de08f2ed895f0ebdfc197899d756cd944a36380304eddd74fb7dbb4"
+    },
+    {
+      "file": "assets/art/generated/hero_archer_novice_attack.png",
+      "git_blob": "a27d16cee74bfe34088e4e72788f722110561b87",
+      "sha256": "62b488d6e35ec82257ef59c7195b7e5008dc4535bf5533cbd75c47f0b0bc5d00"
+    },
+    {
+      "file": "assets/art/generated/hero_archer_novice_attack_weapon_mask.png",
+      "git_blob": "9c501454873f7aafe635ffae832802c2dcf39ec7",
+      "sha256": "87d28ba2cc0fc2f9dbe3a5119c6770772ca8f4128dca32b2ef21be159c1571cd"
+    },
+    {
+      "file": "assets/art/generated/b12_ui_forged_steel_tile.png",
+      "git_blob": "47446881f74aa911ce9f1ace2d49ec477d008c65",
+      "sha256": "dce358f93a0772b814fc0dc09d20ee8a43167e695627fcb5bd517d49f6ca2aa0"
+    }
+  ],
+  "arrow_proof": {
+    "source_crop_xyxy": [
+      431,
+      432,
+      994,
+      471
+    ],
+    "mask_intersection_bbox": [
+      88,
+      12,
+      552,
+      27
+    ],
+    "polygon_xy": [
+      [
+        436,
+        440
+      ],
+      [
+        456,
+        438
+      ],
+      [
+        482,
+        443
+      ],
+      [
+        508,
+        450
+      ],
+      [
+        947,
+        450
+      ],
+      [
+        953,
+        442
+      ],
+      [
+        990,
+        453
+      ],
+      [
+        953,
+        463
+      ],
+      [
+        947,
+        457
+      ],
+      [
+        508,
+        457
+      ],
+      [
+        483,
+        464
+      ],
+      [
+        455,
+        467
+      ],
+      [
+        436,
+        465
+      ]
+    ],
+    "retained_nonzero_pixels": 1796,
+    "source_arrow_not_reconstructed": true
+  },
+  "atlas": "assets/art/generated/b12_ui_skill_actions.webp",
+  "atlas_dimensions": [
+    1344,
+    192
+  ],
+  "cell_size": 192,
+  "sha256": "c63a6bdc1dd5b34371ad527a935bd7c58b1f5e50396139c36471ca86b16da4fa",
+  "bytes": 111362,
+  "mapping": [
+    {
+      "column": 0,
+      "class": "warrior",
+      "action": "basic",
+      "source_cell": 0,
+      "source_bounds_xyxy": [
+        0,
+        0,
+        313,
+        313
+      ],
+      "source_foreground_crop": [
+        48,
+        41,
+        275,
+        288
+      ],
+      "fitted_dimensions": [
+        156,
+        170
+      ]
+    },
+    {
+      "column": 1,
+      "class": "berserker",
+      "action": "basic",
+      "source_cell": 1,
+      "source_bounds_xyxy": [
+        313,
+        0,
+        627,
+        313
+      ],
+      "source_foreground_crop": [
+        39,
+        16,
+        293,
+        296
+      ],
+      "fitted_dimensions": [
+        154,
+        170
+      ]
+    },
+    {
+      "column": 2,
+      "class": "archer",
+      "action": "basic",
+      "source_cell": 2,
+      "source_bounds_xyxy": [
+        627,
+        0,
+        940,
+        313
+      ],
+      "source_foreground_crop": [
+        38,
+        17,
+        291,
+        295
+      ],
+      "fitted_dimensions": [
+        155,
+        170
+      ]
+    },
+    {
+      "column": 3,
+      "class": "mage",
+      "action": "basic",
+      "source_cell": 3,
+      "source_bounds_xyxy": [
+        940,
+        0,
+        1254,
+        313
+      ],
+      "source_foreground_crop": [
+        50,
+        21,
+        289,
+        297
+      ],
+      "fitted_dimensions": [
+        148,
+        170
+      ]
+    },
+    {
+      "column": 4,
+      "class": "assassin",
+      "action": "basic",
+      "source_cell": 4,
+      "source_bounds_xyxy": [
+        0,
+        313,
+        313,
+        627
+      ],
+      "source_foreground_crop": [
+        46,
+        39,
+        270,
+        278
+      ],
+      "fitted_dimensions": [
+        160,
+        170
+      ]
+    },
+    {
+      "column": 5,
+      "class": "archer",
+      "action": "primary",
+      "composition": "actual arrow segment + semantic aim target"
+    },
+    {
+      "column": 6,
+      "class": "archer",
+      "action": "utility",
+      "composition": "three actual arrow segment silhouettes"
+    }
+  ],
+  "native_role": "representative legal action art only; not equipment rarity, skill state, projectile, combat rule, or damage"
+}

@@ -1,0 +1,75 @@
+name: Frontier Main UI audit (screenshots only)
+on:
+  push:
+    branches: [qa/frontier-ui-audit-20261229]
+permissions: {}
+jobs:
+  audit:
+    if: github.repository == 'mirsh1b/offline-mmorpg-text-vk' && github.ref == 'refs/heads/qa/frontier-ui-audit-20261229'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Pin production tree and Godot 4.8
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_sha=$(cat tests/frontier_native_source_q04.txt)
+          [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse "$source_sha^{commit}")" = "$source_sha"
+          test -z "$(git diff --name-only "$source_sha" HEAD | grep -vE '^([.]github/workflows/frontier-ui-audit-artifact[.]yml|tests/frontier_native_(audit_q04[.]gd|source_q04[.]txt))$' || true)"
+          dir="$RUNNER_TEMP/frontier-tools"
+          mkdir -p "$dir"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 'https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip' -o "$dir/godot.zip"
+          printf '%s  %s\n' 'df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893' "$dir/godot.zip" | sha256sum --check --
+          unzip -p "$dir/godot.zip" Godot_v4.8-stable_linux.x86_64 > "$dir/godot"
+          chmod 755 "$dir/godot"
+          test "$("$dir/godot" --version)" = 4.8.stable.official.6b1d9928d
+          command -v xvfb-run && command -v xauth || { sudo apt-get -qq update; sudo apt-get install -y xvfb xauth libgl1-mesa-dri; }
+          printf 'GODOT=%s\nSOURCE_SHA=%s\n' "$dir/godot" "$source_sha" >> "$GITHUB_ENV"
+      - name: Visit genuine Main screens with local fixture and unmodified art
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          dest="$RUNNER_TEMP/frontier-ui"
+          mkdir -p "$dest"
+          XDG_DATA_HOME="$RUNNER_TEMP/frontier-q04-import" "$GODOT" --headless --editor --path . --import --quit > "$dest/import.log" 2>&1
+          rc=0
+          for size in 1920x1080 1600x900; do
+            data="$RUNNER_TEMP/frontier-q04-$size"
+            out="$dest/$size"; mkdir -p "$data" "$out"
+            XDG_DATA_HOME="$data" RUBEZH_SOLO_QA_XDG="$data" xvfb-run -a -s '-screen 0 1920x1080x24 -nolisten tcp' timeout 180 "$GODOT" --path . --rendering-method gl_compatibility --resolution "$size" --audio-driver Dummy --script res://tests/frontier_native_audit_q04.gd -- --source-sha="$SOURCE_SHA" --capture-dir="$out" --size="$size" > "$out/run.log" 2>&1 || rc=1
+            tail -3 "$out/run.log"
+            if grep -E '^SCRIPT ERROR:|^ERROR:' "$out/run.log"; then rc=1; fi
+          done
+          python3 - "$dest" "$SOURCE_SHA" <<'PY'
+          import hashlib,json,pathlib,struct,sys
+          p=pathlib.Path(sys.argv[1]); hashes={}
+          for size in ("1920x1080","1600x900"):
+              d=p/size; m=json.loads((d/"manifest.json").read_text())
+              assert m["source"]==sys.argv[2] and m["native"] and m["driver"]!="headless"
+              assert len(m["screens"])>=17 and m["clicks"]>=17
+              for row in m["screens"]:
+                  f=d/(row["screen"]+".png"); raw=f.read_bytes()
+                  assert raw[:8]==b"\x89PNG\r\n\x1a\n" and tuple(m["size"])==struct.unpack(">II",raw[16:24])
+                  hashes[f.relative_to(p).as_posix()]=hashlib.sha256(raw).hexdigest()
+          (p/"original-sha256.json").write_text(json.dumps(hashes,indent=2))
+          PY
+          exit "$rc"
+      - name: Save untouched PNGs, manifests and logs; no release or channel writes
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: frontier-main-ui-${{ github.sha }}
+          path: ${{ runner.temp }}/frontier-ui
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0

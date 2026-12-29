@@ -523,7 +523,7 @@ def current_solo_journey_gate(godot: Path, project: Path, scratch: Path,
         # Prior immutable beta.6 gates remain unmodified. Exact change-scope
         # proof (below) protects all canonical and historical chat code.
         for name, script, args, timeout in (
-            ("rolling7-shell-routes", "ui_logic_routes_q04.gd",
+            ("shell-q04-data-rolling7-f2p", "ui_logic_routes_q04.gd",
              ["--mode=f2p", "--source-sha=" + source_sha], 240),
             ("rolling7-shell-structure", "rolling_shell_q04_structure_qa.gd", [], 240),
             ("rolling7-chat-privacy", "rolling_shell_chat_privacy_q04_qa.gd", [], 300),

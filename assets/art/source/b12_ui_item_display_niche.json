@@ -1,0 +1,21 @@
+{
+  "source": "assets/art/generated/b11_oath_hall.png",
+  "source_git_blob": "c468ff2ac54573265a955941afaf2ff98504c9cc",
+  "source_sha256": "75af2c4f164ab75fa538112062dcf21f94d6d27ebae345200dad508f07ddaabc",
+  "source_crop_xyxy": [
+    0,
+    768,
+    1086,
+    1073
+  ],
+  "manual_derivative": true,
+  "output": "assets/art/generated/b12_ui_item_display_niche.webp",
+  "dimensions": [
+    1024,
+    288
+  ],
+  "sha256": "a0d3234f556ace2f98dd22d64a9b14bff41a6c5fbd13617bd1fdbd0b05ea5cbb",
+  "bytes": 233838,
+  "center_luminance_p95": 40.49,
+  "runtime_role": "optional item comparison display niche; native existing actual item textures and labels overlay; no gear/hero/symbol/rarity/text depicted"
+}

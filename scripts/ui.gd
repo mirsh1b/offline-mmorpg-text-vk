@@ -16,6 +16,9 @@ const BRONZE = Color("766044")
 const Heraldry=preload("res://scripts/ui_heraldry.gd")
 const UIArtwork=preload("res://scripts/ui_artwork.gd")
 const PremiumSkin=preload("res://scripts/ui_premium_skin.gd")
+const FrontierSkin=preload("res://scripts/frontier_activity_skin.gd")
+const PartyRules=preload("res://scripts/parties.gd")
+const GuildRules=preload("res://scripts/guilds.gd")
 const ActivityUI=preload("res://scripts/ui_activity.gd")
 const BattleMetrics=preload("res://scripts/ui_battle_metrics_bridge.gd")
 const MassPresentation=preload("res://scripts/mass_actor_presentation.gd")
@@ -31,7 +34,7 @@ const CLASS_DESCRIPTIONS = {"warrior":"Стойкость • оглушение
 const VISUAL_TIER_NAMES=["Базовый","Усиленный","Элитный","Трофейный","Реликтовый","Легендарный","Астральный"]
 const HERO_TIER_SUFFIXES=["_novice","_mid","","_prestige_1","_prestige_2","_prestige_3","_prestige_4"]
 const MODE_NAMES = {"f2p":"F2P — без доната", "small":"Малый донатер", "medium":"Средний донатер", "whale":"Кит", "sandbox":"Песочница — безлимит"}
-const TAB_DATA = [["city","Город"],["hero","Герой"],["inventory","Инвентарь"],["dungeon","Подземелья"],["tower","Башня"],["arena","Арена"],["boss","Мировой босс"],["packs","Сундуки"],["shop","Магазин"],["vip","VIP"],["ranking","Рейтинг"],["guilds","Гильдии"],["auction","Аукцион"],["seasons","Сезоны"],["party","Группа"],["chat","Чат"]]
+const TAB_DATA = [["city","Город"],["hero","Герой"],["inventory","Инвентарь"],["dungeon","Подземелья"],["tower","Башня"],["arena","Арена"],["boss","Мировой босс"],["packs","Сундуки"],["shop","Лавка"],["donation","Донат"],["vip","VIP"],["ranking","Рейтинг"],["guilds","Гильдии"],["auction","Аукцион"],["seasons","Сезоны"],["party","Группа"],["chat","Чат"]]
 var Art
 var guild_ui
 var arena_ui
@@ -145,6 +148,8 @@ var city_daily: Label
 var city_chest: Label
 var city_boss: Label
 var city_crystals: Label
+var city_party_button: Button
+var city_guild_button: Button
 var city_donor_key = ""
 var boss_timer: Label
 var boss_challenge: Button
@@ -883,6 +888,7 @@ func _go(tab: String, detail_parent:Dictionary={}) -> void:
 	# Keep the parent visibly selected on ordinary secondary screens.
 	# Profile/history return context remains governed by their existing route.
 	var nav_tab:String=str({"calendar":"city","chronicle":"city","collection":"hero","wardrobe":"hero"}.get(tab,tab))
+	if tab=="history" and detail_parent.get("route_back","")=="arena":nav_tab="arena"
 	if tab=="profile" and nav_buttons.has(profile_return):nav_tab=profile_return
 	for key in nav_buttons:
 		var button = nav_buttons[key]
@@ -1513,15 +1519,18 @@ func _build_shell() -> void:
 	var tab_panel=_panel(shell,OBSIDIAN,Color("373c40"),1)
 	tab_panel.add_theme_stylebox_override("panel",_flat_box(Color("10151d"),Color("36434c"),10,4,true))
 	shell_nav=tab_panel
-	var tabs=_h(tab_panel,12)
-	var groups=[["МИР",["city","hero","inventory"]],["СРАЖЕНИЯ",["dungeon","tower","arena","boss"]],["ТОРГОВЛЯ",["packs","shop","vip","auction"]],["СООБЩЕСТВО",["ranking","guilds","seasons","party","chat"]]]
+	var tabs=_h(tab_panel,8)
+	var groups=[["МИР",["city","hero","inventory"]],["СРАЖЕНИЯ",["dungeon","tower","arena","boss"]],["ТОРГОВЛЯ",["shop","auction","packs"]],["ПРИВИЛЕГИИ",["donation","vip"]],["СООБЩЕСТВО",["ranking","guilds","seasons","party","chat"]]]
 	var names:Dictionary={}
 	for pair in TAB_DATA:names[pair[0]]=pair[1]
 	for group in groups:
+		if tabs.get_child_count()>0:
+			var divider:=ColorRect.new();divider.color=Color("34434a");divider.custom_minimum_size=Vector2(1,29)
+			divider.size_flags_vertical=Control.SIZE_SHRINK_CENTER;divider.mouse_filter=Control.MOUSE_FILTER_IGNORE;tabs.add_child(divider)
 		var group_col=_v(tabs,1)
 		group_col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		_text(group_col,group[0],13,MUTED)
-		var group_tabs=_h(group_col,3)
+		_text(group_col,group[0],13,Color("abbabf"))
+		var group_tabs=_h(group_col,2)
 		for key in group[1]:
 			var pair=[key,names[key]]
 			if pair[0]=="guilds" and guild_ui==null:continue
@@ -1530,6 +1539,8 @@ func _build_shell() -> void:
 			var button=_button(group_tabs,pair[1],func():_go(pair[0]),0,35)
 			button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			_nav_skin(button)
+			FrontierSkin.navigation(button) # Only primary world routes, not other menus.
+			button.tooltip_text=str({"shop":"Лавка снаряжения за игровое золото","donation":"Наборы кристаллов за виртуальные рубли · без реальных платежей","vip":"Привилегии и ежедневный подарок","auction":"Торги между игроками мира за игровое золото"}.get(key,pair[1]))
 			button.toggle_mode=true
 			button.set_pressed_no_signal(pair[0]==current_tab)
 			nav_buttons[pair[0]]=button
@@ -1589,7 +1600,7 @@ func _build_shell() -> void:
 	_line(right)
 	var top_header = _h(right,7)
 	_text(top_header,"ВЛАСТИТЕЛИ",19,GOLD).size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_button(top_header,"Топ",func():_go("ranking"),62,30)
+	_button(top_header,"Топ",func():_open_ranking_metric("rating"),62,30)
 	right_top = _v(right,3)
 	_line(right)
 	_text(right,"РЕДКИЕ НАХОДКИ",19,GOLD)
@@ -1856,7 +1867,7 @@ func _base_view_signature() -> String:
 	match current_tab:
 		"hero": return str([p.get("equipment",{}),p.get("gold",0),p.get("level",1),p.get("xp",0),p.get("rating",0),p.get("wins",0),p.get("losses",0),p.get("vip",0),p.get("active_title",""),_visual_tier(p),hash(p.get("cosmetic_equipped",{}))])
 		"inventory": return str([hash(p.get("inventory",[])),hash(p.get("equipment",{})),p.get("gold",0),p.get("level",1),_visual_tier(p)])
-		"dungeon": return str([p.get("progress",{}),p.get("level",1),_energy(p)])
+		"dungeon": return str([p.get("progress",{}),p.get("level",1),_energy(p),p.get("party_id",""),PartyRules.party_of(game,p).get("leader_id","") if party_ui!=null else ""])
 		"tower": return str([p.get("tower",0),p.get("level",1),_stat_power(p),_energy(p)])
 		"calendar":return str(int(Time.get_ticks_msec()/5000.0))
 		"seasons":return str([int(game.time_min),game.season_state.get("index",-1),p.get("guild_id",""),p.get("guild_rank",""),p.get("season",{}).get("rating",1000),game.activity_data.get("last_completed_ms",-1)])
@@ -1864,7 +1875,8 @@ func _base_view_signature() -> String:
 			if arena_ui!=null and arena_ui.mode in [2,5] and game.has_method("team_arena_state"):return arena_ui.signature()
 			return str([p.get("rating",0),p.get("wins",0),p.get("losses",0),_energy(p)])
 		"packs": return str([p.get("gold",0),p.get("crystals",0),p.get("keys",{}),p.get("pity",{}),p.get("vip",0),p.get("last_free_chest",-1),p.get("free_chests_used",0),int(_calendar()/1440)])
-		"shop": return str([p.get("gold",0),p.get("budget",0),p.get("donated",0),p.get("vip",0),p.get("level",1)])
+		"shop": return str([p.get("gold",0),p.get("level",1),p.get("class_id","")])
+		"donation": return str([p.get("budget_mode","f2p"),p.get("budget",0),p.get("donated",0),p.get("vip",0),p.get("crystals",0),Economy.activity_crystal_status(p,_calendar()) if Economy!=null and Economy.has_method("activity_crystal_status") else {}])
 		"vip": return str([p.get("vip",0),p.get("donated",0),p.get("last_daily",0),int(_calendar()/1440)])
 		"collection": return str([hash(p.get("collections",{})),hash(p.get("inventory",[])),hash(p.get("equipment",{})),p.get("titles",[]),p.get("active_title","")])
 		"wardrobe":
@@ -1946,6 +1958,7 @@ func _render_center(preserve_scroll: bool = false) -> void:
 		"boss": _screen_boss()
 		"packs": _screen_packs()
 		"shop": _screen_shop()
+		"donation": _screen_donation()
 		"vip": _screen_vip()
 		"ranking": _screen_rank()
 		"guilds":
@@ -2061,6 +2074,7 @@ func _activity_tile(parent: Control, scene: String, title: String, subtitle: Str
 	sub.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	b.mouse_entered.connect(func():tint.color=Color(.75,.57,.29,.12);label.add_theme_color_override("font_color",Color("fff0cb")))
 	b.mouse_exited.connect(func():tint.color=Color(0,0,0,0);label.add_theme_color_override("font_color",IVORY))
+	b.set_meta("city_activity_route",scene)
 	b.pressed.connect(func():_go(scene))
 
 func _screen_city() -> void:
@@ -2078,40 +2092,57 @@ func _screen_city() -> void:
 	grid.add_theme_constant_override("h_separation",7)
 	grid.add_theme_constant_override("v_separation",7)
 	routes.add_child(grid)
-	for data in [["dungeon","Подземелья","Трофеи и опыт"],["arena","Арена","Настоящие соперники"],["tower","Башня испытаний","Этаж за этажом"],["packs","Сокровищница","Судьба снаряжения"],["shop","Торговый квартал","Виртуальный бюджет"],["boss","Мировой босс","Испытание силы"]]:
+	for data in [["dungeon","Подземелья","Трофеи и опыт"],["arena","Арена","Настоящие соперники"],["tower","Башня испытаний","Этаж за этажом"],["packs","Сокровищница","Судьба снаряжения"],["shop","Лавка снаряжения","За игровое золото"],["boss","Мировой босс","Испытание силы"]]:
 		_activity_tile(grid,data[0],data[1],data[2])
 	var social=_h(routes,6)
 	if auction_ui!=null:_button(social,"Аукцион",func():_go("auction"),0,35).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	if party_ui!=null and game.has_method("party_create"):_button(social,"Найти отряд",func():_go("party"),0,35).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	if guild_ui!=null:_button(social,"Найти гильдию" if str(p.get("guild_id","")).is_empty() else "Моя гильдия",func():_go("guilds"),0,35).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	if party_ui!=null and game.has_method("party_create"):
+		city_party_button=_button(social,"Найти отряд",func():_go("party"),0,35);city_party_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	if guild_ui!=null:
+		city_guild_button=_button(social,"Найти гильдию",_open_city_guild,0,35);city_guild_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	var journal=_panel(dashboard,SURFACE,Color("4a5355"),8)
 	journal.custom_minimum_size.x=300
 	journal.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	var tasks=_v(journal,8)
-	_text(tasks,"Сегодня в Рубеже",25,GOLD)
+	journal.add_theme_stylebox_override("panel",FrontierSkin.surface(Color("17242c"),BRONZE,11,8))
+	var tasks=_v(journal,6)
+	_text(tasks,"ГОРОДСКАЯ СВОДКА",13,MUTED)
+	_text(tasks,"Сегодня в Рубеже",24,IVORY)
 	_button(tasks,"Календарь",func():_go("calendar"),0,33,TEAL)
 	city_daily=_city_metric(tasks,"Подарок дня","", "vip","Посмотреть",Art.icon("gold","legendary",48) if Art!=null else null)
 	city_chest=_city_metric(tasks,"Бесплатные сундуки","", "packs","Открыть",Art.icon("pack","rare",48) if Art!=null else null)
-	city_boss=_city_metric(tasks,"Мировой босс","", "boss","Событие",Art.icon("amulet","epic",48) if Art!=null else null)
+	city_boss=_city_metric(tasks,"Мировой босс","", "boss","Событие",null)
 	city_crystals=_city_metric(tasks,"Кристаллы за победы","", "dungeon","Сражаться",Art.icon("crystal","rare",48) if Art!=null else null)
 	_line(center)
 	var donor_title=_h(center,10)
 	_text(donor_title,"Лидеры виртуального доната",26,GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	_button(donor_title,"Рейтинг доната",func():ranking_by="donated";ranking_page=0;ranking_query="";_go("ranking"),166,32)
+	_button(donor_title,"Рейтинг доната",func():_open_ranking_metric("donated"),166,32)
 	city_donors=_h(center,7)
 	city_note=_text(center,"",15,MUTED,true)
 	city_donor_key=""
 	_refresh_city()
 
+func _open_ranking_metric(metric:String)->void:
+	ranking_by=metric;ranking_page=0;ranking_query="";_go("ranking")
+
+func _open_city_guild()->void:
+	if guild_ui==null:return
+	# A shortcut labelled as my guild must not resurrect the last public
+	# directory/roster inspected. Ordinary nav still preserves its workspace.
+	guild_ui.public_guild_id=""
+	guild_ui.browse_mode=false
+	_go("guilds")
+
 func _city_metric(parent:Control,caption:String,value:String,tab:String,cta:String,tex:Texture2D)->Label:
 	var card=_panel(parent,Color("1d2a36"),Color("3e4c55"),7)
+	card.add_theme_stylebox_override("panel",FrontierSkin.surface(Color("19262f"),Color("34444c"),5,6))
 	card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	var row=_h(card,9)
-	_texture(row,tex,39,39)
+	var row=_h(card,7)
+	var icon:=_texture(row,tex,32,32)
 	var col=_v(row,2)
 	col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	_text(col,caption,15,GOLD,true)
+	_text(col,caption,15,MUTED,true)
 	var label=_text(col,value,16,IVORY,true)
+	if tab=="boss":label.set_meta("cycle_image",icon)
 	var action=_button(row,cta,func():_go(tab),0,29,TEAL)
 	action.size_flags_vertical=Control.SIZE_SHRINK_CENTER
 	action.add_theme_font_size_override("font_size",14)
@@ -2121,30 +2152,47 @@ func _refresh_city() -> void:
 	if not is_instance_valid(city_donors) or not is_instance_valid(city_online): return
 	city_online.text = "%d жителей онлайн" % game.online_count()
 	var p = _actor()
+	if is_instance_valid(city_party_button):city_party_button.text="Найти отряд" if PartyRules.party_of(game,p).is_empty() else "Мой отряд"
+	if is_instance_valid(city_guild_button):city_guild_button.text="Найти гильдию" if GuildRules.guild_of(game,p).is_empty() else "Моя гильдия"
 	if is_instance_valid(city_daily):city_daily.text="Можно получить" if Economy.daily_available(p,_calendar()) else "Получен"
 	if is_instance_valid(city_chest):city_chest.text="Доступно: %d" % Economy.available_pack_count(p,"free",_calendar())
 	if is_instance_valid(city_boss):
 		var state=game.boss_status()
+		var shown_level:int=int(state.get("level" if state.get("active",false) else "next_level",0))
+		var icon:TextureRect=city_boss.get_meta("cycle_image",null)
+		if is_instance_valid(icon) and int(icon.get_meta("level",-1))!=shown_level:
+			icon.set_meta("level",shown_level)
+			icon.texture=Art.sprite(Combat.world_boss(shown_level),100,0) if shown_level>0 and Art!=null and Combat!=null else null
 		city_boss.text=("Активен · ур. %s · %d мин." if state.get("active",false) else "Следующий ур. %s · %d мин.") % [str(state.get("level" if state.get("active",false) else "next_level","—")),int(state.get("remaining",0))]
 	if is_instance_valid(city_crystals):
 		var state=Economy.activity_crystal_status(p,_calendar()) if Economy.has_method("activity_crystal_status") else {}
 		city_crystals.text="%s / %s сегодня" % [_fmt(state.get("earned",0)),_fmt(state.get("cap",20))]
 	city_note.text = "Ваш путь: %s · потрачено %s виртуальных ₽." % [MODE_NAMES.get(str(p.get("budget_mode","f2p")),"Герой"),_fmt(p.get("donated",0))]
+	# A donor leaderboard reports actual spent virtual rubles, not a wealthy
+	# archetype or the unspent potential wallet. Same tie order as the existing
+	# world ranking (level, then stable actor ID); never change its rules.
 	var board: Array = []
 	for a in game.npcs:
-		if a.get("archetype","")=="Кит" or int(a.get("donated",0))>0: board.append(a)
-	if int(p.get("donated",0))>0: board.append(p)
+		if int(a.get("donated",0))>0:board.append(a)
+	if int(p.get("donated",0))>0:board.append(p)
 	board.sort_custom(func(a,b):
-		if int(a.get("donated",0))!=int(b.get("donated",0)): return int(a.get("donated",0))>int(b.get("donated",0))
-		return int(a.get("budget",0))>int(b.get("budget",0))
+		if int(a.get("donated",0))!=int(b.get("donated",0)):return int(a.get("donated",0))>int(b.get("donated",0))
+		if int(a.get("level",1))!=int(b.get("level",1)):return int(a.get("level",1))>int(b.get("level",1))
+		return str(a.get("id",""))<str(b.get("id",""))
 	)
 	board=board.slice(0,3)
-	var key = str(board.map(func(a):return [a.get("id",""),a.get("nick",""),a.get("donated",0),a.get("budget",0),a.get("vip",0),_mythic_equipped(a),a.get("level",1),_portrait_render_signature(a)]))
-	if key==city_donor_key: return
+	var key = str(board.map(func(a):return [a.get("id",""),a.get("nick",""),a.get("donated",0),a.get("vip",0),_mythic_equipped(a),a.get("level",1),_portrait_render_signature(a)]))
+	if key==city_donor_key:return
 	city_donor_key=key
 	_clear(city_donors)
+	if board.is_empty():
+		var empty=_text(city_donors,"Пока никто не потратил виртуальные рубли. Здесь появятся лидеры по фактическим покупкам.",16,MUTED,true)
+		empty.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		empty.set_meta("city_donor_empty",true)
+		return
 	for a in board:
 		var card = _panel(city_donors,Color("1d2a36"),Color("43515b"),6)
+		card.set_meta("city_donor_actor",str(a.get("id","")))
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var row = _h(card,6)
 		_portrait(row,a,45)
@@ -2154,7 +2202,7 @@ func _refresh_city() -> void:
 		link.add_theme_font_size_override("font_size",15)
 		var mythics=_mythic_equipped(a)
 		_text(col,"VIP %d · Миф. %d/7" % [a.get("vip",0),mythics],14,Color("e2aef3") if mythics<=0 else RED)
-		var wallet=_text(col,"Траты %s ₽ · Бюджет %s ₽" % [_fmt(a.get("donated",0)),_fmt(a.get("budget",0))],13,MUTED);wallet.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;wallet.tooltip_text=wallet.text
+		var wallet=_text(col,"Потрачено %s виртуальных ₽" % _fmt(a.get("donated",0)),13,MUTED);wallet.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;wallet.tooltip_text=wallet.text
 		var appearance=_cosmetic_names(a)
 		if not appearance.is_empty():link.tooltip_text="Облик: "+appearance
 
@@ -2255,13 +2303,18 @@ func _dungeon_loot_hint(stage:Dictionary)->String:
 	return "\n".join(lines)
 
 func _screen_dungeon() -> void:
-	_scene_banner("dungeon","Подземелья","Пять земель. Поднимайтесь от простых чудовищ до древних владык.",165)
 	if Combat == null: return
 	var p=_actor()
 	var unlocked_mode=true
 	var key_progress=str(selected_dungeon)
-	var ds=Combat.dungeons()
-	if Combat.has_method("mode_unlocked"):
+	var has_modes:bool=Combat.has_method("mode_unlocked")
+	var ds=Combat.dungeons(selected_difficulty) if has_modes else Combat.dungeons()
+	if ds.is_empty():return
+	var dungeon:Dictionary=ds[clampi(selected_dungeon,0,ds.size()-1)]
+	var land:=FrontierSkin.land_scene(dungeon)
+	var header:=_scene_banner(land,str(dungeon.get("name","Подземелья")),str(dungeon.get("description","")),132)
+	header.set_meta("dungeon_region",land)
+	if has_modes:
 		var modes=_h(center,6)
 		for pair in [["normal","Обычный"],["elite","Элитный"],["heroic","Героический"]]:
 			var opened=bool(Combat.mode_unlocked(p,pair[0]))
@@ -2270,7 +2323,6 @@ func _screen_dungeon() -> void:
 			button.toggle_mode=true
 			button.set_pressed_no_signal(selected_difficulty==pair[0])
 			if not opened:button.tooltip_text=str(Combat.mode_restriction(p,pair[0]))
-		ds=Combat.dungeons(selected_difficulty)
 		unlocked_mode=Combat.mode_unlocked(p,selected_difficulty)
 		key_progress=Combat.progress_key(selected_difficulty,selected_dungeon)
 		if not unlocked_mode:_text(center,str(Combat.mode_restriction(p,selected_difficulty)),17,RED,true)
@@ -2283,17 +2335,18 @@ func _screen_dungeon() -> void:
 		b.toggle_mode = true
 		b.set_pressed_no_signal(id==selected_dungeon)
 		b.tooltip_text = str(d.get("description",""))
-	var dungeon: Dictionary = ds[clampi(selected_dungeon,0,ds.size()-1)]
 	var cleared = int(p.get("progress",{}).get(key_progress,0))
 	var overview=_h(center,12)
-	var info=_v(overview,2);info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	_text(info,str(dungeon.get("name","")),24,GOLD,true)
-	_text(info,str(dungeon.get("description","")),16,MUTED,true)
+	var info=_v(overview,0);info.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	_text(info,"Маршрут подземелья",24,IVORY)
+	_text(info,"Доступность этапов зависит от уровня и пройденного пути.",14,MUTED,true)
 	var progress_card=_panel(overview,Color("192a32"),Color("4e6669"),6)
 	progress_card.custom_minimum_size.x=300
 	var progress_col=_v(progress_card,2)
 	var total_stages:int=dungeon.get("stages",[]).size()
 	_text(progress_col,"ПРОЙДЕНО · %d / %d" % [cleared,total_stages],15,TEAL)
+	var party:Dictionary=PartyRules.party_of(game,p) if party_ui!=null else {}
+	var party_leader:bool=not party.is_empty() and str(party.get("leader_id",""))==str(p.get("id",""))
 	var campaign_progress=ProgressBar.new()
 	campaign_progress.max_value=maxi(1,total_stages);campaign_progress.value=cleared;campaign_progress.show_percentage=false;campaign_progress.custom_minimum_size.y=12
 	progress_col.add_child(campaign_progress)
@@ -2304,6 +2357,7 @@ func _screen_dungeon() -> void:
 		var completed=unlocked and stage_num<=cleared
 		var stage_color=TEAL if unlocked and not completed else (GREEN if completed else MUTED)
 		var card = _panel(center,Color("192931") if unlocked and not completed else Color("1c252c"),stage_color.darkened(.42),7)
+		card.add_theme_stylebox_override("panel",FrontierSkin.surface(Color("1d333b") if unlocked and not completed else Color("17242c"),stage_color if unlocked and not completed else Color("34444d"),10,7,unlocked and not completed))
 		card.set_meta("campaign_stage",stage_num)
 		var row = _h(card,10)
 		var enemy = Combat.enemy(selected_dungeon,stage_num,selected_difficulty) if Combat.has_method("mode_unlocked") else Combat.enemy(selected_dungeon,stage_num)
@@ -2312,7 +2366,7 @@ func _screen_dungeon() -> void:
 		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var stage_head=_h(col,8)
 		_text(stage_head,"%02d · %s" % [stage_num,stage.get("name","Этап")],19,GOLD if unlocked else MUTED,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		_action_state(stage_head,"Пройден" if completed else ("Следующий бой" if unlocked else "Закрыт"),stage_color)
+		_text(stage_head,"Пройден" if completed else ("Следующий бой" if unlocked else "Закрыт"),15,stage_color)
 		_text(col,"Требуется ур. %s · мощь врага %s" % [maxi(int(stage.get("min_level",1)),int(dungeon.get("min_level",1))),_fmt(_stat_power(enemy))],15,MUTED,true)
 		var loot_label=_text(col,"%s зол. · %s опыта · трофей %.0f%% · ур. вещи %d · инфо" % [_fmt(stage.get("gold",0)),_fmt(stage.get("xp",0)),float(stage.get("loot_chance",0))*100.0,int(stage.get("loot_tier",1))],15,IVORY,true)
 		loot_label.tooltip_text=_dungeon_loot_hint(stage)
@@ -2328,47 +2382,87 @@ func _screen_dungeon() -> void:
 			_text(col,"%s · %s%% среди редких+" % [set_label,str(snappedf(float(stage.get("set_chance",0))*100.0,.01))],14,GOLD,true)
 		if not str(stage.get("unique_item","")).is_empty():
 			_text(col,"Именная реликвия (1% среди редких+): "+str(stage.get("unique_item","")),14,Color("efc45d"),true)
-		if party_ui!=null and game.has_method("party_create"):_button(row,"Группа",func():party_ui.goal_id=selected_dungeon;party_ui.goal_stage=stage_num;party_ui.goal_mode=selected_difficulty;_go("party"),100,39,TEAL)
+		if party_ui!=null and game.has_method("party_create"):
+			var group_reason:String=PartyRules._gate(p,selected_difficulty,selected_dungeon,stage_num)
+			var group_caption:String="Группа" if party.is_empty() else ("Цель группы" if party_leader else "Мой отряд")
+			var group_button:=_button(row,group_caption,func():_open_dungeon_party(selected_dungeon,stage_num,selected_difficulty),125,39,TEAL)
+			group_button.set_meta("dungeon_party_stage",stage_num)
+			group_button.disabled=not group_reason.is_empty()
+			group_button.tooltip_text=group_reason if group_button.disabled else ("Открыть выбор отряда с этим этапом" if party.is_empty() else ("Подготовить цель. Подтверждение в отряде" if party_leader else "Открыть свой отряд. Цель назначает лидер."))
 		var b = _timed_button("player_dungeon",row,"Фармить · 12 эн." if stage_num<=cleared else "В бой · 12 эн.",func():_battle_action("player_dungeon",[selected_dungeon,stage_num]),150,43,GREEN if unlocked else MUTED)
 		b.disabled = not unlocked or _energy(p)<12 or _catching_up()
 		if not unlocked: b.tooltip_text = str(Combat.mode_restriction(p,selected_difficulty)) if not unlocked_mode else "Пройдите предыдущие этапы и достигните %s уровня" % stage.get("min_level",1)
 		elif _energy(p)<12: b.tooltip_text="Недостаточно энергии. Отдохните или дождитесь восстановления."
 	_text(center,"Пройденные этапы доступны для повторного боя и автоматического фарма. Каждый бой — 12 энергии.",15,MUTED,true)
 
+func _open_dungeon_party(dungeon_id:int,stage:int,difficulty:String)->void:
+	if party_ui==null:return
+	var p:=_actor()
+	var reason:String=PartyRules._gate(p,difficulty,dungeon_id,stage)
+	if not reason.is_empty():_show_notice(reason);return
+	var party:=PartyRules.party_of(game,p)
+	# Enter once to initialize any new-world UI drafts. Only then populate
+	# the real create/edit selection; a route can never submit a party job.
+	_go("party")
+	if current_tab!="party":return
+	var goal:Array=[dungeon_id,stage,difficulty]
+	if party.is_empty():
+		party_ui.create_goal=goal
+		_render_center()
+	elif str(party.get("leader_id",""))==str(p.get("id","")):
+		var actual:Array=[int(party.get("dungeon_id",0)),int(party.get("stage",1)),str(party.get("difficulty","normal")),int(party.get("target_size",3)),bool(party.get("open",true))]
+		# A newly chosen route supersedes only an unsubmitted UI draft for this same party.
+		if party_ui.draft_party_id==str(party.get("id","")):party_ui.draft_goal.clear();party_ui.draft_party_id=""
+		party_ui.edit_party_id=str(party.get("id",""))
+		party_ui.edit_goal=goal+actual.slice(3)
+		party_ui.edit_dirty=party_ui.edit_goal!=actual
+		_render_center()
+	else:
+		_show_notice("Вы уже в отряде. Цель группы назначает её лидер.")
+
 func _screen_tower() -> void:
-	_scene_banner("tower","Башня испытаний","Каждая новая ступень — более сильный противник.",112)
 	var p = _actor()
 	var reached = int(p.get("tower",0))
 	var floor_next = reached+1
 	var enemy = Combat.tower_enemy(floor_next) if Combat != null else {}
-	var tower_stats=_h(center,7)
-	_metric_panel(tower_stats,"ПОКОРЕНО",str(reached),TEAL,"Этажей")
-	_metric_panel(tower_stats,"СЛЕДУЮЩИЙ ЭТАЖ",str(floor_next),GOLD)
-	_metric_panel(tower_stats,"ВАША МОЩЬ",_fmt(_stat_power(p)),TEAL)
-	_metric_panel(tower_stats,"МОЩЬ ПРОТИВНИКА",_fmt(_stat_power(enemy)),GOLD)
-	var card = _panel(center,Color("222c32"),Color("a68752"),10)
-	var row = _h(card,15)
-	_portrait(row,enemy,100)
-	var v = _v(row,7)
-	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_text(v,"Этаж %d · %s" % [floor_next,enemy.get("nick",enemy.get("name","Страж башни"))],23,GOLD)
-	_text(v,"Победа открывает следующую ступень и приносит награды.",17,IVORY,true)
-	_text(v,"Энергия %d / 100 · требуется 15" % _energy(p),15,GREEN if _energy(p)>=15 else RED)
-	var challenge = _timed_button("player_tower",row,"Испытать силу · 15 эн.",func():_battle_action("player_tower",[floor_next]),210,52,GREEN)
+	_heading(center,"Башня испытаний","Каждая новая ступень открывается победой над её стражем.")
+	var split:=_h(center,16)
+	var now:=_panel(split,SURFACE,BRONZE,9)
+	now.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	now.size_flags_stretch_ratio=0.85
+	now.size_flags_vertical=Control.SIZE_SHRINK_BEGIN
+	var hunt:=_v(now,7)
+	_text(hunt,"СЛЕДУЮЩЕЕ ИСПЫТАНИЕ",13,TEAL)
+	_text(hunt,"Этаж %d · %s"%[floor_next,enemy.get("nick",enemy.get("name","Страж башни"))],23,IVORY,true)
+	FrontierSkin.encounter_art(self,hunt,enemy)
+	var stats:=_h(hunt,5)
+	FrontierSkin.small_metric(self,stats,"ПОКОРЕНО",str(reached),IVORY,"Этажей")
+	FrontierSkin.small_metric(self,stats,"ВАША МОЩЬ",_fmt(_stat_power(p)),TEAL)
+	FrontierSkin.small_metric(self,stats,"МОЩЬ ПРОТИВНИКА",_fmt(_stat_power(enemy)),GOLD)
+	_text(hunt,"Энергия %d / 100 · требуется 15"%_energy(p),15,GREEN if _energy(p)>=15 else RED)
+	var challenge=_timed_button("player_tower",hunt,"Испытать силу · 15 эн.",func():_battle_action("player_tower",[floor_next]),0,45,GREEN)
 	challenge.disabled=_energy(p)<15 or _catching_up()
+	var ledger:=_v(split,7);ledger.size_flags_horizontal=Control.SIZE_EXPAND_FILL;ledger.size_flags_stretch_ratio=1.5
 	if Economy!=null and Economy.has_method("tower_milestone_catalog"):
-		_line(center)
-		_text(center,"Награды за этажи Башни",24,GOLD)
-		_text(center,"Получаются за первое реальное прохождение. На 100-м этаже — мифический ключ и титул, а не гарантированный мифический предмет.",16,MUTED,true)
-		var reward_grid=GridContainer.new();reward_grid.columns=2;reward_grid.add_theme_constant_override("h_separation",7);reward_grid.add_theme_constant_override("v_separation",5);center.add_child(reward_grid)
-		for milestone in Economy.tower_milestone_catalog(p):
+		_text(ledger,"Награды за этажи Башни",24,IVORY)
+		_text(ledger,"Получаются за первое реальное прохождение. На 100-м этаже — мифический ключ и титул, а не гарантированный мифический предмет.",16,MUTED,true)
+		var reward_grid=GridContainer.new();reward_grid.columns=2;reward_grid.add_theme_constant_override("h_separation",7);reward_grid.add_theme_constant_override("v_separation",5);ledger.add_child(reward_grid)
+		var milestones:Array=Economy.tower_milestone_catalog(p)
+		var next_mark: int=0
+		for candidate in milestones:
+			var threshold:int=int(candidate.get("floor",0))
+			if threshold>reached and (next_mark==0 or threshold<next_mark):next_mark=threshold
+		for milestone in milestones:
 			var floor=int(milestone.get("floor",10))
 			var done=bool(milestone.get("claimed",false))
 			var milestone_card=_panel(reward_grid,Color("1b2932"),Color("5d987f") if done else Color("45565b"),6);milestone_card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			var available:bool=bool(milestone.get("can_claim",false))
+			var highlighted:bool=available or floor==next_mark
+			milestone_card.add_theme_stylebox_override("panel",FrontierSkin.surface(Color("22333a") if highlighted else Color("17242d"),TEAL if highlighted else Color("38464e"),9,6,highlighted))
 			var milestone_row=_h(milestone_card,8)
 			var milestone_v=_v(milestone_row,3)
 			milestone_v.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-			_text(milestone_v,"Этаж %d · %s" % [floor,"Награда получена" if done else "%d/%d" % [mini(reached,floor),floor]],19,GREEN if done else GOLD)
+			_text(milestone_v,"Этаж %d · %s" % [floor,"Награда получена" if done else "%d/%d" % [mini(reached,floor),floor]],18,GREEN if done else (GOLD if highlighted else IVORY))
 			var reward=milestone.get("rewards",{})
 			var words:PackedStringArray=[]
 			if int(reward.get("gold",0))>0:words.append(_fmt(reward.get("gold",0))+" зол.")
@@ -2390,7 +2484,7 @@ func _screen_arena_solo()->void:
 	_metric_panel(bar,"ЭНЕРГИЯ","%d / 100" % _energy(p),GREEN if _energy(p)>=10 else RED,"10 за вызов")
 	var h = _h(center,10)
 	_text(h,"Соперники",22,GOLD).size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_button(h,"Рейтинг Elo",func():ranking_by="rating";ranking_page=0;ranking_query="";_go("ranking"),128,35,TEAL)
+	_button(h,"Рейтинг Elo",func():_open_ranking_metric("rating"),128,35,TEAL)
 	_button(h,"Обновить список",_render_center,155,35)
 	var opponents = game.arena_opponents()
 	var grid=GridContainer.new()
@@ -2403,16 +2497,17 @@ func _screen_arena_solo()->void:
 		if id.is_empty() or id==str(p.get("id","")):continue
 		var card=_v(grid,3)
 		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		_roster_card(card,a,"VIP %d" % a.get("vip",0),str(a.get("nick","Воин")),"Ур. %d · %s" % [a.get("level",1),_class(a)],"Elo %d" % a.get("rating",1000),func():_profile(id),false,260)
+		var delta:int=int(a.get("rating",1000))-int(p.get("rating",1000))
+		var elo_line:String="Elo %d · %+d к вашему"%[a.get("rating",1000),delta]
+		_roster_card(card,a,"VIP %d" % a.get("vip",0),str(a.get("nick","Воин")),"Ур. %d · %s" % [a.get("level",1),_class(a)],elo_line,func():_profile(id),false,260)
 		var challenge=_timed_button("player_arena",card,"Вызвать · 10 энергии",func():_battle_action("player_arena",[id]),0,39,GREEN)
 		challenge.disabled=_energy(p)<10 or _catching_up()
 		challenge.tooltip_text="Недостаточно энергии для вызова" if _energy(p)<10 else "Рейтинговый бой против настоящего жителя мира"
-		_action_state(card,"Elo соперника: %+d к вашему" % (int(a.get("rating",1000))-int(p.get("rating",1000))),MUTED)
 
 	_line(center)
 	_text(center,"История боёв",22,GOLD)
 	_history(center,p,true,8)
-	_button(center,"Все сражения арены",func():history_actor_id=str(p.get("id",""));history_filter="arena";history_page=0;_go("history"),0,40,TEAL)
+	_button(center,"Все сражения арены",func():history_actor_id=str(p.get("id",""));history_filter="arena";history_page=0;_go("history",{"route_back":"arena"}),0,40,TEAL)
 
 func _boss_display_key(status:Dictionary)->String:
 	return str([status.get("cycle",-1),status.get("active",false),status.get("level",0),status.get("next_cycle",-1),status.get("next_level",0)])
@@ -2445,10 +2540,10 @@ func _screen_boss() -> void:
 	_text(v,"Характеристики противника",20,GOLD)
 	var stat_grid=GridContainer.new();stat_grid.columns=2;stat_grid.add_theme_constant_override("h_separation",15);stat_grid.add_theme_constant_override("v_separation",4);v.add_child(stat_grid)
 	var stats=Combat.stats(enemy)
-	for key in ["hp","atk","matk","def","speed","crit","crit_dmg","dodge","lifesteal"]:
-		var row=_h(stat_grid,6);row.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		_text(row,_stat_name(key),15,MUTED).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		_text(row,_stat_value(key,stats.get(key,0)),16,IVORY)
+	var keys:=["hp","atk","matk","def","speed","crit","crit_dmg","dodge","lifesteal"]
+	for index in keys.size():
+		var key:String=keys[index]
+		FrontierSkin.boss_stat(self,stat_grid,index,_stat_name(key),_stat_value(key,stats.get(key,0)))
 	_line(v)
 	_text(v,"Условия охоты",20,GOLD)
 	_text(v,"Герой ур. %d+ · 20 энергии · одна попытка на цикл."%min_level if min_level>0 else "Требование уровня недоступно · 20 энергии · одна попытка на цикл.",16,IVORY,true)
@@ -2622,6 +2717,8 @@ func _profile_identity(a:Dictionary)->void:
 	profile_ui._profile_identity(a)
 
 func _screen_history()->void:
+	if profile_detail_parent.get("route_back","")=="arena":
+		_button(center,"‹ К арене",func():_go("arena"),120,34,TEAL).size_flags_horizontal=Control.SIZE_SHRINK_BEGIN
 	profile_ui._screen_history()
 
 # Leaderboard and season screens retain their original shell entry points.
@@ -2776,6 +2873,9 @@ func _screen_packs() -> void:
 
 func _screen_shop() -> void:
 	commerce_ui._screen_shop()
+
+func _screen_donation() -> void:
+	commerce_ui._screen_donation()
 
 func _screen_vip() -> void:
 	commerce_ui._screen_vip()

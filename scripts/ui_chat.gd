@@ -339,6 +339,23 @@ func _reply(option:Dictionary)->void:
 	refresh(true)
 	if ui.current_tab=="chat":ui._render_center(true)
 
+func _render_empty_channel()->void:
+	var card=SocialSkin.surface(ui,ui.center,TEAL,12)
+	card.set_meta("social_chat_empty",channel)
+	var v=ui._v(card,5)
+	SocialSkin.chapter(ui,v,channel,"0 сообщений")
+	ui._text(v,"Нет сообщений в этом канале.",20,IVORY)
+	var detail:String="Когда появятся настоящие сообщения, выберите реплику NPC, чтобы увидеть доступные действия."
+	if channel=="Гильдия" and str(ui._actor().get("guild_id","")).is_empty():
+		detail="У героя пока нет гильдии. Гильдейские сообщения доступны только при действительном членстве."
+	elif channel=="Личное":
+		detail="Здесь появятся только личные сообщения, доступные вашему герою."
+	elif channel=="Система":
+		detail="Здесь отображаются только настоящие системные сообщения мира."
+	ui._text(v,detail,16,MUTED,true)
+	if int(ui.game.time_scale)==0 and channel in ["Мир","Торговля"]:
+		ui._text(v,"Игровое время на паузе. Включите ×1, когда будете готовы продолжить.",15,TEAL,true)
+
 func render(owner)->void:
 	ui=owner
 	if _pending_freeze():
@@ -356,6 +373,14 @@ func render(owner)->void:
 		ui._nav_skin(b);b.size_flags_horizontal=Control.SIZE_EXPAND_FILL;b.toggle_mode=true;b.set_pressed_no_signal(channel==key)
 		full_tabs[key]=b
 	ui._button(tabs,"Обновить",_full_refresh,114,34)
+	if entries.is_empty():
+		# A fresh or genuinely empty channel needs one truthful state, not
+		# phantom dialogue, an inactive history pager and two empty reply
+		# sections. Keep exact private cache/audience handling unchanged.
+		history_page=0
+		if _private_channel(channel):last_full_private_channel=channel
+		_render_empty_channel()
+		return
 	var body=ui._h(ui.center,12)
 	var timeline=ui._v(body,5);SocialSkin.cols(timeline,460,2.75)
 	var context=SocialSkin.surface(ui,body,GOLD,9)
@@ -402,7 +427,6 @@ func render(owner)->void:
 	var newer=ui._button(nav,"‹ Новые",func():_page_to(maxi(0,history_page-1)),104,32);newer.disabled=history_page==0
 	var page_label=ui._text(nav,"%s · %d/%d · %d сообщений" % [channel,history_page+1,pages,entries.size()],16,MUTED);page_label.size_flags_horizontal=Control.SIZE_EXPAND_FILL;page_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
 	var older=ui._button(nav,"Старые ›",func():_page_to(mini(pages-1,history_page+1)),104,32);older.disabled=history_page>=pages-1
-	if entries.is_empty():ui._text(timeline,"Нет сообщений в этом канале.",19,MUTED)
 	var history_panel=SocialSkin.surface(ui,timeline,Color("41505a"),0)
 	var list=ui._v(history_panel,0)
 	var end=maxi(0,entries.size()-history_page*HISTORY_PAGE_SIZE)

@@ -97,3 +97,34 @@ static func duration_ms(record:Dictionary,matched:Dictionary={})->int:
 	if ms is int and ms>0 and record.get("duration_unit")=="initiative" and Scheduler.duration_ms(record)==ms:return ms
 	if not matched.is_empty():return int(matched.get("duration_ms",-1))
 	return -1
+
+## Summary cards use the same actual counters as the detailed scoreboard.
+## Legacy records can have no report, only contribution points or unknown time.
+static func group_contribution(record:Dictionary,actor_id:String,elapsed_ms:int=-1)->String:
+	var row:Dictionary={};var matches:int=0
+	var rows:Variant=record.get("scoreboard",record.get("rows",[]))
+	if rows is Array:
+		for candidate in rows:
+			if candidate is Dictionary and candidate.get("id")==actor_id:
+				matches+=1;row=candidate
+	var recorded:Variant=record.get("contributions",{})
+	var legacy:Variant=recorded.get(actor_id) if recorded is Dictionary else null
+	if matches!=1:
+		row={}
+		if matches==0 and legacy is Dictionary and legacy.get("id",actor_id)==actor_id:row=legacy
+	var parts:PackedStringArray=[]
+	for pair in [["damage","Урон HP"],["dps","DPS"],["damage_taken","Получено HP"],["shield_absorbed","Щит"],["cc_applied","Контроль"]]:
+		parts.append(str(pair[1])+" "+formatted(metric(row,pair[0],elapsed_ms),pair[0]))
+	# Preserve an actual historical numeric contribution without pretending
+	# it is HP damage or displaying missing values as known zeros.
+	if row.is_empty() and matches==0 and legacy is int and legacy>=0:parts.append("Старый вклад "+formatted(legacy,"damage"))
+	return " · ".join(parts)
+
+static func group_duration_ms(record:Dictionary,archive_provider:Callable,viewer_id:String)->int:
+	var direct:int=duration_ms(record)
+	if direct>0:return direct
+	var rows:Variant=record.get("scoreboard",record.get("rows",[]))
+	if not receipt(record).is_empty() and rows is Array and not rows.is_empty() and archive_provider.is_valid():
+		var archive:Variant=archive_provider.call()
+		if archive is Dictionary:return duration_ms(record,matched_report(record,rows,archive,viewer_id))
+	return -1

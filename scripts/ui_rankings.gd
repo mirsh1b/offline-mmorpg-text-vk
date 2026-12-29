@@ -107,35 +107,70 @@ func _metric_value(a:Dictionary,key:String)->String:
 		_:return ui._fmt(a.get(key,0))
 
 func _rank_table(board:Array,matching:Array,player_id:String)->void:
-	SocialSkin.chapter(ui,ui.center,"Таблица лидеров",_metric_title(ui.ranking_by))
+	# A leaderboard should answer one question: who stands where in the
+	# selected metric. Keep the other real metrics in their own tabs and
+	# actor profile rather than displaying a wall of unrelated numbers.
+	var metric_title:String=_metric_title(ui.ranking_by)
+	SocialSkin.chapter(ui,ui.center,"Таблица лидеров",metric_title+" · "+str(matching.size())+" героев")
 	var surface=SocialSkin.surface(ui,ui.center,Color("414a4d"),0);var table=ui._v(surface,0)
 	var h=SocialSkin.row(ui,table,0,true)
-	_rank_cell(h,"#",48,13,ui.MUTED,true)
-	_rank_cell(h,"ГЕРОЙ",255,13,ui.MUTED,false,true)
-	for pair in [["КЛАСС",120],["УР.",60],["ELO",108],["СЕЗОН",108],["ГС",108],["МОЩЬ",112],["ПОБЕДЫ",95],["VIP",64],["ДОНАТ ₽",126]]:_rank_cell(h,pair[0],pair[1],13,ui.MUTED,true)
-	_rank_cell(h,"ПРОФИЛЬ",92,13,ui.MUTED,true)
+	_rank_cell(h,"#",72,14,ui.MUTED,true)
+	var hero_header=ui._h(h,8);SocialSkin.cols(hero_header,390,2.4)
+	_rank_cell(hero_header,"ГЕРОЙ",200,14,ui.MUTED,false,true)
+	_rank_cell(hero_header,"КЛАСС · УРОВЕНЬ",188,14,ui.MUTED,true)
+	var metric_header=_rank_cell(h,metric_title.to_upper(),220,14,ui.TEAL,true)
+	SocialSkin.cols(metric_header,220,1.0)
+	_rank_cell(h,"ИСТОРИЯ И ПРОФИЛЬ",252,14,ui.MUTED,true)
 	for index in matching.slice(ui.ranking_page*ui.RANK_PAGE_SIZE,mini(matching.size(),(ui.ranking_page+1)*ui.RANK_PAGE_SIZE)):
-		var a=board[index];var id=str(a.get("id",""));var own=id==player_id
-		var award=ui.GOLD if index==0 else (Color("c2d2db") if index==1 else (Color("caa17b") if index==2 else Color(0,0,0,0)))
+		var a:Dictionary=board[index];var id:String=str(a.get("id",""));var own:bool=id==player_id
+		var award:Color=ui.GOLD if index==0 else (Color("c2d2db") if index==1 else Color("caa17b") if index==2 else Color(0,0,0,0))
 		var row=SocialSkin.row(ui,table,index,false,ui.GOLD if own else award)
 		row.custom_minimum_size.y=34;row.set_meta("rank_actor_id",id)
-		if index<3:_rank_chip(row,str(index+1),48,award)
-		else:_rank_cell(row,str(index+1),48,15,ui.GOLD,true)
-		var who=ui._h(row,6);who.custom_minimum_size.x=255;who.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		row.set_meta("rank_place",index+1)
+		if index<3:_rank_chip(row,str(index+1),72,award)
+		else:_rank_cell(row,str(index+1),72,18,ui.IVORY,true)
+		var who=ui._h(row,8);SocialSkin.cols(who,390,2.4)
 		ui._portrait(who,a,30)
-		_rank_cell(who,str(a.get("nick","?"))+(" · вы" if own else ""),205,16,ui._nick_color(a),false,true)
-		_rank_cell(row,ui._class(a),120,15,ui._class_color(str(a.get("class_id","warrior"))),true)
-		for pair in [["level",str(a.get("level",1)),60],["rating",str(a.get("rating",1000)),108],["season_rating",str(a.get("season",{}).get("rating",1000)),108],["gear_score",ui._fmt(ui._gear_score(a)),108],["power",ui._fmt(ui._stat_power(a)),112],["wins",ui._fmt(a.get("wins",0)),95],["vip",str(a.get("vip",0)),64],["donated",ui._fmt(a.get("donated",0)),126]]:
-			if ui.ranking_by==pair[0]:_rank_chip(row,pair[1],pair[2],ui.GOLD)
-			else:_rank_cell(row,pair[1],pair[2],16,ui.IVORY,true)
-		ui._button(row,"Профиль",func():ui._profile(id),92,29,ui.TEAL)
+		var name=_rank_cell(who,str(a.get("nick","?"))+(" · вы" if own else ""),162,18,ui._nick_color(a),false,true)
+		name.set_meta("rank_identity_id",id)
+		_rank_cell(who,"%s · ур. %s"%[ui._class(a),str(a.get("level",1))],188,15,ui._class_color(str(a.get("class_id","warrior"))),true)
+		var metric_value:String=_metric_value(a,ui.ranking_by)
+		var metric_plate=PanelContainer.new()
+		SocialSkin.cols(metric_plate,220,1.0)
+		metric_plate.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+		var accent:Color=ui.GOLD if own else ui.TEAL
+		metric_plate.add_theme_stylebox_override("panel",ui._flat_box(Color("17252e").lerp(accent,.06),accent.darkened(.68),9,1))
+		row.add_child(metric_plate)
+		var metric=ui._text(metric_plate,metric_value,19,accent)
+		metric.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;metric.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
+		metric.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+		metric.tooltip_text=metric_title+" · "+metric_value
+		metric.set_meta("rank_metric_key",ui.ranking_by);metric.set_meta("rank_metric_value",metric_value)
+		var actions=ui._h(row,6);actions.custom_minimum_size.x=252;actions.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+		var history=ui._button(actions,"История",func():_rank_history(id),123,29,ui.TEAL)
+		history.tooltip_text="История сражений арены героя "+str(a.get("nick","?"));history.set_meta("rank_history_id",id)
+		var profile=ui._button(actions,"Профиль",func():ui._profile(id),123,29,ui.TEAL)
+		profile.tooltip_text="Экипировка, ГС, мощь и профиль героя "+str(a.get("nick","?"))
 	if matching.is_empty():ui._text(table,"По этому нику никого не найдено.",17,ui.MUTED,true)
 
+func _rank_history(id:String)->void:
+	# Use the existing exact history and profile-return machinery; the
+	# selected leaderboard's search/page stay untouched on navigation.
+	if ui._find_actor(id).is_empty():return
+	if id==str(ui._actor().get("id","")):
+		ui.history_actor_id=id;ui.history_filter="arena";ui.history_page=0
+		ui._go("history")
+		return
+	ui._profile(id)
+	if ui.current_tab!="profile" or ui.selected_profile!=id:return
+	ui.history_actor_id=id;ui.history_filter="arena";ui.history_page=0
+	ui._go("history",ui._profile_context(id))
+
 func _rank_chip(parent:Control,value:String,width:int,accent:Color)->void:
-	var plate=PanelContainer.new();plate.custom_minimum_size=Vector2(width,25);plate.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+	var plate=PanelContainer.new();plate.custom_minimum_size=Vector2(width,27);plate.size_flags_vertical=Control.SIZE_SHRINK_CENTER
 	plate.add_theme_stylebox_override("panel",ui._flat_box(Color("18222b").lerp(accent,.08),accent.darkened(.55),3,0))
 	parent.add_child(plate)
-	var label=ui._text(plate,value,15,accent);label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;label.vertical_alignment=VERTICAL_ALIGNMENT_CENTER;label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+	var label=ui._text(plate,value,17,accent);label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;label.vertical_alignment=VERTICAL_ALIGNMENT_CENTER;label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 
 func _rank_cell(parent:Control,value:String,width:int,sz:int,color:Color,centered:bool=false,expand:bool=false)->Label:
 	var label=ui._text(parent,value,sz,color);label.custom_minimum_size.x=width

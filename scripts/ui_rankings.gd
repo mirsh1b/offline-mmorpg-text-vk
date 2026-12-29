@@ -7,18 +7,24 @@ const TournamentUI=preload("res://scripts/ui_season_tournament.gd")
 var ui
 var tournament_ui
 var season_panel="personal"
+# UI-only anchor: retain the exact actor, not a stale ordinal, after a jump.
+var rank_anchor_id=""
+var rank_anchor_metric=""
+var rank_anchor_pending=false
+var rank_render_generation=0
 
 func _init(owner)->void:
 	ui=owner
 	tournament_ui=TournamentUI.new(owner)
 
 func _screen_rank() -> void:
+	rank_render_generation+=1
 	SocialSkin.hall_banner(ui,ui.center,"Зал славы","Рейтинги всех %d жителей, вычисленные по их настоящим достижениям." % (ui.game.npcs.size()+1))
 	var tabs = ui._h(ui.center,5)
 	var rank_tabs=[["rating","Арена"],["season_rating","Сезон"],["power","Мощь"],["level","Уровень"],["donated","Донат"],["vip","VIP"],["wins","Победы"]]
 	if ui._has_gear_score():rank_tabs.insert(3,["gear_score","ГС"])
 	for pair in rank_tabs:
-		var b = ui._button(tabs,pair[1],func():ui.ranking_by=pair[0];ui.ranking_page=0;ui._render_center(),0,44)
+		var b = ui._button(tabs,pair[1],func():_clear_rank_anchor();ui.ranking_by=pair[0];ui.ranking_page=0;ui._render_center(),0,44)
 		ui._nav_skin(b)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.toggle_mode = true
@@ -62,19 +68,31 @@ func _screen_rank() -> void:
 	ui._text(search,"Найдено: %d / %d" % [matching.size(),board.size()],15,ui.MUTED)
 	var pager=ui._text(search,"%d / %d"%[ui.ranking_page+1,pages],15,ui.MUTED)
 	pager.custom_minimum_size.x=54;pager.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	ui._button(search,"‹",func():ui.ranking_page=maxi(0,ui.ranking_page-1);ui._render_center(),47,30,ui.TEAL).disabled=ui.ranking_page<=0
-	ui._button(search,"›",func():ui.ranking_page=mini(pages-1,ui.ranking_page+1);ui._render_center(),47,30,ui.TEAL).disabled=ui.ranking_page>=pages-1
+	ui._button(search,"‹",func():_page_rank(maxi(0,ui.ranking_page-1)),47,30,ui.TEAL).disabled=ui.ranking_page<=0
+	ui._button(search,"›",func():_page_rank(mini(pages-1,ui.ranking_page+1)),47,30,ui.TEAL).disabled=ui.ranking_page>=pages-1
 	var input = LineEdit.new()
 	input.placeholder_text = "Поиск по нику"
 	input.text = ui.ranking_query
 	input.custom_minimum_size = Vector2(200,34)
 	input.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-	input.text_submitted.connect(func(value):ui.ranking_query=value.strip_edges();ui.ranking_page=0;ui._render_center())
+	input.text_submitted.connect(_search_rank)
 	search.add_child(input)
-	ui._button(search,"Найти",func():ui.ranking_query=input.text.strip_edges();ui.ranking_page=0;ui._render_center(),70,34)
-	ui._button(search,"Моё место",func():ui.ranking_query="";ui.ranking_page=maxi(0,your_rank-1)/ui.RANK_PAGE_SIZE;ui._render_center(),105,34)
-	if not ui.ranking_query.is_empty(): ui._button(search,"Сброс",func():ui.ranking_query="";ui.ranking_page=0;ui._render_center(),87,36)
-	ui._button(search,"Таблица" if ui.ranking_portraits else "Портреты",func():ui.ranking_portraits=not ui.ranking_portraits;ui._render_center(),118,34,ui.TEAL)
+	ui._button(search,"Найти",func():_search_rank(input.text),70,34)
+	if not ui.ranking_query.is_empty():ui._button(search,"Сброс",func():_search_rank(""),87,36)
+	# A place refers to the full selected leaderboard, never a filtered row.
+	var place_caption:Label=ui._text(search,"Место №",15,ui.MUTED)
+	var place_input=LineEdit.new();place_input.custom_minimum_size=Vector2(102,34)
+	place_input.placeholder_text="1–%d"%board.size();place_input.set_meta("rank_jump_input",true)
+	place_input.tooltip_text="Место в полном рейтинге: 1–%d. Перейти и снять поиск по нику."%board.size()
+	if rank_anchor_metric==ui.ranking_by:
+		for index in matching.slice(ui.ranking_page*ui.RANK_PAGE_SIZE,(ui.ranking_page+1)*ui.RANK_PAGE_SIZE):
+			if str(board[index].get("id",""))==rank_anchor_id:place_input.text=str(index+1);break
+	search.add_child(place_input)
+	place_input.text_submitted.connect(func(value):_submit_rank_place(value,place_input,place_caption))
+	place_input.text_changed.connect(func(_value):place_caption.text="Место №";place_caption.add_theme_color_override("font_color",ui.MUTED);place_input.remove_theme_color_override("font_color"))
+	ui._button(search,"Перейти",func():_submit_rank_place(place_input.text,place_input,place_caption),86,34,ui.TEAL)
+	ui._button(search,"Моё место",_jump_own_rank,105,34).disabled=your_rank<=0
+	ui._button(search,"Таблица" if ui.ranking_portraits else "Портреты",func():rank_anchor_pending=not rank_anchor_id.is_empty();ui.ranking_portraits=not ui.ranking_portraits;ui._render_center(),118,34,ui.TEAL)
 	if not ui.ranking_portraits:
 		_rank_table(board,matching,player_id)
 		_rank_pager(ui.center,pages,matching.size())
@@ -90,9 +108,62 @@ func _screen_rank() -> void:
 		var a=board[index]
 		var id=str(a.get("id",""))
 		var value="%s · %s" % [_metric_title(ui.ranking_by),_metric_value(a,ui.ranking_by)]
-		ui._roster_card(grid,a,"#%d · VIP %d" % [index+1,a.get("vip",0)],str(a.get("nick","?"))+(" (вы)" if id==player_id else ""),"Ур. %d · %s" % [a.get("level",1),ui._class(a)],value,func():ui._profile(id),id==player_id,245)
+		var card:Button=ui._roster_card(grid,a,"#%d · VIP %d" % [index+1,a.get("vip",0)],str(a.get("nick","?"))+(" (вы)" if id==player_id else ""),"Ур. %d · %s" % [a.get("level",1),ui._class(a)],value,func():_rank_profile(id),id==player_id or _is_rank_anchor(id),245)
+		card.set_meta("rank_portrait_actor_id",id);card.set_meta("rank_place",index+1)
+		_mount_rank_anchor(card,id)
 
 	_rank_pager(ui.center,pages,matching.size())
+
+func _clear_rank_anchor()->void:
+	rank_anchor_id="";rank_anchor_metric="";rank_anchor_pending=false
+
+func _page_rank(page:int)->void:
+	_clear_rank_anchor();ui.ranking_page=page;ui._render_center()
+
+func _search_rank(value:String)->void:
+	_clear_rank_anchor();ui.ranking_query=value.strip_edges();ui.ranking_page=0;ui._render_center()
+
+func _is_rank_anchor(id:String)->bool:
+	return not id.is_empty() and rank_anchor_id==id and rank_anchor_metric==ui.ranking_by
+
+func _remember_rank_anchor(id:String)->void:
+	rank_anchor_id=id;rank_anchor_metric=ui.ranking_by;rank_anchor_pending=true
+
+func _mount_rank_anchor(control:Control,id:String)->void:
+	if not _is_rank_anchor(id):return
+	control.set_meta("rank_jump_anchor",id)
+	if rank_anchor_pending:_reveal_rank_anchor.call_deferred(weakref(control),rank_render_generation,id)
+
+func _reveal_rank_anchor(ref:WeakRef,generation:int,id:String)->void:
+	# A freshly mounted container needs its real layout before scrolling.
+	await ui.get_tree().process_frame
+	var control=ref.get_ref()
+	if not is_instance_valid(control) or ui.current_tab!="ranking" or generation!=rank_render_generation or not _is_rank_anchor(id) or not rank_anchor_pending:return
+	ui.center_scroll.ensure_control_visible(control)
+	rank_anchor_pending=false
+
+func _jump_rank(board:Array,place:int)->void:
+	if place<1 or place>board.size():return
+	_remember_rank_anchor(str(board[place-1].get("id","")))
+	ui.ranking_query="";ui.ranking_page=(place-1)/ui.RANK_PAGE_SIZE;ui._render_center()
+
+func _jump_own_rank()->void:
+	var board:Array=ui.game.leaderboard(ui.ranking_by,ui.game.npcs.size()+1)
+	var own_id:String=str(ui._actor().get("id",""))
+	for index in board.size():
+		if str(board[index].get("id",""))==own_id:_jump_rank(board,index+1);return
+
+func _submit_rank_place(value:String,input:LineEdit,caption:Label)->void:
+	var board:Array=ui.game.leaderboard(ui.ranking_by,ui.game.npcs.size()+1)
+	var raw:String=value.strip_edges()
+	var place:int=raw.to_int() if raw.is_valid_int() else 0
+	if place<1 or place>board.size():
+		caption.text="1–%d !"%board.size();caption.add_theme_color_override("font_color",ui.RED)
+		input.add_theme_color_override("font_color",ui.RED);input.grab_focus();return
+	_jump_rank(board,place)
+
+func _rank_profile(id:String)->void:
+	_remember_rank_anchor(id);ui._profile(id)
 
 func _metric_title(key:String)->String:
 	return str({"rating":"Elo","season_rating":"Сезонный Elo","power":"Мощь","level":"Уровень","donated":"Вирт. донат","vip":"VIP","wins":"Победы","gear_score":"ГС"}.get(key,key))
@@ -124,10 +195,11 @@ func _rank_table(board:Array,matching:Array,player_id:String)->void:
 	for index in matching.slice(ui.ranking_page*ui.RANK_PAGE_SIZE,mini(matching.size(),(ui.ranking_page+1)*ui.RANK_PAGE_SIZE)):
 		var a:Dictionary=board[index];var id:String=str(a.get("id",""));var own:bool=id==player_id
 		var award:Color=ui.GOLD if index==0 else (Color("c2d2db") if index==1 else Color("caa17b") if index==2 else Color(0,0,0,0))
-		var row=SocialSkin.row(ui,table,index,false,ui.GOLD if own else award)
+		var anchored:bool=_is_rank_anchor(id)
+		var row=SocialSkin.row(ui,table,index,false,ui.GOLD if own else (ui.TEAL if anchored else award))
 		row.custom_minimum_size.y=34;row.set_meta("rank_actor_id",id)
 		row.set_meta("rank_place",index+1)
-		if index<3:_rank_chip(row,str(index+1),72,award)
+		if index<3 or anchored:_rank_chip(row,str(index+1),72,ui.GOLD if own else (ui.TEAL if anchored else award))
 		else:_rank_cell(row,str(index+1),72,18,ui.IVORY,true)
 		var who=ui._h(row,8);SocialSkin.cols(who,390,2.4)
 		ui._portrait(who,a,30)
@@ -149,14 +221,16 @@ func _rank_table(board:Array,matching:Array,player_id:String)->void:
 		var actions=ui._h(row,6);actions.custom_minimum_size.x=252;actions.size_flags_vertical=Control.SIZE_SHRINK_CENTER
 		var history=ui._button(actions,"История",func():_rank_history(id),123,29,ui.TEAL)
 		history.tooltip_text="История сражений арены героя "+str(a.get("nick","?"));history.set_meta("rank_history_id",id)
-		var profile=ui._button(actions,"Профиль",func():ui._profile(id),123,29,ui.TEAL)
+		var profile=ui._button(actions,"Профиль",func():_rank_profile(id),123,29,ui.TEAL)
 		profile.tooltip_text="Экипировка, ГС, мощь и профиль героя "+str(a.get("nick","?"))
+		_mount_rank_anchor(row,id)
 	if matching.is_empty():ui._text(table,"По этому нику никого не найдено.",17,ui.MUTED,true)
 
 func _rank_history(id:String)->void:
 	# Use the existing exact history and profile-return machinery; the
 	# selected leaderboard's search/page stay untouched on navigation.
 	if ui._find_actor(id).is_empty():return
+	_remember_rank_anchor(id)
 	if id==str(ui._actor().get("id","")):
 		ui.history_actor_id=id;ui.history_filter="arena";ui.history_page=0
 		ui._go("history")
@@ -181,12 +255,12 @@ func _rank_cell(parent:Control,value:String,width:int,sz:int,color:Color,centere
 
 func _rank_pager(parent:Control,pages:int,count:int)->void:
 	var bar = ui._h(parent,6)
-	var prev = ui._button(bar,"‹ Назад",func():ui.ranking_page=maxi(0,ui.ranking_page-1);ui._render_center(),115,33)
+	var prev = ui._button(bar,"‹ Назад",func():_page_rank(maxi(0,ui.ranking_page-1)),115,33)
 	prev.disabled=ui.ranking_page==0
 	var label = ui._text(bar,"Страница %d / %d · игроков: %d" % [ui.ranking_page+1,pages,count],16,ui.MUTED)
 	label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-	var next = ui._button(bar,"Далее ›",func():ui.ranking_page=mini(pages-1,ui.ranking_page+1);ui._render_center(),115,33)
+	var next = ui._button(bar,"Далее ›",func():_page_rank(mini(pages-1,ui.ranking_page+1)),115,33)
 	next.disabled=ui.ranking_page>=pages-1
 
 func _screen_seasons()->void:

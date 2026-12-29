@@ -1,15 +1,15 @@
 extends RefCounted
 
 ## Native social display only. No game-state mutations, timers or action dispatch.
-const INK=Color("10151d")
-const SURFACE=Color("17222d")
-const ROW=Color("1d2a36")
-const DIVIDER=Color("34414b")
+const INK=Color("0c1118")
+const SURFACE=Color("151f29")
+const ROW=Color("1a2832")
+const DIVIDER=Color("3a4549")
 const BRONZE=Color("766044")
-const GOLD=Color("d8ac69")
-const MUTED=Color("9baab5")
-const IVORY=Color("e6e0d0")
-const TEAL=Color("69bfc4")
+const GOLD=Color("ddb77c")
+const MUTED=Color("a8b5bc")
+const IVORY=Color("eee7d8")
+const TEAL=Color("77c9cd")
 
 static func cols(node:Control,min_width:int,ratio:float=1.0)->void:
 	node.custom_minimum_size.x=min_width
@@ -25,21 +25,21 @@ static func cell_label(label:Label,min_width:int,ratio:float=1.0)->Label:
 
 static func surface(ui,parent:Control,accent:Color=BRONZE,pad:int=7)->PanelContainer:
 	var p=PanelContainer.new()
-	var style:StyleBoxFlat=ui._flat_box(INK.lerp(accent,.04),DIVIDER,pad,pad)
-	style.border_width_left=3;style.border_color=accent.darkened(.4)
-	style.set_corner_radius_all(2)
+	var style:StyleBoxFlat=ui._flat_box(SURFACE.lerp(accent,.035),DIVIDER,pad,pad)
+	style.border_width_left=2;style.border_color=accent.darkened(.55)
+	style.set_corner_radius_all(4)
 	p.add_theme_stylebox_override("panel",style)
 	parent.add_child(p);p.set_meta("social_surface",true)
 	return p
 
 static func row(ui,parent:Control,index:int,header:bool=false,accent:Color=Color(0,0,0,0))->HBoxContainer:
 	var p=PanelContainer.new()
-	var tone:Color=INK if header else (ROW if index%2==0 else SURFACE)
+	var tone:Color=Color("202c34") if header else (ROW if index%2==0 else SURFACE)
 	var edge:Color=DIVIDER
 	if accent.a>0.0:
-		tone=tone.lerp(accent,.055);edge=accent
+		tone=tone.lerp(accent,.07);edge=accent.darkened(.42)
 	var style:StyleBoxFlat=ui._flat_box(tone,edge,8,2,true)
-	style.border_width_bottom=1;style.border_width_left=3
+	style.border_width_bottom=1;style.border_width_left=3 if accent.a>0.0 else 0
 	style.set_corner_radius_all(0)
 	if header:style.border_width_bottom=2;style.border_color=BRONZE.darkened(.4)
 	p.add_theme_stylebox_override("panel",style)
@@ -50,7 +50,7 @@ static func row(ui,parent:Control,index:int,header:bool=false,accent:Color=Color
 static func metric(ui,parent:Control,caption:String,value:String,accent:Color=GOLD,hint:String="",width:int=92)->VBoxContainer:
 	var box=PanelContainer.new()
 	var style:StyleBoxFlat=ui._flat_box(SURFACE,DIVIDER,9,3,true)
-	style.border_color=accent.darkened(.6);style.border_width_bottom=1
+	style.border_color=accent.darkened(.58);style.border_width_bottom=2
 	style.set_corner_radius_all(0)
 	box.add_theme_stylebox_override("panel",style)
 	cols(box,width);parent.add_child(box);box.set_meta("social_metric",caption)
@@ -70,7 +70,8 @@ static func marker(parent:Control,accent:Color,height:int=12,width:int=3)->Color
 static func chapter(ui,parent:Control,title:String,detail:String="",accent:Color=GOLD)->HBoxContainer:
 	var bar=ui._h(parent,9)
 	marker(bar,accent,20,3)
-	var label:Label=ui._text(bar,title,22,accent)
+	var label:Label=ui._text(bar,title,23,accent)
+	if ui.title_font!=null:label.add_theme_font_override("font",ui.title_font)
 	label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	if not detail.is_empty():ui._text(bar,detail,14,MUTED)
 	bar.set_meta("social_table_section",title)
@@ -112,6 +113,6 @@ void fragment() {
 	margin.add_theme_constant_override("margin_left",15)
 	margin.add_theme_constant_override("margin_right",16)
 	var copy=ui._v(margin,0);copy.alignment=BoxContainer.ALIGNMENT_CENTER
-	ui._text(copy,title,29,GOLD)
+	ui._text(copy,title,34,GOLD)
 	ui._text(copy,detail,15,IVORY,true)
 	frame.set_meta("social_original_hall",true)

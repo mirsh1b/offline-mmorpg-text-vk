@@ -207,13 +207,9 @@ func _rank_table(board:Array,matching:Array,player_id:String)->void:
 		name.set_meta("rank_identity_id",id)
 		_rank_cell(who,"%s · ур. %s"%[ui._class(a),str(a.get("level",1))],188,15,ui._class_color(str(a.get("class_id","warrior"))),true)
 		var metric_value:String=_metric_value(a,ui.ranking_by)
-		var metric_plate=PanelContainer.new()
-		SocialSkin.cols(metric_plate,220,1.0)
-		metric_plate.size_flags_vertical=Control.SIZE_SHRINK_CENTER
 		var accent:Color=ui.GOLD if own else ui.TEAL
-		metric_plate.add_theme_stylebox_override("panel",ui._flat_box(Color("17252e").lerp(accent,.06),accent.darkened(.68),9,1))
-		row.add_child(metric_plate)
-		var metric=ui._text(metric_plate,metric_value,19,accent)
+		var metric=ui._text(row,metric_value,20,accent)
+		SocialSkin.cols(metric,220,1.0)
 		metric.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER;metric.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
 		metric.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
 		metric.tooltip_text=metric_title+" · "+metric_value
@@ -222,6 +218,7 @@ func _rank_table(board:Array,matching:Array,player_id:String)->void:
 		var history=ui._button(actions,"История",func():_rank_history(id),123,29,ui.TEAL)
 		history.tooltip_text="История сражений арены героя "+str(a.get("nick","?"));history.set_meta("rank_history_id",id)
 		var profile=ui._button(actions,"Профиль",func():_rank_profile(id),123,29,ui.TEAL)
+		profile.flat=true
 		profile.tooltip_text="Экипировка, ГС, мощь и профиль героя "+str(a.get("nick","?"))
 		_mount_rank_anchor(row,id)
 	if matching.is_empty():ui._text(table,"По этому нику никого не найдено.",17,ui.MUTED,true)
@@ -278,28 +275,58 @@ func _screen_seasons()->void:
 		return
 	var p=ui._actor()
 	var own=p.get("season",{})
-	var left=maxi(0,ceili(float(state.get("end",0))-float(ui.game.time_min)))
+	# Use one real full seasonal leaderboard for both the personal standing
+	# and the podium. A current place is not a finalized season result.
+	var board:Array=ui.game.leaderboard("season_rating",ui.game.npcs.size()+1)
+	var place:int=0
+	for index in board.size():
+		if str(board[index].get("id",""))==str(p.get("id","")):place=index+1;break
+	var start:float=float(state.get("start",0));var end:float=float(state.get("end",0))
+	var duration:float=maxf(0.0,end-start)
+	var elapsed:float=clampf(float(ui.game.time_min)-start,0.0,duration)
+	var left:int=maxi(0,ceili(end-float(ui.game.time_min)))
 	var card=SocialSkin.surface(ui,ui.center,ui.GOLD,6)
 	var v=ui._v(card,6)
-	ui._text(v,"СЕЗОН %d" % (int(state.get("index",0))+1),30,ui.GOLD)
-	ui._text(v,"До конца: %d д. %d ч. %d мин. · длительность %d д." % [left/1440,(left%1440)/60,left%60,state.get("days",7)],18,ui.TEAL,true)
+	var heading=ui._h(v,8)
+	ui._text(heading,"СЕЗОН %d" % (int(state.get("index",0))+1),30,ui.GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var remaining:String="до конца: %d д. %d ч. %d мин." % [left/1440,(left%1440)/60,left%60]
+	var timeline:String="До конца"+remaining.trim_prefix("до конца")
+	if state.has("start") and duration>0.0:
+		var days:int=ceili(duration/1440.0)
+		var day:int=mini(days,floori(elapsed/1440.0)+1)
+		timeline="День %d из %d · %s"%[day,days,remaining]
+	var countdown:Label=ui._text(heading,timeline,18,ui.TEAL)
+	countdown.set_meta("season_calendar_caption",true)
+	if state.has("start") and duration>0.0:
+		var progress=ProgressBar.new();progress.custom_minimum_size.y=8;progress.show_percentage=false
+		progress.step=0.0;progress.max_value=duration;progress.value=elapsed
+		progress.add_theme_stylebox_override("background",ui._flat_box(Color("15212c"),Color("414a4d"),0,0))
+		progress.add_theme_stylebox_override("fill",ui._flat_box(ui.GOLD,ui.GOLD,0,0))
+		progress.tooltip_text="Прошло %d д. %d ч. %d мин. · до конца %d д. %d ч. %d мин."%[floori(elapsed)/1440,(floori(elapsed)%1440)/60,floori(elapsed)%60,left/1440,(left%1440)/60,left%60]
+		progress.set_meta("season_calendar_progress",true);v.add_child(progress)
 	if state.get("calendar_epoch")=="legacy7":ui._text(v,"Прежний семидневный сезон завершается в свой срок. Следующий — 30 дней.",14,ui.MUTED,true)
 	var metrics=ui._h(v,5)
-	SocialSkin.metric(ui,metrics,"СЕЗОННЫЙ ELO",str(own.get("rating",1000)),ui.GOLD)
+	var position=SocialSkin.metric(ui,metrics,"ТЕКУЩЕЕ МЕСТО","#%d из %d"%[place,board.size()] if place>0 else "Нет места",ui.GOLD,"Не итог сезона · место по сезонному Elo и победам",170)
+	position.get_child(1).set_meta("season_own_place",place)
+	SocialSkin.metric(ui,metrics,"СЕЗОННЫЙ ELO",str(own.get("rating",1000)),ui.TEAL)
 	SocialSkin.metric(ui,metrics,"ПОБЕД",str(own.get("wins",0)),ui.TEAL)
 	SocialSkin.metric(ui,metrics,"ПОРАЖЕНИЙ",str(own.get("losses",0)),ui.IVORY)
 	SocialSkin.metric(ui,metrics,"КАРЬЕРНЫЙ ELO",str(p.get("rating",1000)),ui.GOLD)
 	ui._text(v,"Добыто мифических: %d · открыто паков %d · PvE боёв %d · траты %s виртуальных ₽" % [own.get("mythic_drops",0),own.get("pack_opened",0),own.get("pve_attempts",0),ui._fmt(maxi(0,int(p.get("donated",0))-int(own.get("spent_start",0))))],16,ui.MUTED,true)
-	ui._button(v,"Рейтинг текущего сезона",func():ui.ranking_by="season_rating";ui.ranking_page=0;ui.ranking_query="";ui._go("ranking"),0,42,ui.TEAL)
+	var actions=ui._h(v,6)
+	var mine:Button=ui._button(actions,"Моё место в сезоне",func():_open_personal_season_rank(true),0,42,ui.GOLD)
+	mine.size_flags_horizontal=Control.SIZE_EXPAND_FILL;mine.disabled=place<=0
+	mine.tooltip_text="Открыть вашу фактическую строку текущего сезонного рейтинга"
+	ui._button(actions,"Рейтинг текущего сезона",func():_open_personal_season_rank(false),0,42,ui.TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	SocialSkin.chapter(ui,ui.center,"Лидеры сезона")
 	var grid=GridContainer.new()
 	grid.columns=4
 	grid.add_theme_constant_override("h_separation",7)
 	ui.center.add_child(grid)
-	var board=ui.game.leaderboard("season_rating",4)
-	for i in range(board.size()):
+	for i in mini(4,board.size()):
 		var a=board[i]
-		ui._roster_card(grid,a,"#%d" % (i+1),str(a.get("nick","?")),"Ур. %d · VIP %d" % [a.get("level",1),a.get("vip",0)],"Elo %d · %d побед" % [a.get("season",{}).get("rating",1000),a.get("season",{}).get("wins",0)],func():ui._profile(str(a.get("id",""))),false,210)
+		var leader:Button=ui._roster_card(grid,a,"#%d" % (i+1),str(a.get("nick","?")),"Ур. %d · VIP %d" % [a.get("level",1),a.get("vip",0)],"Elo %d · %d побед" % [a.get("season",{}).get("rating",1000),a.get("season",{}).get("wins",0)],func():ui._profile(str(a.get("id",""))),false,210)
+		leader.set_meta("season_leader_actor_id",str(a.get("id","")))
 	SocialSkin.chapter(ui,ui.center,"Архив завершённых сезонов")
 	var history: Array=state.get("history",[])
 	if history.is_empty():ui._text(ui.center,"Первый сезон ещё не завершён. Архив появится после настоящих результатов.",17,ui.MUTED,true)
@@ -325,3 +352,15 @@ func _screen_seasons()->void:
 				ui._text(r,"Elo %d · Побед %d · %s ₽" % [old.get("rating",1000),old.get("wins",0),ui._fmt(old.get("spent",0))],16,ui.MUTED)
 				if not ui._find_actor(str(old.get("id",""))).is_empty():ui._button(r,"Профиль",func():ui._profile(str(old.get("id",""))),95,31)
 
+
+# Both links keep the existing full Elo board; the personal link additionally
+# anchors today's exact hero row, recomputed at the moment of the click.
+func _open_personal_season_rank(own_place:bool)->void:
+	_clear_rank_anchor();ui.ranking_by="season_rating";ui.ranking_page=0;ui.ranking_query=""
+	if own_place:
+		var board:Array=ui.game.leaderboard("season_rating",ui.game.npcs.size()+1)
+		var id:String=str(ui._actor().get("id",""))
+		for index in board.size():
+			if str(board[index].get("id",""))==id:
+				_remember_rank_anchor(id);ui.ranking_page=index/ui.RANK_PAGE_SIZE;break
+	ui._go("ranking")

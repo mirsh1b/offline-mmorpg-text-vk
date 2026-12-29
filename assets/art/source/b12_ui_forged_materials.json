@@ -1,0 +1,57 @@
+{
+  "source": "assets/art/generated/b10_ui_frontier_sigil.png",
+  "source_git_blob": "b71705f08b1813fa111879f3c156a028067b31ca",
+  "source_sha256": "b73485ec2afb219a48f6f1838e07e88186622d545d500aff502903b467e982e9",
+  "rectangles_xyxy": {
+    "steel": [
+      481,
+      322,
+      543,
+      384
+    ],
+    "bronze": [
+      147,
+      368,
+      167,
+      410
+    ]
+  },
+  "manual_derivative": true,
+  "frame_fixed_slice_px": 24,
+  "frame_center_alpha_zero": true,
+  "tile_seamless": true,
+  "files": [
+    {
+      "file": "assets/art/generated/b12_ui_forged_steel_tile.png",
+      "dimensions": [
+        128,
+        128
+      ],
+      "mode": "RGB",
+      "sha256": "dce358f93a0772b814fc0dc09d20ee8a43167e695627fcb5bd517d49f6ca2aa0"
+    },
+    {
+      "file": "assets/art/generated/b12_ui_forged_frame.png",
+      "dimensions": [
+        256,
+        128
+      ],
+      "mode": "RGBA",
+      "sha256": "cca2e19846acb3dcecadc682461e2b6f4294eb3331e748bb82f3f9b913bcaece"
+    },
+    {
+      "file": "assets/art/generated/b12_ui_forged_divider.png",
+      "dimensions": [
+        256,
+        12
+      ],
+      "mode": "RGBA",
+      "sha256": "e9a5f97740302f810d33088fabb781ecf2ea404766fe5827c2f590d2d2512911"
+    }
+  ],
+  "runtime_roles": {
+    "frame": "rare large shell / hero / section overlays only; 24px slices, draw_center=false",
+    "steel": "tile repeat, subdued native scrim, major header only",
+    "divider": "decorative neutral section separator, no gameplay meaning"
+  }
+}

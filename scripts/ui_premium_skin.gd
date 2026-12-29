@@ -8,20 +8,79 @@ static var _sigil:Texture2D
 static var _bundles:Dictionary={}
 static var _crystals:Image
 
+# Native, cached 9-slice: subdued forged slate with a soft bevel. The
+# illustration is decorative only; text/hit areas remain native controls.
 static func plate(bg:Color,edge:Color,pad_x:int,pad_y:int,kind:String="action")->StyleBox:
 	var key="%s:%s:%d:%d:%s"%[bg.to_html(),edge.to_html(),pad_x,pad_y,kind]
 	if _plates.has(key):return _plates[key]
-	var box=StyleBoxFlat.new()
-	box.bg_color=bg
-	box.border_color=edge
-	box.set_border_width_all(1)
-	box.set_corner_radius_all(2)
-	if kind=="selected":box.border_width_bottom=3
-	if kind=="disabled":box.border_color=edge.darkened(.17)
-	for side in [SIDE_LEFT,SIDE_RIGHT,SIDE_TOP,SIDE_BOTTOM]:
-		box.set_content_margin(side,pad_x if side in [SIDE_LEFT,SIDE_RIGHT] else pad_y)
+	var hi:Color=bg.lightened(.055 if kind=="panel" else .075)
+	var lo:Color=bg.darkened(.16)
+	var perimeter:Color=edge.lerp(bg,.38 if kind=="panel" else .30)
+	var sheen:Color=edge.lerp(bg,.28).lightened(.085)
+	var selected:String='<path d="M5 38H59" stroke="#%s" stroke-width="2"/>'%edge.to_html(false) if kind=="selected" else ""
+	if kind=="disabled":perimeter=perimeter.darkened(.20);sheen=perimeter
+	var svg:String='<svg xmlns="http://www.w3.org/2000/svg" width="64" height="40" viewBox="0 0 64 40"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#%s"/><stop offset=".40" stop-color="#%s"/><stop offset="1" stop-color="#%s"/></linearGradient></defs><path d="M4 1H60L63 4V36L60 39H4L1 36V4Z" fill="url(#g)" stroke="#%s" stroke-width="1"/><path d="M5 2H59" stroke="#%s" stroke-opacity=".54" stroke-width="1"/><path d="M4 37H60" stroke="#000000" stroke-opacity=".36" stroke-width="1"/>%s</svg>'%[hi.to_html(false),bg.to_html(false),lo.to_html(false),perimeter.to_html(false),sheen.to_html(false),selected]
+	var img=Image.new();var box:StyleBox
+	if img.load_svg_from_string(svg)==OK:
+		var slice=StyleBoxTexture.new();slice.texture=ImageTexture.create_from_image(img)
+		for side in [SIDE_LEFT,SIDE_RIGHT,SIDE_TOP,SIDE_BOTTOM]:slice.set_texture_margin(side,6.0)
+		box=slice
+	else:
+		var fallback=StyleBoxFlat.new();fallback.bg_color=bg;fallback.border_color=perimeter;fallback.set_border_width_all(1);fallback.set_corner_radius_all(3)
+		if kind=="selected":fallback.border_width_bottom=3
+		box=fallback
+	for side in [SIDE_LEFT,SIDE_RIGHT,SIDE_TOP,SIDE_BOTTOM]:box.set_content_margin(side,pad_x if side in [SIDE_LEFT,SIDE_RIGHT] else pad_y)
 	_plates[key]=box
 	return box
+
+const FORGED_FRAME="res://assets/art/generated/b12_ui_forged_frame.png"
+const FORGED_STEEL="res://assets/art/generated/b12_ui_forged_steel_tile.png"
+const FORGED_DIVIDER="res://assets/art/generated/b12_ui_forged_divider.png"
+static var _decoration:Dictionary={}
+static var _forged:StyleBoxTexture
+
+static func decoration(path:String)->Texture2D:
+	if _decoration.has(path):return _decoration[path]
+	if not ResourceLoader.exists(path):return null
+	var tx:Texture2D=load(path)
+	if tx!=null:_decoration[path]=tx
+	return tx
+
+static func forged_frame()->StyleBoxTexture:
+	if _forged!=null:return _forged
+	var tx:Texture2D=decoration(FORGED_FRAME)
+	if tx==null:return null
+	_forged=StyleBoxTexture.new();_forged.texture=tx;_forged.draw_center=false
+	for side in [SIDE_LEFT,SIDE_RIGHT,SIDE_TOP,SIDE_BOTTOM]:_forged.set_texture_margin(side,24.0);_forged.set_content_margin(side,0.0)
+	return _forged
+
+static func decorate_header(panel:Control)->void:
+	var steel:Texture2D=decoration(FORGED_STEEL)
+	var border:StyleBoxTexture=forged_frame()
+	if steel==null and border==null:return
+	panel.texture_repeat=CanvasItem.TEXTURE_REPEAT_ENABLED
+	panel.draw.connect(func():
+		var rect=Rect2(Vector2.ZERO,panel.size)
+		if steel!=null:panel.draw_texture_rect(steel,rect,true,Color(1,1,1,.10))
+		if border!=null:panel.draw_style_box(border,rect)
+	)
+	panel.set_meta("premium_forged_header",border!=null and steel!=null)
+	panel.queue_redraw()
+
+static func decorate_art(parent:Control)->void:
+	var border:StyleBoxTexture=forged_frame()
+	if border==null:return
+	var overlay=Panel.new();overlay.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	overlay.add_theme_stylebox_override("panel",border);overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	overlay.set_meta("premium_forged_art",true);parent.add_child(overlay)
+
+static func section_rule(parent:Control)->bool:
+	var tx:Texture2D=decoration(FORGED_DIVIDER)
+	if tx==null:return false
+	var line=TextureRect.new();line.texture=tx;line.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+	line.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED;line.custom_minimum_size=Vector2(256,9)
+	line.size_flags_horizontal=Control.SIZE_SHRINK_CENTER;line.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	line.set_meta("premium_forged_divider",true);parent.add_child(line);return true
 
 const ENVIRONMENTS={
 	"city":"res://assets/art/generated/b11_frontier_capital.png",

@@ -2916,7 +2916,7 @@ func _show_pack_reveal(items: Array) -> void:
 	reveal.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	content.add_child(reveal)
 	var commands = _h(content,8)
-	var close = _button(commands,"В инвентарь",func():inventory_filter=-1;inventory_query="";inventory_page=0;selected_item="";_close_modal();_go("inventory"),0,43)
+	var close = _button(commands,"В инвентарь",func():workshop_ui.reset_inventory_view();_close_modal();_go("inventory"),0,43)
 	close.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	close.disabled=true
 	var keep = _button(commands,"Продолжить",_close_modal,0,43)

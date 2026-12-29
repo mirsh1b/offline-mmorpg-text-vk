@@ -9,6 +9,34 @@ var ui
 # The applied search lives on the shell; unfinished input lives here.
 var _inventory_draft:Variant=null
 var _inventory_draft_base:String=""
+var _inventory_slot:String=""
+var _inventory_availability:int=0 # all, can equip, cannot equip (level/class only)
+var _inventory_sort:int=0 # rarity, exact item GS, level, vendor price
+
+func reset_inventory_view()->void:
+	_inventory_draft=null;_inventory_draft_base=""
+	_inventory_slot="";_inventory_availability=0
+	ui.inventory_filter=-1;ui.inventory_query="";ui.inventory_page=0;ui.selected_item=""
+
+func _apply_inventory_view()->void:
+	ui.inventory_page=0;ui.selected_item="";ui._render_center()
+
+func _inventory_sort_key(item:Dictionary)->int:
+	match _inventory_sort:
+		1:return int(ui.Economy.gear_item_score(item))
+		2:return int(item.get("level",1))*1000+ui._rarity(item)
+		3:return int(item.get("sell_price",0))
+	return ui._rarity(item)*1000+int(item.get("level",1))
+
+func _inventory_option(parent:Control,key:String,choices:Array,selected:int,action:Callable)->OptionButton:
+	var menu=OptionButton.new()
+	menu.set_meta("inventory_option",key)
+	menu.custom_minimum_size.y=34
+	for choice in choices:menu.add_item(str(choice))
+	menu.select(selected)
+	menu.item_selected.connect(action)
+	parent.add_child(menu)
+	return menu
 func _inventory_frame(card:PanelContainer,bg:Color,edge:Color,pad:int)->void:
 	var style:StyleBoxFlat=ui._style(bg,edge,1,pad)
 	style.set_corner_radius_all(3);style.set_border_width_all(1)
@@ -178,7 +206,7 @@ func _loadout_item(parent:Control,p:Dictionary,slot:String)->void:
 		ui._upgrade_button(actions,it,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		if ui.game.has_method("unequip"):ui._timed_button("unequip",actions,"Снять",func():ui._action("unequip",[slot]),70,32)
 	else:
-		var find=ui._button(content,"Найти в сумке",func():_inventory_draft=null;ui.inventory_query=str(ui.SLOT_NAMES[slot]);ui.inventory_filter=-1;ui.inventory_page=0;ui.selected_item="";ui._go("inventory"),0,32,ui.TEAL)
+		var find=ui._button(content,"Найти в сумке",func():reset_inventory_view();ui.inventory_query=str(ui.SLOT_NAMES[slot]);ui._go("inventory"),0,32,ui.TEAL)
 		find.tooltip_text="Показать предметы этого слота в инвентаре"
 
 func _visual_tier_gallery(parent:Control,a:Dictionary)->Control:
@@ -264,18 +292,42 @@ func _screen_inventory() -> void:
 	ui._button(tools,"Найти",apply_search,84,39)
 	var bulk=ui._timed_button("sell_rarity",tools,"Продать редкость",func():_confirm_bulk_sale(ui.inventory_filter),146,39,ui.RED)
 	bulk.disabled=ui.inventory_filter<0
-	bulk.tooltip_text="Продажа всех вещей выбранной редкости в сумке, в том числе скрытых поиском. Сумма и количество — на подтверждении."
-	var loot: Array = p.get("inventory",[]).duplicate()
-	loot.sort_custom(func(a,b): return int(a.get("rarity",0))*1000+int(a.get("level",1)) > int(b.get("rarity",0))*1000+int(b.get("level",1)))
+	bulk.tooltip_text="Продажа всех вещей выбранной редкости в сумке, в том числе скрытых поиском и фильтрами. Сумма и количество — на подтверждении."
+	# Independent selectors apply immediately, without submitting a pending
+	# text search. Wearability evaluates canonical level/class requirements.
+	var options=ui._h(tools_col,6)
+	var slot_choices:Array=["Все слоты"]
+	for slot in ui.SLOT_KEYS:slot_choices.append(ui.SLOT_NAMES[slot])
+	_inventory_option(options,"slot",slot_choices,ui.SLOT_KEYS.find(_inventory_slot)+1,func(index):
+		_remember_inventory_draft(search.text)
+		_inventory_slot="" if index==0 else str(ui.SLOT_KEYS[index-1]);_apply_inventory_view())
+	_inventory_option(options,"availability",["Все предметы","Можно надеть","Не подходит герою"],_inventory_availability,func(index):
+		_remember_inventory_draft(search.text);_inventory_availability=index;_apply_inventory_view())
+	var sort_menu=_inventory_option(options,"sort",["Редкость: сначала выше","ГС предмета: больше","Уровень: сначала выше","Цена продажи: выше"],_inventory_sort,func(index):
+		_remember_inventory_draft(search.text);_inventory_sort=index;_apply_inventory_view())
+	sort_menu.tooltip_text="ГС — оценка самого предмета, не итоговая Мощь героя. Боевые изменения показаны в осмотре."
+	var spacer=Control.new();spacer.size_flags_horizontal=Control.SIZE_EXPAND_FILL;options.add_child(spacer)
 	var matching:Array=[]
+	var sort_keys:Dictionary={}
 	var found:Dictionary={}
-	for it in loot:
+	for it in p.get("inventory",[]):
 		if ui.inventory_filter>=0 and ui._rarity(it)!=ui.inventory_filter:continue
+		if not _inventory_slot.is_empty() and str(it.get("slot",""))!=_inventory_slot:continue
 		if not ui.inventory_query.is_empty() and not (str(it.get("name",""))+" "+str(ui.SLOT_NAMES.get(str(it.get("slot","")),""))).to_lower().contains(ui.inventory_query.to_lower()):continue
+		if _inventory_availability!=0:
+			var wearable:bool=ui._equip_error(p,it).is_empty()
+			if wearable!=(_inventory_availability==1):continue
 		matching.append(it)
+		sort_keys[str(it.get("id",""))]=_inventory_sort_key(it)
+	# Cache evaluations once per item. ID resolves true ties deterministically;
+	# neither source inventory nor actor state is changed by presentation.
+	matching.sort_custom(func(a,b):
+		var aid:String=str(a.get("id",""));var bid:String=str(b.get("id",""))
+		if sort_keys[aid]==sort_keys[bid]:return aid<bid
+		return sort_keys[aid]>sort_keys[bid])
 	var pages=maxi(1,ceili(float(matching.size())/ui.INVENTORY_PAGE_SIZE))
 	ui.inventory_page=clampi(ui.inventory_page,0,pages-1)
-	var pager=ui._h(tools,5)
+	var pager=ui._h(options,5)
 	var prev=ui._button(pager,"‹ Назад",func():ui.inventory_page-=1;ui._render_center(),94,33)
 	prev.disabled=ui.inventory_page<=0
 	var pinfo=ui._text(pager,"Страница %d / %d · %d предметов" % [ui.inventory_page+1,pages,matching.size()],16,ui.MUTED)
@@ -297,8 +349,7 @@ func _screen_inventory() -> void:
 		ui.inventory_filter=idx-1;ui.inventory_page=0;ui.selected_item="";ui._render_center()
 	)
 	ui._button(state_row,"Сбросить фильтр",func():
-		_inventory_draft=null;_inventory_draft_base=""
-		ui.inventory_filter=-1;ui.inventory_query="";ui.inventory_page=0;ui.selected_item="";ui._render_center()
+		reset_inventory_view();ui._render_center()
 	,145,30,ui.TEAL)
 	var body=ui._h(ui.center,12)
 	var grid=GridContainer.new()
@@ -361,13 +412,15 @@ func _screen_inventory() -> void:
 		if selected:cell.set_meta("inventory_selected",true)
 		cell.pressed.connect(func():ui.selected_item=str(it.get("id",""));ui._render_center(true))
 	if matching.is_empty():
+		ui.selected_item=""
 		grid.columns=1
 		var empty=ui._panel(grid,Color("162b3b"),Color("498c9e"),12)
 		empty.custom_minimum_size=Vector2(450,125)
 		empty.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		var empty_body=ui._v(empty,8)
-		ui._text(empty_body,"Сумка пуста по этому фильтру",24,ui.GOLD,true)
-		ui._text(empty_body,"Новые предметы ждут в подземельях и сундуках.",18,ui.MUTED,true)
+		var has_bag:bool=not p.get("inventory",[]).is_empty()
+		ui._text(empty_body,"Нет предметов по выбранным фильтрам" if has_bag else "Сумка пуста",24,ui.GOLD,true)
+		ui._text(empty_body,"В сумке есть другие находки. Измените условия или сбросьте фильтр." if has_bag else "Новые предметы ждут в подземельях и сундуках.",18,ui.MUTED,true)
 		var links=ui._h(empty_body,8)
 		ui._button(links,"Подземелья",func():ui._go("dungeon"),150,44,ui.TEAL)
 		ui._button(links,"Сундуки",func():ui._go("packs"),130,44,ui.GOLD)
@@ -419,7 +472,7 @@ func _remember_inventory_draft(value:String)->void:
 func _inventory_search_caption()->String:
 	var applied:String="Поиск: «%s»."%ui.inventory_query if not ui.inventory_query.is_empty() else "Поиск: все названия."
 	if _inventory_draft!=null:applied+=" Новый запрос не применён; нажмите «Найти»."
-	if ui.inventory_filter>=0:applied+=" Продажа редкости включает всю сумку, даже скрытые поиском вещи."
+	if ui.inventory_filter>=0:applied+=" Продажа редкости включает всю сумку, даже скрытые поиском и фильтрами вещи."
 	return applied
 
 func _metric(parent:Control,caption:String,value:String,accent:Color,hint:String="")->void:
@@ -556,7 +609,7 @@ func _confirm_bulk_sale(r:int)->void:
 	d.title="Массовая продажа"
 	d.dialog_autowrap=true
 	d.min_size=Vector2i(565,200)
-	d.dialog_text="Продать %d предметов редкости «%s» за %s золота?\nЭто все вещи этой редкости в сумке, включая скрытые текущим поиском. Новые находки и экипированные вещи не продаются." % [count,ui._rarity_name(r),ui._fmt(total)]
+	d.dialog_text="Продать %d предметов редкости «%s» за %s золота?\nЭто все вещи этой редкости в сумке, включая скрытые текущим поиском и фильтрами. Новые находки и экипированные вещи не продаются." % [count,ui._rarity_name(r),ui._fmt(total)]
 	if ui._timing_enabled():d.dialog_text+="\nПродажа займёт %d игровых секунд; золото после завершения."%count
 	d.ok_button_text="Продать"
 	d.cancel_button_text="Отмена"

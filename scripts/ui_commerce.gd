@@ -92,6 +92,68 @@ func _collection_emblem(id:String)->Texture2D:
 	_emblems[id]=texture
 	return texture
 
+# Discovery is the existing durable book, not a reconstruction from current
+# holdings. The one-pass live index is used only to distinguish now worn/in
+# the bag versus a genuinely historical discovery after sale or transfer.
+func _collection_index_piece(index:Dictionary,item:Dictionary)->void:
+	var slot:String=str(item.get("slot",""))
+	if slot not in ui.Economy.SLOTS:return
+	var rarity:int=int(item.get("rarity",0));var family:String=str(item.get("set_id",""))
+	if rarity>=2 and ui.Economy.SET_DEFINITIONS.has(family):
+		var key:String=family+":"+slot;index[key]=int(index.get(key,0))+1
+	if rarity>=4:
+		var key:String="legendary:"+slot;index[key]=int(index.get(key,0))+1
+
+func _collection_holding_index(p:Dictionary)->Dictionary:
+	var bag:Dictionary={};var worn:Dictionary={}
+	for item in p.get("inventory",[]):
+		if item is Dictionary:_collection_index_piece(bag,item)
+	for slot in ui.Economy.SLOTS:
+		var item:Variant=p.get("equipment",{}).get(slot,{})
+		if item is Dictionary and str(item.get("slot",""))==slot:_collection_index_piece(worn,item)
+	return {"bag":bag,"worn":worn}
+
+func _collection_discovery_view(parent:Control,p:Dictionary,definition:Dictionary,index:Dictionary,achievement:Dictionary)->void:
+	var id:String=str(achievement.get("id",""));var kind:String=str(definition.get("kind",""))
+	var book:Dictionary=p.get("collections",{})
+	if kind in ["set","legendary"]:
+		var family:String=str(definition.get("set_id","")) if kind=="set" else "legendary"
+		var entries:Dictionary=book.get("sets",{}).get(family,{}) if kind=="set" else book.get("legendary",{})
+		var slots=ui._h(parent,4)
+		for slot in ui.SLOT_KEYS:
+			var key:String=family+":"+str(slot)
+			var discovered:bool=entries.has(slot)
+			var in_bag:int=int(index["bag"].get(key,0));var is_worn:bool=int(index["worn"].get(key,0))>0
+			var state:String="Не открыто"
+			var accent:Color=ui.MUTED
+			var note:String="Записи о находке этого слота ещё нет."
+			if discovered:
+				if is_worn:state="Надето";accent=ui.GREEN;note="Обнаружено в книге и сейчас экипировано."
+				elif in_bag>0:state="В сумке";accent=ui.TEAL;note="Обнаружено в книге; сейчас в сумке: %d."%in_bag
+				else:state="Открыто";accent=ui.GOLD;note="Обнаружено раньше. Сейчас такой вещи нет в сумке или экипировке; запись сохраняется."
+			var chip=_card(slots,accent,2);chip.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			chip.set_meta("collection_slot_record",id+":"+str(slot))
+			chip.set_meta("collection_record_known",discovered);chip.set_meta("collection_record_state",state)
+			chip.tooltip_text=str(ui.SLOT_NAMES[slot])+" · "+note
+			var col=ui._v(chip,0)
+			_center_text(col,str(ui.SLOT_NAMES[slot]),13,ui.IVORY if discovered else ui.MUTED)
+			_center_text(col,state,12,accent)
+		return
+	if kind not in ["unique","special"]:return
+	# Only already recorded names are revealed. Undiscovered boss/affix names
+	# remain unknown, with a precise count instead of a spoiler checklist.
+	var names:PackedStringArray=[]
+	for name in book.get(kind,{}).keys():names.append(str(name))
+	names.sort()
+	var remaining:int=maxi(0,int(achievement.get("total",0))-int(achievement.get("progress",0)))
+	var caption:String="Открытые записи: "+("пока нет" if names.is_empty() else ", ".join(names.slice(0,5)))
+	if names.size()>5:caption+=" · ещё %d (подсказка)"%(names.size()-5)
+	caption+=" · До награды осталось: %d"%remaining
+	var details:Label=ui._text(parent,caption,14,ui.MUTED,true)
+	details.set_meta("collection_known_names",id)
+	details.tooltip_text="Открытые записи:\n"+"\n".join(names)
+	details.mouse_filter=Control.MOUSE_FILTER_PASS
+
 func _screen_collection()->void:
 	ui._heading(ui.center,"Книга коллекций","Открытые трофеи остаются в коллекции. Бонусы комплектов зависят от экипированных предметов.")
 	if ui.Economy==null or not ui.Economy.has_method("collection_catalog"):return
@@ -99,8 +161,12 @@ func _screen_collection()->void:
 	var title=str(p.get("active_title",""))
 	if not title.is_empty():ui._text(ui.center,"Ваш титул: "+title,22,ui.GOLD,true)
 	var achievements:Array=ui.Economy.collection_catalog(p)
-	var collection_header=_section(ui.center,"КОЛЛЕКЦИОННЫЕ ДОСТИЖЕНИЯ","Награды за уникальные находки")
-	ui._text(collection_header,"Получено: %d / %d"%[achievements.filter(func(a):return bool(a.get("claimed",false))).size(),achievements.size()],16,ui.TEAL)
+	var collection_header=_section(ui.center,"КОЛЛЕКЦИОННЫЕ ДОСТИЖЕНИЯ","Открыто — запись о находке, даже после продажи. Надето / В сумке — текущее владение.")
+	var reward_status=ui._text(collection_header,"Награды получены: %d / %d · Собрано, ждёт награды: %d"%[achievements.filter(func(a):return bool(a.get("claimed",false))).size(),achievements.size(),achievements.filter(func(a):return bool(a.get("can_claim",false))).size()],16,ui.TEAL)
+	reward_status.set_meta("collection_reward_status",true)
+	var holding_index:Dictionary=_collection_holding_index(p)
+	var definitions:Dictionary={}
+	for definition in ui.Economy.COLLECTIONS:definitions[str(definition["id"])]=definition
 	var achievement_grid=GridContainer.new();achievement_grid.columns=2;achievement_grid.add_theme_constant_override("h_separation",7);achievement_grid.add_theme_constant_override("v_separation",6);ui.center.add_child(achievement_grid)
 	for achievement in achievements:
 		var claimed=bool(achievement.get("claimed",false))
@@ -117,6 +183,7 @@ func _screen_collection()->void:
 		ui._text(text,str(achievement.get("name","Коллекция")),21,ui.GREEN if claimed else ui.GOLD,true)
 		ui._text(text,str(achievement.get("description","")),15,ui.MUTED,true)
 		_segments(v,int(achievement.get("progress",0)),int(achievement.get("total",1)),ui.GREEN if claimed or can else ui.TEAL)
+		_collection_discovery_view(v,p,definitions.get(str(achievement.get("id","")),{}),holding_index,achievement)
 		var reward=achievement.get("rewards",{})
 		var words:PackedStringArray=[]
 		if int(reward.get("gold",0))>0:words.append(ui._fmt(reward.get("gold",0))+" зол.")

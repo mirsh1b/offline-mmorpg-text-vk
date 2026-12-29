@@ -1399,7 +1399,11 @@ func _schedule_direct(t:Tween,ev:Dictionary,cue:Dictionary,index:int,compact:boo
 	var face:float=-1.0 if is_instance_valid(sprite) and sprite.flip_h else 1.0
 	var lean_back:float=-face*float(p.lean_back)
 	var lean_forward:float=face*float(p.lean_forward)
-	var factor:float=minf(1.0,.26/(float(p.anticipation)+float(p.strike)+float(p.hold)+float(p.recovery))) if compact else 1.0
+	# The compact non-mass Mage bolt needs enough real screen frames to
+	# read preparation, single flight and contact separately. The bigger
+	# allowance is only for the existing cosmetic Tween, never domain time.
+	var visual_budget:float=.48 if not mass_mode and ranged and cue.style=="arcane_orb" else .26
+	var factor:float=minf(1.0,visual_budget/(float(p.anticipation)+float(p.strike)+float(p.hold)+float(p.recovery))) if compact else 1.0
 	var back:Vector2=_safe_step(actor,start,start-move*float(p.back)*(.64 if compact else 1.0))
 	var key:Dictionary={"from":back,"to":start,"anchors":{},"began":false,"restored":false}
 	_named_motion_actors[actor]=index

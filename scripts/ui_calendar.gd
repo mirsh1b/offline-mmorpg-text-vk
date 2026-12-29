@@ -21,7 +21,7 @@ func render(owner)->void:
 	ui=owner
 	ui._scene_banner("city","Календарь Рубежа","Подтверждённые планы, личные действия и реальные окна мира. Время в игре, не реальные часы.",86)
 	var all:Array=_collect()
-	var rows:Array=all.filter(func(row):return filter=="all" or filter==str(row.get("group","")))
+	var rows:Array=all.filter(func(row):return filter=="all" or (filter=="booked" and _is_commitment(row)) or filter==str(row.get("group","")))
 	var toolbar=ui._h(SocialSkin.surface(ui,ui.center,TEAL,4),8)
 	var clock=ui._v(toolbar,1);clock.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	ui._text(clock,"ИГРОВОЕ ВРЕМЯ · ×%s"%ui.game.time_scale,14,MUTED)
@@ -30,7 +30,7 @@ func render(owner)->void:
 	period.item_selected.connect(func(idx):horizon=360 if idx==0 else 1440;page=0;ui._render_center())
 	ui._button(toolbar,"Обновить",ui._render_center,114,34,TEAL)
 	var filters=ui._h(ui.center,5)
-	for pair in [["all","Все"],["guild","Гильдия"],["arena","Арена"],["world","Мир"],["personal","Герой"]]:
+	for pair in [["all","Все"],["guild","Гильдия"],["arena","Арена"],["world","Мир"],["personal","Герой"],["booked","Мои записи"]]:
 		var button=ui._button(filters,pair[1],func():filter=pair[0];page=0;ui._render_center(),0,35,TEAL)
 		ui._nav_skin(button);button.toggle_mode=true;button.set_pressed_no_signal(filter==pair[0]);button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	_summary(all)
@@ -46,7 +46,7 @@ func render(owner)->void:
 	SocialSkin.cell_label(_cell(header,"СОБЫТИЕ",190,14,MUTED),190,2.1)
 	SocialSkin.cell_label(_cell(header,"СОСТОЯНИЕ",146,14,MUTED),146,1.0)
 	_cell(header,"УЧАСТИЕ",270,14,MUTED)
-	if rows.is_empty():_cell(_row(table,0),"В этом периоде нет доступных или подтверждённых событий.",0,17,MUTED,true)
+	if rows.is_empty():_cell(_row(table,0),"В выбранном периоде у вас нет отмеченных событий." if filter=="booked" else "В этом периоде нет доступных или подтверждённых событий.",0,17,MUTED,true)
 	for i in range(page*limit,mini(count,(page+1)*limit)):_event_row(table,rows[i],i)
 	var footer=ui._h(ui.center,8)
 	ui._button(footer,"‹ Назад",func():page-=1;ui._render_center(),105,32,TEAL).disabled=page<=0
@@ -67,18 +67,23 @@ func render(owner)->void:
 	if shown==0:ui._text(ui.center,"Записей пока нет.",15,MUTED)
 
 func _summary(all:Array)->void:
-	var choices:int=0;var conflicts:int=0;var marked:int=0;var next:Dictionary={}
+	var choices:int=0;var conflicts:int=0;var marked:int=0;var next:Dictionary={};var next_booked:Dictionary={}
 	for event in all:
 		if event.get("state")=="planned":
 			choices+=1
 			if event.get("conflict",false):conflicts+=1
-			if event.get("reserved",false):marked+=1
+			if _is_commitment(event):
+				marked+=1
+				if next_booked.is_empty():next_booked=event
 			if next.is_empty() and float(event.get("calendar_min",0))>=float(ui._calendar()):next=event
+	if not next_booked.is_empty() or filter=="booked":next=next_booked
 	var card=SocialSkin.surface(ui,ui.center,TEAL,6)
 	var line=ui._h(card,14)
 	var lead=ui._v(line,1);SocialSkin.cols(lead,220,2.7)
-	ui._text(lead,"БЛИЖАЙШЕЕ ПОДТВЕРЖДЁННОЕ ОКНО",14,MUTED,true)
-	ui._text(lead,"Нет запланированного окна" if next.is_empty() else str(next.get("title","Событие")),18,IVORY,true)
+	var personal:bool=not next_booked.is_empty() or filter=="booked"
+	ui._text(lead,"БЛИЖАЙШАЯ ВАША ЗАПИСЬ" if personal else "БЛИЖАЙШЕЕ ПОДТВЕРЖДЁННОЕ ОКНО",14,MUTED,true)
+	var title=ui._text(lead,("Нет отмеченных событий" if personal else "Нет запланированного окна") if next.is_empty() else str(next.get("title","Событие")),18,IVORY,true)
+	title.set_meta("calendar_next_my_event",str(next.get("id","")) if personal else "")
 	if not next.is_empty():ui._text(lead,ui._time_string(float(next["calendar_min"]))+" · "+_relative(next),16,TEAL,true)
 	for pair in [["ПЛАНЫ",str(choices),IVORY],["ОТМЕЧЕНО",str(marked),GREEN],["ПЕРЕСЕЧЕНИЯ",str(conflicts),RED if conflicts>0 else MUTED]]:
 		SocialSkin.metric(ui,line,pair[0],pair[1],pair[2])
@@ -106,6 +111,16 @@ func _event_row(table:Control,event:Dictionary,index:int)->void:
 		var titles:Array=event["sleep_conflicts"].map(func(row):return str(row["title"]))
 		var warning=ui._text(description,"Сон: "+", ".join(titles.slice(0,2))+(" и ещё %d"%[titles.size()-2] if titles.size()>2 else ""),14,RED,true)
 		warning.tooltip_text=", ".join(titles)
+	var marked_conflicts:Array=event.get("conflicts_with",[])
+	if not marked_conflicts.is_empty():
+		var names:Array=marked_conflicts.map(func(row):return str(row.get("title","Событие")))
+		var warning=ui._text(description,"Ваша запись: "+", ".join(names.slice(0,2))+(" и ещё %d"%[names.size()-2] if names.size()>2 else ""),14,RED,true)
+		warning.tooltip_text="Пересечение с отмеченными: "+", ".join(names)
+		warning.set_meta("calendar_conflict_detail",str(event.get("id","")))
+	elif _is_commitment(event) and not event.get("overlaps_with",[]).is_empty():
+		var names:Array=event["overlaps_with"].map(func(row):return str(row.get("title","Событие")))
+		var alternate=ui._text(description,"Другое окно (без записи): "+", ".join(names.slice(0,2))+(" и ещё %d"%[names.size()-2] if names.size()>2 else ""),14,MUTED,true)
+		alternate.tooltip_text=", ".join(names)
 	var state:String=str(event.get("state",""))
 	var readiness=ui._v(r,1);SocialSkin.cols(readiness,146,1.0)
 	var state_text:String=str({"planned":"Запланировано","available":"Доступно не раньше","active":"Активно","world_cycle":"Цикл мира","season_end":"Конец сезона","due":"Выполняется","decision":"До решения","turn":"До хода","save":"Ожидает сохранения"}.get(state,"—"))
@@ -113,7 +128,7 @@ func _event_row(table:Control,event:Dictionary,index:int)->void:
 	if event.has("rsvp_count"):
 		ui._text(readiness,"Записаны %d / %d"%[event["rsvp_count"],event.get("required",0)],15,IVORY,true)
 	elif event.has("required") and event.has("ready"):
-		ui._text(readiness,"Сейчас готовы %d / %d"%[event["ready"],event["required"]],15,IVORY,true)
+		ui._text(readiness,"Готовы %d · нужно %d"%[event["ready"],event["required"]],15,IVORY,true)
 	var reason:String=str(event.get("reason",""))
 	if event.get("sleep_conflict",false):ui._text(readiness,"Пересекается со сном",14,RED,true)
 	if not reason.is_empty():ui._text(readiness,reason,14,RED,true)
@@ -127,10 +142,31 @@ func _event_row(table:Control,event:Dictionary,index:int)->void:
 		var button=ui._button(actions,"Снять участие" if reserve else "Участвовать",func():_attendance(event,not reserve),130,32,TEAL if reserve else GREEN)
 		button.disabled=not _can_attend(event,not reserve) or ui._catching_up() or ui._manual_active() or Timing.busy(ui.game)
 		button.tooltip_text=reason if not reason.is_empty() else "Добровольная отметка, вступает в силу после завершения операции"
+		button.set_meta("calendar_attendance_action",str(event.get("id","")))
 		if reserve:ui._text(actions_col,"Вы записаны",14,GREEN,true)
 	elif reserve:ui._text(actions_col,"Участие отмечено",14,GREEN,true)
 	elif event.get("optional",false):ui._text(actions_col,"Добровольно",14,MUTED,true)
 	ui._button(actions,"Открыть",func():_open(event),130,31,TEAL)
+
+static func _is_commitment(event:Dictionary)->bool:
+	return str(event.get("state",""))=="planned" and bool(event.get("reserved",false))
+
+# Both guild-local and unified calendar use the same canonical read-only
+# action quote. A projected window is not permission to reserve it. Preserve
+# the domain's manager/reservation flags and never create or settle an action.
+static func guild_attendance_row(game,actor:Dictionary,source:Dictionary)->Dictionary:
+	var row:Dictionary=source.duplicate(true)
+	if row.get("state")!="planned" or not row.has("can_reserve"):return row
+	var Guild=load("res://scripts/guilds.gd")
+	var reserved:bool=bool(row.get("reserved",false));var base:bool=bool(row.get("can_reserve",false))
+	row["can_cancel"]=reserved and base
+	if Guild!=null and Guild._timed(game) and (not reserved or base):
+		var quote:Dictionary=Guild._quote_action(game,actor,"guild_attendance",{"plan_id":str(row.get("id","")),"attend":not reserved})
+		if not quote.get("ok",false):
+			row["reason"]=str(quote.get("error","Участие недоступно."))
+			if reserved:row["can_cancel"]=false
+			else:row["can_reserve"]=false
+	return row
 
 func _can_attend(event:Dictionary,desired:bool)->bool:
 	return bool(event.get("can_reserve",false)) if desired else bool(event.get("can_cancel",event.get("can_reserve",false)))
@@ -215,7 +251,7 @@ func _collect()->Array:
 		if not guild.is_empty():related.append([guild,"","guild"])
 		for actual in Guild.upcoming_activities(game,actor,horizon):
 			if not actual is Dictionary:continue
-			var row=actual.duplicate(true);row["group"]="guild";out.append(row)
+			var row=guild_attendance_row(game,actor,actual);row["group"]="guild";out.append(row)
 	if game.has_method("team_arena_state"):
 		for size in [2,5]:
 			var state=game.team_arena_state(size)
@@ -336,30 +372,49 @@ func _collect()->Array:
 	if season is Dictionary and not season.is_empty():
 		var until=float(season.get("end",0))-float(game.time_min)
 		if until>=0 and until<=horizon:out.append({"id":"season_end","group":"world","kind":"season","title":"Завершение сезона %d"%(int(season.get("index",0))+1),"calendar_min":now+until,"state":"season_end","detail":"Фактическая граница текущего сезона"})
-	# Compare only confirmed optional team/guild windows; availability/repeating
-	# world encounters aren't obligations or conflicts in themselves.
+	# Compare only actual planned windows. The two domain directions use
+	# their own exact fifteen-minute guild/arena boundary rules. A displayed
+	# name is evidence for an existing commitment, not a new RSVP or promise.
 	for i in range(out.size()):
-		var a=out[i]
+		var a:Dictionary=out[i]
 		if str(a.get("state",""))!="planned":continue
 		for j in range(i+1,out.size()):
-			var b=out[j]
+			var b:Dictionary=out[j]
 			if str(b.get("state",""))!="planned":continue
-			var start_a=float(a.get("calendar_min",now));var start_b=float(b.get("calendar_min",now))
-			var end_a=float(a.get("end_min",start_a));var end_b=float(b.get("end_min",start_b))
-			var intersects=maxf(start_a,start_b)<minf(end_a,end_b)
-			# Guild plans can be exact instants rather than known-duration
-			# intervals. An instant inside a half-open team interval conflicts.
-			if start_a==end_a:intersects=(start_a>=start_b and start_a<end_b) or start_a==start_b
-			elif start_b==end_b:intersects=start_b>=start_a and start_b<end_a
-			if intersects:
-				# Optional windows can overlap without conflicting commitments.
-				# Each can_reserve and its reason is still authoritative domain data.
-				if bool(b.get("reserved",false)):a["conflict"]=true
-				else:a["overlap"]=true
-				if bool(a.get("reserved",false)):b["conflict"]=true
-				else:b["overlap"]=true
+			_compare_commitment(a,b,now)
+			_compare_commitment(b,a,now)
 	out.sort_custom(func(a,b):return float(a.get("calendar_min",0))<float(b.get("calendar_min",0)))
 	return out
+
+# Preserve exact original approved-team bounds even when its displayed
+# active window begins at now. Tournament windows are informational only;
+# their participation remains in the tournament workspace.
+static func _window_bounds(row:Dictionary,now:float)->Array:
+	if row.has("start_slot") and row.has("end_slot"):
+		return [float(row["start_slot"])*30.0,float(row["end_slot"])*30.0]
+	var start:float=float(row.get("calendar_min",now))
+	return [start,float(row.get("end_min",start))]
+
+static func _compare_commitment(candidate:Dictionary,other:Dictionary,now:float)->void:
+	var a:Array=_window_bounds(candidate,now);var b:Array=_window_bounds(other,now)
+	var intersects:bool=maxf(a[0],b[0])<minf(a[1],b[1])
+	if a[0]==a[1]:intersects=(a[0]>=b[0] and a[0]<b[1]) or a[0]==b[0]
+	elif b[0]==b[1]:intersects=b[0]>=a[0] and b[0]<a[1]
+	if _is_commitment(other):
+		var guild_a:bool=candidate.get("group")=="guild" and candidate.get("kind")!="tournament"
+		var guild_b:bool=other.get("group")=="guild" and other.get("kind")!="tournament"
+		if guild_a and other.has("window_key"):intersects=intersects or maxf(a[0]-15.0,b[0])<minf(a[0]+15.0,b[1])
+		elif candidate.has("window_key") and guild_b:intersects=intersects or (b[0]>=a[0]-15.0 and b[0]<a[1]+15.0)
+		if intersects:
+			candidate["conflict"]=true
+			var records:Array=candidate.get("conflicts_with",[])
+			records.append({"id":str(other.get("id","")),"title":str(other.get("title","Событие"))})
+			candidate["conflicts_with"]=records
+	elif intersects:
+		candidate["overlap"]=true
+		var optional:Array=candidate.get("overlaps_with",[])
+		optional.append({"id":str(other.get("id","")),"title":str(other.get("title","Событие"))})
+		candidate["overlaps_with"]=optional
 
 func _open(event:Dictionary)->void:
 	match str(event.get("group","")):

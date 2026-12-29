@@ -358,7 +358,7 @@ def current_solo_journey_gate(godot: Path, project: Path, scratch: Path,
                     env={**env, "XDG_DATA_HOME": str(social_data),
                          "RUBEZH_SOLO_QA_XDG": str(social_data)},
                     log=logs / (version + "-social-c01.log"), timeout=240)
-    if version in ("beta12-visual-hotfix", "beta12-rolling2", "beta12-rolling3"):
+    if version in ("beta12-visual-hotfix", "beta12-rolling2", "beta12-rolling3", "beta12-rolling4"):
         # The reviewed native presentation acceptance covers both resolutions
         # on the integrated visual-hotfix source. Fresh official headless
         # gates check real Main routes, the canonical meter model and live
@@ -393,7 +393,7 @@ def current_solo_journey_gate(godot: Path, project: Path, scratch: Path,
             checked_run(command, cwd=project, env={**env, "XDG_DATA_HOME": str(data),
                         "RUBEZH_SOLO_QA_XDG": str(data), "RUBEZH_UI_QA_XDG": str(data)},
                         log=logs / (name + ".log"), timeout=timeout)
-    if version in ("beta12-rolling2", "beta12-rolling3"):
+    if version in ("beta12-rolling2", "beta12-rolling3", "beta12-rolling4"):
         # Fresh targeted headless checks for the reviewed rolling release.
         # All three use real Main/clock paths in isolated profiles, while
         # exact two-resolution native acceptance remains a separate proof.
@@ -415,7 +415,7 @@ def current_solo_journey_gate(godot: Path, project: Path, scratch: Path,
             checked_run(command, cwd=project, env={**env, "XDG_DATA_HOME": str(data),
                         "RUBEZH_SOLO_QA_XDG": str(data), "RUBEZH_UI_QA_XDG": str(data)},
                         log=logs / (name + ".log"), timeout=timeout)
-    if version == "beta12-rolling3":
+    if version in ("beta12-rolling3", "beta12-rolling4"):
         # Fresh actual Main checks for accepted routes, trade and group
         # directory. Earlier solo and rolling2 gates stay intact. The
         # exact native visual proof (including the header and Assassin)
@@ -428,6 +428,35 @@ def current_solo_journey_gate(godot: Path, project: Path, scratch: Path,
             ("rolling3-party-directory", "rolling_party_directory_q06_qa.gd",
              ["--size=1600x900"], 300),
             ("rolling3-rating-hover", "solo_beta9_rating_loot_tooltip_c05_qa.gd", [], 180),
+        ):
+            data = scratch / name
+            data.mkdir()
+            command = [str(godot), "--headless", "--path", str(project), "--script",
+                       "res://tests/" + script]
+            if args:
+                command += ["--", *args]
+            checked_run(command, cwd=project, env={**env, "XDG_DATA_HOME": str(data),
+                        "RUBEZH_SOLO_QA_XDG": str(data), "RUBEZH_UI_QA_XDG": str(data)},
+                        log=logs / (name + ".log"), timeout=timeout)
+    if version == "beta12-rolling4":
+        # Fresh actual large-team Main structure, nested shell navigation,
+        # physical equipment/upgrade, guild admission and calendar conflicts.
+        # Native target/impact, modal layout and Assassin mixed outfit QA
+        # are independently accepted without claiming headless pixels.
+        for name, script, args, timeout in (
+            ("rolling4-mass-meter", "manual_live_meter_q03_qa.gd",
+             ["--headless-structure", "--mode=30", "--size=1600x900",
+              "--source-sha=" + source_sha, "--out=" + str(scratch / "rolling4-mass-meter-structure")], 360),
+            ("rolling4-shell-structure", "rolling_shell_q04_structure_qa.gd", [], 240),
+            ("rolling4-equipment-slot", "rolling_equipment_slot_q05_qa.gd",
+             ["--size=1600x900"], 300),
+            ("rolling4-enhancement-preview", "rolling_equipment_enhance_q05_qa.gd",
+             ["--size=1600x900"], 300),
+            ("rolling4-guild-recruit", "rolling_guild_public_recruit_q06_qa.gd",
+             ["--size=1600x900"], 300),
+            ("rolling4-calendar-conflict", "rolling_calendar_conflicts_q06_qa.gd",
+             ["--size=1600x900"], 300),
+            ("rolling4-sleep-calendar", "beta9_sleep_calendar_c06_qa.gd", [], 240),
         ):
             data = scratch / name
             data.mkdir()
@@ -561,6 +590,10 @@ def game_qa(godot: Path, source: Path, project: Path, scratch: Path, env: dict, 
     checked_run([str(godot), "--headless", "--path", str(project), "--check-only", "--script", "res://scripts/game.gd"],
                 cwd=project, env=env, log=logs / "game-parse.log")
     versions, _ = rel.read_config(source, channel)
+    if channel == "beta" and versions == {"game": "0.2.1-beta.4", "launcher": "1.0.0-beta.3"}:
+        source_sha = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
+        current_solo_journey_gate(godot, project, scratch, env, logs, "beta12-rolling4", source_sha)
+        return
     if channel == "beta" and versions == {"game": "0.2.1-beta.3", "launcher": "1.0.0-beta.3"}:
         source_sha = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
         current_solo_journey_gate(godot, project, scratch, env, logs, "beta12-rolling3", source_sha)

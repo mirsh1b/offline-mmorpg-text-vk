@@ -358,6 +358,41 @@ def current_solo_journey_gate(godot: Path, project: Path, scratch: Path,
                     env={**env, "XDG_DATA_HOME": str(social_data),
                          "RUBEZH_SOLO_QA_XDG": str(social_data)},
                     log=logs / (version + "-social-c01.log"), timeout=240)
+    if version == "beta12-visual-hotfix":
+        # The reviewed native presentation acceptance covers both resolutions
+        # on the integrated visual-hotfix source. Fresh official headless
+        # gates check real Main routes, the canonical meter model and live
+        # per-fighter interactions, market/bag custody and group summaries.
+        # Aggregate draw, renderer/impact and alpha proof are separate native
+        # acceptances; these headless checks are not pixel tests.
+        # Keep the existing fresh create/restart/market checks above. No new
+        # game rules, co-op suite or repeated whole-day/visual grid.
+        rel.require(re.fullmatch(r"[0-9a-f]{40}", source_sha) is not None,
+                    "Required exact visual hotfix source SHA")
+        for name, script, args, timeout in (
+            ("shell-q04-data-f2p", "ui_logic_routes_q04.gd",
+             ["--mode=f2p", "--source-sha=" + source_sha], 240),
+            ("shell-q04-data-small", "ui_logic_routes_q04.gd",
+             ["--mode=small", "--source-sha=" + source_sha], 180),
+            ("shell-q04-data-city-donor", "city_donor_rank_q04.gd",
+             ["--source-sha=" + source_sha], 180),
+            ("visual-hotfix-market-bag", "frontier_market_bag_logic_q01_qa.gd",
+             ["--size=1600x900"], 300),
+            ("visual-hotfix-group-summary", "group_contribution_summary_q03_qa.gd", [], 300),
+            ("visual-hotfix-meter-model", "ui_battle_meter_qa.gd", [], 180),
+            ("visual-hotfix-live-meter", "manual_live_meter_q03_qa.gd",
+             ["--headless-structure", "--mode=5", "--size=1600x900",
+              "--source-sha=" + source_sha, "--out=" + str(scratch / "visual-hotfix-meter-structure")], 300),
+        ):
+            data = scratch / name
+            data.mkdir()
+            command = [str(godot), "--headless", "--path", str(project), "--script",
+                       "res://tests/" + script]
+            if args:
+                command += ["--", *args]
+            checked_run(command, cwd=project, env={**env, "XDG_DATA_HOME": str(data),
+                        "RUBEZH_SOLO_QA_XDG": str(data), "RUBEZH_UI_QA_XDG": str(data)},
+                        log=logs / (name + ".log"), timeout=timeout)
     if version == "beta12":
         # Exact reviewed current solo endgame changes. The integrated native
         # manual/boss replay and 1000-NPC coarse/fine parity are independently
@@ -481,6 +516,10 @@ def game_qa(godot: Path, source: Path, project: Path, scratch: Path, env: dict, 
     checked_run([str(godot), "--headless", "--path", str(project), "--check-only", "--script", "res://scripts/game.gd"],
                 cwd=project, env=env, log=logs / "game-parse.log")
     versions, _ = rel.read_config(source, channel)
+    if channel == "beta" and versions == {"game": "0.2.1-beta.1", "launcher": "1.0.0-beta.3"}:
+        source_sha = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
+        current_solo_journey_gate(godot, project, scratch, env, logs, "beta12-visual-hotfix", source_sha)
+        return
     if channel == "beta" and versions == {"game": "0.2.0-beta.12", "launcher": "1.0.0-beta.3"}:
         current_solo_journey_gate(godot, project, scratch, env, logs, "beta12")
         return

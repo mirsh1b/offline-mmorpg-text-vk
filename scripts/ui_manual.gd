@@ -10,6 +10,7 @@ var _tactical_camera=CameraMemory.new()
 const AbilityPresentation=preload("res://scripts/ability_event_presentation.gd")
 const ChoicePresentation=preload("res://scripts/manual_choice_presentation.gd")
 const CombatantCard=preload("res://scripts/manual_combatant_card.gd")
+const SkillStrip=preload("res://scripts/manual_skill_strip.gd")
 var _ability_prefix=AbilityPresentation.new()
 const GOLD=Color("d8ac69")
 const IVORY=Color("e6e0d0")
@@ -24,6 +25,8 @@ var targets:Array=[]
 var state:Dictionary={}
 var action_buttons:Array[Button]=[]
 var skill_targets:Dictionary={}
+var _skill_status_labels:Dictionary={}
+var _skill_slots:Dictionary={}
 var selected_label:Label
 var target_detail:Label
 var _target_card:Dictionary={}
@@ -280,40 +283,10 @@ func render(owner,snapshot:Dictionary)->void:
 	target_detail.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	target_detail.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
 	target_detail.set_meta("manual_target_details",true)
-	if tactical and tactical_visible:_cooldowns(body,choice,acting)
 	if tactical and hint_visible and not str(choice.get("recommendation_reason","")).is_empty():
 		var hint=ui._text(body,str(choice.get("recommendation_reason","")),15,GOLD,true)
 		hint.set_meta("tactic_recommendation",true);hint.tooltip_text="Рекомендация текущей логики автобоя, не обещание результата и не обязательное действие."
-	var skill_row=ui._h(body,7)
-	var single_ability:bool=choice.get("skills",[]).size()==1
-	action_buttons.clear()
-	skill_targets.clear()
-	for skill in choice.get("skills",[]):
-		var id=str(skill.get("id","basic"))
-		var legal:Array=skill.get("target_indices",[])
-		skill_targets[id]=legal
-		var card=ui._panel(skill_row,Color("182630"),Color("52606b"),2)
-		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		# One available action should be an obvious compact CTA, not a
-		# full-width button with its description on another wasted line.
-		var lane:Control=ui._h(card,10) if single_ability else ui._v(card,3)
-		var b=ui._button(lane,str(skill.get("name","Атака")),func():
-			if epoch==_render_epoch and actions_available and selected_target in skill_targets.get(id,[]):ui._action("manual_step",[selected_target,id],false);refresh_timing()
-		,272 if single_ability else 0,42,GOLD)
-		b.add_theme_font_size_override("font_size",17)
-		if ui.Art!=null and ui.Art.has_method("skill_icon"):
-			b.icon=ui.Art.skill_icon(str(acting.get("class_id","warrior")),id,36)
-			b.icon_alignment=HORIZONTAL_ALIGNMENT_LEFT
-		b.set_meta("skill_id",id)
-		b.set_meta("skill_description",str(skill.get("description","")))
-		b.set_meta("skill_name",str(skill.get("name","Атака")))
-		action_buttons.append(b)
-		var description:Label=ui._text(lane,str(skill.get("description","")),14,MUTED,true)
-		if single_ability:
-			description.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-			description.vertical_alignment=VERTICAL_ALIGNMENT_CENTER
-		b.tooltip_text=str(skill.get("description",""))
-	_refresh_target_skills()
+	_build_skill_strip(body,choice,acting,epoch)
 	var commands=ui._h(body,6)
 	if timed:
 		speed_control=ui._button(commands,"",func():ui._action("set_speed",[1 if int(ui.game.time_scale)==0 else 0],false);refresh_timing(),145,35,TEAL)
@@ -376,8 +349,7 @@ func refresh_timing()->void:
 	# must never imply that the next decision is available before its boundary.
 	if not waiting:
 		actions_available=false
-		for button in action_buttons:
-			if is_instance_valid(button):button.disabled=true
+		_refresh_target_skills()
 		for widgets in target_widgets.values():
 			for button in widgets:
 				if is_instance_valid(button):button.disabled=true
@@ -443,24 +415,37 @@ func _turn_order(choice:Dictionary,valid:Array,available:bool)->void:
 		cell.tooltip_text=tip;nick.tooltip_text=tip;line.tooltip_text=tip
 	if rows.size()>limit:ui._text(bar,"+%d"%(rows.size()-limit),15,MUTED).tooltip_text="Другие бойцы в очереди; отображены ближайшие."
 
-func _cooldowns(parent:Control,choice:Dictionary,acting:Dictionary)->void:
-	var records=choice.get("cooldowns",[])
-	if not records is Array or records.is_empty():return
-	var bar=ui._h(parent,6)
-	ui._text(bar,"ВОССТАНОВЛЕНИЕ",13,MUTED)
-	for cd in records:
-		if not cd is Dictionary:continue
-		var id=str(cd.get("id",""));var count=maxi(0,int(cd.get("actions_remaining",0)));var ready=bool(cd.get("ready",false))
-		var name=str(cd.get("name",_ability_name(str(acting.get("class_id","warrior")),id)))
-		var card=ui._panel(bar,Color("17242c"),Color("526b65") if ready else Color("4a5357"),1)
-		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL;card.set_meta("tactic_cooldown_id",id)
-		var row=ui._h(card,5)
-		if ui.Art!=null and ui.Art.has_method("skill_icon"):ui._texture(row,ui.Art.skill_icon(str(acting.get("class_id","warrior")),id,28),20,20)
-		ui._text(row,name,15,IVORY).size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		var status="Готова" if ready else ("Атак до готовности: %d"%count if count>0 else "Не готова")
-		var requirement=int(cd.get("rage_required",0))
-		if requirement>0 and not ready:status+=" · нужно %d ярости"%requirement
-		var info=ui._text(row,status,15,GREEN if ready else GOLD);info.tooltip_text="Фактическая готовность; счётчик показывает оставшиеся собственные атаки до открытия способности. При необходимости действует отдельное требование ярости."
+func _build_skill_strip(parent:Control,choice:Dictionary,acting:Dictionary,epoch:int)->void:
+	var strip=ui._h(parent,7)
+	strip.name="BattleSkillStrip"
+	action_buttons.clear();skill_targets.clear();_skill_status_labels.clear();_skill_slots.clear()
+	var cls:String=str(acting.get("class_id","warrior"))
+	var catalog:Array=ui.Combat.skills(cls) if ui.Combat!=null and ui.Combat.has_method("skills") else []
+	for slot in SkillStrip.slots(choice,catalog):
+		var id:String=slot.id
+		_skill_slots[id]=slot
+		if slot.offered:skill_targets[id]=slot.targets
+		var card=ui._panel(strip,Color("17242c"),Color("52606b"),2)
+		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		card.set_meta("manual_skill_slot",id)
+		var lane=ui._v(card,1)
+		var b=ui._button(lane,slot.name,func():
+			if epoch==_render_epoch and actions_available and selected_target in skill_targets.get(id,[]):ui._action("manual_step",[selected_target,id],false);refresh_timing()
+		,0,42,GOLD)
+		b.add_theme_font_size_override("font_size",18)
+		b.add_theme_color_override("font_disabled_color",MUTED)
+		b.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+		if ui.Art!=null and ui.Art.has_method("skill_icon"):
+			b.icon=ui.Art.skill_icon(cls,id,36)
+			b.icon_alignment=HORIZONTAL_ALIGNMENT_LEFT
+		b.set_meta("skill_id",id);b.set_meta("skill_name",slot.name);b.set_meta("skill_description",slot.description)
+		action_buttons.append(b)
+		var status:Label=ui._text(lane,"",15,MUTED)
+		status.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		status.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+		status.set_meta("manual_skill_status",id)
+		_skill_status_labels[id]=status
+	_refresh_target_skills()
 
 func refresh_catchup()->void:
 	if not is_instance_valid(catchup_label):return
@@ -615,15 +600,19 @@ func _refresh_target_skills()->void:
 	for b in action_buttons:
 		if not is_instance_valid(b):continue
 		var id:String=str(b.get_meta("skill_id",""))
-		var legal:bool=selected_target in skill_targets.get(id,[])
-		var recommended:bool=legal and selected_target==int(choice.get("recommended_target",-1)) and id==str(choice.get("recommended_skill",""))
-		b.disabled=not actions_available or ui.manual_auto_play or ui._catching_up() or not legal
-		b.set_meta("manual_recommended_pair",recommended)
-		b.text=("✓ " if recommended else "")+str(b.get_meta("skill_name","Атака"))
-		var accent:Color=GREEN if recommended else GOLD
-		b.add_theme_color_override("font_color",accent);ui._button_skin(b,accent)
-		b.tooltip_text=("Рекомендация движка для этой цели. " if recommended else "")+str(b.get_meta("skill_description",""))
-		if not legal:b.tooltip_text="Цель защищена от этой способности. Выберите доступную цель или дальний навык."
+		var slot:Dictionary=_skill_slots.get(id,{})
+		if slot.is_empty():continue
+		var display:Dictionary=SkillStrip.status(slot,choice,selected_target,actions_available and not ui.manual_auto_play and not ui._catching_up())
+		b.disabled=not display.enabled
+		b.set_meta("manual_recommended_pair",display.recommended)
+		b.text=("✓ " if display.recommended else "")+str(slot.name)
+		ui._button_skin(b,GREEN if display.recommended else GOLD)
+		b.tooltip_text=str(display.text)+"\n"+str(slot.description)
+		var status:Label=_skill_status_labels.get(id)
+		if is_instance_valid(status):
+			status.text=display.text
+			status.add_theme_color_override("font_color",display.color)
+			status.tooltip_text=b.tooltip_text
 
 func _target_tooltip(target:Dictionary)->String:
 	var idx:int=int(target.get("index",-1))

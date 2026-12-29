@@ -2183,14 +2183,23 @@ func _activity_tile(parent: Control, scene: String, title: String, subtitle: Str
 	b.flat=true
 	b.tooltip_text=title+" · "+subtitle
 	plate.add_child(b)
-	_background(b,scene)
+	# The treasury's dedicated artwork is the actual approved closed-chest
+	# source composition, not a different kind of reward or extra chance.
+	var treasury:Texture2D=PremiumSkin.decoration("res://assets/art/generated/b12_city_treasury_card.webp") if scene=="packs" else null
+	if treasury!=null:
+		var art=TextureRect.new();art.texture=treasury;art.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+		art.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_COVERED;art.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR
+		art.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);art.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		art.set_meta("premium_city_treasury_art",true);b.add_child(art)
+	else:_background(b,scene)
 	_gradient_scrim(b,true)
-	# Foreground iconography distinguishes the treasury and market even when
-	# their environment backdrop is the same capital district.
+	# Only the fallback needs the small chest; the dedicated composition
+	# already contains the original closed chest at the appropriate scale.
 	if Art!=null:
 		var feature:Texture2D=null
 		match scene:
-			"packs":feature=Art.chest("legendary",false,150)
+			"packs":
+				if treasury==null:feature=Art.chest("legendary",false,150)
 			"shop":feature=Art.icon("gold","legendary",132)
 			"boss":
 				if Combat!=null:feature=Art.sprite(Combat.world_boss(int(game.boss_status().get("level",5))),230,0)

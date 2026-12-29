@@ -120,6 +120,11 @@ var chat_text: RichTextLabel
 var chat_input: LineEdit
 var header_labels: Dictionary = {}
 var nav_buttons: Dictionary = {}
+# Presentation only: one primary anchor survives nested screens and replays.
+var nav_context_primary := "city"
+var nav_group_labels: Dictionary = {}
+var nav_group_by_tab: Dictionary = {}
+const NAV_DETAIL_NAMES = {"calendar":"КАЛЕНДАРЬ","chronicle":"ХРОНИКА","collection":"КОЛЛЕКЦИЯ","wardrobe":"ОБЛИК","profile":"ПРОФИЛЬ","history":"ИСТОРИЯ БОЁВ","stats":"СТАТИСТИКА","scoreboard":"ИТОГИ БОЯ","battle_reports":"ОТЧЁТЫ БОЁВ"}
 var last_side_key = ""
 var last_feed_key = ""
 var last_top_key = ""
@@ -241,6 +246,7 @@ func _world_actor_count()->int:
 
 func _session_created() -> void:
 	current_tab = "city"
+	nav_context_primary = "city"
 	selected_item=""
 	inventory_page=0
 	inventory_query=""
@@ -876,23 +882,40 @@ func _show_notice(message: String) -> void:
 		banner.tooltip_text=banner.text
 		banner.add_theme_color_override("font_color",MUTED)
 
+# The screen is authoritative, never a toggle's optimistic local state.
+func _sync_shell_navigation() -> void:
+	if nav_buttons.is_empty():return
+	if nav_buttons.has(current_tab):nav_context_primary=current_tab
+	var direct_parent: String=str({"calendar":"city","chronicle":"city","collection":"hero","wardrobe":"hero"}.get(current_tab,""))
+	if not direct_parent.is_empty():nav_context_primary=direct_parent
+	if current_tab=="history" and profile_detail_parent.get("route_back","")=="arena":nav_context_primary="arena"
+	if not nav_buttons.has(nav_context_primary):nav_context_primary="city"
+	for key in nav_buttons:
+		var button:Button=nav_buttons[key]
+		if is_instance_valid(button):button.set_pressed_no_signal(key==nav_context_primary)
+	var active_group:String=str(nav_group_by_tab.get(nav_context_primary,""))
+	var detail:String=str(NAV_DETAIL_NAMES.get(current_tab,""))
+	for group in nav_group_labels:
+		var caption:Label=nav_group_labels[group]
+		if not is_instance_valid(caption):continue
+		var active:bool=group==active_group
+		caption.text=str(group)+( "  /  "+detail if active and not detail.is_empty() else "")
+		caption.add_theme_color_override("font_color",TEAL if active else Color("abbabf"))
+
 func _go(tab: String, detail_parent:Dictionary={}) -> void:
 	if ActivityUI.flag(_timing_status().get("pending_save",false)):
+		_sync_shell_navigation()
 		_show_notice("Действие ожидает подтверждения записи. Можно повторить сохранение.");return
 	if _manual_active() and tab!="manual":
+		_sync_shell_navigation()
 		_show_notice("Завершите пошаговое сражение или доверьте его автобою.")
 		return
 	# Ordinary navigation must not accidentally revive a previous profile.
+	# Remember the primary scope of this real route, including nested details
+	# opened from other details. No change to a screen's existing return state.
 	profile_detail_parent=detail_parent
 	current_tab = tab
-	# Keep the parent visibly selected on ordinary secondary screens.
-	# Profile/history return context remains governed by their existing route.
-	var nav_tab:String=str({"calendar":"city","chronicle":"city","collection":"hero","wardrobe":"hero"}.get(tab,tab))
-	if tab=="history" and detail_parent.get("route_back","")=="arena":nav_tab="arena"
-	if tab=="profile" and nav_buttons.has(profile_return):nav_tab=profile_return
-	for key in nav_buttons:
-		var button = nav_buttons[key]
-		if is_instance_valid(button): button.set_pressed_no_signal(key == nav_tab)
+	_sync_shell_navigation()
 	_render_center()
 
 func _class_color(class_id:String)->Color:
@@ -1445,6 +1468,8 @@ func _retry_creation_save()->void:
 func _build_shell() -> void:
 	header_labels.clear()
 	nav_buttons.clear()
+	nav_group_labels.clear()
+	nav_group_by_tab.clear()
 	last_side_key = ""
 	last_feed_key = ""
 	last_top_key = ""
@@ -1468,6 +1493,9 @@ func _build_shell() -> void:
 	for data in [["hero","ГЕРОЙ"],["gold","ЗОЛОТО"],["crystals","КРИСТАЛЛЫ"],["vip","VIP"],["power","МОЩЬ"],["energy","ЭНЕРГИЯ"],["online","ОНЛАЙН"],["clock","ИГРОВОЕ ВРЕМЯ"]]:
 		var header_row=_h(head,6)
 		header_row.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		# Header groups are not equal-width: the player's identity and actual
+		# figures matter more than unused space around a short VIP badge.
+		header_row.size_flags_stretch_ratio=float({"hero":1.8,"gold":1.0,"crystals":.95,"vip":.55,"power":1.2,"energy":1.1,"online":.9,"clock":1.18}.get(str(data[0]),1.0))
 		header_row.alignment=BoxContainer.ALIGNMENT_CENTER
 		if data[0] in ["gold","crystals"]:
 			_texture(header_row,Art.icon("gold" if data[0]=="gold" else "crystal","legendary" if data[0]=="gold" else "rare",48) if Art!=null else null,24,24)
@@ -1489,7 +1517,9 @@ func _build_shell() -> void:
 		if data[0]=="power" and _has_gear_score():header_labels["power_caption"]=caption
 		header_labels[data[0]]=_text(col,"",18,IVORY if data[0] in ["hero","clock"] else (TEAL if data[0]=="online" else GOLD))
 		header_labels[data[0]].text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
-		header_labels[data[0]].custom_minimum_size.x={"clock":132,"hero":122,"energy":74,"power":120,"online":85}.get(str(data[0]),51)
+		header_labels[data[0]].custom_minimum_size.x={"clock":132,"hero":164,"gold":88,"crystals":91,"energy":74,"power":128,"online":85}.get(str(data[0]),51)
+		# Labels that might be ellipsized retain the exact full current value.
+		header_labels[data[0]].mouse_filter=Control.MOUSE_FILTER_PASS
 		if data[0]=="energy":
 			var rest=_button(header_row,"Отдых",func():activity_ui.rest_menu(),57,30,GREEN)
 			rest.add_theme_font_size_override("font_size",14)
@@ -1529,7 +1559,10 @@ func _build_shell() -> void:
 			divider.size_flags_vertical=Control.SIZE_SHRINK_CENTER;divider.mouse_filter=Control.MOUSE_FILTER_IGNORE;tabs.add_child(divider)
 		var group_col=_v(tabs,1)
 		group_col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		_text(group_col,group[0],13,Color("abbabf"))
+		var group_label:=_text(group_col,group[0],14,Color("abbabf"))
+		group_label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+		group_label.add_theme_font_override("font",display_font)
+		nav_group_labels[group[0]]=group_label
 		var group_tabs=_h(group_col,2)
 		for key in group[1]:
 			var pair=[key,names[key]]
@@ -1542,8 +1575,18 @@ func _build_shell() -> void:
 			FrontierSkin.navigation(button) # Only primary world routes, not other menus.
 			button.tooltip_text=str({"shop":"Лавка снаряжения за игровое золото","donation":"Наборы кристаллов за виртуальные рубли · без реальных платежей","vip":"Привилегии и ежедневный подарок","auction":"Торги между игроками мира за игровое золото"}.get(key,pair[1]))
 			button.toggle_mode=true
-			button.set_pressed_no_signal(pair[0]==current_tab)
+			# Visible double-purpose distinction: teal selection, gold keyboard
+			# focus. Two pixels provide a readable ring at the smaller canvas.
+			button.add_theme_stylebox_override("focus",_style(Color(0,0,0,0),GOLD,2,0))
 			nav_buttons[pair[0]]=button
+			nav_group_by_tab[pair[0]]=group[0]
+	# Directional navigation follows the visual order, crossing group dividers.
+	var ordered:Array=nav_buttons.values()
+	for i in ordered.size():
+		var button:Button=ordered[i]
+		button.focus_neighbor_left=button.get_path_to(ordered[posmod(i-1,ordered.size())])
+		button.focus_neighbor_right=button.get_path_to(ordered[(i+1)%ordered.size()])
+	_sync_shell_navigation()
 	offline_panel = _panel(shell,Color("252b2a"),Color("a0b391"),5)
 	var offline_row = _h(offline_panel,8)
 	offline_text = _text(offline_row,"",16,Color("d2e6c6"),true)
@@ -1652,14 +1695,19 @@ func _refresh_live() -> void:
 	var vals = {"hero":str(p.get("nick","Герой")),"hero_caption":"УР. %d · XP %d%%" % [p.get("level",1),xp_pct], "gold":"%s" % _fmt(p.get("gold",0)),"crystals":_fmt(p.get("crystals",0)),"vip":"VIP %s" % p.get("vip",0),"power":_fmt(_stat_power(p)),"energy":"%d/100" % _energy(p),"online":"%d / %d" % [game.online_count(),_world_actor_count()],"clock":_time_string(_display_time())}
 	for k in vals:
 		if header_labels.has(k): header_labels[k].text = vals[k]
+	for data in [["gold","Золото"],["crystals","Кристаллы"],["vip",""],["online","Героев в сети"],["clock","Игровое время"]]:
+		var key:String=str(data[0])
+		if header_labels.has(key):header_labels[key].tooltip_text=(str(data[1])+": " if not str(data[1]).is_empty() else "")+str(vals[key])
 	if header_labels.has("power_caption"):
 		header_labels.power_caption.text="ГС "+_fmt(_gear_score(p))
 		header_labels.power.text="Мощь "+_fmt(_stat_power(p))
 		_attach_rating_hint(header_labels.power,"power")
 		_attach_rating_hint(header_labels.power_caption,"gs")
+		header_labels.power.tooltip_text=header_labels.power.text+"\n"+header_labels.power.tooltip_text
+		header_labels.power_caption.tooltip_text=header_labels.power_caption.text+"\n"+header_labels.power_caption.tooltip_text
 	if header_labels.has("energy"):
 		header_labels["energy"].add_theme_color_override("font_color",GREEN if _energy(p)>=50 else (GOLD if _energy(p)>=20 else RED))
-		header_labels["energy"].tooltip_text="Восстановление 2 энергии за игровую минуту"
+		header_labels["energy"].tooltip_text="Энергия: "+str(vals["energy"])+"\nВосстановление 2 энергии за игровую минуту"
 	if header_labels.has("rest_button"):header_labels["rest_button"].disabled=_catching_up() or (_timing_blocked("rest_player") if _timing_enabled() else _energy(p)>=100)
 	if header_labels.has("hero"):header_labels["hero"].tooltip_text="%s · %s · ур. %d · XP %s / %s" % [p.get("nick","Герой"),_class(p),p.get("level",1),_fmt(p.get("xp",0)),_fmt(xp_need)]
 	if header_labels.has("hero_caption"):header_labels["hero_caption"].tooltip_text=header_labels["hero"].tooltip_text
@@ -1935,6 +1983,7 @@ func _render_center(preserve_scroll: bool = false) -> void:
 	# Solo's existing full-screen compact battle layout.
 	if is_instance_valid(shell_top):shell_top.visible=not combat_scene
 	if is_instance_valid(shell_nav):shell_nav.visible=not combat_scene
+	if not combat_scene:_sync_shell_navigation()
 	if is_instance_valid(shell_chat):shell_chat.visible=not combat_scene
 	_sync_compact_chat()
 	# The capital is the home dashboard; other destinations are dedicated

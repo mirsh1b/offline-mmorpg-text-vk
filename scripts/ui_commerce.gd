@@ -153,6 +153,44 @@ func _screen_collection()->void:
 			var active=tier in status.get("active_tiers",[])
 			ui._text(v,"%d части · %s%s" % [tier,"Активно: " if active else "",", ".join(words)],15,ui.GREEN if active else ui.MUTED,true)
 
+# Read-only maximum using the same fixed currency, key capacity and unit
+# price as Economy.purchase_pack and the timed pack-buy reservation.
+func _pack_bulk_quote(p:Dictionary,pack:Dictionary)->Dictionary:
+	if pack.is_empty() or str(pack.get("id",""))=="free":return {}
+	var currency:String=str(pack.get("currency",""));var price:int=int(pack.get("price",0))
+	if currency not in ["gold","crystals"] or price<=0:return {}
+	var count:int=int(ui.Economy.available_pack_count(p,str(pack["id"]),ui._calendar()))
+	var maximum:int=maxi(0,mini(ui.Economy.MAX_KEYS-count,mini(ui.Economy.MAX_PURCHASE_COUNT,floori(float(int(p.get(currency,0)))/float(price)))))
+	return {"count":maximum,"cost":price*maximum,"price":price,"currency":currency}
+
+func _pack_quote_still_valid(id:String,shown:Dictionary)->bool:
+	var current:Dictionary=_pack_bulk_quote(ui._actor(),ui.Economy.pack_info(id))
+	return not current.is_empty() and int(shown.get("count",0))>0 and current.get("currency")==shown.get("currency") and int(current.get("price",0))==int(shown.get("price",0)) and int(current.get("count",0))>=int(shown["count"]) and int(shown["cost"])==int(shown["count"])*int(shown["price"])
+
+func _confirm_pack_bulk(pack:Dictionary,shown:Dictionary)->void:
+	var id:String=str(pack.get("id",""))
+	if ui._timing_blocked("buy_pack"):ui._show_notice("Герой занят другим действием.");return
+	if not _pack_quote_still_valid(id,shown):
+		ui._show_notice("Кошелёк или лимит ключей изменился. Проверьте обновлённую сумму.");ui._render_center();return
+	var count:int=int(shown["count"]);var cost:int=int(shown["cost"])
+	var currency:String=str(shown["currency"]);var unit:String="золота" if currency=="gold" else "кристаллов"
+	var d=ConfirmationDialog.new()
+	d.set_meta("pack_bulk_confirmation",id)
+	d.title="Покупка ключей"
+	d.dialog_autowrap=true
+	d.min_size=Vector2i(565,190)
+	d.dialog_text="Купить ключи для «%s»?\nКоличество: %s · стоимость: %s %s.\nОстанется %s %s по текущему кошельку. Ключи не открываются автоматически."%[str(pack.get("name","Пак")),ui._fmt(count),ui._fmt(cost),unit,ui._fmt(int(ui._actor().get(currency,0))-cost),unit]
+	if ui._timing_enabled():d.dialog_text+="\nКлючи поступят после завершения игрового действия."
+	d.ok_button_text="Купить";d.cancel_button_text="Отмена"
+	d.confirmed.connect(func():
+		d.queue_free()
+		if ui._timing_blocked("buy_pack") or not _pack_quote_still_valid(id,shown):
+			ui._show_notice("Условия покупки изменились. Проверьте количество и сумму.");ui._render_center();return
+		# Pass the reviewed positive quantity, never the wallet-recomputing -1.
+		ui._action("buy_pack",[id,count]))
+	d.canceled.connect(d.queue_free)
+	ui.add_child(d);d.popup_centered(Vector2i(565,190))
+
 func _screen_packs() -> void:
 	ui._scene_banner("packs","Сокровищница","Открытые вероятности и персональный гарант для каждого вида сундуков.",82)
 	var p = ui._actor()
@@ -208,12 +246,15 @@ func _screen_packs() -> void:
 		if id!="free":
 			var purchases=ui._v(command_blocks,1)
 			purchases.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-			ui._text(purchases,"Купить ключи",13,ui.MUTED)
+			var quote:Dictionary=_pack_bulk_quote(p,pack)
+			var maximum:int=int(quote.get("count",0));var bulk_cost:int=int(quote.get("cost",0))
+			var currency_label:String="зол." if currency=="gold" else "кр."
+			var bulk_caption=ui._text(purchases,"Купить ключи · все %s за %s %s"%[ui._fmt(maximum),ui._fmt(bulk_cost),currency_label],13,ui.MUTED)
+			bulk_caption.set_meta("pack_bulk_quote",id)
 			var buyrow=ui._h(purchases,4);buyrow.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 			var unit = "зол." if currency=="gold" else "кр."
 			var constants=ui.Economy.get_script_constant_map()
 			var capacity=maxi(0,int(constants.get("MAX_KEYS",10000))-count)
-			var purchase_limit=int(constants.get("MAX_PURCHASE_COUNT",1000))
 			var buy = ui._timed_button("buy_pack",buyrow,"Ключ · %s %s" % [ui._fmt(price),unit],func():ui._action("buy_pack",[id,1]),0,32)
 			buy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			buy.add_theme_font_size_override("font_size",15)
@@ -221,16 +262,18 @@ func _screen_packs() -> void:
 			var buy10 = ui._timed_button("buy_pack",buyrow,"×10",func():ui._action("buy_pack",[id,10]),56,32)
 			buy10.disabled = capacity<10 or int(p.get(currency,0))<price*10
 			buy10.tooltip_text = "Купить 10 ключей за %s %s" % [ui._fmt(price*10),unit]
-			var maximum=mini(capacity,mini(purchase_limit,floori(float(int(p.get(currency,0)))/float(maxi(1,price)))))
-			var buyall=ui._timed_button("buy_pack",buyrow,"Все",func():ui._action("buy_pack",[id,-1]),52,32)
+			var buyall=ui._timed_button("buy_pack",buyrow,"Все",func():_confirm_pack_bulk(pack,quote),52,32)
+			buyall.set_meta("pack_bulk_buy",id)
 			buyall.disabled=maximum<=0
-			buyall.tooltip_text="Купить до %d ключей за %s %s (ограничено наличной валютой и лимитом ключей)" % [maximum,ui._fmt(maximum*price),unit]
+			buyall.tooltip_text="Купить %s ключей за %s %s. Количество и сумма будут подтверждены перед покупкой." % [ui._fmt(maximum),ui._fmt(bulk_cost),unit]
 		var openings=ui._v(command_blocks,1)
 		openings.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		ui._text(openings,"Открыть",13,ui.MUTED)
 		var openrow=ui._h(openings,4);openrow.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		for item in [[1,"×1"],[10,"×10"],[-1,"Все"]]:
-			var btn = ui._timed_button("open_pack",openrow,item[1],func():ui._action("open_pack",[id,item[0]]),0,32,ui.GREEN)
+		for item in [[1,"×1"],[10,"×10"],[-1,"Все · "+ui._fmt(count)]]:
+			var reviewed_count:int=count if item[0]==-1 else int(item[0])
+			var btn = ui._timed_button("open_pack",openrow,item[1],func():ui._action("open_pack",[id,reviewed_count]),0,32,ui.GREEN)
+			if item[0]==-1:btn.set_meta("pack_bulk_open",id)
 			btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			btn.disabled = count<(item[0] if item[0]>0 else 1)
 			btn.tooltip_text = "Открыть сундук" if item[0]==1 else "Открыть %d доступных ключей" % (count if item[0]==-1 else item[0])
@@ -272,7 +315,7 @@ func _screen_shop() -> void:
 					icon_item.merge({"name":label,"affinity":"archer","weapon_type":"bow"})
 				_:
 					label="Случайное оружие"
-					explain="Меч, кинжал или посох; может быть не для вашего класса."
+					explain="Меч, кинжал или посох: все можно надеть. Боевые свойства различаются."
 		# A clearly labelled sample of the lowest possible shop rarity.
 		# An unnamed empty-slot placeholder is intentionally dim in the shared
 		# art renderer; it is not appropriate for this product category.

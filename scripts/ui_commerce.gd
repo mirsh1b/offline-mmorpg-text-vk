@@ -237,10 +237,104 @@ func _screen_packs() -> void:
 	ui._text(ui.center,"Для F2P: используйте ежедневный сундук и покупайте обычные ключи за золото, добытое в боях.\n"+ui._free_crystal_note(p),16,ui.MUTED,true)
 
 func _screen_shop() -> void:
-	ui._scene_banner("shop","Торговый квартал","Только игровая валюта. Настоящие деньги никогда не списываются.",82)
+	ui._scene_banner("shop","Лавка снаряжения","Выберите слот. Случайные предметы за игровое золото.",105)
+	var p=ui._actor()
+	if ui.Economy==null:return
+	var products:Array=ui.Economy.shop_catalog(p)
+	var wallet=_card(ui.center,ui.GOLD,7)
+	wallet.set_meta("commerce_compact_shop",true)
+	var values=ui._h(wallet,8)
+	_compact_value(values,"ВАШЕ ЗОЛОТО",ui._fmt(p.get("gold",0)),ui.GOLD)
+	_compact_value(values,"УРОВЕНЬ ПРЕДМЕТОВ",str(p.get("level",1)),ui.TEAL)
+	var affordable:int=products.filter(func(product):return int(product.get("price",0))<=int(p.get("gold",0))).size()
+	_compact_value(values,"ДОСТУПНЫЕ СЛОТЫ","%d / %d"%[affordable,products.size()],ui.TEAL)
+	var guide=_card(ui.center,ui.TEAL,7)
+	ui._text(guide,"Магазин выдаёт случайный предмет выбранного слота вашего уровня. Цвет и характеристики определяются при покупке; на карточке показан пример типа.",16,ui.IVORY,true)
+	_trade_section(ui.center,"КАТАЛОГ СЛОТОВ","У каждого товара указаны реальные шансы и цена в золоте.")
+	var gear=_grid(ui.center,4,8)
+	for product in products:
+		var slot:String=str(product.get("slot","weapon"))
+		var card=_card(gear,ui.GOLD,9)
+		card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		card.set_meta("premium_shop_gear",slot)
+		var body=ui._v(card,5)
+		var headline=ui._h(body,8)
+		var icon_item:Dictionary={"slot":slot,"rarity":1}
+		var label:String=str(ui.SLOT_NAMES.get(slot,slot))
+		var explain:String="Случайные характеристики"
+		if slot=="weapon":
+			match str(p.get("class_id","")):
+				"berserker":
+					label="Двуручный меч"
+					icon_item.merge({"name":label,"affinity":"berserker","weapon_type":"two_handed_sword"})
+				"archer":
+					label="Лук"
+					icon_item.merge({"name":label,"affinity":"archer","weapon_type":"bow"})
+				_:
+					label="Случайное оружие"
+					explain="Меч, кинжал или посох; может быть не для вашего класса."
+		# A clearly labelled sample of the lowest possible shop rarity.
+		# An unnamed empty-slot placeholder is intentionally dim in the shared
+		# art renderer; it is not appropriate for this product category.
+		icon_item["name"]=label
+		var icon=ui._item_icon(headline,icon_item,94)
+		icon.tooltip_text="Образец необычного предмета. Реальный вид и характеристики определяются при покупке."
+		icon.size_flags_vertical=Control.SIZE_SHRINK_CENTER
+		var copy=ui._v(headline,4)
+		copy.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		ui._text(copy,label,22,ui.IVORY,true)
+		ui._text(copy,"Уровень %d"%int(p.get("level",1)),14,ui.TEAL)
+		ui._text(copy,explain,14,ui.MUTED,true)
+		var odds:PackedStringArray=[]
+		var chances=ui._h(body,4)
+		var weights:Array=product.get("weights",[])
+		for idx in range(weights.size()):
+			if float(weights[idx])<=0:continue
+			var rarity_name:String=ui._rarity_name(idx)
+			var probability:String="%s%%"%str(snappedf(float(weights[idx]),.001))
+			odds.append(probability+" "+rarity_name)
+			var chip=_card(chances,ui._rarity_color(idx),3)
+			chip.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			var chip_body=ui._v(chip,1)
+			_center_text(chip_body,rarity_name,13,ui._rarity_color(idx))
+			_center_text(chip_body,probability,16,ui.IVORY)
+		var price:int=int(product.get("price",0))
+		var buy=ui._timed_button("buy_gear",body,"%s зол."%ui._fmt(price),func():ui._action("buy_gear",[slot]),0,41)
+		var gold_short:int=maxi(0,price-int(p.get("gold",0)))
+		var no_identity:bool=int(p.get("item_seq",0))>=ui.Economy.MAX_BALANCE
+		buy.disabled=gold_short>0 or no_identity
+		buy.tooltip_text="Случайный товар · "+" · ".join(odds)
+		if gold_short>0:buy.tooltip_text+="\nНе хватает %s зол."%ui._fmt(gold_short)
+		elif no_identity:buy.tooltip_text+="\nДостигнут лимит идентификаторов предметов."
+	if ui.auction_ui!=null:
+		var bridge=_card(gear,ui.TEAL,9)
+		bridge.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		var body=ui._v(bridge,5)
+		var heading=ui._h(body,8)
+		if ui.Art!=null:ui._texture(heading,ui.Art.icon("gold","legendary",128),82,82)
+		var copy=ui._v(heading,3);copy.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		ui._text(copy,"Нужен конкретный предмет?",20,ui.GOLD,true)
+		ui._text(copy,"Выбирайте реальные лоты по классу, уровню и редкости.",15,ui.IVORY,true)
+		var link=ui._button(body,"Открыть аукцион",func():ui._go("auction"),0,41,ui.TEAL)
+		link.set_meta("commerce_gold_market_link",true)
+
+# Read-only affordability cue matching Economy's current canonical guards.
+# Clicks still go through Game's timed reservation and revalidate everything.
+func _crystal_offer_reason(p:Dictionary,offer:Dictionary,count:int)->String:
+	var budget:int=int(p.get("budget",0))
+	var cost:int=int(offer.get("price",0))*count
+	var quantity:int=int(offer.get("crystals",0))*count
+	if not (budget==-1 and str(p.get("budget_mode",""))=="sandbox") and budget<cost:
+		return "Не хватает %s виртуальных ₽."%ui._fmt(maxi(0,cost-budget))
+	if int(p.get("crystals",0))>ui.Economy.MAX_BALANCE-quantity or int(p.get("donated",0))>ui.Economy.MAX_BALANCE-cost:
+		return "Достигнут лимит игрового кошелька."
+	return ""
+
+func _screen_donation() -> void:
+	ui._scene_banner("shop","Донат · кристаллы","Только виртуальные рубли этого мира. Реальных платежей нет.",105)
 	var p = ui._actor()
 	var wallet = _card(ui.center,ui.GOLD,5)
-	wallet.set_meta("commerce_compact_shop",true)
+	wallet.set_meta("commerce_donation_wallet",true)
 	var w = ui._h(wallet,12)
 	var profile=ui._v(w,0);profile.size_flags_vertical=Control.SIZE_SHRINK_CENTER
 	ui._text(profile,"%s" % ui.MODE_NAMES.get(str(p.get("budget_mode","f2p")),"Герой"),18,ui.GOLD)
@@ -254,7 +348,11 @@ func _screen_shop() -> void:
 	_compact_value(w,"VIP",str(p.get("vip",0)),ui.GOLD)
 	var vip_link=ui._button(w,"Зал VIP",func():ui._go("vip"),110,32)
 	vip_link.tooltip_text="Потрачено: %s виртуальных ₽"%ui._fmt(p.get("donated",0))
-	var crystal_section=_trade_section(ui.center,"КРИСТАЛЛЫ","За виртуальные ₽ · точная цена и объём")
+	if budget==0:
+		var no_budget=_card(ui.center,ui.TEAL,7)
+		ui._text(no_budget,"У вас нет виртуальных рублей для покупки. Кристаллы можно добывать в игре без доната.",16,ui.IVORY,true)
+
+	_trade_section(ui.center,"НАБОРЫ КРИСТАЛЛОВ","За виртуальные ₽ · точный объём и цена покупки")
 	var offers = GridContainer.new()
 	offers.columns = 4
 	offers.add_theme_constant_override("h_separation",8)
@@ -269,7 +367,7 @@ func _screen_shop() -> void:
 		var row = ui._h(card_col,7)
 		var bundle=ui.PremiumSkin.crystal_bundle(quantity)
 		if bundle==null and ui.Art!=null:bundle=ui.Art.icon("crystal","epic",64)
-		var icon=ui._texture(row,bundle,84,84)
+		var icon=ui._texture(row,bundle,114,114)
 		icon.size_flags_vertical=Control.SIZE_SHRINK_CENTER
 		icon.set_meta("premium_crystal_tier",ui.PremiumSkin.crystal_tier(quantity))
 		var col = ui._v(row,2)
@@ -281,60 +379,26 @@ func _screen_shop() -> void:
 		var price = int(offer.get("price",0))
 		if price>0:ui._text(col,"%.2f кр. за виртуальный ₽" % (float(quantity)/float(price)),14,ui.MUTED,true)
 		var command_row=ui._h(card_col,5)
-		var purchase = ui._timed_button("buy_crystals",command_row,"%s ₽" % ui._fmt(price),func():ui._action("buy_crystals",[str(offer.get("id",""))]),0,34)
+		var purchase = ui._timed_button("buy_crystals",command_row,"%s ₽" % ui._fmt(price),func():ui._action("buy_crystals",[str(offer.get("id",""))]),0,38)
 		purchase.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		purchase.disabled = int(p.get("budget",0))>=0 and int(p.get("budget",0))<price
+		var reason:String=_crystal_offer_reason(p,offer,1)
+		purchase.disabled=not reason.is_empty()
 		purchase.tooltip_text="Набор: %s кристаллов за %s виртуальных ₽."%[ui._fmt(quantity),ui._fmt(price)]
-		if purchase.disabled:purchase.tooltip_text+=" Не хватает %s виртуальных ₽."%ui._fmt(maxi(0,price-budget))
-		var ten=ui._timed_button("buy_crystals",command_row,"×10 · %s ₽" % ui._fmt(price*10),func():ui._action("buy_crystals",[str(offer.get("id","")),10]),0,34,ui.TEAL)
+		if purchase.disabled:purchase.tooltip_text+=" "+reason
+		var ten=ui._timed_button("buy_crystals",command_row,"×10 · %s ₽" % ui._fmt(price*10),func():ui._action("buy_crystals",[str(offer.get("id","")),10]),0,38,ui.TEAL)
 		ten.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		ten.disabled=int(p.get("budget",0))>=0 and int(p.get("budget",0))<price*10
+		var ten_reason:String=_crystal_offer_reason(p,offer,10)
+		ten.disabled=not ten_reason.is_empty()
 		ten.tooltip_text="10 наборов: %s виртуальных ₽ · %s кристаллов" % [ui._fmt(price*10),ui._fmt(quantity*10)]
-		if ten.disabled:ten.tooltip_text+=" Не хватает %s виртуальных ₽."%ui._fmt(maxi(0,price*10-budget))
-	if int(p.get("budget",0))==0:
-		ui._text(ui.center,"F2P: "+ui._free_crystal_note(p)+" Игра остаётся полностью доступной.",16,ui.MUTED,true)
-	var gear_title=_trade_section(ui.center,"ОРУЖЕЙНАЯ ЛАВКА","Снаряжение за игровое золото")
-	if ui.auction_ui!=null:ui._button(gear_title,"Торговать с другими игроками · Аукцион",func():ui._go("auction"),0,32)
-	ui._text(gear_title,"У вас: %s зол." % ui._fmt(p.get("gold",0)),16,ui.TEAL)
-	var gear = GridContainer.new()
-	gear.columns = 4
-	gear.add_theme_constant_override("h_separation",6)
-	gear.add_theme_constant_override("v_separation",6)
-	ui.center.add_child(gear)
-	for product in ui.Economy.shop_catalog(p):
-		var slot = str(product.get("slot","weapon"))
-		var c=_card(gear,ui.GOLD,5)
-		c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var row = ui._h(c,5)
-		var label=str(ui.SLOT_NAMES.get(slot,slot))
-		var icon_item={"slot":slot,"rarity":1}
-		if slot=="weapon":
-			match str(p.get("class_id","")):
-				"berserker":
-					label="Двуручный меч"
-					icon_item.merge({"name":label,"affinity":"berserker","weapon_type":"two_handed_sword"})
-				"archer":
-					label="Лук"
-					icon_item.merge({"name":label,"affinity":"archer","weapon_type":"bow"})
-		ui._item_icon(row,icon_item,50)
-		var col = ui._v(row,2)
-		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		ui._text(col,label,16,ui.IVORY,true)
-		var weights:Array=product.get("weights",[])
-		var odds:PackedStringArray=[]
-		for idx in range(weights.size()):
-			if float(weights[idx])<=0:continue
-			odds.append("%s%% %s" % [str(snappedf(float(weights[idx]),.001)),ui._rarity_name(idx)])
-		if not odds.is_empty():ui._text(col," · ".join(odds),13,ui.MUTED,true)
-		var b = ui._timed_button("buy_gear",col,"%s зол." % ui._fmt(product.get("price",0)),func():ui._action("buy_gear",[slot]),0,32)
-		b.disabled = p.get("gold",0)<product.get("price",0)
-		b.tooltip_text = "Случайный товар · "+" · ".join(odds)
-	# F2P has no virtual-RUB budget. Put the genuinely useful gold shop
-	# first rather than leading with sixteen disabled purchase controls.
-	# Keep every real offer, quote and callback; only native node order changes.
-	if str(p.get("budget_mode","f2p"))=="f2p":
-		ui.center.move_child(gear_title,crystal_section.get_index())
-		ui.center.move_child(gear,crystal_section.get_index())
+		if ten.disabled:ten.tooltip_text+=" · "+ten_reason
+	var free=_card(ui.center,ui.TEAL,10)
+	free.set_meta("commerce_crystal_earning",true)
+	var earn=ui._v(free,4)
+	ui._text(earn,"КРИСТАЛЛЫ БЕЗ ДОНАТА",18,ui.TEAL)
+	ui._text(earn,ui._free_crystal_note(p),16,ui.IVORY,true)
+	var links=ui._h(earn,6)
+	ui._button(links,"Подарок дня · VIP",func():ui._go("vip"),180,36,ui.GREEN)
+	ui._button(links,"Сундуки и ключи",func():ui._go("packs"),180,36,ui.TEAL)
 
 func _screen_vip() -> void:
 	ui._scene_banner("shop","Зал привилегий","Награды вашего уровня и путь к следующему. Только виртуальные траты.",82)
@@ -370,7 +434,7 @@ func _screen_vip() -> void:
 	daily.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	daily.disabled=not ui.Economy.daily_available(p,ui._calendar())
 	if daily.disabled:daily.text="Ежедневный подарок уже получен"
-	ui._button(vip_actions,"Пополнить кристаллы виртуально",func():ui._go("shop"),0,39).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	ui._button(vip_actions,"Донат · наборы кристаллов",func():ui._go("donation"),0,39).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	if ui._has_cosmetics():ui._button(vip_actions,"Косметические награды",func():ui._go("wardrobe"),0,39,ui.TEAL).size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	_trade_section(ui.center,"УРОВНИ VIP","Пороги в виртуальных рублях · выделен ваш текущий уровень")
 	var table=_card(ui.center,Color("766044"),4)

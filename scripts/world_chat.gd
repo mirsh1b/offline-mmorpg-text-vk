@@ -77,6 +77,26 @@ static func _vip_announcement_text(a:Dictionary)->String:
 		"Молчаливый":return "Пополнил кристаллы. VIP %d, баланс %d."%[vip,crystals]
 	return "VIP %d. Сейчас %d кристаллов, приоритет сезона — %s."%[vip,crystals,focus]
 
+# Idle planning already chose this exact primary goal. Keep its original
+# source and spam key, merely voice the real goal/progress in the NPC style.
+static func _public_goal_plan(a:Dictionary,message:String,channel:String,context:Dictionary)->bool:
+	var goals:Array=a.get("goals",[])
+	return channel=="Мир" and context.get("kind")=="plan" and not goals.is_empty() and not str(goals[0]).is_empty() and message=="Моя текущая цель: %s."%str(goals[0]).to_lower()
+
+static func _goal_plan_text(a:Dictionary,context:Dictionary)->String:
+	var goal:String=str(a["goals"][0]).to_lower()
+	var level:int=int(a.get("level",1))
+	var progress:String="ур. %d, опыт %d/%d"%[level,int(a.get("xp",0)),Economy.xp_needed(level)] if level<Economy.MAX_LEVEL else "ур. %d, максимум"%level
+	var identity:Dictionary=a.get("identity",{})
+	var focus:String=str(context.get("focus",identity.get("preferred_activity","Подземелья")))
+	match str(identity.get("chat_style","Спокойный")):
+		"Лаконичный":return "Цель: %s. Сейчас %s."%[goal,progress]
+		"Дружелюбный":return "Хочу %s. Пока %s. Удачи всем!"%[goal,progress]
+		"Саркастичный":return "Ну что, пока %s. До цели «%s» ещё работать."%[progress,goal]
+		"Хвастливый":return "Следующая отметка — %s. Сейчас %s; приоритет — %s."%[goal,progress,focus]
+		"Молчаливый":return "Пока %s; цель — %s."%[progress,goal]
+	return "Ближайшая цель — %s. Сейчас %s; сезонный приоритет — %s."%[goal,progress,focus]
+
 static func _loot_dialogue(nick:String)->Array:
 	return ["%s, поздравляю! Такие находки хочется увидеть в профиле."%nick,"Удачное открытие, %s. Я пока собираю свою экипировку."%nick,"О, %s! Теперь интересно, какой билд получится."%nick]
 
@@ -86,7 +106,7 @@ static func _emit(game,a:Dictionary,text:String,channel:String,context:Dictionar
 	if not thread_id.is_empty():meta["thread_id"]=thread_id
 	game.add_chat(str(a.get("nick","Герой")),text,channel,meta)
 	a["last_chat"]=float(game.time_min)
-	# Keep the existing repetition key for the localized recharge wording;
+	# Keep the existing repetition key for localized public wording;
 	# it is used only by the original spam/dedupe gate, never displayed.
 	a["last_chat_text"]=text if canonical_repeat_text.is_empty() else canonical_repeat_text
 
@@ -100,12 +120,14 @@ static func say(game,a:Dictionary,message:String,chance:float=1.0,channel:String
 	# The original chance draw and exact canonical duplicate cutoff remain
 	# ABOVE the presentation-only choice, including the old save key.
 	var recharge:bool=_confirmed_vip_announcement(game,a,message,channel,context)
+	var goal_plan:bool=_public_goal_plan(a,message,channel,context)
 	var source=context.duplicate(true)
 	source["kind"]="vip" if recharge else str(source.get("kind",_kind(message)))
 	source["actor_id"]=str(a["id"])
 	source["source_time"]=float(game.time_min)
 	var thread="chat_%s_%d" % [a["id"],roundi(float(game.time_min)*1000.0)]
-	_emit(game,a,_vip_announcement_text(a) if recharge else text,channel,source,thread,text if recharge else "")
+	var wording:String=_vip_announcement_text(a) if recharge else (_goal_plan_text(a,context) if goal_plan else text)
+	_emit(game,a,wording,channel,source,thread,text if recharge or goal_plan else "")
 	# Short, actual conversations. Other online residents respond to what was
 	# just said, not to an invented achievement or nonexistent participant.
 	if source["kind"] in ["loot","arena","defeat","guild","session","trade","vip"] and game.rng.randf()<0.20*float(a.get("profile",{}).get("sociability",0.5)):

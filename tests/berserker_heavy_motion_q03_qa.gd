@@ -1,0 +1,139 @@
+extends "res://tests/visualfix_native_capture_q06.gd"
+## Real newly created Berserker. The actual entered ability, planted approved
+## artwork, existing renderer and native Game/Main receipt are observed.
+const Art=preload("res://scripts/art.gd")
+const Grounded=preload("res://scripts/grounded_actor_visual.gd")
+const TeamVisual=preload("res://scripts/team_ability_visual.gd")
+const Geometry=preload("res://scripts/team_archer_release.gd")
+var _baseline_observe:bool=false
+var _miss_fixture:bool=false
+var _phase_frames:Dictionary={}
+var _phase_order:Array=[]
+var _event_index:int=-1
+var _event_damage:int=-1
+var _max_ground_error:float=0.0
+var _max_travel:float=0.0
+var _actual_label:bool=false
+var _recovered:bool=false
+var _later_reply:bool=false
+var _early_reply:bool=false
+var _landing_verified:bool=false
+var _ready_during_motion:bool=false
+var _positive_on_miss:bool=false
+var _closest_miss_clearance:float=INF
+var _swing_verified:bool=false
+var _last_frame:int=-1
+
+func _initialize()->void:
+	_baseline_observe="--baseline-observe" in OS.get_cmdline_user_args()
+	_miss_fixture="--miss-fixture" in OS.get_cmdline_user_args()
+	super._initialize()
+
+func _record(phase:String,record:Dictionary)->void:
+	if _phase_frames.has(phase):return
+	var f:TeamBattleView=_field()
+	var geometry:Dictionary=_geometry.inspect(f,"heavy-"+phase,_strict,_strict)
+	if not _baseline_observe:ck(geometry.get("ok",false),"independent native geometry during heavy "+phase)
+	record["geometry"]=geometry
+	if _write_frame("heavy-"+phase):
+		_phase_order.append(phase);_phase_frames[phase]=record
+		print("Q03_HEAVY_FRAME ",phase," ",JSON.stringify(record))
+
+func _native_frame()->void:
+	if not _capture_impact:return
+	var f:TeamBattleView=_field()
+	if not is_instance_valid(f):return
+	var snap:Dictionary=game.manual_state()
+	if f.event_ndx!=snap.get("events",[]).size() or f.events!=snap.get("events",[]) or f.events.size()<=_initial_count:return
+	for i in range(_initial_count,f.events.size()):
+		var ev:Dictionary=f.events[i]
+		if ev.get("actor")==0 and ev.get("skill")=="Размашистый удар" and ev.get("kind") in ["attack","miss"]:
+			_event_index=i;_event_damage=int(ev.damage);break
+	if _event_index<0:return
+	var frame:int=Engine.get_process_frames()
+	if frame<=_last_frame:return
+	_last_frame=frame
+	var actual:Dictionary=f.events[_event_index];var body:Node2D=f.bodies[0]
+	var sprite:Sprite2D=body.get_node("BaseSprite");var size:int=roundi(float(f.sizes[0])*2)
+	var row:Dictionary=f.rows[0];var avatar:int=int(row.get("avatar",0))
+	var idle:Texture2D=Art.base_sprite(row,size,avatar);var swung:Texture2D=Art.sprite_pose(row,"attack",size,avatar)
+	var target:Node2D=f.bodies[int(actual.target)];var target_sprite:Sprite2D=target.get_node("BaseSprite")
+	var motion:String=str(body.get_meta("motion_phase","")) if body.get_meta("motion_event",-1)==_event_index else ""
+	var travel:float=body.position.distance_to(f.positions[0]);_max_travel=maxf(_max_travel,travel)
+	_max_ground_error=maxf(_max_ground_error,Grounded.planted_error(sprite))
+	var source:Dictionary=TeamVisual.source(f.stage,sprite,row,size,"great_swing")
+	var base:Dictionary={"event":_event_index,"actor":actual.actor,"target":actual.target,"damage":actual.damage,"frame":frame,"ground_error":Grounded.planted_error(sprite),"travel":travel,"pose":"idle" if sprite.texture==idle else ("attack" if sprite.texture==swung else "unknown"),"lean":sprite.rotation,"weapon":source,"digest":Worker.digest(snap.events)}
+	if not ck(sprite.texture in [idle,swung] and Grounded.planted_error(sprite)<=.05 and f.ground_contains(body.position),"actual supplied two-handed art and plated sole on arena floor"):return
+	if motion=="anticipation":_record("windup",base)
+	if motion=="strike":
+		if sprite.texture==swung and source.get("kind")=="weapon_mask" and float(source.get("alpha",0))>=.44:_swing_verified=true
+		if actual.kind=="miss" and not source.is_empty():
+			var axis:Vector2=(Vector2(f.positions[actual.target])-Vector2(f.positions[0])).normalized()
+			var clearance:float=Geometry.clearance(f.stage,target_sprite,source.point,axis)
+			_closest_miss_clearance=minf(_closest_miss_clearance,clearance)
+			if not _baseline_observe:ck(clearance>=44.0,"actual miss swing tip stays clear of opaque target")
+		_record("strike",base)
+	if motion=="recovery":_record("recovery",base)
+	if is_instance_valid(f._team_visual_layer):
+		for clip in f._team_visual_layer.clips:
+			if int(clip.index)!=_event_index:continue
+			var cue:Dictionary=clip.cue
+			if not ck(cue.style=="great_swing" and cue.actor==actual.actor and cue.target==actual.target and cue.skill==actual.skill,"actual entered swing identity"):return
+			if clip.phase!="impact":
+				if not ck(cue.damage==0 and cue.absorbed==0 and not cue.crit and not cue.contact,"no unearned damage in heavy windup/strike"):return
+			else:
+				if not ck(cue.damage==actual.damage and cue.absorbed==actual.absorbed and cue.crit==actual.crit,"exact entered heavy outcome receipt"):return
+				if actual.kind=="miss" and (cue.contact or cue.damage>0 or cue.absorbed>0 or clip.has("original_impact_painted")):_positive_on_miss=true
+				var resolved:String="whiff" if actual.kind=="miss" else "impact"
+				if not _phase_frames.has(resolved):
+					_landing_verified=Geometry.impact_verified(f.stage,target_sprite,clip.anchors) and TeamVisual.melee_reaches(clip.anchors,float(clip.size))
+					_record(resolved,base.merged({"anchors":clip.anchors,"contact_verified":_landing_verified,"contact":cue.contact}))
+	var label:String="ПРОМАХ" if actual.kind=="miss" else (("КРИТ! " if actual.crit else "")+"−%d"%actual.damage)
+	for node in f._effects:
+		if is_instance_valid(node) and node is Label and node.has_meta("combat_cue_target") and int(node.get_meta("combat_cue_target"))==int(actual.target) and node.text==label:_actual_label=true
+	if not motion.is_empty():
+		var button:Control=find_meta(ui.center,"skill_id","basic")
+		if is_instance_valid(button) and not button.disabled and int(snap.choice.remaining_ms)==60000:_ready_during_motion=true
+	var reply_index:int=int(target.get_meta("motion_event",-1))
+	if reply_index>_event_index and reply_index<f.events.size() and f.events[reply_index].actor==actual.target:
+		if not _actual_label:_early_reply=true
+		_later_reply=true
+	if _actual_label and motion.is_empty() and travel<.05 and sprite.texture==idle:
+		_recovered=true;_record("settled",base)
+
+func _run()->void:
+	var expected:String=OS.get_environment("RUBEZH_SOLO_QA_XDG").simplify_path()
+	if not ck(_native and _mode==1 and _source.length()==40 and expected.is_absolute_path() and expected==OS.get_environment("XDG_DATA_HOME").simplify_path() and ProjectSettings.globalize_path("user://").simplify_path().begins_with(expected.trim_suffix("/")+"/") and DirAccess.make_dir_recursive_absolute(_out)==OK,"isolated native berserker actual Game fixture"):stop();return
+	_geometry=load("res://tests/combat_visual_overlap_q03.gd")
+	var seed:int=549813 if _miss_fixture else 549814
+	_manifest={"source":_source,"mode":_mode,"case":"berserker-real-heavy-swing","resolution":[_size.x,_size.y],"renderer":DisplayServer.get_name(),"seed":seed,"strict":_strict,"fixture":"actual Game new Berserker, real arena reservation and manual attack"}
+	Engine.max_fps=60;root.borderless=true;root.position=Vector2i.ZERO;root.size=_size
+	game=root.get_node_or_null("Game")
+	if not ck(is_instance_valid(game) and game.player.is_empty() and not FileAccess.file_exists(game.save_path) and root.get_node_or_null("CoopSession")==null,"fresh standalone actual Game"):stop();return
+	game.set_process(false);game.activity_worker_count=1;game.save_enabled=false;game.save_path="user://q03-berserker-swing.save"
+	if not ck(game.create_character("QA Берсерк",0,"berserker","QA Визуал","f2p",seed).get("ok",false) and game.npcs.size()==1000,"actual new berserker and 1000 NPCs"):stop();return
+	game.set_speed(0)
+	if not ck(change_scene_to_file("res://scenes/main.tscn")==OK,"actual Main scene entry"):stop();return
+	await frames(8);ui=current_scene
+	var ticket:Dictionary=await _start();var id:String=str(ticket.get("job_id",""))
+	if not ck(ticket.get("ok",false) and ticket.get("pending",false) and not id.is_empty(),"actual canonical Berserker arena reservation"):stop();return
+	if not await boundary(id) or not _surface(id,"idle") or not await _capture("idle"):stop();return
+	var snap:Dictionary=game.manual_state();_initial_count=snap.events.size()
+	var button:Control=find_meta(ui.center,"skill_id","basic")
+	if not ck(int(snap.choice.actor_index)==0 and button.get_meta("skill_name")=="Размашистый удар","actual Berserker basic choice"):stop();return
+	_capture_impact=true
+	if not await pointer(button) or not ck(await boundary(id),"actual chosen Berserker action reaches next canonical boundary"):stop();return
+	if not _surface(id,"committed") or not await _capture("committed"):stop();return
+	await frames(45)
+	if not ck(not FileAccess.file_exists(game.save_path),"no QA or user save written"):stop();return
+	stop()
+
+func stop()->void:
+	_manifest["heavy_frames"]=_phase_frames;_manifest["heavy_order"]=_phase_order
+	_manifest["heavy_event_index"]=_event_index;_manifest["heavy_damage"]=_event_damage;_manifest["ground_error"]=_max_ground_error;_manifest["body_travel"]=_max_travel
+	ck(_event_index>=0 and (_event_damage==0 if _miss_fixture else _event_damage>0) and _actual_label and _max_ground_error<=.05 and _recovered,"exact real entered Berserker outcome and grounded recovery")
+	if not _baseline_observe:ck(_phase_frames.has("windup") and _phase_frames.has("strike") and _phase_frames.has("recovery") and _ready_during_motion and _later_reply and not _early_reply and _swing_verified and (_miss_fixture or _landing_verified),"distinct actual heavy preparation, strike, truthful outcome and recovery, live input")
+	if not _baseline_observe and _miss_fixture:ck(not _positive_on_miss and _closest_miss_clearance>=44.0 and is_finite(_closest_miss_clearance),"actual miss has clear measured blade, zero damaging contact paint")
+	_manifest["miss_clearance"]=_closest_miss_clearance if is_finite(_closest_miss_clearance) else null
+	print("ROLLING_Q03_HEAVY ","PASS" if failures==0 else "FAIL"," order=",_phase_order," damage=",_event_damage," contact=",_landing_verified," ready=",_ready_during_motion," later_reply=",_later_reply," early_reply=",_early_reply," ground_error=",_max_ground_error," travel=",_max_travel)
+	super.stop()

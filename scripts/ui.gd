@@ -2935,10 +2935,14 @@ func _screen_wardrobe()->void:
 			_text(v,hidden_reason,13,MUTED,true).set_meta("wardrobe_hidden_reason",str(item.get("id","")))
 		elif builtin_neutral:
 			_text(v,"Встроенные крылья комплекта остаются.",13,MUTED,true)
+		if wardrobe_slot=="frame":_text(v,"Рамка относится к портрету, не к телу героя.",13,MUTED,true)
+		var actions=_h(v,5)
 		var select_title:String="Выбрано" if equipped else ("Сохранить выбор" if hidden else "Надеть") if unlocked else "Не получено"
-		var select=_timed_button("equip_cosmetic",v,select_title,func():_action("equip_cosmetic",[str(item.get("slot","")),str(item.get("id",""))]),0,38,TEAL)
+		var select=_timed_button("equip_cosmetic",actions,select_title,func():_action("equip_cosmetic",[str(item.get("slot","")),str(item.get("id",""))]),0,38,TEAL)
+		select.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		select.set_meta("wardrobe_select_id",str(item.get("id","")))
 		select.disabled=not unlocked or equipped
+		if unlocked and not equipped and not hidden:preload("res://scripts/visual_inspector.gd").add_cosmetic_button(self,actions,p,item)
 
 # Economy and pack openings ------------------------------------------------
 func _free_crystal_note(p:Dictionary)->String:

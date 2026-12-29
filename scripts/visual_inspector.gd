@@ -62,7 +62,37 @@ static func add_comparison_button(ui,parent:Control,actor:Dictionary,item_id:Str
 	button.set_meta("visual_inspector_candidate",item_id)
 	button.tooltip_text="Только примерка текущей выбранной вещи. Ничего не надевается."
 
-static func _show(ui,current:Dictionary,after:Dictionary,item:Dictionary)->void:
+# Try-on uses only the existing earned-cosmetic validator on an isolated
+# copy. Never force a cached unlock, grant an achievement, act or save.
+# Full-body previews are only useful for effects the current body can render.
+static func projected_cosmetic_actor(actor:Dictionary,slot:String,id:String)->Dictionary:
+	if slot not in ["wing","aura"] or id.is_empty() or not actor.get("equipment") is Dictionary:return {}
+	if slot=="wing" and Art._baked_wings(actor):return {}
+	var current:Dictionary=Economy.cosmetic_visuals(actor).get(slot,{})
+	if str(current.get("id",""))==id:return {}
+	var copied:Dictionary=actor.duplicate(true)
+	if not Economy.equip_cosmetic(copied,slot,id).get("ok",false):return {}
+	return copied
+
+static func add_cosmetic_button(ui,parent:Control,actor:Dictionary,item:Dictionary)->void:
+	var slot:String=str(item.get("slot",""));var id:String=str(item.get("id",""))
+	if slot not in ["wing","aura"] or not item.get("unlocked",false) or item.get("equipped",false) or (slot=="wing" and Art._baked_wings(actor)):return
+	var actor_id:String=str(actor.get("id",""))
+	var preview:Button=ui._button(parent,"Примерить",func():
+		var current:Dictionary=ui._actor()
+		if str(current.get("id",""))!=actor_id or ui.current_tab!="wardrobe" or ui.wardrobe_slot!=slot:
+			ui._show_notice("Выбранный облик изменился.");return
+		var after:Dictionary=projected_cosmetic_actor(current,slot,id)
+		if after.is_empty() or ui._hero_art_missing(current) or ui._hero_art_missing(after):
+			ui._show_notice("Этот облик недоступен для примерки.");return
+		var chosen:Dictionary=Economy.cosmetic_visuals(after).get(slot,{})
+		if str(chosen.get("id",""))!=id:return
+		_show(ui,current.duplicate(true),after,chosen,true),0,38,ui.TEAL)
+	preview.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	preview.set_meta("wardrobe_preview_cosmetic",id)
+	preview.tooltip_text="Только примерка уже заслуженного эффекта на текущем герое. Ничего не надевается и не расходуется."
+
+static func _show(ui,current:Dictionary,after:Dictionary,item:Dictionary,cosmetic:bool=false)->void:
 	if is_instance_valid(ui.modal):return
 	var comparison:bool=not after.is_empty()
 	var actors:Array[Dictionary]=[current]
@@ -76,7 +106,8 @@ static func _show(ui,current:Dictionary,after:Dictionary,item:Dictionary)->void:
 	# the user views a single truthful snapshot. This does not stop world time.
 	var overlay=Control.new();overlay.z_index=9;overlay.mouse_filter=Control.MOUSE_FILTER_STOP
 	overlay.set_meta("visual_inspector",true);overlay.set_meta("visual_inspector_actor",str(current.get("id","")))
-	overlay.set_meta("visual_inspector_item",str(item.get("id","")))
+	overlay.set_meta("visual_inspector_item","" if cosmetic else str(item.get("id","")))
+	if cosmetic:overlay.set_meta("visual_inspector_cosmetic_id",str(item.get("id","")))
 	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	ui.modal=overlay;ui.add_child(overlay)
 	var fade=ColorRect.new();fade.color=Color("071017ed");fade.mouse_filter=Control.MOUSE_FILTER_STOP
@@ -95,7 +126,8 @@ static func _show(ui,current:Dictionary,after:Dictionary,item:Dictionary)->void:
 		if is_instance_valid(ui.center_scroll):ui.center_scroll.set_deferred("scroll_vertical",scroll_y),112,34,ui.TEAL)
 	close.set_meta("visual_inspector_close",true)
 	var subtext:String="Вид на момент открытия. Надетые вещи и достижения не изменены."
-	if comparison:subtext="Только примерка предмета «%s». Не экипировано, ничего не расходуется."%str(item.get("name","Предмет"))
+	if cosmetic:subtext="Только примерка заслуженного украшения «%s». Не выбрано, ничего не расходуется. ГС, мощь и облик снаряжения не меняются."%str(item.get("name","Облик"))
+	elif comparison:subtext="Только примерка предмета «%s». Не экипировано, ничего не расходуется."%str(item.get("name","Предмет"))
 	ui._text(body,subtext,16,ui.IVORY,true)
 	var row:HBoxContainer=ui._h(body,8)
 	var stages:Array[Control]=[]
@@ -105,9 +137,16 @@ static func _show(ui,current:Dictionary,after:Dictionary,item:Dictionary)->void:
 		var side:PanelContainer=ui._panel(row,Color("101a23"),Color("665842") if i==0 else ui.TEAL,5)
 		side.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		var content:VBoxContainer=ui._v(side,3)
-		var state:Label=ui._text(content,"СЕЙЧАС · НАДЕТО" if i==0 else "ЕСЛИ НАДЕТЬ · НЕ ЭКИПИРОВАНО",17,ui.GOLD if i==0 else ui.TEAL,true)
+		var state_text:String=("СЕЙЧАС · ВЫБРАНО" if i==0 else "ПРИМЕРКА · НЕ ВЫБРАНО") if cosmetic else ("СЕЙЧАС · НАДЕТО" if i==0 else "ЕСЛИ НАДЕТЬ · НЕ ЭКИПИРОВАНО")
+		var state:Label=ui._text(content,state_text,17,ui.GOLD if i==0 else ui.TEAL,true)
 		state.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
-		if comparison:
+		if cosmetic:
+			var slot:String=str(item.get("slot",""))
+			var chosen:Dictionary=Economy.cosmetic_visuals(actor).get(slot,{})
+			var choice:Label=ui._text(content,str(ui.COSMETIC_SLOTS.get(slot,slot))+": "+str(chosen.get("name","Без украшения")),15,ui.GOLD if i==0 else ui.TEAL,true)
+			choice.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+			choice.set_meta("visual_inspector_cosmetic_choice",str(chosen.get("id","")))
+		elif comparison:
 			var slot:String=str(item.get("slot",""))
 			var physical:Dictionary=actor.get("equipment",{}).get(slot,{})
 			var exact:String=str(ui.SLOT_NAMES.get(slot,slot))+": "+str(physical.get("name","Пустой слот"))
@@ -149,8 +188,8 @@ void fragment(){
 		var same:bool=textures[0]==textures[1]
 		if not same and textures[0].get_size()==textures[1].get_size():
 			same=textures[0].get_image().get_data()==textures[1].get_image().get_data()
-		if same:ui._text(body,"Эта замена не меняет отображаемый облик.",16,ui.MUTED,true)
-		else:ui._text(body,"Предпросмотр создан из выбранной вещи и текущей экипировки. Это не результат действия.",15,ui.MUTED,true)
+		if same:ui._text(body,"Этот выбор не меняет отображаемый облик." if cosmetic else "Эта замена не меняет отображаемый облик.",16,ui.MUTED,true)
+		else:ui._text(body,"Показан заслуженный эффект на текущей экипировке. Это не результат действия." if cosmetic else "Предпросмотр создан из выбранной вещи и текущей экипировки. Это не результат действия.",15,ui.MUTED,true)
 	_resize(overlay,card,stages,images)
 	overlay.resized.connect(func():_resize(overlay,card,stages,images))
 	close.grab_focus()

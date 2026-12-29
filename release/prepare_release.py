@@ -358,7 +358,7 @@ def current_solo_journey_gate(godot: Path, project: Path, scratch: Path,
                     env={**env, "XDG_DATA_HOME": str(social_data),
                          "RUBEZH_SOLO_QA_XDG": str(social_data)},
                     log=logs / (version + "-social-c01.log"), timeout=240)
-    if version in ("beta12-visual-hotfix", "beta12-rolling2", "beta12-rolling3", "beta12-rolling4", "beta12-rolling5"):
+    if version in ("beta12-visual-hotfix", "beta12-rolling2", "beta12-rolling3", "beta12-rolling4", "beta12-rolling5", "beta12-rolling6"):
         # The reviewed native presentation acceptance covers both resolutions
         # on the integrated visual-hotfix source. Fresh official headless
         # gates check real Main routes, the canonical meter model and live
@@ -393,7 +393,7 @@ def current_solo_journey_gate(godot: Path, project: Path, scratch: Path,
             checked_run(command, cwd=project, env={**env, "XDG_DATA_HOME": str(data),
                         "RUBEZH_SOLO_QA_XDG": str(data), "RUBEZH_UI_QA_XDG": str(data)},
                         log=logs / (name + ".log"), timeout=timeout)
-    if version in ("beta12-rolling2", "beta12-rolling3", "beta12-rolling4", "beta12-rolling5"):
+    if version in ("beta12-rolling2", "beta12-rolling3", "beta12-rolling4", "beta12-rolling5", "beta12-rolling6"):
         # Fresh targeted headless checks for the reviewed rolling release.
         # All three use real Main/clock paths in isolated profiles, while
         # exact two-resolution native acceptance remains a separate proof.
@@ -415,7 +415,7 @@ def current_solo_journey_gate(godot: Path, project: Path, scratch: Path,
             checked_run(command, cwd=project, env={**env, "XDG_DATA_HOME": str(data),
                         "RUBEZH_SOLO_QA_XDG": str(data), "RUBEZH_UI_QA_XDG": str(data)},
                         log=logs / (name + ".log"), timeout=timeout)
-    if version in ("beta12-rolling3", "beta12-rolling4", "beta12-rolling5"):
+    if version in ("beta12-rolling3", "beta12-rolling4", "beta12-rolling5", "beta12-rolling6"):
         # Fresh actual Main checks for accepted routes, trade and group
         # directory. Earlier solo and rolling2 gates stay intact. The
         # exact native visual proof (including the header and Assassin)
@@ -438,7 +438,7 @@ def current_solo_journey_gate(godot: Path, project: Path, scratch: Path,
             checked_run(command, cwd=project, env={**env, "XDG_DATA_HOME": str(data),
                         "RUBEZH_SOLO_QA_XDG": str(data), "RUBEZH_UI_QA_XDG": str(data)},
                         log=logs / (name + ".log"), timeout=timeout)
-    if version in ("beta12-rolling4", "beta12-rolling5"):
+    if version in ("beta12-rolling4", "beta12-rolling5", "beta12-rolling6"):
         # Fresh actual large-team Main structure, nested shell navigation,
         # physical equipment/upgrade, guild admission and calendar conflicts.
         # Native target/impact, modal layout and Assassin mixed outfit QA
@@ -467,7 +467,7 @@ def current_solo_journey_gate(godot: Path, project: Path, scratch: Path,
             checked_run(command, cwd=project, env={**env, "XDG_DATA_HOME": str(data),
                         "RUBEZH_SOLO_QA_XDG": str(data), "RUBEZH_UI_QA_XDG": str(data)},
                         log=logs / (name + ".log"), timeout=timeout)
-    if version == "beta12-rolling5":
+    if version in ("beta12-rolling5", "beta12-rolling6"):
         # Actual privacy revocation, physical item custody/collection receipts,
         # tactician authority and private treasury actions. Native projectile,
         # icon and chat drawing are separately reviewed on actual OpenGL Main.
@@ -482,6 +482,30 @@ def current_solo_journey_gate(godot: Path, project: Path, scratch: Path,
             ("rolling5-guild-tactician", "rolling_guild_tactician_roster_q06_qa.gd",
              ["--size=1600x900"], 300),
             ("rolling5-guild-treasury", "rolling_guild_treasury_decisions_q06_qa.gd",
+             ["--size=1600x900"], 300),
+        ):
+            data = scratch / name
+            data.mkdir()
+            command = [str(godot), "--headless", "--path", str(project), "--script",
+                       "res://tests/" + script]
+            if args:
+                command += ["--", *args]
+            checked_run(command, cwd=project, env={**env, "XDG_DATA_HOME": str(data),
+                        "RUBEZH_SOLO_QA_XDG": str(data), "RUBEZH_UI_QA_XDG": str(data)},
+                        log=logs / (name + ".log"), timeout=timeout)
+    if version == "beta12-rolling6":
+        # Actual earned cosmetic try-on with no mutation, virtual-wallet
+        # settlement and durable receipts, real manual raid/small-war drafts
+        # and both sides' existing attendance authority. The native icon,
+        # class motion and exact rank navigation are independently accepted.
+        for name, script, args, timeout in (
+            ("rolling6-wardrobe-tryon", "rolling_equipment_wardrobe_q05_qa.gd",
+             ["--size=1600x900"], 300),
+            ("rolling6-virtual-wallet", "rolling_equipment_vip_q05_qa.gd",
+             ["--size=1600x900"], 300),
+            ("rolling6-raid-roster", "rolling_guild_raid_roster_q06_qa.gd",
+             ["--size=1600x900"], 300),
+            ("rolling6-small-war", "rolling_guild_small_war_q06_qa.gd",
              ["--size=1600x900"], 300),
         ):
             data = scratch / name
@@ -640,10 +664,47 @@ def rolling_vip_chat_parity(godot: Path, source: Path, project: Path, scratch: P
                 cwd=project, env=parity_env, log=logs / "rolling5-vip-parity.log", timeout=300)
 
 
+def rolling_goal_chat_parity(godot: Path, source: Path, project: Path, scratch: Path,
+                             env: dict, logs: Path) -> None:
+    # Preserve the previous VIP transition exactly (beta.4 -> beta.5),
+    # then compare beta.5 -> this exact candidate for the newly reviewed
+    # goal wording. Each unchanged comparator protects all 29 non-chat
+    # domains and every unrelated/private ordered chat envelope: no
+    # blanket exceptions for other intentional changes.
+    baseline = "0720c41abd549aa351f5a820736ebf82d5345ebb"
+    subprocess.run(["git", "-C", str(source), "merge-base", "--is-ancestor", baseline, "HEAD"], check=True)
+    old = scratch / "rolling6-goal-parent"
+    old.mkdir()
+    archive = subprocess.run(["git", "-C", str(source), "archive", baseline,
+                              "project.godot", "export_presets.cfg", "assets", "scenes", "scripts", "tests"],
+                             check=True, stdout=subprocess.PIPE).stdout
+    subprocess.run(["tar", "-xf", "-", "-C", str(old)], input=archive, check=True)
+    script = "tests/rolling_goal_chat_q04_parity.gd"
+    shutil.copy2(project / script, old / script)
+    data = scratch / "rolling6-goal-parity-data"
+    data.mkdir()
+    parity_env = {**env, "XDG_DATA_HOME": str(data), "RUBEZH_SOLO_QA_XDG": str(data),
+                  "RUBEZH_UI_QA_XDG": str(data)}
+    checked_run([str(godot), "--headless", "--path", str(old), "--editor", "--import"],
+                cwd=old, env=parity_env, log=logs / "rolling6-goal-parent-import.log", timeout=600)
+    # Reuse the imported exact beta.5 project for the historical VIP
+    # candidate and the new goal baseline; independent durable saves.
+    rolling_vip_chat_parity(godot, source, old, scratch, env, logs)
+    checked_run([str(godot), "--headless", "--path", str(old), "--script", "res://" + script, "--", "--baseline"],
+                cwd=old, env=parity_env, log=logs / "rolling6-goal-parent.log", timeout=300)
+    checked_run([str(godot), "--headless", "--path", str(project), "--script", "res://" + script],
+                cwd=project, env=parity_env, log=logs / "rolling6-goal-parity.log", timeout=300)
+
+
 def game_qa(godot: Path, source: Path, project: Path, scratch: Path, env: dict, logs: Path, channel: str) -> None:
     checked_run([str(godot), "--headless", "--path", str(project), "--check-only", "--script", "res://scripts/game.gd"],
                 cwd=project, env=env, log=logs / "game-parse.log")
     versions, _ = rel.read_config(source, channel)
+    if channel == "beta" and versions == {"game": "0.2.1-beta.6", "launcher": "1.0.0-beta.3"}:
+        source_sha = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
+        current_solo_journey_gate(godot, project, scratch, env, logs, "beta12-rolling6", source_sha)
+        rolling_goal_chat_parity(godot, source, project, scratch, env, logs)
+        return
     if channel == "beta" and versions == {"game": "0.2.1-beta.5", "launcher": "1.0.0-beta.3"}:
         source_sha = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
         current_solo_journey_gate(godot, project, scratch, env, logs, "beta12-rolling5", source_sha)

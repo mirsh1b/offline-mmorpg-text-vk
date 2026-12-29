@@ -224,7 +224,15 @@ func _loadout_item(parent:Control,p:Dictionary,slot:String,bag_count:int)->void:
 		var rarity_label=ui._text(desc,ui._rarity_name(ui._rarity(it)),14,rarity_color,true)
 		if not str(it.get("set_name","")).is_empty():rarity_label.text+=" · "+str(it.get("set_name"))
 		var actions=ui._h(content,5)
-		ui._upgrade_button(actions,it,true).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		var upgrade_button:Button=ui._upgrade_button(actions,it,true)
+		upgrade_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		var enhancement:Dictionary=_enhancement_data(it)
+		if not enhancement.is_empty():
+			upgrade_button.tooltip_text+="\n"+_enhancement_tooltip(p,enhancement)
+			var shortfall:int=maxi(0,int(enhancement["cost"])-int(p.get("gold",0)))
+			if shortfall>0:
+				var shortage=ui._text(desc,"Не хватает %s зол."%ui._fmt(shortfall),13,ui.RED,true)
+				shortage.set_meta("hero_upgrade_shortfall",str(it.get("id","")))
 		_slot_bag_button(actions,slot,bag_count,true)
 		if ui.game.has_method("unequip"):ui._timed_button("unequip",actions,"Снять",func():ui._action("unequip",[slot]),70,32)
 	else:_slot_bag_button(content,slot,bag_count,false)
@@ -475,15 +483,80 @@ func _screen_inventory() -> void:
 	var sell_button=ui._timed_button("sell",actions,"Продать за %s" % ui._fmt(found.get("sell_price",0)),func():ui.selected_item="";ui._action("sell",[id]),0,43,ui.RED)
 	sell_button.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	sell_button.set_meta("inspector_action_item",id)
-	if ui.Economy != null:
-		ui._upgrade_button(detail,found,false)
-		if ui.Economy.has_method("upgrade_chance"):ui._text(detail,ui._upgrade_hint(found),15,ui.MUTED,true)
+	if ui.Economy != null:_inventory_enhancement(detail,p,found)
 	if ui.Economy!=null and rejection.is_empty():_compare_equipment(detail,p,found)
 	# Exact source item attributes remain in the inspector and item tooltips.
 	# Place the purchase/equip decision above details rather than below a
 	# duplicate wall of statistics.
 	ui._line(detail)
 	_item_properties(detail,found)
+
+# Read-only projection. Use the same canonical transform as Economy.upgrade
+# and its published next-rank quote: no duplicate balance/chance formula, RNG
+# or mutation of the actual item/hero. Values describe success only.
+func _enhancement_data(item:Dictionary)->Dictionary:
+	if not ui.Economy.has_method("upgrade_preview"):return {}
+	var quote:Dictionary=ui.Economy.upgrade_preview(item)
+	if quote.is_empty():return {}
+	var improved:Dictionary=item.duplicate(true)
+	improved["upgrade"]=int(quote["rank_after"])
+	ui.Economy._recompute_item(improved)
+	quote["gs_before"]=ui.Economy.gear_item_score(item)
+	quote["gs_after"]=ui.Economy.gear_item_score(improved)
+	# Primary properties first, followed by any other affected total stat.
+	var keys:Array=item.get("main_stats",{}).keys()
+	for key in ui.Economy.STAT_KEYS:
+		if key not in keys:keys.append(key)
+	var lines:PackedStringArray=[]
+	for key in keys:
+		var before:float=float(item.get("stats",{}).get(key,0))
+		var after:float=float(improved.get("stats",{}).get(key,0))
+		if is_zero_approx(after-before):continue
+		var old_text:String=ui._stat_value(str(key),before);var new_text:String=ui._stat_value(str(key),after)
+		if old_text!=new_text:lines.append("%s %s → %s"%[ui._stat_name(str(key)),old_text,new_text])
+	quote["stat_lines"]=lines
+	return quote
+
+func _enhancement_wallet(p:Dictionary,quote:Dictionary)->String:
+	var gold:int=int(p.get("gold",0));var cost:int=int(quote["cost"])
+	if gold<cost:return "Не хватает %s зол. · в кошельке %s"%[ui._fmt(cost-gold),ui._fmt(gold)]
+	return "После попытки: %s зол. в кошельке"%ui._fmt(gold-cost)
+
+func _enhancement_tooltip(p:Dictionary,quote:Dictionary)->String:
+	var lines:PackedStringArray=["ГС предмета при успехе: %s → %s"%[ui._fmt(quote["gs_before"]),ui._fmt(quote["gs_after"])],_enhancement_wallet(p,quote)]
+	var stat_lines:PackedStringArray=quote["stat_lines"]
+	if not stat_lines.is_empty():lines.append("Характеристики предмета при успехе: "+", ".join(stat_lines))
+	return "\n".join(lines)
+
+func _inventory_enhancement(detail:Control,p:Dictionary,item:Dictionary)->void:
+	var button:Button=ui._upgrade_button(detail,item,false)
+	var quote:Dictionary=_enhancement_data(item)
+	if quote.is_empty():
+		ui._text(detail,ui._upgrade_hint(item),15,ui.MUTED,true)
+		return
+	var id:String=str(item.get("id",""))
+	button.tooltip_text+="\n"+_enhancement_tooltip(p,quote)
+	var panel=ui._panel(detail,Color("1b2b35"),Color("536257"),5)
+	panel.set_meta("inventory_upgrade_preview",id)
+	var body=ui._v(panel,2)
+	var row=ui._h(body,5)
+	ui._text(row,"Ранг +%d → +%d"%[quote["rank_before"],quote["rank_after"]],15,ui.GOLD).size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	ui._text(row,"Цена %s зол. · шанс %s%%"%[ui._fmt(quote["cost"]),str(snappedf(float(quote["chance"])*100.0,.1))],14,ui.TEAL)
+	var wallet:Label=ui._text(body,_enhancement_wallet(p,quote),15,ui.RED if int(p.get("gold",0))<int(quote["cost"]) else ui.MUTED,true)
+	wallet.set_meta("upgrade_wallet_state",id)
+	var gain=ui._text(body,"ГС предмета при успехе: %s → %s (+%s)"%[ui._fmt(quote["gs_before"]),ui._fmt(quote["gs_after"]),ui._fmt(quote["gear_score_gain"])],15,ui.GREEN,true)
+	gain.set_meta("upgrade_gs_preview",id)
+	var stat_lines:PackedStringArray=quote["stat_lines"]
+	if not stat_lines.is_empty():
+		var stat_preview=ui._text(body,"При успехе: "+" · ".join(stat_lines.slice(0,3)),14,ui.IVORY,true)
+		stat_preview.set_meta("upgrade_stat_preview",id)
+		stat_preview.tooltip_text="Характеристики предмета при успехе:\n"+"\n".join(stat_lines)
+		stat_preview.mouse_filter=Control.MOUSE_FILTER_PASS
+		if stat_lines.size()>3:stat_preview.text+=" · ещё %d (подсказка)"%(stat_lines.size()-3)
+	if float(quote["chance"])<1.0:
+		ui._text(body,"В среднем %s зол. до следующего ранга (не гарантия)."%ui._fmt(quote["expected_gold"]),14,ui.MUTED,true)
+		var safety=ui._text(body,"Неудача расходует золото; предмет и прежняя заточка сохраняются.",14,ui.GOLD,true)
+		safety.set_meta("upgrade_failure_note",id)
 
 func _remember_inventory_draft(value:String)->void:
 	_inventory_draft_base=ui.inventory_query

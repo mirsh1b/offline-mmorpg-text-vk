@@ -4,6 +4,9 @@ extends "res://tests/visualfix_native_capture_q06.gd"
 ## neither adds events nor changes presentation speed or simulation time.
 const Grounded=preload("res://scripts/grounded_actor_visual.gd")
 var _baseline_observe:bool=false
+var _miss_fixture:bool=false
+var _reply_after_contact:bool=false
+var _positive_paint_on_miss:bool=false
 var _phase_frames:Dictionary={}
 var _phase_order:Array=[]
 var _event_index:int=-1
@@ -18,6 +21,7 @@ var _last_frame:int=-1
 
 func _initialize()->void:
 	_baseline_observe="--baseline-observe" in OS.get_cmdline_user_args()
+	_miss_fixture="--miss-fixture" in OS.get_cmdline_user_args()
 	super._initialize()
 
 func _record_frame(phase:String,f:TeamBattleView,record:Dictionary)->void:
@@ -54,7 +58,14 @@ func _native_frame()->void:
 			else:
 				if not ck(cue.damage==actual.damage and cue.absorbed==actual.absorbed and cue.crit==actual.crit,"exact committed mage impact receipt"):return
 			var painted:Dictionary=clip.get("rendered_arcane_orb",{})
-			if not painted.is_empty():_paint_proofs+=1
+			if not painted.is_empty():
+				_paint_proofs+=1
+				var expected_phase:String="charge" if phase=="anticipation" else ("flight" if phase=="windup" else "impact")
+				if not ck(painted.single_core and painted.phase==expected_phase,"one actual drawn arcane core for entered phase"):return
+				if phase=="windup" and not ck(Vector2(painted.center).distance_to(f._team_visual_layer._ranged_center("arcane_orb",clip.anchors.from,clip.anchors.to,float(clip.progress),float(clip.size)))<.01,"native orb tracks exact verified flight path"):return
+				if phase=="impact":
+					if actual.kind=="miss":_positive_paint_on_miss=true
+					if not ck(painted.actual_hp_damage==actual.damage and Vector2(painted.center).distance_to(Vector2(clip.anchors.to))<.01,"one localized positive contact at verified actual landing"):return
 			var common:Dictionary={"event":_event_index,"actor":actual.actor,"target":actual.target,"damage":actual.damage,"frame":frame,"phase":phase,"progress":clip.get("progress",clip.get("age",0)),"paint":painted,"ground_error":Grounded.planted_error(sprite),"digest":Worker.digest(snap.events)}
 			if phase=="anticipation":
 				_source_checked=true
@@ -65,9 +76,15 @@ func _native_frame()->void:
 			elif phase=="impact":
 				_landing_checked=bool(actual.kind=="miss" or int(actual.damage)+int(actual.absorbed)>0) and float(clip.anchors.get("source_alpha",0))>=.44
 				_record_frame("impact",f,common)
+	var label:String="ПРОМАХ" if actual.kind=="miss" else (("КРИТ! " if actual.crit else "")+"−%d"%actual.damage)
 	for node in f._effects:
-		if is_instance_valid(node) and node is Label and node.has_meta("combat_cue_target") and int(node.get_meta("combat_cue_target"))==int(actual.target) and node.text==("КРИТ! " if actual.crit else "")+"−%d"%actual.damage:
+		if is_instance_valid(node) and node is Label and node.has_meta("combat_cue_target") and int(node.get_meta("combat_cue_target"))==int(actual.target) and node.text==label:
 			_actual_label=true
+	var reply:Node2D=f.bodies[int(actual.target)]
+	var reply_index:int=int(reply.get_meta("motion_event",-1))
+	if reply_index>_event_index and reply_index<f.events.size() and f.events[reply_index].actor==actual.target:
+		if not _baseline_observe and not ck(_phase_frames.has("recovery") if _miss_fixture else _phase_frames.has("impact"),"actual later NPC reply starts after Mage presentation, not before"):return
+		_reply_after_contact=true
 	if body.get_meta("motion_event",-1)==_event_index and body.get_meta("motion_phase","")=="recovery":
 		_record_frame("recovery",f,{"event":_event_index,"frame":frame,"ground_error":Grounded.planted_error(sprite),"distance":body.position.distance_to(f.positions[0]),"digest":Worker.digest(snap.events)})
 	if _phase_frames.has("recovery") and not body.has_meta("motion_event") and body.position.distance_to(f.positions[0])<.1:
@@ -77,12 +94,13 @@ func _run()->void:
 	var expected:String=OS.get_environment("RUBEZH_SOLO_QA_XDG").simplify_path()
 	if not ck(_native and _mode==1 and _source.length()==40 and expected.is_absolute_path() and expected==OS.get_environment("XDG_DATA_HOME").simplify_path() and ProjectSettings.globalize_path("user://").simplify_path().begins_with(expected.trim_suffix("/")+"/") and DirAccess.make_dir_recursive_absolute(_out)==OK,"isolated native mage actual Game fixture"):stop();return
 	_geometry=load("res://tests/combat_visual_overlap_q03.gd")
-	_manifest={"source":_source,"mode":_mode,"case":"mage-arcane-orb","resolution":[_size.x,_size.y],"renderer":DisplayServer.get_name(),"seed":549814,"strict":_strict,"fixture":"actual Game new Mage, real arena reservation and manual attack"}
+	var seed:int=549813 if _miss_fixture else 549814
+	_manifest={"source":_source,"mode":_mode,"case":"mage-arcane-orb","resolution":[_size.x,_size.y],"renderer":DisplayServer.get_name(),"seed":seed,"strict":_strict,"fixture":"actual Game new Mage, real arena reservation and manual attack"}
 	Engine.max_fps=60;root.borderless=true;root.position=Vector2i.ZERO;root.size=_size
 	game=root.get_node_or_null("Game")
 	if not ck(is_instance_valid(game) and game.player.is_empty() and not FileAccess.file_exists(game.save_path) and root.get_node_or_null("CoopSession")==null,"fresh standalone actual Game"):stop();return
 	game.set_process(false);game.activity_worker_count=1;game.save_enabled=false;game.save_path="user://q03-mage-orb.save"
-	if not ck(game.create_character("QA Маг",0,"mage","QA Визуал","f2p",549814).get("ok",false) and game.npcs.size()==1000,"actual new mage and 1000 NPCs"):stop();return
+	if not ck(game.create_character("QA Маг",0,"mage","QA Визуал","f2p",seed).get("ok",false) and game.npcs.size()==1000,"actual new mage and 1000 NPCs"):stop();return
 	game.set_speed(0)
 	if not ck(change_scene_to_file("res://scenes/main.tscn")==OK,"actual Main scene entry"):stop();return
 	await frames(8);ui=current_scene
@@ -102,7 +120,10 @@ func _run()->void:
 func stop()->void:
 	_manifest["orb_frames"]=_phase_frames;_manifest["orb_order"]=_phase_order
 	_manifest["orb_event_index"]=_event_index;_manifest["orb_damage"]=_event_damage;_manifest["ground_error"]=_max_ground_error;_manifest["recovered"]=_recovered
-	ck(_event_index>=0 and _event_damage>0 and _actual_label and _source_checked and _landing_checked and _max_ground_error<=.05 and _recovered,"one real positive Mage event, exact native damage cue and grounded stable recovery")
-	if not _baseline_observe:ck(_phase_frames.has("charge") and _phase_frames.has("flight") and _phase_frames.has("impact") and _phase_frames.has("recovery") and _phase_order.find("charge")<_phase_order.find("flight") and _phase_order.find("flight")<_phase_order.find("impact") and _paint_proofs>=3,"actual ordered distinct new charge/flight/contact and recovery frames")
+	if _miss_fixture:
+		ck(_event_index>=0 and _event_damage==0 and _actual_label and _source_checked and _max_ground_error<=.05 and _recovered and not _positive_paint_on_miss and _reply_after_contact,"one real canonical miss, no fake positive impact and later actual reply")
+	else:
+		ck(_event_index>=0 and _event_damage>0 and _actual_label and _source_checked and _landing_checked and _max_ground_error<=.05 and _recovered,"one real positive Mage event, exact native damage cue and grounded stable recovery")
+		if not _baseline_observe:ck(_phase_frames.has("charge") and _phase_frames.has("flight") and _phase_frames.has("impact") and _phase_frames.has("recovery") and _phase_order.find("charge")<_phase_order.find("flight") and _phase_order.find("flight")<_phase_order.find("impact") and _paint_proofs>=3 and _reply_after_contact,"actual ordered distinct charge/flight/contact/recovery and later committed reply")
 	print("ROLLING_Q03_ORB ","PASS" if failures==0 else "FAIL"," order=",_phase_order," paint_proofs=",_paint_proofs," source=",_source_checked," landing=",_landing_checked," actual_damage=",_event_damage," grounded_error=",_max_ground_error," recovered=",_recovered)
 	super.stop()

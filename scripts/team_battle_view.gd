@@ -1094,17 +1094,41 @@ func show_snapshot(snapshot:Dictionary,presentation_start:int=-1)->void:
 	if start<0:start=_standalone_manual_cursor.advance(snapshot,"team-view:%d"%get_instance_id(),true)
 	start=clampi(maxi(start,es.size()-6),0,es.size())
 	var recent:Array=AbilityPresentation.prefix_cues(snapshot,start)
+	# In the small manual Mage duel, a later committed reply used to
+	# lunge while the visible orb was still airborne, invalidating the
+	# genuine target landing. Play the player's entered orb first, then
+	# that already-committed reply. This delays cosmetics only; the same
+	# complete prefix, live meter and next canonical choice are present.
+	if _is_duel() and not mass_mode:
+		for i in recent.size():
+			var item:Dictionary=recent[i];var cue:Dictionary=item.cue
+			if i>=recent.size()-1 or cue.get("style")!="arcane_orb" or int(cue.get("actor",-1))!=active_index or not rows.has(active_index) or int(rows[active_index].get("side",1))!=0 or int(rows[active_index].get("hp",0))<=0:continue
+			var rest:Array=recent.slice(i+1)
+			if not rest.any(func(r):return r.event.get("actor")!=active_index and r.event.get("kind") in ["attack","miss"]):continue
+			# Retain the same bounded three highlights. The earlier real
+			# orb gets one; the latest two actual reply cues follow it.
+			_present_manual_suffix([item],1)
+			var generation:int=_generation
+			var delay:Tween=_track(create_tween().set_speed_scale(speed_multiplier))
+			delay.tween_interval(.48)
+			delay.tween_callback(func():
+				if generation==_generation and _manual and not complete:_present_manual_suffix(rest,2)
+			)
+			return
+	_present_manual_suffix(recent,3)
+
+func _present_manual_suffix(recent:Array,highlight_limit:int)->void:
 	var moved:Dictionary={};var highlighted:int=0;var close_contact_used:bool=false
 	for i in range(recent.size()-1,-1,-1):
 		var item:Dictionary=recent[i];var ev:Dictionary=item.event;var cue:Dictionary=item.cue
 		var actor:int=int(ev.get("actor",-1))
 		if not moved.has(actor) and moved.size()<3 and str(ev.get("kind","")) in ["attack","miss"]:
 			moved[actor]=true
-			var near_melee:bool=highlighted<3 and _mass_front_contact(cue)
-			var flew:bool=_mass_actor_motion(ev,cue,int(item.index),highlighted<3 and (not near_melee or not close_contact_used))
+			var near_melee:bool=highlighted<highlight_limit and _mass_front_contact(cue)
+			var flew:bool=_mass_actor_motion(ev,cue,int(item.index),highlighted<highlight_limit and (not near_melee or not close_contact_used))
 			if near_melee and bool(cue.get("team_direct_defer_label",false)):close_contact_used=true
 			if not cue.is_empty():cue["external_arrow"]=flew
-		if highlighted<3:
+		if highlighted<highlight_limit:
 			_mass_effect(ev,cue,int(item.index));highlighted+=1
 		elif moved.has(actor) and not _named_direct(cue):_ability_emit(cue,"windup")
 

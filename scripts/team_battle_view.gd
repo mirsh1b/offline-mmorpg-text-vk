@@ -1102,16 +1102,23 @@ func show_snapshot(snapshot:Dictionary,presentation_start:int=-1)->void:
 	if _is_duel() and not mass_mode:
 		for i in recent.size():
 			var item:Dictionary=recent[i];var cue:Dictionary=item.cue
-			if i>=recent.size()-1 or not (cue.get("style") in ["arcane_orb","arrow"] or _solo_heavy(cue) or _solo_dagger(cue)) or int(cue.get("actor",-1))!=active_index or not rows.has(active_index) or int(rows[active_index].get("side",1))!=0 or int(rows[active_index].get("hp",0))<=0:continue
+			if i>=recent.size()-1 or not (cue.get("style") in ["arcane_orb","arrow"] or _solo_heavy(cue) or _solo_dagger(cue) or _solo_steel(cue)) or int(cue.get("actor",-1))!=active_index or not rows.has(active_index) or int(rows[active_index].get("side",1))!=0 or int(rows[active_index].get("hp",0))<=0:continue
 			var rest:Array=recent.slice(i+1)
 			if not rest.any(func(r):return r.event.get("actor")!=active_index and r.event.get("kind") in ["attack","miss"]):continue
 			# Retain the same bounded three highlights. The earlier real
 			# shot gets one; the latest two actual reply cues follow it.
+			# The Warrior often has heal and reflect after the counter;
+			# preserve its actual direct opponent reply as one of the two.
+			if _solo_steel(cue) and rest.size()>2:
+				var actual_reply:Dictionary={}
+				for later in rest:
+					if later.event.get("actor")!=active_index and later.event.get("kind") in ["attack","miss"]:actual_reply=later
+				if not actual_reply.is_empty() and actual_reply!=rest.back():rest=[actual_reply,rest.back()]
 			if cue.style=="arrow":cue["ordered_solo_reply"]=true
 			_present_manual_suffix([item],1)
 			var generation:int=_generation
 			var delay:Tween=_track(create_tween().set_speed_scale(speed_multiplier))
-			delay.tween_interval(BowVFX.MEASURED_DRAW+BowVFX.MEASURED_FLIGHT+BowVFX.MEASURED_REPLY_GAP if cue.style=="arrow" else (.72 if _solo_heavy(cue) else (.56 if _solo_dagger(cue) else .48)))
+			delay.tween_interval(BowVFX.MEASURED_DRAW+BowVFX.MEASURED_FLIGHT+BowVFX.MEASURED_REPLY_GAP if cue.style=="arrow" else (.72 if _solo_heavy(cue) else (.56 if _solo_dagger(cue) else (.63 if _solo_steel(cue) else .48))))
 			delay.tween_callback(func():
 				if generation==_generation and _manual and not complete:_present_manual_suffix(rest,2)
 			)
@@ -1397,6 +1404,14 @@ func _solo_dagger(cue:Dictionary)->bool:
 	var row:Dictionary=rows[active_index]
 	return int(row.get("side",1))==0 and str(row.get("class_id",""))=="assassin" and _named_direct(cue) and Art.weapon_mask(row,roundi(float(sizes[active_index])*2),int(row.get("avatar",0)),"idle")!=null
 
+# Warrior has the real sword mask, but ordinarily no alternate pose.
+# Give the selected basic a shield-led advance, not a fictional swing
+# raster. Keep the actual opaque blade as the source for every contact.
+func _solo_steel(cue:Dictionary)->bool:
+	if not (_manual and _is_duel() and _ground_scene=="arena" and cue.get("style")=="steel_slice" and cue.get("actor")==active_index and rows.has(active_index)):return false
+	var row:Dictionary=rows[active_index]
+	return int(row.get("side",1))==0 and str(row.get("class_id",""))=="warrior" and _named_direct(cue) and Art.weapon_mask(row,roundi(float(sizes[active_index])*2),int(row.get("avatar",0)),"idle")!=null
+
 # Advance along the actual painted-ground formation segment, never vertically
 # lift the cutout. If another actor blocks the path or true geometry does not
 # permit contact, keep the short weight transfer and truthful label instead.
@@ -1417,11 +1432,15 @@ func _direct_advance(cue:Dictionary,anchors:Dictionary,move:Vector2,compact:bool
 	# lunge for unknown/missing masks; retain the bounded floor segment.
 	var quick:bool=compact and _solo_dagger(cue) and anchors.get("source_kind")=="weapon_mask"
 	if quick:cap=204.0
+	# The real lowered sword lies nearer the warrior's own feet than a
+	# dagger. The shield leads the close step; still bound foot separation.
+	var steel:bool=compact and _solo_steel(cue) and anchors.get("source_kind")=="weapon_mask"
+	if steel:cap=224.0
 	if _ground_scene!="arena" and not _is_duel():cap=minf(cap,62.0) # preserve existing PvE team composition
 	var gap:float=maxf(3.0,float(p.gap)*_direct_scale(cue))
 	var travel:float=clampf((Vector2(anchors.to)-Vector2(anchors.from)).dot(move)-gap,0.0,cap)
 	var target_foot:Vector2=bodies[target].position
-	travel=minf(travel,maxf(0.0,(target_foot-start).dot(move)-(.22 if quick else .27)*(float(sizes[actor])+float(sizes[target]))))
+	travel=minf(travel,maxf(0.0,(target_foot-start).dot(move)-(.18 if steel else (.22 if quick else .27))*(float(sizes[actor])+float(sizes[target]))))
 	for id in bodies:
 		if id==actor or id==target or int(rows[id].get("hp",0))<=0:continue
 		var other:Vector2=bodies[id].position-start
@@ -1445,6 +1464,11 @@ func _schedule_direct(t:Tween,ev:Dictionary,cue:Dictionary,index:int,compact:boo
 	var p:Dictionary=TeamVisual.profile(str(cue.style));var ranged:bool=str(rows[actor].get("class_id",""))=="mage"
 	var exact_pose:bool=str(rows[actor].get("class_id",""))=="berserker" and Art.has_pose(rows[actor],"attack",int(rows[actor].get("avatar",0)))
 	var quick:bool=_solo_dagger(cue)
+	var steel:bool=_solo_steel(cue)
+	if steel:
+		# Deliberate shield-first weight transfer, distinct from the
+		# dagger dash and the heavier full two-handed lunge.
+		p.merge({"anticipation":.140,"strike":.160,"hold":.090,"recovery":.200,"back":11.0,"lean_back":.045,"lean_forward":.135},true)
 	if quick:
 		# Quicker than the heavy swing: a light preload, accelerating
 		# blade lunge and short nimble return, still on the same foot pivots.
@@ -1456,9 +1480,10 @@ func _schedule_direct(t:Tween,ev:Dictionary,cue:Dictionary,index:int,compact:boo
 	# read preparation, single flight and contact separately. The bigger
 	# allowance is only for the existing cosmetic Tween, never domain time.
 	var heavy:bool=_solo_heavy(cue)
-	var visual_budget:float=.70 if heavy else (.54 if quick else (.48 if not mass_mode and ranged and cue.style=="arcane_orb" else .26))
+	var visual_budget:float=.70 if heavy else (.54 if quick else (.60 if steel else (.48 if not mass_mode and ranged and cue.style=="arcane_orb" else .26)))
 	var factor:float=minf(1.0,visual_budget/(float(p.anticipation)+float(p.strike)+float(p.hold)+float(p.recovery))) if compact else 1.0
 	var back:Vector2=_safe_step(actor,start,start-move*float(p.back)*(.64 if compact and not heavy else 1.0))
+	var initial_z:int=body.z_index
 	var key:Dictionary={"from":back,"to":start,"anchors":{},"began":false,"restored":false}
 	_named_motion_actors[actor]=index
 	var g:int=_generation
@@ -1486,15 +1511,23 @@ func _schedule_direct(t:Tween,ev:Dictionary,cue:Dictionary,index:int,compact:boo
 		var anchors:Dictionary=_direct_geometry(cue,index,65.0 if compact else 7.0)
 		key.anchors=anchors;key.from=body.position
 		var reach:Dictionary=anchors
-		if quick and anchors.get("source_kind")=="weapon_mask" and is_instance_valid(sprite):
+		var depth:Vector2=Vector2.ZERO
+		if (quick or steel) and anchors.get("source_kind")=="weapon_mask" and is_instance_valid(sprite):
 			# Measure the real blade at the final planted lean, not the
 			# recoiled position. Restore now; only the Tween draws motion.
 			var pre_lean:float=sprite.rotation
+			# The shield bearer steps into the adjacent near-floor lane on
+			# contact. This keeps both bodies/feet distinct with the actual
+			# low sword reaching the enemy's visible boot, not through a torso.
+			var pre_position:Vector2=body.position
+			if steel and cue.kind=="attack" and ground_contains(pre_position+Vector2(0,24)):body.position+=Vector2(0,24)
 			_lean_actor(actor,lean_forward)
 			var posed:Dictionary=_direct_geometry(cue,index,65.0)
+			var advance_depth:Vector2=body.position-pre_position
+			body.position=pre_position
 			_lean_actor(actor,pre_lean)
-			if posed.get("source_kind")=="weapon_mask":reach=posed
-		key.to=_safe_step(actor,body.position,start+move*(3.0 if compact else 6.0)) if ranged else _direct_advance(cue,reach,move,compact)
+			if posed.get("source_kind")=="weapon_mask":reach=posed;depth=advance_depth
+		key.to=_safe_step(actor,body.position,start+move*(3.0 if compact else 6.0)) if ranged else _direct_advance(cue,reach,move,compact)+depth
 		if _ground_scene=="arena" and not ground_contains(key.to):key.to=start
 		if paint and not anchors.is_empty():
 			var target_sprite:Sprite2D=bodies[target].get_node_or_null("BaseSprite")
@@ -1504,6 +1537,9 @@ func _schedule_direct(t:Tween,ev:Dictionary,cue:Dictionary,index:int,compact:boo
 		if g!=_generation or complete or not is_instance_valid(body):return
 		var q:float=Footwork.strike(str(cue.style),u)
 		body.position=Vector2(key.from).lerp(Vector2(key.to),q)
+		# The real near-floor step draws in front, not with the distant
+		# enemy's sword painted over the foreground warrior's face.
+		if steel:body.z_index=maxi(initial_z,bodies[target].z_index+1) if body.position.y>start.y+2.0 else initial_z
 		_lean_actor(actor,lerpf(lean_forward*.42 if ranged else lean_back,lean_forward,q))
 		_mark_motion(actor,index,cue,"strike",move,u,paint)
 		if bool(key.began) and is_instance_valid(_team_visual_layer):_team_visual_layer.progress(index,u)
@@ -1522,6 +1558,7 @@ func _schedule_direct(t:Tween,ev:Dictionary,cue:Dictionary,index:int,compact:boo
 	t.tween_method(func(u:float):
 		if g!=_generation or complete or not is_instance_valid(body):return
 		body.position=Vector2(key.to).lerp(start,u)
+		if steel:body.z_index=maxi(initial_z,bodies[target].z_index+1) if body.position.y>start.y+2.0 else initial_z
 		# Recover stance before the final planted rest; attack art does not
 		# slide through the entire return as a rigid duplicate silhouette.
 		if u>=.46 and not bool(key.restored):
@@ -1532,6 +1569,7 @@ func _schedule_direct(t:Tween,ev:Dictionary,cue:Dictionary,index:int,compact:boo
 	t.tween_callback(func():
 		if g!=_generation or complete or not is_instance_valid(body):return
 		_direct_pose(actor,"idle");_lean_actor(actor,0.0)
+		if steel:body.z_index=initial_z
 		_retire_motion(actor,index)
 		if _named_motion_actors.get(actor)==index:_named_motion_actors.erase(actor)
 	)

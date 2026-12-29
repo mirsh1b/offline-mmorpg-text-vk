@@ -107,6 +107,14 @@ static func _show(ui,current:Dictionary,after:Dictionary,item:Dictionary)->void:
 		var content:VBoxContainer=ui._v(side,3)
 		var state:Label=ui._text(content,"СЕЙЧАС · НАДЕТО" if i==0 else "ЕСЛИ НАДЕТЬ · НЕ ЭКИПИРОВАНО",17,ui.GOLD if i==0 else ui.TEAL,true)
 		state.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+		if comparison:
+			var slot:String=str(item.get("slot",""))
+			var physical:Dictionary=actor.get("equipment",{}).get(slot,{})
+			var exact:String=str(ui.SLOT_NAMES.get(slot,slot))+": "+str(physical.get("name","Пустой слот"))
+			if not physical.is_empty():exact+=" · %s · ур. %d · +%d"%[ui._rarity_name(ui._rarity(physical)),int(physical.get("level",1)),int(physical.get("upgrade",0))]
+			var item_label:Label=ui._text(content,exact,15,ui._rarity_color(ui._rarity(physical)) if not physical.is_empty() else ui.MUTED,true)
+			item_label.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+			item_label.set_meta("visual_inspector_slot_item",str(physical.get("id","")))
 		var stage=Control.new();stage.clip_contents=true;stage.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		stage.mouse_filter=Control.MOUSE_FILTER_IGNORE;stage.set_meta("visual_inspector_stage",i)
 		content.add_child(stage);stages.append(stage)

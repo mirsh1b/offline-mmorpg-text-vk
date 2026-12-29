@@ -120,6 +120,11 @@ var chat_text: RichTextLabel
 var chat_input: LineEdit
 var header_labels: Dictionary = {}
 var nav_buttons: Dictionary = {}
+# Presentation only: one primary anchor survives nested screens and replays.
+var nav_context_primary := "city"
+var nav_group_labels: Dictionary = {}
+var nav_group_by_tab: Dictionary = {}
+const NAV_DETAIL_NAMES = {"calendar":"КАЛЕНДАРЬ","chronicle":"ХРОНИКА","collection":"КОЛЛЕКЦИЯ","wardrobe":"ОБЛИК","profile":"ПРОФИЛЬ","history":"ИСТОРИЯ БОЁВ","stats":"СТАТИСТИКА","scoreboard":"ИТОГИ БОЯ","battle_reports":"ОТЧЁТЫ БОЁВ"}
 var last_side_key = ""
 var last_feed_key = ""
 var last_top_key = ""
@@ -241,6 +246,7 @@ func _world_actor_count()->int:
 
 func _session_created() -> void:
 	current_tab = "city"
+	nav_context_primary = "city"
 	selected_item=""
 	inventory_page=0
 	inventory_query=""
@@ -876,23 +882,40 @@ func _show_notice(message: String) -> void:
 		banner.tooltip_text=banner.text
 		banner.add_theme_color_override("font_color",MUTED)
 
+# The screen is authoritative, never a toggle's optimistic local state.
+func _sync_shell_navigation() -> void:
+	if nav_buttons.is_empty():return
+	if nav_buttons.has(current_tab):nav_context_primary=current_tab
+	var direct_parent: String=str({"calendar":"city","chronicle":"city","collection":"hero","wardrobe":"hero"}.get(current_tab,""))
+	if not direct_parent.is_empty():nav_context_primary=direct_parent
+	if current_tab=="history" and profile_detail_parent.get("route_back","")=="arena":nav_context_primary="arena"
+	if not nav_buttons.has(nav_context_primary):nav_context_primary="city"
+	for key in nav_buttons:
+		var button:Button=nav_buttons[key]
+		if is_instance_valid(button):button.set_pressed_no_signal(key==nav_context_primary)
+	var active_group:String=str(nav_group_by_tab.get(nav_context_primary,""))
+	var detail:String=str(NAV_DETAIL_NAMES.get(current_tab,""))
+	for group in nav_group_labels:
+		var caption:Label=nav_group_labels[group]
+		if not is_instance_valid(caption):continue
+		var active:bool=group==active_group
+		caption.text=str(group)+( "  /  "+detail if active and not detail.is_empty() else "")
+		caption.add_theme_color_override("font_color",TEAL if active else Color("abbabf"))
+
 func _go(tab: String, detail_parent:Dictionary={}) -> void:
 	if ActivityUI.flag(_timing_status().get("pending_save",false)):
+		_sync_shell_navigation()
 		_show_notice("Действие ожидает подтверждения записи. Можно повторить сохранение.");return
 	if _manual_active() and tab!="manual":
+		_sync_shell_navigation()
 		_show_notice("Завершите пошаговое сражение или доверьте его автобою.")
 		return
 	# Ordinary navigation must not accidentally revive a previous profile.
+	# Remember the primary scope of this real route, including nested details
+	# opened from other details. No change to a screen's existing return state.
 	profile_detail_parent=detail_parent
 	current_tab = tab
-	# Keep the parent visibly selected on ordinary secondary screens.
-	# Profile/history return context remains governed by their existing route.
-	var nav_tab:String=str({"calendar":"city","chronicle":"city","collection":"hero","wardrobe":"hero"}.get(tab,tab))
-	if tab=="history" and detail_parent.get("route_back","")=="arena":nav_tab="arena"
-	if tab=="profile" and nav_buttons.has(profile_return):nav_tab=profile_return
-	for key in nav_buttons:
-		var button = nav_buttons[key]
-		if is_instance_valid(button): button.set_pressed_no_signal(key == nav_tab)
+	_sync_shell_navigation()
 	_render_center()
 
 func _class_color(class_id:String)->Color:
@@ -1445,6 +1468,8 @@ func _retry_creation_save()->void:
 func _build_shell() -> void:
 	header_labels.clear()
 	nav_buttons.clear()
+	nav_group_labels.clear()
+	nav_group_by_tab.clear()
 	last_side_key = ""
 	last_feed_key = ""
 	last_top_key = ""
@@ -1529,7 +1554,10 @@ func _build_shell() -> void:
 			divider.size_flags_vertical=Control.SIZE_SHRINK_CENTER;divider.mouse_filter=Control.MOUSE_FILTER_IGNORE;tabs.add_child(divider)
 		var group_col=_v(tabs,1)
 		group_col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-		_text(group_col,group[0],13,Color("abbabf"))
+		var group_label:=_text(group_col,group[0],14,Color("abbabf"))
+		group_label.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
+		group_label.add_theme_font_override("font",display_font)
+		nav_group_labels[group[0]]=group_label
 		var group_tabs=_h(group_col,2)
 		for key in group[1]:
 			var pair=[key,names[key]]
@@ -1542,8 +1570,18 @@ func _build_shell() -> void:
 			FrontierSkin.navigation(button) # Only primary world routes, not other menus.
 			button.tooltip_text=str({"shop":"Лавка снаряжения за игровое золото","donation":"Наборы кристаллов за виртуальные рубли · без реальных платежей","vip":"Привилегии и ежедневный подарок","auction":"Торги между игроками мира за игровое золото"}.get(key,pair[1]))
 			button.toggle_mode=true
-			button.set_pressed_no_signal(pair[0]==current_tab)
+			# Visible double-purpose distinction: teal selection, gold keyboard
+			# focus. Two pixels provide a readable ring at the smaller canvas.
+			button.add_theme_stylebox_override("focus",_style(Color(0,0,0,0),GOLD,2,0))
 			nav_buttons[pair[0]]=button
+			nav_group_by_tab[pair[0]]=group[0]
+	# Directional navigation follows the visual order, crossing group dividers.
+	var ordered:Array=nav_buttons.values()
+	for i in ordered.size():
+		var button:Button=ordered[i]
+		button.focus_neighbor_left=button.get_path_to(ordered[posmod(i-1,ordered.size())])
+		button.focus_neighbor_right=button.get_path_to(ordered[(i+1)%ordered.size()])
+	_sync_shell_navigation()
 	offline_panel = _panel(shell,Color("252b2a"),Color("a0b391"),5)
 	var offline_row = _h(offline_panel,8)
 	offline_text = _text(offline_row,"",16,Color("d2e6c6"),true)
@@ -1935,6 +1973,7 @@ func _render_center(preserve_scroll: bool = false) -> void:
 	# Solo's existing full-screen compact battle layout.
 	if is_instance_valid(shell_top):shell_top.visible=not combat_scene
 	if is_instance_valid(shell_nav):shell_nav.visible=not combat_scene
+	if not combat_scene:_sync_shell_navigation()
 	if is_instance_valid(shell_chat):shell_chat.visible=not combat_scene
 	_sync_compact_chat()
 	# The capital is the home dashboard; other destinations are dedicated

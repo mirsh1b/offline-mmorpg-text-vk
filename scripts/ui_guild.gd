@@ -1347,11 +1347,13 @@ func _mass_roster_preview(target_id:String)->void:
 	var rival:Dictionary=Guild.get_guild(ui.game,target_id)
 	var dialog=AcceptDialog.new();dialog.title="Текущий состав 30×30 · "+str(rival.get("name","Соперник"));dialog.ok_button_text="Закрыть"
 	dialog.set_meta("mass_roster_dialog",target_id)
-	var body=VBoxContainer.new();body.add_theme_constant_override("separation",7);dialog.add_child(body)
+	# Keep scrolling as the direct dialog content, so all 60 names never
+	# inflate the window beyond the viewport or hide its close control.
+	var scroll=ScrollContainer.new();scroll.custom_minimum_size=Vector2(890,450);scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;dialog.add_child(scroll)
+	var body=ui._v(scroll,7);body.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	ui._text(body,"Две реальные команды · 60 бойцов",22,GOLD,true)
 	ui._text(body,"Текущий канонический подбор, ещё не бронь. Перед началом доступность и состав проверяются заново.",15,MUTED,true)
-	var scroll=ScrollContainer.new();scroll.custom_minimum_size=Vector2(840,415);scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;body.add_child(scroll)
-	var split=ui._h(scroll,10);split.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	var split=ui._h(body,10);split.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	for side in [0,1]:
 		var column=ui._v(split,3);column.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		ui._text(column,"НАШИ · 30" if side==0 else "СОПЕРНИКИ · 30",18,TEAL if side==0 else RED)
@@ -1359,7 +1361,7 @@ func _mass_roster_preview(target_id:String)->void:
 			var a:Dictionary=ui._find_actor(str(id))
 			var label=ui._text(column,"%s · %s · ур. %d · ГС %s"%[a.get("nick",id),ui._class(a),a.get("level",0),ui._fmt(ui._gear_score(a))],15,IVORY,true)
 			label.set_meta("mass_roster_actor",str(id));label.set_meta("mass_roster_side",side)
-	ui.add_child(dialog);dialog.confirmed.connect(dialog.queue_free);dialog.canceled.connect(dialog.queue_free);dialog.popup_centered(Vector2i(890,510))
+	ui.add_child(dialog);dialog.confirmed.connect(dialog.queue_free);dialog.canceled.connect(dialog.queue_free);dialog.popup_centered(Vector2i(930,490))
 
 func _render_mass_war(guild:Dictionary,actor:Dictionary)->void:
 	var scope:Array=[str(guild.get("id","")),str(actor.get("id",""))]

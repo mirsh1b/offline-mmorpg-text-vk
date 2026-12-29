@@ -127,7 +127,7 @@ func _run()->void:
 	if not ck(status.get_meta("mass_war_target_left")==qfree.context.left_ids and status.get_meta("mass_war_target_right")==qfree.context.right_ids and not meta(ui.center,"mass_war_start",free_id).disabled,"actual automatic 30×30 both lineups equal canonical"):stop();return
 	if not ck(blocked.text==qplanned.error and meta(ui.center,"mass_war_start",planned_id).disabled and meta(ui.center,"mass_war_preview",planned_id).disabled and world_digest()==before,"actual rival plan reason and blocked start/preview untouched world"):stop();return
 	var forbidden:Button=meta(ui.center,"mass_war_start",planned_id)
-	ui.center_scroll.ensure_control_visible(forbidden);await frames(3)
+	ui.center_scroll.ensure_control_visible(meta(ui.center,"mass_war_preview",planned_id));await frames(3)
 	ck(ui.center.get_combined_minimum_size().x<=ui.center_scroll.size.x+4,"native mass war width")
 	if not await capture("mass-war-after") or not await pointer(forbidden,false):stop();return
 	if not await pointer(meta(ui.center,"mass_war_preview",free_id)):stop();return

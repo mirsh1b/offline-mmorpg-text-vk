@@ -12,7 +12,10 @@ const BowVFX=preload("res://scripts/bow_projectile_fx.gd")
 const TeamArcher=preload("res://scripts/team_archer_release.gd")
 const TeamVisual=preload("res://scripts/team_ability_visual.gd")
 const PreviewMeter=preload("res://scripts/team_prefix_meter.gd")
+const SummaryStats=preload("res://scripts/battle_stats_presenter.gd")
+const SummaryScheduler=preload("res://scripts/activity_scheduler.gd")
 var _preview_meter=PreviewMeter.new()
+var _manual_team_summary:Array[Dictionary]=[]
 const HUD=preload("res://scripts/battle_hud_skin.gd")
 const MassPresentation=preload("res://scripts/mass_actor_presentation.gd")
 const ArenaFloor=preload("res://scripts/arena_floor_projection.gd")
@@ -120,6 +123,7 @@ class Field extends Node2D:
 	func _draw_summary()->void:
 		if host._is_duel():DuelLayout.draw_summary(self,host);return
 		var hud_rects:Array[Rect2]=[]
+		var drawn_summaries:Array[Dictionary]=[]
 		var total:Array[int]=[0,0]
 		var alive:Array[int]=[0,0]
 		var hps:Array[int]=[0,0]
@@ -135,6 +139,11 @@ class Field extends Node2D:
 			var x:float=18.0 if side==0 else 658.0
 			var c:Color=ALLY if side==0 else FOE
 			var label:String=("ГЕРОЙ" if side==0 else "ПРОТИВНИК") if host._is_duel() else ("ВАШ ОТРЯД" if side==0 else "ПРОТИВНИКИ")
+			var summary:Dictionary=host._team_summary_for_display(side)
+			var summary_text:String="Урон: %s · DPS %s"%[summary.damage_text,summary.dps_text]
+			if host._manual:
+				summary["text"]=summary_text
+				drawn_summaries.append(summary)
 			if host.mass_mode:
 				# A quiet transparent strip, not a second black banner.
 				# Same exact three readable lines, compact fixed header:
@@ -146,7 +155,7 @@ class Field extends Node2D:
 				_txt("%d/%d"%[alive[side],total[side]],x+223,20,12,TEXT,50,HORIZONTAL_ALIGNMENT_RIGHT)
 				_center("%d / %d HP"%[hps[side],maxs[side]],x+142,31,268,10,TEXT)
 				var bar:=Rect2(x+8,44,268,2.0)
-				_center("Урон: %d · DPS %s"%[host._preview_meter.damage[side],host._preview_meter.dps(side)],x+142,42,268,11,TEXT)
+				_center(summary_text,x+142,42,268,11,TEXT)
 				HUD.health(self,bar,clampf(float(hps[side])/maxf(1,maxs[side]),0,1),c)
 			else:
 				HUD.plate(self,Rect2(x,10,284,52),HUD.INK,c.darkened(.20),true)
@@ -155,7 +164,10 @@ class Field extends Node2D:
 				var bar:=Rect2(x+8,29,268,13)
 				HUD.health(self,bar,clampf(float(hps[side])/maxf(1,maxs[side]),0,1),c)
 				_center("%d / %d HP"%[hps[side],maxs[side]],x+142,39,268,10,TEXT)
-				_center("Урон: %d · DPS %s"%[host._preview_meter.damage[side],host._preview_meter.dps(side)],x+142,55,268,11,TEXT)
+				_center(summary_text,x+142,55,268,11,TEXT)
+		# Actual text consumed by the draw calls above, for native QA.
+		if host._manual:set_meta("rendered_team_summary",drawn_summaries)
+		elif has_meta("rendered_team_summary"):remove_meta("rendered_team_summary")
 		var round_rect:=Rect2(389,9,182,36) if host.mass_mode else Rect2(389,10,182,38)
 		HUD.plate(self,round_rect,HUD.INK,GOLD.darkened(.18),true)
 		if host.mass_mode:hud_rects.append(round_rect)
@@ -744,6 +756,7 @@ func camera_state()->Dictionary:
 func _clear()->void:
 	_generation+=1
 	_preview_meter.reset()
+	_manual_team_summary.clear()
 	_archer_shots.clear() # stage children and tweens are retired immediately below
 	_named_motion_actors.clear()
 	if is_instance_valid(_ability_layer):_ability_layer.clear()
@@ -987,6 +1000,38 @@ func play(battle_result:Dictionary)->void:
 		if _generation==g and running:_step()
 	)
 
+# Manual summaries come from the same authoritative committed reports and
+# canonical duration as the separate live fighter meter. Replay retains its
+# original prefix/event-time semantics; neither path mutates the snapshot.
+func _project_manual_team_summary(snapshot:Dictionary)->void:
+	_manual_team_summary.clear()
+	if not snapshot.get("ok",false) or not snapshot.get("events") is Array or snapshot.events.size()!=event_ndx or not snapshot.get("units") is Array or snapshot.units.size()!=rows.size():return
+	var logical:Variant=snapshot.get("canonical_duration")
+	if not (logical is int or logical is float) or not is_finite(float(logical)) or float(logical)<0.0:return
+	var elapsed:int=SummaryScheduler.duration_ms(snapshot)
+	if elapsed<0:return
+	if float(logical)==0.0 and not snapshot.has("winner"):elapsed=0
+	var reports:Array=[]
+	var seen:Dictionary={}
+	for unit in snapshot.units:
+		if not unit is Dictionary or not unit.get("index") is int or seen.has(unit.index) or not rows.has(unit.index) or not unit.get("side") in [0,1] or not unit.get("report") is Dictionary:return
+		var report:Dictionary=unit.report
+		if report.get("index")!=unit.index or report.get("id")!=unit.get("id") or report.get("side")!=unit.side or rows[unit.index].get("id")!=unit.get("id") or rows[unit.index].get("side")!=unit.side:return
+		var damage:Variant=SummaryStats.counter(report,"damage")
+		if damage==null:return
+		seen[unit.index]=true
+		reports.append({"side":unit.side,"metrics":report})
+	for side in [0,1]:
+		var damage:Variant=SummaryStats.side_total(reports,side,"damage")
+		var dps:Variant=SummaryStats.metric({"damage":damage},"dps",elapsed)
+		_manual_team_summary.append({"side":side,"damage":damage,"dps":dps,"damage_text":SummaryStats.formatted(damage,"damage"),"dps_text":SummaryStats.formatted(dps,"dps"),"canonical_elapsed_ms":elapsed,"visible_events":event_ndx,"authoritative":damage!=null})
+
+func _team_summary_for_display(side:int)->Dictionary:
+	if not _manual:return {"damage_text":str(_preview_meter.damage[side]),"dps_text":_preview_meter.dps(side)}
+	if side<_manual_team_summary.size():return _manual_team_summary[side].duplicate()
+	# Missing or invalid authoritative counters are not estimated from replay.
+	return {"side":side,"damage":null,"dps":null,"damage_text":"—","dps_text":"—","canonical_elapsed_ms":-1,"visible_events":event_ndx,"authoritative":false}
+
 func show_snapshot(snapshot:Dictionary,presentation_start:int=-1)->void:
 	_ensure()
 	_clear()
@@ -1007,6 +1052,7 @@ func show_snapshot(snapshot:Dictionary,presentation_start:int=-1)->void:
 	running=false
 	complete=false
 	_manual=true
+	if not _is_duel():_project_manual_team_summary(snapshot)
 	_valid_targets.clear()
 	var choice:Dictionary=snapshot.get("choice",{})
 	for id in ChoicePresentation.legal_by_target(choice):_valid_targets.append(int(id))

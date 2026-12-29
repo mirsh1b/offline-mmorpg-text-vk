@@ -4,6 +4,7 @@ extends RefCounted
 const SocialSkin=preload("res://scripts/ui_social_skin.gd")
 const Present=preload("res://scripts/battle_stats_presenter.gd")
 const Timing=preload("res://scripts/ui_group_timing.gd")
+const CalendarRules=preload("res://scripts/ui_calendar.gd")
 const Heraldry=preload("res://scripts/ui_heraldry.gd")
 const GOLD = Color("e4c28a")
 const IVORY = Color("eee9df")
@@ -740,6 +741,7 @@ func _render_calendar(guild:Dictionary,actor:Dictionary)->void:
 	for i in range(activities.size()):
 		var activity=activities[i]
 		if not activity is Dictionary:continue
+		activity=CalendarRules.guild_attendance_row(ui.game,actor,activity)
 		var row=_table_row(table,i);row.custom_minimum_size.y=54
 		var when=ui._v(row,2);when.custom_minimum_size.x=132
 		ui._text(when,ui._time_string(float(activity.get("calendar_min",ui._display_time()))),16,IVORY,true)
@@ -755,9 +757,12 @@ func _render_calendar(guild:Dictionary,actor:Dictionary)->void:
 		status.tooltip_text="Подтверждённое игровое окно" if planned else "Только окончание перезарядки, точное время события не обещано"
 		ui._text(ready,"Готовы %d из %d"%[activity.get("ready",0),activity.get("required",0)],15,TEAL,true)
 		var reserved=bool(activity.get("reserved",false))
-		if bool(activity.get("can_reserve",false)) and ui.game.has_method("guild_set_attendance"):
+		if planned and activity.has("can_reserve") and ui.game.has_method("guild_set_attendance") and (not reserved or activity.get("can_cancel",false) or not str(activity.get("reason","")).is_empty()):
 			var button=ui._button(row,"Снять участие" if reserved else "Участвовать",func():_guild_calendar_attend(activity,not reserved),130,34,TEAL if reserved else GREEN)
-			button.disabled=not _available() or ui._manual_active()
+			button.disabled=not _available() or ui._manual_active() or not bool(activity.get("can_cancel",false) if reserved else activity.get("can_reserve",false))
+			button.tooltip_text=str(activity.get("reason",""));button.set_meta("guild_calendar_attendance_action",str(activity.get("id","")))
+			if not button.tooltip_text.is_empty():
+				var reason=ui._text(ready,button.tooltip_text,14,RED,true);reason.set_meta("guild_calendar_attendance_reason",str(activity.get("id","")))
 		else:
 			var label=ui._text(row,"Отмечено" if reserved else ("Добровольно" if bool(activity.get("optional",false)) else "—"),15,MUTED,true);label.custom_minimum_size.x=130
 	ui._button(ui.center,"Открыть общий календарь",func():ui._go("calendar"),0,34,TEAL)
@@ -766,8 +771,11 @@ func _guild_calendar_attend(prior:Dictionary,desired:bool)->void:
 	if not _available():return
 	for current in Guild.upcoming_activities(ui.game,ui._actor(),360):
 		if current.get("id")!=prior.get("id"):continue
-		if current.get("calendar_min")!=prior.get("calendar_min") or not current.get("can_reserve",false) or bool(current.get("reserved",false))==desired:break
-		ui._action("guild_set_attendance",[str(current["id"]),desired]);return
+		var actual:Dictionary=CalendarRules.guild_attendance_row(ui.game,ui._actor(),current)
+		if actual.get("calendar_min")!=prior.get("calendar_min") or bool(actual.get("reserved",false))==desired:break
+		if not bool(actual.get("can_reserve",false) if desired else actual.get("can_cancel",false)):
+			ui._show_notice(str(actual.get("reason","Участие недоступно.")));ui._render_center();return
+		ui._action("guild_set_attendance",[str(actual["id"]),desired]);return
 	ui._show_notice("Окно или ваша отметка изменились. Проверьте текущий календарь.");ui._render_center()
 
 func _confirm_transfer(guild_id:String,target_name:String,source_name:String)->void:

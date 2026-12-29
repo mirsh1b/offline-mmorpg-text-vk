@@ -12,11 +12,31 @@ var _inventory_draft_base:String=""
 var _inventory_slot:String=""
 var _inventory_availability:int=0 # all, can equip, cannot equip (level/class only)
 var _inventory_sort:int=0 # rarity, exact item GS, level, vendor price
+var _inventory_focus_id:String="" # one contextual route, never a durable item flag
 
 func reset_inventory_view()->void:
 	_inventory_draft=null;_inventory_draft_base=""
-	_inventory_slot="";_inventory_availability=0
+	_inventory_slot="";_inventory_availability=0;_inventory_focus_id=""
 	ui.inventory_filter=-1;ui.inventory_query="";ui.inventory_page=0;ui.selected_item=""
+
+# Physical bag membership, not a name or an old acquisition record.
+func _owned_bag_item(p:Dictionary,item_id:String)->Dictionary:
+	if item_id.is_empty():return {}
+	for item in p.get("inventory",[]):
+		if str(item.get("id",""))==item_id:return item
+	return {}
+
+func open_owned_bag_item(item_id:String)->bool:
+	if _owned_bag_item(ui._actor(),item_id).is_empty():
+		ui._show_notice("Предмет уже не в сумке.");return false
+	# Preserve navigation's canonical guard and leave prior filters alone
+	# if a pending write or manual combat prevents leaving the current tab.
+	if ui._manual_active() or ui.ActivityUI.flag(ui._timing_status().get("pending_save",false)):
+		ui._go("inventory");return false
+	reset_inventory_view()
+	_inventory_focus_id=item_id
+	ui._go("inventory")
+	return ui.current_tab=="inventory" and ui.selected_item==item_id
 
 func _apply_inventory_view()->void:
 	ui.inventory_page=0;ui.selected_item="";ui._render_center()
@@ -440,6 +460,16 @@ func _screen_inventory() -> void:
 		if sort_keys[aid]==sort_keys[bid]:return aid<bid
 		return sort_keys[aid]>sort_keys[bid])
 	var pages=maxi(1,ceili(float(matching.size())/ui.INVENTORY_PAGE_SIZE))
+	# Exact physical item from a contextual route. Use this same sorted
+	# catalogue (including ties), not a guessed page or a name search.
+	var focus_id:String=_inventory_focus_id
+	_inventory_focus_id=""
+	if not focus_id.is_empty():
+		for i in range(matching.size()):
+			if str(matching[i].get("id",""))==focus_id:
+				ui.inventory_page=floori(float(i)/float(ui.INVENTORY_PAGE_SIZE))
+				ui.selected_item=focus_id
+				break
 	ui.inventory_page=clampi(ui.inventory_page,0,pages-1)
 	var pager=ui._h(options,5)
 	var prev=ui._button(pager,"‹ Назад",func():ui.inventory_page-=1;ui._render_center(),94,33)
@@ -523,7 +553,10 @@ func _screen_inventory() -> void:
 			gear.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;gear.mouse_filter=Control.MOUSE_FILTER_IGNORE
 			gear.set_meta("inventory_card_status",true)
 		cell.custom_minimum_size.y=maxf(102.0,content.get_combined_minimum_size().y+4.0)
-		if selected:cell.set_meta("inventory_selected",true)
+		if selected:
+			cell.set_meta("inventory_selected",true)
+			if not focus_id.is_empty() and str(it.get("id",""))==focus_id:
+				ui.center_scroll.call_deferred("ensure_control_visible",cell)
 		cell.pressed.connect(func():ui.selected_item=str(it.get("id",""));ui._render_center(true))
 	if matching.is_empty():
 		ui.selected_item=""
